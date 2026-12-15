@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DataSourceSslMode } from './dataSourceSslMode';
+import type { UpdateDataSourceRequestConnectorConfig } from './updateDataSourceRequestConnectorConfig';
 
 /**
  * 编辑租户只读业务数据源入参（支持乐观锁；省略或空白密码时保留原加密密码）。
@@ -56,6 +57,8 @@ export interface UpdateDataSourceRequest {
   password?: string | null;
   /** SSL 连接模式 */
   ssl_mode: DataSourceSslMode;
-  /** 允许访问的业务表名白名单 */
+  /** 允许访问的业务表名或资源路径白名单 */
   allowed_tables?: string[];
+  /** 扩展只读连接器非密附加配置（留空或不传表示保留现有配置） */
+  connector_config?: UpdateDataSourceRequestConnectorConfig;
 }

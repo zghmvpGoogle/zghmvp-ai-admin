@@ -4,7 +4,9 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { DataSourceDbKind } from './dataSourceDbKind';
 import type { DataSourceSslMode } from './dataSourceSslMode';
+import type { PreviewDataSourceConnectionRequestConnectorConfig } from './previewDataSourceConnectionRequestConnectorConfig';
 
 /**
  * 未保存表单的临时只读连接测试入参（不落库、不记录明文凭据）。
@@ -12,6 +14,8 @@ import type { DataSourceSslMode } from './dataSourceSslMode';
 export interface PreviewDataSourceConnectionRequest {
   /** 编辑已有数据源且未重填密码时传入，用于复用已加密存储的密码进行连通性预检 */
   data_source_id?: string | null;
+  /** 只读数据源类型（postgresql / http_json / clickhouse_http / remote_file_https） */
+  db_kind?: DataSourceDbKind;
   /**
      * 数据库主机地址
      * @minLength 1
@@ -45,4 +49,8 @@ export interface PreviewDataSourceConnectionRequest {
   password?: string | null;
   /** SSL 连接模式 */
   ssl_mode?: DataSourceSslMode;
+  /** 扩展只读连接器预检白名单资源路径 */
+  allowed_tables?: string[];
+  /** 扩展只读连接器非密附加配置 */
+  connector_config?: PreviewDataSourceConnectionRequestConnectorConfig;
 }

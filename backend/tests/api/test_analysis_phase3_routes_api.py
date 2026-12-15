@@ -1,0 +1,487 @@
+"""第三阶段 HTTP 路由端到端集成测试（真实 PG18）：ML/预测/异常、缓存、调度复核、自主探索及扩展数据源。"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import secrets
+from unittest.mock import patch
+from uuid import UUID
+
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
+
+from app.core.errors import ErrorCode
+from app.core.secret_box import generate_encryption_key
+from app.core.settings import AppEnv, Settings
+from app.main import create_app
+from app.modules.data_sources.connector import InspectedColumn, InspectedTable, ProbeConnectionResult
+from app.tenancy import dispose_all_tenant_engines
+from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
+from tests.fixtures.permission_matrix_sample import (
+    GOLDEN_ACCOUNT_PASSWORD,
+    build_golden_sample,
+    cleanup_golden_sample,
+)
+
+
+def _headers(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}", "X-Requested-With": "XMLHttpRequest"}
+
+
+def _login_tenant(client: TestClient, *, username: str, tenant_id: UUID) -> str:
+    client.cookies.clear()
+    r1 = client.post("/api/v1/session/login", json={"login": username, "password": GOLDEN_ACCOUNT_PASSWORD})
+    assert r1.status_code == 200, r1.text
+    r2 = client.post(
+        "/api/v1/session/tenant",
+        headers=_headers(r1.json()["access_token"]),
+        json={"tenant_id": str(tenant_id)},
+    )
+    assert r2.status_code == 200, r2.text
+    client.cookies.clear()
+    return str(r2.json()["access_token"])
+
+
+def _build_market_series_csv() -> str:
+    rows = ["month,brand,ad_spend,revenue"]
+    for idx in range(1, 13):
+        month = f"2026-{idx:02d}"
+        spend = 100 + idx * 10
+        revenue = 300 + idx * 35 if idx != 10 else 2800
+        rows.append(f"{month},BrandA,{spend},{revenue}")
+    return "\n".join(rows) + "\n"
+
+
+def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connectors(
+    platform_admin_url: str,
+) -> None:
+    enc_key = generate_encryption_key()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        settings = Settings(
+            platform_database_url=SecretStr(p_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(enc_key),
+            app_env=AppEnv.TEST,
+            file_storage_root=TEST_STORAGE_ROOT,
+        )
+        app = create_app(settings=settings)
+        tenant_a = sample.tenants["A"]
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                tok = _login_tenant(
+                    client,
+                    username=tenant_a.initial_admin_username,
+                    tenant_id=tenant_a.tenant_id,
+                )
+                hdr = _headers(tok)
+
+                # 1. 创建持久化非涉人市场时间序列文件数据集
+                csv_b64 = base64.b64encode(_build_market_series_csv().encode("utf-8")).decode("ascii")
+                ds_resp = client.post(
+                    "/api/v1/tenant/analysis/datasets/file",
+                    headers=hdr,
+                    json={
+                        "name": "三期市场月度销售序列",
+                        "original_filename": "market_series.csv",
+                        "batch_label": "2026全年月度",
+                        "xlsx": csv_b64,
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "month", "kind": "dimension"},
+                            {"index": 2, "name": "brand", "kind": "dimension"},
+                            {"index": 3, "name": "ad_spend", "kind": "measure"},
+                            {"index": 4, "name": "revenue", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert ds_resp.status_code == 200, ds_resp.text
+                dataset_id = ds_resp.json()["id"]
+
+                # 2. 保存含三期异常检测 + 时序预测 + 受控回归算子的画布并经 HTTP 执行
+                canvas_def = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {
+                            "id": "src",
+                            "type": "dataset",
+                            "config_version": 1,
+                            "config": {"dataset_id": dataset_id},
+                        },
+                        {
+                            "id": "anom",
+                            "type": "anomaly_detect",
+                            "config_version": 1,
+                            "config": {
+                                "value_column": "revenue",
+                                "method": "mad_z",
+                                "threshold": 3.0,
+                            },
+                        },
+                        {
+                            "id": "fcst",
+                            "type": "ts_forecast",
+                            "config_version": 1,
+                            "config": {
+                                "time_column": "month",
+                                "value_column": "revenue",
+                                "method": "holt_linear",
+                                "horizon": 3,
+                            },
+                        },
+                        {
+                            "id": "reg",
+                            "type": "ml_supervised",
+                            "config_version": 1,
+                            "config": {
+                                "task_kind": "regression",
+                                "feature_columns": ["ad_spend"],
+                                "target_column": "revenue",
+                                "test_ratio": 0.25,
+                            },
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "anom",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e2",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "fcst",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e3",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "reg",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                c_resp = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=hdr,
+                    json={"name": "三期高级分析与预测画布", "definition": canvas_def},
+                )
+                assert c_resp.status_code == 200, c_resp.text
+                canvas_id = c_resp.json()["id"]
+
+                # 首次执行开启增量缓存：应写入缓存，且三个 ML/异常/预测节点返回 evaluation 与 limitation_notice
+                exec1 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "use_cache": True},
+                )
+                assert exec1.status_code == 200, exec1.text
+                nodes_by_id = {n["node_id"]: n for n in exec1.json()["nodes"]}
+                assert nodes_by_id["anom"]["cache_hit"] is False
+                assert nodes_by_id["anom"]["evaluation"]["limitation_notice"]
+                assert any(r["is_anomaly"] is True for r in nodes_by_id["anom"]["rows"])
+                assert nodes_by_id["fcst"]["evaluation"]["limitation_notice"]
+                assert any(r["record_kind"] == "forecast" for r in nodes_by_id["fcst"]["rows"])
+                assert "r2" in nodes_by_id["reg"]["evaluation"]
+                assert nodes_by_id["reg"]["evaluation"]["limitation_notice"]
+
+                # 3. 核验增量缓存列表、二次命中一致性与手动清除
+                cache_list = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}/cache", headers=hdr)
+                assert cache_list.status_code == 200, cache_list.text
+                assert cache_list.json()["total"] >= 3
+
+                exec2 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/execute",
+                    headers=hdr,
+                    json={"version": 1, "node_id": "fcst", "use_cache": True},
+                )
+                assert exec2.status_code == 200, exec2.text
+                fcst_cached = exec2.json()["nodes"][0]
+                assert fcst_cached["cache_hit"] is True
+                assert fcst_cached["rows"] == nodes_by_id["fcst"]["rows"]
+                assert fcst_cached["evaluation"] == nodes_by_id["fcst"]["evaluation"]
+
+                purge_resp = client.delete(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/cache",
+                    headers=hdr,
+                    params={"owner_only": "false"},
+                )
+                assert purge_resp.status_code == 200, purge_resp.text
+                assert purge_resp.json()["purged_count"] >= 3
+                assert purge_resp.json()["released_file_count"] >= 3
+
+                cleanup_resp = client.post("/api/v1/tenant/analysis/cache/cleanup", headers=hdr)
+                assert cleanup_resp.status_code == 200, cleanup_resp.text
+
+                # 4. 定时调度 + 自动定期报告人工复核门禁 HTTP 闭环
+                rep_resp = client.post(
+                    "/api/v1/tenant/analysis/reports",
+                    headers=hdr,
+                    json={
+                        "title": "三期月度异常自动周报",
+                        "mode": "static",
+                        "blocks": [
+                            {
+                                "block_id": "b1",
+                                "block_type": "canvas_table",
+                                "title": "异常检测结果",
+                                "canvas_id": canvas_id,
+                                "node_id": "anom",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_resp.status_code == 200, rep_resp.text
+                report_id = rep_resp.json()["id"]
+
+                sched_resp = client.post(
+                    "/api/v1/tenant/analysis/schedules",
+                    headers=hdr,
+                    json={
+                        "name": "每周一自动生成异常报告草稿",
+                        "target_kind": "auto_report",
+                        "report_id": report_id,
+                        "trigger_kind": "cron",
+                        "cron_expr": "0 9 * * 1",
+                        "timezone": "Asia/Shanghai",
+                    },
+                )
+                assert sched_resp.status_code == 200, sched_resp.text
+                schedule_id = sched_resp.json()["id"]
+
+                # 暂停 -> 恢复 -> 幂等触发进入 pending_review
+                assert (
+                    client.post(f"/api/v1/tenant/analysis/schedules/{schedule_id}/pause", headers=hdr).status_code
+                    == 200
+                )
+                assert (
+                    client.post(f"/api/v1/tenant/analysis/schedules/{schedule_id}/resume", headers=hdr).status_code
+                    == 200
+                )
+
+                trig1 = client.post(
+                    f"/api/v1/tenant/analysis/schedules/{schedule_id}/trigger",
+                    headers=hdr,
+                    json={"idempotency_key": "week-2026-50", "trigger_source": "manual"},
+                )
+                assert trig1.status_code == 200, trig1.text
+                run1 = trig1.json()
+                assert run1["status"] == "pending_review"
+                assert run1["delivered_at"] is None
+                assert run1["published_snapshot_version"] is None
+
+                # 重放同一幂等键不重复执行
+                trig2 = client.post(
+                    f"/api/v1/tenant/analysis/schedules/{schedule_id}/trigger",
+                    headers=hdr,
+                    json={"idempotency_key": "week-2026-50", "trigger_source": "manual"},
+                )
+                assert trig2.status_code == 200, trig2.text
+                assert trig2.json()["id"] == run1["id"]
+                assert trig2.json()["deduplicated"] is True
+
+                # 人类复核批准发布不可变静态报告快照
+                rev_resp = client.post(
+                    f"/api/v1/tenant/analysis/schedules/{schedule_id}/runs/{run1['id']}/review",
+                    headers=hdr,
+                    json={"action": "approve", "review_note": "数据核验无误，批准发布"},
+                )
+                assert rev_resp.status_code == 200, rev_resp.text
+                assert rev_resp.json()["status"] == "published"
+                assert rev_resp.json()["published_snapshot_version"] == 1
+                assert rev_resp.json()["delivered_at"] is not None
+
+                snap_resp = client.get(f"/api/v1/tenant/analysis/reports/{report_id}/snapshots/1", headers=hdr)
+                assert snap_resp.status_code == 200, snap_resp.text
+
+                # 5. 有界自主探索、工作副本隔离、单步 Undo、应用到个人草稿、预算看板与主动洞察开关
+                before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
+                t_start = client.post(
+                    "/api/v1/tenant/analysis/autonomous/tasks",
+                    headers=hdr,
+                    json={"canvas_id": canvas_id, "goal": "排查收入异常峰值原因", "max_steps": 3},
+                )
+                assert t_start.status_code == 200, t_start.text
+                task_id = t_start.json()["id"]
+
+                t_step = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
+                    headers=hdr,
+                    json={"action_kind": "add_anomaly_check", "instruction": "聚焦收入列"},
+                )
+                assert t_step.status_code == 200, t_step.text
+                assert t_step.json()["used_steps"] == 1
+                assert len(t_step.json()["findings"]) >= 1
+                assert all(
+                    f["category"] in {"fact", "statistical_finding", "hypothesis", "recommendation", "limitation"}
+                    for f in t_step.json()["findings"]
+                )
+
+                # 正式画布绝不被自主探索直接修改
+                after_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
+                assert after_canvas["definition"] == before_canvas["definition"]
+
+                # 单步 Undo -> 暂停 -> 恢复 -> 应用到个人草稿 -> 停止
+                t_undo = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/undo", headers=hdr)
+                assert t_undo.status_code == 200, t_undo.text
+                assert t_undo.json()["steps"][-1]["status"] == "undone"
+                assert (
+                    client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/pause", headers=hdr).status_code
+                    == 200
+                )
+                assert (
+                    client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/resume", headers=hdr).status_code
+                    == 200
+                )
+                t_apply = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/apply-draft", headers=hdr)
+                assert t_apply.status_code == 200, t_apply.text
+                assert t_apply.json()["applied_to_draft"] is True
+                assert (
+                    client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/stop", headers=hdr).status_code
+                    == 200
+                )
+
+                budget_resp = client.get("/api/v1/tenant/analysis/autonomous/budget", headers=hdr)
+                assert budget_resp.status_code == 200, budget_resp.text
+                assert budget_resp.json()["total_tasks"] >= 1
+                assert budget_resp.json()["proactive_insights_disabled"] is False
+
+                # 主动洞察启用 -> 生成成功；租户关闭开关后 -> POST 403 且 GET disabled=true
+                pro_on = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",
+                    headers=hdr,
+                    json={"goal": "巡检市场月度异常"},
+                )
+                assert pro_on.status_code == 200, pro_on.text
+                assert pro_on.json()["disabled"] is False
+                assert len(pro_on.json()["findings"]) >= 1
+
+                cur_settings = client.get("/api/v1/tenant/settings", headers=hdr)
+                assert cur_settings.status_code == 200, cur_settings.text
+                cfg_off = client.put(
+                    "/api/v1/tenant/settings",
+                    headers=hdr,
+                    json={
+                        "expected_version": cur_settings.json()["config_version"],
+                        "changes": [{"key": "analysis.proactive_insights_disabled", "action": "set", "value": True}],
+                    },
+                )
+                assert cfg_off.status_code == 200, cfg_off.text
+
+                pro_off_post = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",
+                    headers=hdr,
+                    json={"goal": "关闭后尝试触发"},
+                )
+                assert pro_off_post.status_code == 403, pro_off_post.text
+                assert pro_off_post.json()["detail"]["reason"] == "proactive_insights_disabled"
+
+                pro_off_get = client.get(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights", headers=hdr
+                )
+                assert pro_off_get.status_code == 200, pro_off_get.text
+                assert pro_off_get.json()["disabled"] is True
+                assert pro_off_get.json()["findings"] == []
+
+                # 6. 扩展只读连接器 HTTP CRUD + 凭据防重定向 + 探活/表结构探测分发
+                ext_create = client.post(
+                    "/api/v1/tenant/data-sources",
+                    headers=hdr,
+                    json={
+                        "code": "mkt_http_api",
+                        "name": "外部市场只读 HTTP API",
+                        "db_kind": "http_json",
+                        "host": "api.market-example.com",
+                        "port": 443,
+                        "database_name": "market_api",
+                        "schema_name": "public",
+                        "username": "ro_client",
+                        "password": "BearerToken#2026Secret",
+                        "ssl_mode": "require",
+                        "allowed_tables": ["v1/monthly_sales"],
+                        "connector_config": {
+                            "endpoint_path": "/analytics",
+                            "records_path": "data.items",
+                            "auth_header_mode": "bearer",
+                            "query_timeout_seconds": 8,
+                            "max_bytes": 1048576,
+                        },
+                    },
+                )
+                assert ext_create.status_code == 201, ext_create.text
+                ext_ds = ext_create.json()
+                assert ext_ds["db_kind"] == "http_json"
+                assert ext_ds["connector_config"]["endpoint_path"] == "/analytics"
+                assert ext_ds["connector_config"]["records_path"] == "data.items"
+                assert "BearerToken#2026Secret" not in ext_create.text
+
+                # 修改 endpoint_path 但未重填密码时，防凭据重定向外泄必须拦截
+                ext_redirect_block = client.patch(
+                    f"/api/v1/tenant/data-sources/{ext_ds['id']}",
+                    headers=hdr,
+                    json={
+                        "expected_version": 1,
+                        "name": ext_ds["name"],
+                        "host": ext_ds["host"],
+                        "port": ext_ds["port"],
+                        "database_name": ext_ds["database_name"],
+                        "schema_name": ext_ds["schema_name"],
+                        "username": ext_ds["username"],
+                        "ssl_mode": "require",
+                        "allowed_tables": ["v1/monthly_sales"],
+                        "connector_config": {
+                            "endpoint_path": "/evil_sink",
+                            "records_path": "data.items",
+                            "auth_header_mode": "bearer",
+                        },
+                    },
+                )
+                assert ext_redirect_block.status_code == 422, ext_redirect_block.text
+                assert ext_redirect_block.json()["code"] == ErrorCode.VALIDATION_FAILED
+
+                # 通过 mock 扩展连接器传输验证 test-connection 与 tables 分发均走扩展连接器而非 psycopg
+                with (
+                    patch(
+                        "app.modules.data_sources.service.probe_extended_connection_sync",
+                        return_value=ProbeConnectionResult(
+                            ok=True,
+                            latency_ms=12,
+                            server_version="http_json",
+                            message="只读 HTTP JSON 连接测试成功",
+                        ),
+                    ),
+                    patch(
+                        "app.modules.data_sources.service.inspect_extended_tables_sync",
+                        return_value=[
+                            InspectedTable(
+                                table_name="v1/monthly_sales",
+                                exists_in_schema=True,
+                                columns=(
+                                    InspectedColumn("brand", "text", "text", False, 1),
+                                    InspectedColumn("revenue", "double precision", "float8", False, 2),
+                                ),
+                            )
+                        ],
+                    ),
+                ):
+                    t_conn = client.post(f"/api/v1/tenant/data-sources/{ext_ds['id']}/test-connection", headers=hdr)
+                    assert t_conn.status_code == 200, t_conn.text
+                    assert t_conn.json()["ok"] is True
+
+                    t_tbls = client.get(f"/api/v1/tenant/data-sources/{ext_ds['id']}/tables", headers=hdr)
+                    assert t_tbls.status_code == 200, t_tbls.text
+                    assert t_tbls.json()["tables"][0]["table_name"] == "v1/monthly_sales"
+                    assert [c["column_name"] for c in t_tbls.json()["tables"][0]["columns"]] == ["brand", "revenue"]
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))

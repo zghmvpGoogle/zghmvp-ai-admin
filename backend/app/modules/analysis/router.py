@@ -39,6 +39,15 @@ from app.modules.analysis.schemas import (
 from app.modules.analysis.schemas import (
     p2_deliverables as p2d,
 )
+from app.modules.analysis.schemas import (
+    p3_autonomous as p3a,
+)
+from app.modules.analysis.schemas import (
+    p3_cache as p3c,
+)
+from app.modules.analysis.schemas import (
+    p3_schedules as p3s,
+)
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 _CHANGE = DatasetChange(id=UUID(int=1))
@@ -1990,3 +1999,612 @@ async def export_report_snapshot(
         export_format=export_format,
         clock=clock,
     )
+
+
+# ---------------------------------------------------------------------------
+# 第三阶段：节点增量缓存、定时与触发调度、自动定期报告复核、有界自主探索与主动洞察
+# ---------------------------------------------------------------------------
+
+_SAMPLE_P3_TS = datetime(2026, 12, 16, 9, 0, 0, tzinfo=UTC)
+_SAMPLE_P3_HEX = "0" * 64
+_SAMPLE_CACHE_LIST = p3c.CanvasCacheListResponse(canvas_id=UUID(int=71), total=0, items=[])
+_SAMPLE_CACHE_PURGE = p3c.CanvasCachePurgeResponse(canvas_id=UUID(int=71), purged_count=1, released_file_count=1)
+_SAMPLE_CACHE_CLEANUP = p3c.ExpiredCacheCleanupResponse(purged_count=2, released_file_count=2)
+
+_SAMPLE_SCHEDULE = p3s.ScheduleItem(
+    id=UUID(int=72),
+    project_id=UUID(int=73),
+    name="每日销售画布自动刷新",
+    description="每天早 9 点自动运行销售指标画布",
+    target_kind=dto.p3_schedules.AnalysisScheduleTargetKind.CANVAS_RUN,
+    canvas_id=UUID(int=71),
+    derived_dataset_id=None,
+    report_id=None,
+    trigger_kind=dto.p3_schedules.AnalysisScheduleTriggerKind.CRON,
+    cron_expr="0 9 * * *",
+    timezone="Asia/Shanghai",
+    status=dto.p3_schedules.AnalysisScheduleStatus.ACTIVE,
+    parameters={},
+    delivery_config={},
+    owner_account_id=UUID(int=74),
+    owner_employee_id=UUID(int=75),
+    next_run_at=_SAMPLE_P3_TS,
+    last_run_at=None,
+    last_run_status=None,
+    version=1,
+    can_edit=True,
+    created_at=_SAMPLE_P3_TS,
+    updated_at=_SAMPLE_P3_TS,
+)
+_SAMPLE_SCHEDULE_LIST = p3s.ScheduleListResponse(items=[_SAMPLE_SCHEDULE], can_create=True)
+_SAMPLE_SCHEDULE_DELETE = p3s.ScheduleDeleteResponse(id=UUID(int=72))
+_SAMPLE_SCHEDULE_RUN = p3s.ScheduleRunItem(
+    id=UUID(int=76),
+    schedule_id=UUID(int=72),
+    idempotency_key="sched:sample:manual:202612160900",
+    trigger_source="manual",
+    status=dto.p3_schedules.AnalysisScheduleRunStatus.SUCCEEDED,
+    attempt_count=1,
+    outbox_id=None,
+    result_summary={"node_count": 2},
+    draft_report_snapshot=None,
+    reviewed_by_employee_id=None,
+    reviewed_at=None,
+    published_snapshot_version=None,
+    delivered_at=_SAMPLE_P3_TS,
+    error_code=None,
+    error_message=None,
+    started_at=_SAMPLE_P3_TS,
+    finished_at=_SAMPLE_P3_TS,
+    created_at=_SAMPLE_P3_TS,
+    deduplicated=False,
+)
+_SAMPLE_SCHEDULE_RUN_LIST = p3s.ScheduleRunListResponse(schedule_id=UUID(int=72), items=[_SAMPLE_SCHEDULE_RUN])
+
+_SAMPLE_AUTONOMOUS_TASK = p3a.AutonomousTaskItem(
+    id=UUID(int=77),
+    canvas_id=UUID(int=71),
+    project_id=UUID(int=73),
+    goal="排查近三月各品牌销售额异常波动",
+    mode="autonomous",
+    status="running",
+    max_steps=6,
+    used_steps=0,
+    remaining_steps=6,
+    token_budget=20000,
+    used_tokens=0,
+    remaining_tokens=20000,
+    estimated_cost_micro_usd=0,
+    model_access_level_ceiling=dto.DatasetModelAccessLevel.SUMMARY,
+    working_plan_json={"schema_version": 2, "nodes": [], "edges": []},
+    base_canvas_version=1,
+    findings=[],
+    applied_to_draft=False,
+    owner_employee_id=UUID(int=75),
+    version=1,
+    steps=[],
+    created_at=_SAMPLE_P3_TS,
+    updated_at=_SAMPLE_P3_TS,
+    finished_at=None,
+)
+_SAMPLE_AUTONOMOUS_LIST = p3a.AutonomousTaskListResponse(items=[_SAMPLE_AUTONOMOUS_TASK], total=1)
+_SAMPLE_APPLY_DRAFT = p3a.ApplyAutonomousDraftResponse(
+    task_id=UUID(int=77),
+    canvas_id=UUID(int=71),
+    draft_revision=UUID(int=78),
+    applied_to_draft=True,
+    working_plan_json={"schema_version": 2, "nodes": [], "edges": []},
+    task=_SAMPLE_AUTONOMOUS_TASK,
+)
+_SAMPLE_BUDGET_SUMMARY = p3a.AutonomousBudgetSummaryResponse(
+    max_steps_limit=6,
+    token_budget_limit=20000,
+    proactive_insights_disabled=False,
+    project_id=None,
+    canvas_id=None,
+    total_tasks=1,
+    running_tasks=1,
+    paused_tasks=0,
+    completed_tasks=0,
+    stopped_tasks=0,
+    budget_exhausted_tasks=0,
+    failed_tasks=0,
+    total_used_steps=2,
+    total_used_tokens=2400,
+    total_estimated_cost_micro_usd=1200,
+    personal_used_steps=2,
+    personal_used_tokens=2400,
+    personal_estimated_cost_micro_usd=1200,
+    personal_running_tasks=1,
+    personal_completed_tasks=0,
+)
+_SAMPLE_PROACTIVE_INSIGHTS = p3a.ProactiveInsightsResponse(
+    disabled=False,
+    canvas_id=UUID(int=71),
+    findings=[],
+    task_id=None,
+)
+
+
+@router.get(
+    "/canvases/{canvas_id}/cache",
+    operation_id="listAnalysisCanvasCache",
+    summary="查看指定画布当前有效的节点增量缓存条目（默认仅本人范围）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_CACHE_LIST),
+)
+async def list_canvas_cache(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    clock: ClockDep,
+    all_owners: bool = Query(default=False),
+    include_expired: bool = Query(default=False),
+) -> p3c.CanvasCacheListResponse:
+    return await service.list_canvas_cache_entries(
+        ctx,
+        db,
+        canvas_id=canvas_id,
+        all_owners=all_owners,
+        include_expired=include_expired,
+        clock=clock,
+    )
+
+
+@router.delete(
+    "/canvases/{canvas_id}/cache",
+    operation_id="purgeAnalysisCanvasCache",
+    summary="手动清除指定画布的节点增量缓存并回收托管文件",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_CACHE_PURGE),
+)
+async def purge_canvas_cache(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    owner_only: bool = Query(default=True),
+) -> p3c.CanvasCachePurgeResponse:
+    return await service.purge_canvas_cache(
+        ctx,
+        db,
+        canvas_id=canvas_id,
+        platform=platform,
+        storage_root=settings.file_storage_root,
+        owner_only=owner_only,
+        clock=clock,
+        commit=True,
+    )
+
+
+@router.post(
+    "/cache/cleanup",
+    operation_id="cleanupExpiredAnalysisCache",
+    summary="批量清理本租户已过期的节点增量缓存并回收托管文件",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_CACHE_CLEANUP),
+)
+async def cleanup_expired_cache(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    limit: int = Query(default=500, ge=1, le=2000),
+) -> p3c.ExpiredCacheCleanupResponse:
+    return await service.cleanup_expired_cache_for_tenant(
+        ctx,
+        db,
+        platform,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+        limit=limit,
+    )
+
+
+@router.get(
+    "/schedules",
+    operation_id="listAnalysisSchedules",
+    summary="列出当前用户可见的分析定时与触发调度",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SCHEDULE_LIST),
+)
+async def list_schedules(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: Annotated[UUID | None, Query()] = None,
+    standalone_only: Annotated[bool, Query()] = False,
+    target_kind: Annotated[dto.p3_schedules.AnalysisScheduleTargetKind | None, Query()] = None,
+    status: Annotated[dto.p3_schedules.AnalysisScheduleStatus | None, Query()] = None,
+) -> p3s.ScheduleListResponse:
+    return await service.list_schedules(
+        ctx,
+        db,
+        platform,
+        project_id=project_id,
+        standalone_only=standalone_only,
+        target_kind=target_kind,
+        status=status,
+    )
+
+
+@router.post(
+    "/schedules",
+    operation_id="createAnalysisSchedule",
+    summary="新建分析定时或数据更新触发调度（禁止绑定含临时 Excel 的资产）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SCHEDULE),
+)
+async def create_schedule(
+    payload: p3s.CreateScheduleRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p3s.ScheduleItem:
+    return await service.create_schedule(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.get(
+    "/schedules/{schedule_id}",
+    operation_id="getAnalysisSchedule",
+    summary="查看单个分析调度详情",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SCHEDULE),
+)
+async def get_schedule(
+    schedule_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3s.ScheduleItem:
+    return await service.get_schedule(ctx, db, platform, schedule_id=schedule_id)
+
+
+@router.patch(
+    "/schedules/{schedule_id}",
+    operation_id="updateAnalysisSchedule",
+    summary="更新分析调度配置（带乐观锁 expected_version）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SCHEDULE),
+)
+async def update_schedule(
+    schedule_id: UUID,
+    payload: p3s.UpdateScheduleRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p3s.ScheduleItem:
+    return await service.update_schedule(ctx, db, platform, schedule_id=schedule_id, payload=payload, clock=clock)
+
+
+@router.post(
+    "/schedules/{schedule_id}/pause",
+    operation_id="pauseAnalysisSchedule",
+    summary="暂停分析调度",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SCHEDULE),
+)
+async def pause_schedule(
+    schedule_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    expected_version: int | None = Query(default=None, ge=1),
+) -> p3s.ScheduleItem:
+    return await service.pause_schedule(
+        ctx, db, platform, schedule_id=schedule_id, expected_version=expected_version, clock=clock
+    )
+
+
+@router.post(
+    "/schedules/{schedule_id}/resume",
+    operation_id="resumeAnalysisSchedule",
+    summary="恢复分析调度（恢复前重验资产与无临时 Excel 约束）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SCHEDULE),
+)
+async def resume_schedule(
+    schedule_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    expected_version: int | None = Query(default=None, ge=1),
+) -> p3s.ScheduleItem:
+    return await service.resume_schedule(
+        ctx, db, platform, schedule_id=schedule_id, expected_version=expected_version, clock=clock
+    )
+
+
+@router.delete(
+    "/schedules/{schedule_id}",
+    operation_id="deleteAnalysisSchedule",
+    summary="删除分析调度及其历史运行台账",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SCHEDULE_DELETE),
+)
+async def delete_schedule(
+    schedule_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    expected_version: int | None = Query(default=None, ge=1),
+) -> p3s.ScheduleDeleteResponse:
+    return await service.delete_schedule(
+        ctx, db, platform, schedule_id=schedule_id, expected_version=expected_version, clock=clock
+    )
+
+
+@router.get(
+    "/schedules/{schedule_id}/runs",
+    operation_id="listAnalysisScheduleRuns",
+    summary="查看指定调度的历史执行与幂等交付台账",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_SCHEDULE_RUN_LIST),
+)
+async def list_schedule_runs(
+    schedule_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    limit: int = Query(default=50, ge=1, le=200),
+) -> p3s.ScheduleRunListResponse:
+    return await service.list_schedule_runs(ctx, db, platform, schedule_id=schedule_id, limit=limit)
+
+
+@router.post(
+    "/schedules/{schedule_id}/trigger",
+    operation_id="triggerAnalysisSchedule",
+    summary="手动或幂等触发调度执行（执行前重验实时权限；自动报告仅生成待复核草稿）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_SCHEDULE_RUN),
+)
+async def trigger_schedule(
+    schedule_id: UUID,
+    payload: p3s.TriggerScheduleRequest,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3s.ScheduleRunItem:
+    return await service.trigger_schedule_run(
+        ctx, db, platform, schedule_id=schedule_id, payload=payload, box=box, settings=settings, clock=clock
+    )
+
+
+@router.post(
+    "/schedules/{schedule_id}/runs/{run_id}/review",
+    operation_id="reviewAnalysisScheduleRun",
+    summary="自动定期报告人工复核门禁（approve 发布不可变静态快照 / reject 驳回不发布）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_SCHEDULE_RUN),
+)
+async def review_schedule_run(
+    schedule_id: UUID,
+    run_id: UUID,
+    payload: p3s.ReviewScheduleRunRequest,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3s.ScheduleRunItem:
+    return await service.review_auto_report_run(
+        ctx, db, platform, schedule_id=schedule_id, run_id=run_id, payload=payload, clock=clock
+    )
+
+
+@router.get(
+    "/autonomous/tasks",
+    operation_id="listAnalysisAutonomousTasks",
+    summary="列出当前用户有界自主探索与主动洞察任务",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_LIST),
+)
+async def list_autonomous_tasks(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    canvas_id: Annotated[UUID | None, Query()] = None,
+    project_id: Annotated[UUID | None, Query()] = None,
+    mode: Annotated[p3a.AutonomousTaskMode | None, Query()] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> p3a.AutonomousTaskListResponse:
+    return await service.list_autonomous_tasks(
+        ctx, db, platform, canvas_id=canvas_id, project_id=project_id, mode=mode, limit=limit
+    )
+
+
+@router.post(
+    "/autonomous/tasks",
+    operation_id="startAnalysisAutonomousTask",
+    summary="启动有界预算 AI 自主探索任务（仅操作独立工作副本，绝不修改正式画布）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def start_autonomous_task(
+    payload: p3a.StartAutonomousTaskRequest,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.start_autonomous_task(ctx, db, platform, payload, clock)
+
+
+@router.get(
+    "/autonomous/tasks/{task_id}",
+    operation_id="getAnalysisAutonomousTask",
+    summary="查看自主探索任务工作副本、步骤轨迹与分级发现",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def get_autonomous_task(
+    task_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.get_autonomous_task(ctx, db, platform, task_id)
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/step",
+    operation_id="stepAnalysisAutonomousTask",
+    summary="在有界步数与令牌预算内推进一步自主探索工作副本",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def step_autonomous_task(
+    task_id: UUID,
+    payload: p3a.StepAutonomousTaskRequest,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.step_autonomous_task(ctx, db, platform, task_id, payload, clock)
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/pause",
+    operation_id="pauseAnalysisAutonomousTask",
+    summary="暂停进行中的自主探索任务",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def pause_autonomous_task(
+    task_id: UUID,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.pause_autonomous_task(ctx, db, platform, task_id, clock)
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/resume",
+    operation_id="resumeAnalysisAutonomousTask",
+    summary="恢复已暂停的自主探索任务",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def resume_autonomous_task(
+    task_id: UUID,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.resume_autonomous_task(ctx, db, platform, task_id, clock)
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/stop",
+    operation_id="stopAnalysisAutonomousTask",
+    summary="终止自主探索任务并保留工作副本与核查轨迹",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def stop_autonomous_task(
+    task_id: UUID,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.stop_autonomous_task(ctx, db, platform, task_id, clock)
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/undo",
+    operation_id="undoAnalysisAutonomousStep",
+    summary="确定性撤回最近一步自主探索工作副本改动（不退还已消耗预算）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
+)
+async def undo_autonomous_step(
+    task_id: UUID,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.AutonomousTaskItem:
+    return await service.undo_last_step(ctx, db, platform, task_id, clock)
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/apply-draft",
+    operation_id="applyAnalysisAutonomousDraft",
+    summary="将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_APPLY_DRAFT),
+)
+async def apply_autonomous_draft(
+    task_id: UUID,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.ApplyAutonomousDraftResponse:
+    return await service.apply_task_to_draft(ctx, db, platform, task_id, clock)
+
+
+@router.get(
+    "/canvases/{canvas_id}/proactive-insights",
+    operation_id="getAnalysisProactiveInsights",
+    summary="查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_PROACTIVE_INSIGHTS),
+)
+async def get_proactive_insights(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.ProactiveInsightsResponse:
+    return await service.get_proactive_insights(ctx, db, platform, canvas_id)
+
+
+@router.post(
+    "/canvases/{canvas_id}/proactive-insights",
+    operation_id="generateAnalysisProactiveInsights",
+    summary="为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_PROACTIVE_INSIGHTS),
+)
+async def generate_proactive_insights(
+    canvas_id: UUID,
+    payload: p3a.GenerateProactiveInsightsRequest,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p3a.ProactiveInsightsResponse:
+    return await service.generate_proactive_insights(ctx, db, platform, canvas_id, payload, clock)
+
+
+@router.get(
+    "/autonomous/budget",
+    operation_id="getAnalysisAutonomousBudget",
+    summary="查看 AI 自主探索与主动洞察预算配置上限与用量汇总",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_BUDGET_SUMMARY),
+)
+async def get_autonomous_budget(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: Annotated[UUID | None, Query()] = None,
+    canvas_id: Annotated[UUID | None, Query()] = None,
+) -> p3a.AutonomousBudgetSummaryResponse:
+    return await service.get_autonomous_budget_summary(ctx, db, platform, project_id=project_id, canvas_id=canvas_id)

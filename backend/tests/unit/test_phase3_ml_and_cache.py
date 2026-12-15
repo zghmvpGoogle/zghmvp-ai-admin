@@ -50,7 +50,9 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
 )
+from app.core.config_store import ConfigStore, bind_config_store
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox, generate_encryption_key
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
 from app.db.platform.plans import Plan as BillingPlan
 from app.db.platform.plans import PlanStatus
@@ -1279,4 +1281,5 @@ def test_incremental_node_cache_full_lifecycle_on_real_pg18(
                 await t_engine.dispose()
                 await p_engine.dispose()
 
-        asyncio.run(_scenario())
+        with bind_config_store(ConfigStore.create_defaults_store(secret_box=SecretBox(generate_encryption_key()))):
+            asyncio.run(_scenario())

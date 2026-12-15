@@ -29,6 +29,7 @@ class PortResults:
         self.facts = None if schema_only else RunFacts(graph, limits.threshold)
         self.remaining = limits.output_bytes
         self.nodes: dict[Address, NodeResult] = {}
+        self.states: dict[Address, State] = {}
 
     def capture(self, node: Node, port: str, state: State) -> None:
         schema_only = self.facts is None
@@ -57,9 +58,12 @@ class PortResults:
         )
         if not schema_only and state.view.person_key is None and not state.hidden:
             self._output_counts[(node.id, port)] = count if count is not None else visible.height
+        if not schema_only:
+            self.states[node.id, port] = state
         result = NodeResult(
             node_evidence=node_ev,
             insight=insight,
+            evaluation=None if schema_only else state.evaluation,
             node_id=node.id,
             port=port,
             columns=columns,
@@ -89,4 +93,5 @@ class PortResults:
         ]
         result = AnalysisResult(nodes=nodes)
         result._facts = self.facts
+        result._states = self.states
         return result

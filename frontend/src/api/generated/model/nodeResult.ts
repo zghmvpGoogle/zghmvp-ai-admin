@@ -6,6 +6,7 @@
  */
 import type { NodeEvidence } from './nodeEvidence';
 import type { NodeResultColumns } from './nodeResultColumns';
+import type { NodeResultEvaluation } from './nodeResultEvaluation';
 import type { NodeResultRowsItem } from './nodeResultRowsItem';
 import type { Sentence } from './sentence';
 
@@ -29,4 +30,8 @@ export interface NodeResult {
   schema_only: boolean;
   protected_display: '—' | null;
   insight?: Sentence | null;
+  /** 可控 ML/异常/预测/关联算子的结构化评估指标与局限说明 */
+  evaluation?: NodeResultEvaluation;
+  /** 本节点是否命中实时权限与版本隔离的增量缓存 */
+  cache_hit?: boolean;
 }

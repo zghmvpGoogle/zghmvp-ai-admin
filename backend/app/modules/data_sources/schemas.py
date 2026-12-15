@@ -1,14 +1,17 @@
 """租户只读业务数据源管理接口入参与出参模型（绝不返回明文或密文密码）。"""
 
+from __future__ import annotations
+
 from datetime import datetime
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.db.tenant.data_sources import DataSourceDbKind, DataSourceSslMode, DataSourceStatus
 from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 from app.modules.data_sources.connector import validate_single_pg_host
+from app.modules.data_sources.extended_connectors import _validate_allowlisted_resource_path
 
 DATA_SOURCE_CODE_PATTERN: Final[str] = r"^[a-z][a-z0-9_-]{1,31}$"
 MAX_ALLOWED_TABLES: Final[int] = 200
@@ -38,7 +41,7 @@ def _strip_optional(value: str | None, *, field_label: str, max_length: int) -> 
     return cleaned
 
 
-def _validate_allowed_tables(tables: list[str]) -> list[str]:
+def _validate_allowed_tables(tables: list[str], *, allow_resource_paths: bool = False) -> list[str]:
     import re
 
     pattern = re.compile(IDENTIFIER_PATTERN)
@@ -46,17 +49,22 @@ def _validate_allowed_tables(tables: list[str]) -> list[str]:
     normalized: list[str] = []
     for raw in tables:
         if not isinstance(raw, str) or "\x00" in raw:
-            raise ValueError("白名单表名必须为合法 SQL 标识符")
+            raise ValueError("白名单表名或资源路径格式无效")
         name = raw.strip()
         if not name:
             continue
-        if pattern.fullmatch(name) is None:
+        if allow_resource_paths:
+            try:
+                name = _validate_allowlisted_resource_path(name)
+            except Exception as exc:
+                raise ValueError(f"白名单资源路径格式无效：{name}") from exc
+        elif pattern.fullmatch(name) is None:
             raise ValueError(f"白名单表名格式无效（须为合法 SQL 标识符）：{name}")
         if name not in seen:
             seen.add(name)
             normalized.append(name)
     if len(normalized) > MAX_ALLOWED_TABLES:
-        raise ValueError(f"单个数据源最多配置 {MAX_ALLOWED_TABLES} 张白名单表")
+        raise ValueError(f"单个数据源最多配置 {MAX_ALLOWED_TABLES} 张白名单表或资源路径")
     return normalized
 
 
@@ -92,6 +100,10 @@ class DataSourceItem(BaseModel):
     password_last4: str | None = Field(default=None, description="密码末四位（不足四位时为空）")
     ssl_mode: DataSourceSslMode = Field(description="SSL 连接模式")
     allowed_tables: list[str] = Field(default_factory=list, description="允许查询与结构探测的白名单表名清单")
+    connector_config: dict[str, Any] = Field(
+        default_factory=dict,
+        description="扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）",
+    )
     status: DataSourceStatus = Field(description="数据源状态：enabled / disabled")
     last_tested_at: datetime | None = Field(default=None, description="最近一次连接测试时间")
     last_test_ok: bool | None = Field(default=None, description="最近一次连接测试是否成功")
@@ -136,7 +148,11 @@ class CreateDataSourceRequest(BaseModel):
     username: str = Field(min_length=1, max_length=63, description="只读数据库账号")
     password: str = Field(min_length=1, max_length=256, description="只读数据库密码（服务端 AES-256-GCM 加密落库）")
     ssl_mode: DataSourceSslMode = Field(default=DataSourceSslMode.PREFER, description="SSL 连接模式")
-    allowed_tables: list[str] = Field(default_factory=list, description="允许访问的业务表名白名单")
+    allowed_tables: list[str] = Field(default_factory=list, description="允许访问的业务表名或资源路径白名单")
+    connector_config: dict[str, Any] = Field(
+        default_factory=dict,
+        description="扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经 password 字段加密落库）",
+    )
 
     @field_validator("name")
     @classmethod
@@ -170,10 +186,11 @@ class CreateDataSourceRequest(BaseModel):
             raise ValueError("数据库密码不能为空或包含非法空字符")
         return v
 
-    @field_validator("allowed_tables")
-    @classmethod
-    def _validate_tables(cls, v: list[str]) -> list[str]:
-        return _validate_allowed_tables(v)
+    @model_validator(mode="after")
+    def _validate_kind_tables(self) -> CreateDataSourceRequest:
+        allow_paths = self.db_kind in {DataSourceDbKind.HTTP_JSON, DataSourceDbKind.REMOTE_FILE_HTTPS}
+        self.allowed_tables = _validate_allowed_tables(self.allowed_tables, allow_resource_paths=allow_paths)
+        return self
 
 
 class UpdateDataSourceRequest(BaseModel):
@@ -195,7 +212,11 @@ class UpdateDataSourceRequest(BaseModel):
         description="新只读数据库密码（留空或不传表示保留原加密密码）",
     )
     ssl_mode: DataSourceSslMode = Field(description="SSL 连接模式")
-    allowed_tables: list[str] = Field(default_factory=list, description="允许访问的业务表名白名单")
+    allowed_tables: list[str] = Field(default_factory=list, description="允许访问的业务表名或资源路径白名单")
+    connector_config: dict[str, Any] | None = Field(
+        default=None,
+        description="扩展只读连接器非密附加配置（留空或不传表示保留现有配置）",
+    )
 
     @field_validator("name")
     @classmethod
@@ -236,7 +257,8 @@ class UpdateDataSourceRequest(BaseModel):
     @field_validator("allowed_tables")
     @classmethod
     def _validate_tables(cls, v: list[str]) -> list[str]:
-        return _validate_allowed_tables(v)
+        # 更新请求不含 db_kind，先按安全路径格式初筛，服务层再按实库 db_kind 执行严格表名校验。
+        return _validate_allowed_tables(v, allow_resource_paths=True)
 
 
 class DataSourceVersionRequest(BaseModel):
@@ -256,6 +278,10 @@ class PreviewDataSourceConnectionRequest(BaseModel):
         default=None,
         description="编辑已有数据源且未重填密码时传入，用于复用已加密存储的密码进行连通性预检",
     )
+    db_kind: DataSourceDbKind = Field(
+        default=DataSourceDbKind.POSTGRESQL,
+        description="只读数据源类型（postgresql / http_json / clickhouse_http / remote_file_https）",
+    )
     host: str = Field(min_length=1, max_length=255, description="数据库主机地址")
     port: int = Field(default=5432, ge=1, le=65535, description="数据库端口号")
     database_name: str = Field(min_length=1, max_length=63, description="业务数据库名")
@@ -267,6 +293,11 @@ class PreviewDataSourceConnectionRequest(BaseModel):
     username: str = Field(min_length=1, max_length=63, description="只读数据库账号")
     password: str | None = Field(default=None, max_length=256, description="待测连接密码（编辑态复用已有密码时可留空）")
     ssl_mode: DataSourceSslMode = Field(default=DataSourceSslMode.PREFER, description="SSL 连接模式")
+    allowed_tables: list[str] = Field(default_factory=list, description="扩展只读连接器预检白名单资源路径")
+    connector_config: dict[str, Any] = Field(
+        default_factory=dict,
+        description="扩展只读连接器非密附加配置",
+    )
 
     @field_validator("host")
     @classmethod

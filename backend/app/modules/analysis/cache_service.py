@@ -602,7 +602,7 @@ async def list_canvas_cache_entries(
         access = await canvas_access(ctx, db, canvas)
         if not access.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
-        if all_owners and not (access.can_edit or has_permission(ctx, ANALYSIS_CANVAS_MANAGE)):
+        if all_owners and not access.can_edit:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权查看其他成员的节点增量缓存")
 
     stmt = sa.select(AnalysisNodeCache).where(AnalysisNodeCache.canvas_id == canvas_id)
@@ -663,8 +663,8 @@ async def purge_canvas_cache(
         access = await canvas_access(ctx, db, canvas)
         if not access.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
-        if not owner_only and not (access.can_edit or has_permission(ctx, ANALYSIS_CANVAS_MANAGE)):
-            raise AppError(ErrorCode.PERMISSION_DENIED, "仅画布编辑者或画布管理员可清除整张画布的节点缓存")
+        if not owner_only and not access.can_edit:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "仅画布编辑者或项目分析编辑者可清除整张画布的节点缓存")
 
     now = read_clock(clock)
     stmt = sa.select(AnalysisNodeCache).where(AnalysisNodeCache.canvas_id == canvas_id)
@@ -676,9 +676,10 @@ async def purge_canvas_cache(
     file_canvas_pairs = [(row.stored_file_id, row.canvas_id) for row in rows]
     purged_count = len(rows)
 
-    for row in rows:
-        await db.delete(row)
-    await db.flush()
+    if rows:
+        row_ids = [row.id for row in rows]
+        await db.execute(sa.delete(AnalysisNodeCache).where(AnalysisNodeCache.id.in_(row_ids)))
+        await db.flush()
 
     released_count = await _recycle_unreferenced_cache_files(
         db,
@@ -744,9 +745,10 @@ async def cleanup_expired_cache(
 
     file_canvas_pairs = [(row.stored_file_id, row.canvas_id) for row in rows]
     purged_count = len(rows)
-    for row in rows:
-        await db.delete(row)
-    await db.flush()
+    if rows:
+        row_ids = [row.id for row in rows]
+        await db.execute(sa.delete(AnalysisNodeCache).where(AnalysisNodeCache.id.in_(row_ids)))
+        await db.flush()
 
     released_count = await _recycle_unreferenced_cache_files(
         db,
@@ -760,11 +762,45 @@ async def cleanup_expired_cache(
     return ExpiredCacheCleanupResponse(purged_count=purged_count, released_file_count=released_count)
 
 
+# 不注册为 AI 工具：租户级过期缓存清理属于受控管理接口。
+async def cleanup_expired_cache_for_tenant(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    storage_root: Path | None = None,
+    clock: UtcClock = utc_now,
+    limit: int = 500,
+) -> ExpiredCacheCleanupResponse:
+    """经租户写守卫核验后批量清理本租户过期节点缓存并提交事务。"""
+    if ctx.is_support_session or ctx.is_service_account:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "无权清理节点增量缓存")
+    ctx.require_human_account_id("节点增量缓存清理仅供员工账号执行")
+    fresh_ctx = (
+        await enter_tenant_write_guard(
+            ctx,
+            platform,
+            db,
+            required_permission=ANALYSIS_CANVAS_MANAGE,
+            clock=clock,
+        )
+    ).ctx
+    return await cleanup_expired_cache(
+        db,
+        tenant_id=fresh_ctx.tenant_id,
+        storage_root=storage_root,
+        clock=clock,
+        limit=limit,
+        commit=True,
+    )
+
+
 __all__ = [
     "CACHE_BOUND_OBJECT_TYPE",
     "CachedNodeResult",
     "build_node_cache_key",
     "cleanup_expired_cache",
+    "cleanup_expired_cache_for_tenant",
     "compute_frame_sha256",
     "compute_scope_signature_sha256",
     "list_canvas_cache_entries",

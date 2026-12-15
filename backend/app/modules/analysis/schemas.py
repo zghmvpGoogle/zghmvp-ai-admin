@@ -38,6 +38,9 @@ from app.engine.analytics.plan import GraphFields, Parameter, Plan
 from app.engine.analytics.registry import FieldName, NodeLabel, NodeSpec, Strict
 from app.modules.analysis import phase2_assets_schemas as p2_assets
 from app.modules.analysis import phase2_deliverables_schemas as p2_deliverables
+from app.modules.analysis import phase3_autonomous_schemas as p3_autonomous
+from app.modules.analysis import phase3_cache_schemas as p3_cache
+from app.modules.analysis import phase3_schedules_schemas as p3_schedules
 from app.modules.analysis.schemas_common import (
     AnalysisDerivedRefreshMode,
     AnalysisReportMode,
@@ -555,6 +558,10 @@ class Run(CanvasVersion):
         max_length=64,
         description="可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT",
     )
+    use_cache: bool = Field(
+        default=False,
+        description="是否启用权限与版本隔离的节点级增量缓存（含临时 Excel 或未汇总涉人明细时自动跳过）",
+    )
 
 
 ExecutionMode = Literal["full", "sample_preview", "schema_only"]
@@ -612,6 +619,15 @@ class NodeResult(BaseModel):
     schema_only: bool
     protected_display: Literal["—"] | None
     insight: Sentence | None = None
+    evaluation: dict[str, Any] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description="可控 ML/异常/预测/关联算子的结构化评估指标与局限说明",
+    )
+    cache_hit: bool = Field(
+        default=False,
+        description="本节点是否命中实时权限与版本隔离的增量缓存",
+    )
 
 
 class AnalysisResult(BaseModel):
@@ -619,6 +635,7 @@ class AnalysisResult(BaseModel):
     status: RunStatus | None = None
     # 仅供本次服务端调用取证，不进入响应、历史或模型上下文。
     _facts: RunFacts | None = PrivateAttr(default=None)
+    _states: dict[tuple[str, str], Any] | None = PrivateAttr(default=None)
 
     @property
     def facts(self) -> RunFacts:
@@ -1041,4 +1058,7 @@ __all_phase2_exports__ = (
     AnalysisRuleKind,
     p2_assets,
     p2_deliverables,
+    p3_autonomous,
+    p3_cache,
+    p3_schedules,
 )

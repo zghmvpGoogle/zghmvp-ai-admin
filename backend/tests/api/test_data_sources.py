@@ -300,28 +300,49 @@ def test_data_sources_crud_security_internal_db_guards_and_real_pg_duckdb_polars
                     assert resp_bad.status_code == 403, f"{bad_label} 应返回 403，实际：{resp_bad.text}"
                     assert resp_bad.json()["code"] == ErrorCode.PERMISSION_DENIED
 
-                # --- P3-01 Fail-Fast 防护：扩展连接器尚未落地前，非 postgresql db_kind 必明确拒绝且零落库 ---
-                for unsupported_kind in ("http_json", "clickhouse_http", "remote_file_https"):
-                    resp_kind = client.post(
+                # --- P3-04 扩展只读连接器防护：拦截内网/本地/元数据 SSRF 主机，并拦截敏感凭据键 ---
+                for ext_kind in ("http_json", "clickhouse_http", "remote_file_https"):
+                    resp_ssrf = client.post(
                         "/api/v1/tenant/data-sources",
                         headers=_auth(tok_a),
                         json={
-                            "code": f"bad_{unsupported_kind[:10]}",
-                            "name": f"未开放连接器-{unsupported_kind}",
-                            "db_kind": unsupported_kind,
-                            "host": biz_host,
-                            "port": biz_port,
-                            "database_name": biz_db_name,
+                            "code": f"ssrf_{ext_kind[:10]}",
+                            "name": f"内网扩展源-{ext_kind}",
+                            "db_kind": ext_kind,
+                            "host": "127.0.0.1",
+                            "port": 443,
+                            "database_name": "default",
                             "schema_name": "public",
-                            "username": biz_user,
-                            "password": biz_pass,
-                            "ssl_mode": "disable",
+                            "username": "ro_user",
+                            "password": "secret_password_1234",
+                            "ssl_mode": "require",
+                            "allowed_tables": ["monthly_sales"],
+                            "connector_config": {"endpoint_path": "/api/v1"},
                         },
                     )
-                    assert resp_kind.status_code == 422, f"{unsupported_kind} 应 Fail-Fast 返回 422：{resp_kind.text}"
-                    body_kind = resp_kind.json()
-                    assert body_kind["code"] == ErrorCode.VALIDATION_FAILED
-                    assert body_kind["detail"]["reason"] == "data_source_kind_not_supported"
+                    assert resp_ssrf.status_code == 403, f"{ext_kind} 内网主机应返回 403：{resp_ssrf.text}"
+                    assert resp_ssrf.json()["code"] == ErrorCode.PERMISSION_DENIED
+
+                    resp_secret = client.post(
+                        "/api/v1/tenant/data-sources",
+                        headers=_auth(tok_a),
+                        json={
+                            "code": f"sec_{ext_kind[:10]}",
+                            "name": f"泄密配置-{ext_kind}",
+                            "db_kind": ext_kind,
+                            "host": "data.example.com",
+                            "port": 443,
+                            "database_name": "default",
+                            "schema_name": "public",
+                            "username": "ro_user",
+                            "password": "secret_password_1234",
+                            "ssl_mode": "require",
+                            "allowed_tables": ["monthly_sales"],
+                            "connector_config": {"api_token": "plain-secret"},
+                        },
+                    )
+                    assert resp_secret.status_code == 422, f"{ext_kind} 敏感键应返回 422：{resp_secret.text}"
+                    assert resp_secret.json()["code"] == ErrorCode.VALIDATION_FAILED
                 resp_empty_list = client.get("/api/v1/tenant/data-sources", headers=_auth(tok_a))
                 assert resp_empty_list.status_code == 200
                 assert resp_empty_list.json()["total"] == 0

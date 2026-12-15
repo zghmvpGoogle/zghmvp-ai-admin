@@ -31453,6 +31453,533 @@
                       "can_add": true
                     },
                     {
+                      "label": "聚类分析",
+                      "category": "高级分析",
+                      "description": "确定性 K-Means++ 数值特征聚类，输出聚类编号、到质心特征偏差及轮廓系数评估摘要",
+                      "icon": "sigma",
+                      "privacy": "post",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "ml_cluster",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "确定性 K-Means++ 数值特征聚类节点配置。",
+                        "properties": {
+                          "feature_columns": {
+                            "description": "用于聚类的数值度量列，建议选择量纲可比或启用标准化。",
+                            "items": {
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 16,
+                            "minItems": 1,
+                            "title": "聚类特征列",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "columns"
+                          },
+                          "k": {
+                            "default": 3,
+                            "description": "预设聚类数量，范围 2 至 12。",
+                            "maximum": 12,
+                            "minimum": 2,
+                            "title": "聚类簇数（k）",
+                            "type": "integer"
+                          },
+                          "standardize": {
+                            "default": true,
+                            "description": "按特征均值与标准差归一化，避免大数值量纲主导聚类结果。",
+                            "title": "Z-Score 特征标准化",
+                            "type": "boolean"
+                          },
+                          "max_iter": {
+                            "default": 50,
+                            "maximum": 200,
+                            "minimum": 1,
+                            "title": "最大迭代轮数",
+                            "type": "integer"
+                          },
+                          "seed": {
+                            "default": 42,
+                            "maximum": 2147483647,
+                            "minimum": 0,
+                            "title": "确定性随机种子",
+                            "type": "integer"
+                          },
+                          "output_column": {
+                            "default": "cluster_id",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "聚类编号输出列",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "feature_columns"
+                        ],
+                        "title": "MlClusterConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "回归与分类",
+                      "category": "高级分析",
+                      "description": "受控 Ridge/OLS 回归与 L2 逻辑回归二分类，输出预测值、留出集指标与置换特征重要性",
+                      "icon": "sigma",
+                      "privacy": "post",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "ml_supervised",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。",
+                        "properties": {
+                          "task_kind": {
+                            "enum": [
+                              "regression",
+                              "binary_classification"
+                            ],
+                            "title": "建模任务类型",
+                            "type": "string",
+                            "x-labels": {
+                              "binary_classification": "L2 逻辑回归二分类",
+                              "regression": "线性 / 岭回归（Ridge / OLS）"
+                            }
+                          },
+                          "feature_columns": {
+                            "items": {
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 32,
+                            "minItems": 1,
+                            "title": "特征列（自变量）",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "columns"
+                          },
+                          "target_column": {
+                            "description": "回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "目标列（因变量）",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "column"
+                          },
+                          "regularization": {
+                            "default": 0.0001,
+                            "maximum": 10000.0,
+                            "minimum": 0.0,
+                            "title": "L2 正则化系数",
+                            "type": "number"
+                          },
+                          "test_ratio": {
+                            "default": 0.2,
+                            "maximum": 0.5,
+                            "minimum": 0.05,
+                            "title": "留出测试集比例",
+                            "type": "number"
+                          },
+                          "seed": {
+                            "default": 42,
+                            "maximum": 2147483647,
+                            "minimum": 0,
+                            "title": "确定性随机种子",
+                            "type": "integer"
+                          },
+                          "prediction_column": {
+                            "default": "predicted_value",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "预测值输出列",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "task_kind",
+                          "feature_columns",
+                          "target_column"
+                        ],
+                        "title": "MlSupervisedConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "异常检测",
+                      "category": "高级分析",
+                      "description": "按全局或分组执行 MAD Z-Score、Z-Score 或 IQR 异常检测，输出异常分值、标记与占比摘要",
+                      "icon": "funnel",
+                      "privacy": "post",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "anomaly_detect",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。",
+                        "properties": {
+                          "value_column": {
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "检测数值列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "column"
+                          },
+                          "group_by": {
+                            "items": {
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 8,
+                            "title": "可选分组维度",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "columns"
+                          },
+                          "method": {
+                            "default": "mad_z",
+                            "enum": [
+                              "iqr",
+                              "zscore",
+                              "mad_z"
+                            ],
+                            "title": "异常检测算法",
+                            "type": "string",
+                            "x-labels": {
+                              "iqr": "四分位距（IQR）",
+                              "mad_z": "稳健中位数绝对偏差（MAD Z-Score）",
+                              "zscore": "均值标准差（Z-Score）"
+                            }
+                          },
+                          "threshold": {
+                            "default": 3.0,
+                            "description": "高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。",
+                            "exclusiveMinimum": 0.0,
+                            "maximum": 100.0,
+                            "title": "异常判定阈值",
+                            "type": "number"
+                          },
+                          "output_score_column": {
+                            "default": "anomaly_score",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "异常分值输出列",
+                            "type": "string"
+                          },
+                          "output_flag_column": {
+                            "default": "is_anomaly",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "异常标记输出列",
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "value_column"
+                        ],
+                        "title": "AnomalyDetectConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "时间序列预测",
+                      "category": "高级分析",
+                      "description": "支持移动平均与 Holt 线性平滑预测，输出历史与预测行、置信区间、回测误差与预测局限提示",
+                      "icon": "chart",
+                      "privacy": "post",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "ts_forecast",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。",
+                        "properties": {
+                          "time_column": {
+                            "description": "支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "时间周期列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-widget": "column"
+                          },
+                          "value_column": {
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "预测数值列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "measures",
+                            "x-widget": "column"
+                          },
+                          "group_by": {
+                            "items": {
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 6,
+                            "title": "可选分组维度",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "columns"
+                          },
+                          "method": {
+                            "default": "holt_linear",
+                            "enum": [
+                              "moving_avg",
+                              "holt_linear"
+                            ],
+                            "title": "预测方法",
+                            "type": "string",
+                            "x-labels": {
+                              "holt_linear": "Holt 线性趋势指数平滑",
+                              "moving_avg": "移动平均外推"
+                            }
+                          },
+                          "horizon": {
+                            "default": 3,
+                            "maximum": 36,
+                            "minimum": 1,
+                            "title": "预测步长（期数）",
+                            "type": "integer"
+                          },
+                          "window": {
+                            "default": 3,
+                            "maximum": 60,
+                            "minimum": 2,
+                            "title": "移动平均窗口",
+                            "type": "integer",
+                            "x-visible-if": {
+                              "method": "moving_avg"
+                            }
+                          },
+                          "alpha": {
+                            "default": 0.4,
+                            "exclusiveMaximum": 1.0,
+                            "exclusiveMinimum": 0.0,
+                            "title": "水平平滑系数（alpha）",
+                            "type": "number",
+                            "x-visible-if": {
+                              "method": "holt_linear"
+                            }
+                          },
+                          "beta": {
+                            "default": 0.2,
+                            "exclusiveMaximum": 1.0,
+                            "minimum": 0.0,
+                            "title": "趋势平滑系数（beta）",
+                            "type": "number",
+                            "x-visible-if": {
+                              "method": "holt_linear"
+                            }
+                          },
+                          "confidence_level": {
+                            "default": 0.95,
+                            "maximum": 0.999,
+                            "minimum": 0.5,
+                            "title": "预测区间置信水平",
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "time_column",
+                          "value_column"
+                        ],
+                        "title": "TsForecastConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
+                      "label": "关联规则",
+                      "category": "高级分析",
+                      "description": "基于 Apriori 挖掘事务共现关联规则，输出支持度、置信度、提升度与非因果局限提示",
+                      "icon": "sigma",
+                      "privacy": "post",
+                      "transform": "identity",
+                      "inputs": [
+                        {
+                          "name": "main",
+                          "label": "输入",
+                          "kind": "table",
+                          "required": true,
+                          "multiple": false
+                        }
+                      ],
+                      "outputs": [
+                        {
+                          "name": "output",
+                          "label": "输出",
+                          "kind": "table",
+                          "required": false,
+                          "multiple": true
+                        }
+                      ],
+                      "min_measures": 0,
+                      "requires_grouped": false,
+                      "author_only": false,
+                      "config_version": 1,
+                      "deprecated": false,
+                      "deprecated_message": null,
+                      "replaced_by": null,
+                      "type": "association_rules",
+                      "config_schema": {
+                        "additionalProperties": false,
+                        "description": "Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。",
+                        "properties": {
+                          "transaction_column": {
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "事务/订单标识列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "column"
+                          },
+                          "item_column": {
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                            "title": "商品/项标识列",
+                            "type": "string",
+                            "x-port": "main",
+                            "x-role": "dimensions",
+                            "x-widget": "column"
+                          },
+                          "min_support": {
+                            "default": 0.05,
+                            "exclusiveMinimum": 0.0,
+                            "maximum": 1.0,
+                            "title": "最小支持度",
+                            "type": "number"
+                          },
+                          "min_confidence": {
+                            "default": 0.3,
+                            "exclusiveMinimum": 0.0,
+                            "maximum": 1.0,
+                            "title": "最小置信度",
+                            "type": "number"
+                          },
+                          "min_lift": {
+                            "default": 1.0,
+                            "maximum": 1000.0,
+                            "minimum": 0.0,
+                            "title": "最小提升度",
+                            "type": "number"
+                          },
+                          "max_rules": {
+                            "default": 50,
+                            "maximum": 500,
+                            "minimum": 1,
+                            "title": "最大输出规则数",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "transaction_column",
+                          "item_column"
+                        ],
+                        "title": "AssociationRulesConfig",
+                        "type": "object"
+                      },
+                      "can_add": true
+                    },
+                    {
                       "label": "业务标准化",
                       "category": "整理数据",
                       "description": "按版本化映射字典、文本归一化、正则替换或模糊同义词规则统一业务口径",
@@ -36988,6 +37515,2090 @@
         "x-permission": "analysis:canvas:read"
       }
     },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/cache": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看指定画布当前有效的节点增量缓存条目（默认仅本人范围）",
+        "operationId": "listAnalysisCanvasCache",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "all_owners",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "All Owners"
+            }
+          },
+          {
+            "name": "include_expired",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Expired"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasCacheListResponse"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "total": 0,
+                  "items": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "手动清除指定画布的节点增量缓存并回收托管文件",
+        "operationId": "purgeAnalysisCanvasCache",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "owner_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Owner Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasCachePurgeResponse"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "purged_count": 1,
+                  "released_file_count": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/cache/cleanup": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "批量清理本租户已过期的节点增量缓存并回收托管文件",
+        "operationId": "cleanupExpiredAnalysisCache",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 2000,
+              "minimum": 1,
+              "default": 500,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpiredCacheCleanupResponse"
+                },
+                "example": {
+                  "purged_count": 2,
+                  "released_file_count": 2
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "列出当前用户可见的分析定时与触发调度",
+        "operationId": "listAnalysisSchedules",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "standalone_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Standalone Only"
+            }
+          },
+          {
+            "name": "target_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AnalysisScheduleTargetKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Kind"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AnalysisScheduleStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-000000000048",
+                      "project_id": "00000000-0000-0000-0000-000000000049",
+                      "name": "每日销售画布自动刷新",
+                      "description": "每天早 9 点自动运行销售指标画布",
+                      "target_kind": "canvas_run",
+                      "canvas_id": "00000000-0000-0000-0000-000000000047",
+                      "derived_dataset_id": null,
+                      "report_id": null,
+                      "trigger_kind": "cron",
+                      "cron_expr": "0 9 * * *",
+                      "timezone": "Asia/Shanghai",
+                      "status": "active",
+                      "parameters": {},
+                      "delivery_config": {},
+                      "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+                      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                      "next_run_at": "2026-12-16T09:00:00Z",
+                      "last_run_at": null,
+                      "last_run_status": null,
+                      "version": 1,
+                      "can_edit": true,
+                      "created_at": "2026-12-16T09:00:00Z",
+                      "updated_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
+                  "can_create": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "新建分析定时或数据更新触发调度（禁止绑定含临时 Excel 的资产）",
+        "operationId": "createAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateScheduleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000048",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "name": "每日销售画布自动刷新",
+                  "description": "每天早 9 点自动运行销售指标画布",
+                  "target_kind": "canvas_run",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "derived_dataset_id": null,
+                  "report_id": null,
+                  "trigger_kind": "cron",
+                  "cron_expr": "0 9 * * *",
+                  "timezone": "Asia/Shanghai",
+                  "status": "active",
+                  "parameters": {},
+                  "delivery_config": {},
+                  "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "next_run_at": "2026-12-16T09:00:00Z",
+                  "last_run_at": null,
+                  "last_run_status": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看单个分析调度详情",
+        "operationId": "getAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000048",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "name": "每日销售画布自动刷新",
+                  "description": "每天早 9 点自动运行销售指标画布",
+                  "target_kind": "canvas_run",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "derived_dataset_id": null,
+                  "report_id": null,
+                  "trigger_kind": "cron",
+                  "cron_expr": "0 9 * * *",
+                  "timezone": "Asia/Shanghai",
+                  "status": "active",
+                  "parameters": {},
+                  "delivery_config": {},
+                  "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "next_run_at": "2026-12-16T09:00:00Z",
+                  "last_run_at": null,
+                  "last_run_status": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "patch": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "更新分析调度配置（带乐观锁 expected_version）",
+        "operationId": "updateAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateScheduleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000048",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "name": "每日销售画布自动刷新",
+                  "description": "每天早 9 点自动运行销售指标画布",
+                  "target_kind": "canvas_run",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "derived_dataset_id": null,
+                  "report_id": null,
+                  "trigger_kind": "cron",
+                  "cron_expr": "0 9 * * *",
+                  "timezone": "Asia/Shanghai",
+                  "status": "active",
+                  "parameters": {},
+                  "delivery_config": {},
+                  "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "next_run_at": "2026-12-16T09:00:00Z",
+                  "last_run_at": null,
+                  "last_run_status": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "删除分析调度及其历史运行台账",
+        "operationId": "deleteAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleDeleteResponse"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000048"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}/pause": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "暂停分析调度",
+        "operationId": "pauseAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000048",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "name": "每日销售画布自动刷新",
+                  "description": "每天早 9 点自动运行销售指标画布",
+                  "target_kind": "canvas_run",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "derived_dataset_id": null,
+                  "report_id": null,
+                  "trigger_kind": "cron",
+                  "cron_expr": "0 9 * * *",
+                  "timezone": "Asia/Shanghai",
+                  "status": "active",
+                  "parameters": {},
+                  "delivery_config": {},
+                  "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "next_run_at": "2026-12-16T09:00:00Z",
+                  "last_run_at": null,
+                  "last_run_status": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}/resume": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "恢复分析调度（恢复前重验资产与无临时 Excel 约束）",
+        "operationId": "resumeAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "expected_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expected Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000048",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "name": "每日销售画布自动刷新",
+                  "description": "每天早 9 点自动运行销售指标画布",
+                  "target_kind": "canvas_run",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "derived_dataset_id": null,
+                  "report_id": null,
+                  "trigger_kind": "cron",
+                  "cron_expr": "0 9 * * *",
+                  "timezone": "Asia/Shanghai",
+                  "status": "active",
+                  "parameters": {},
+                  "delivery_config": {},
+                  "owner_account_id": "00000000-0000-0000-0000-00000000004a",
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "next_run_at": "2026-12-16T09:00:00Z",
+                  "last_run_at": null,
+                  "last_run_status": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}/runs": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看指定调度的历史执行与幂等交付台账",
+        "operationId": "listAnalysisScheduleRuns",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRunListResponse"
+                },
+                "example": {
+                  "schedule_id": "00000000-0000-0000-0000-000000000048",
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004c",
+                      "schedule_id": "00000000-0000-0000-0000-000000000048",
+                      "idempotency_key": "sched:sample:manual:202612160900",
+                      "trigger_source": "manual",
+                      "status": "succeeded",
+                      "attempt_count": 1,
+                      "outbox_id": null,
+                      "result_summary": {
+                        "node_count": 2
+                      },
+                      "draft_report_snapshot": null,
+                      "reviewed_by_employee_id": null,
+                      "reviewed_at": null,
+                      "published_snapshot_version": null,
+                      "delivered_at": "2026-12-16T09:00:00Z",
+                      "error_code": null,
+                      "error_message": null,
+                      "started_at": "2026-12-16T09:00:00Z",
+                      "finished_at": "2026-12-16T09:00:00Z",
+                      "created_at": "2026-12-16T09:00:00Z",
+                      "deduplicated": false
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}/trigger": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "手动或幂等触发调度执行（执行前重验实时权限；自动报告仅生成待复核草稿）",
+        "operationId": "triggerAnalysisSchedule",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerScheduleRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRunItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004c",
+                  "schedule_id": "00000000-0000-0000-0000-000000000048",
+                  "idempotency_key": "sched:sample:manual:202612160900",
+                  "trigger_source": "manual",
+                  "status": "succeeded",
+                  "attempt_count": 1,
+                  "outbox_id": null,
+                  "result_summary": {
+                    "node_count": 2
+                  },
+                  "draft_report_snapshot": null,
+                  "reviewed_by_employee_id": null,
+                  "reviewed_at": null,
+                  "published_snapshot_version": null,
+                  "delivered_at": "2026-12-16T09:00:00Z",
+                  "error_code": null,
+                  "error_message": null,
+                  "started_at": "2026-12-16T09:00:00Z",
+                  "finished_at": "2026-12-16T09:00:00Z",
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "deduplicated": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/schedules/{schedule_id}/runs/{run_id}/review": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "自动定期报告人工复核门禁（approve 发布不可变静态快照 / reject 驳回不发布）",
+        "operationId": "reviewAnalysisScheduleRun",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "schedule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Schedule Id"
+            }
+          },
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Run Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewScheduleRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScheduleRunItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004c",
+                  "schedule_id": "00000000-0000-0000-0000-000000000048",
+                  "idempotency_key": "sched:sample:manual:202612160900",
+                  "trigger_source": "manual",
+                  "status": "succeeded",
+                  "attempt_count": 1,
+                  "outbox_id": null,
+                  "result_summary": {
+                    "node_count": 2
+                  },
+                  "draft_report_snapshot": null,
+                  "reviewed_by_employee_id": null,
+                  "reviewed_at": null,
+                  "published_snapshot_version": null,
+                  "delivered_at": "2026-12-16T09:00:00Z",
+                  "error_code": null,
+                  "error_message": null,
+                  "started_at": "2026-12-16T09:00:00Z",
+                  "finished_at": "2026-12-16T09:00:00Z",
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "deduplicated": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "列出当前用户有界自主探索与主动洞察任务",
+        "operationId": "listAnalysisAutonomousTasks",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "autonomous",
+                    "proactive_insight"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Mode"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004d",
+                      "canvas_id": "00000000-0000-0000-0000-000000000047",
+                      "project_id": "00000000-0000-0000-0000-000000000049",
+                      "goal": "排查近三月各品牌销售额异常波动",
+                      "mode": "autonomous",
+                      "status": "running",
+                      "max_steps": 6,
+                      "used_steps": 0,
+                      "remaining_steps": 6,
+                      "token_budget": 20000,
+                      "used_tokens": 0,
+                      "remaining_tokens": 20000,
+                      "estimated_cost_micro_usd": 0,
+                      "model_access_level_ceiling": "summary",
+                      "working_plan_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "base_canvas_version": 1,
+                      "findings": [],
+                      "applied_to_draft": false,
+                      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                      "version": 1,
+                      "steps": [],
+                      "created_at": "2026-12-16T09:00:00Z",
+                      "updated_at": "2026-12-16T09:00:00Z",
+                      "finished_at": null
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "启动有界预算 AI 自主探索任务（仅操作独立工作副本，绝不修改正式画布）",
+        "operationId": "startAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAutonomousTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看自主探索任务工作副本、步骤轨迹与分级发现",
+        "operationId": "getAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "在有界步数与令牌预算内推进一步自主探索工作副本",
+        "operationId": "stepAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepAutonomousTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/pause": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "暂停进行中的自主探索任务",
+        "operationId": "pauseAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/resume": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "恢复已暂停的自主探索任务",
+        "operationId": "resumeAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/stop": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "终止自主探索任务并保留工作副本与核查轨迹",
+        "operationId": "stopAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/undo": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "确定性撤回最近一步自主探索工作副本改动（不退还已消耗预算）",
+        "operationId": "undoAnalysisAutonomousStep",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousTaskItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 0,
+                  "remaining_steps": 6,
+                  "token_budget": 20000,
+                  "used_tokens": 0,
+                  "remaining_tokens": 20000,
+                  "estimated_cost_micro_usd": 0,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 1,
+                  "steps": [],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/apply-draft": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）",
+        "operationId": "applyAnalysisAutonomousDraft",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplyAutonomousDraftResponse"
+                },
+                "example": {
+                  "task_id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "draft_revision": "00000000-0000-0000-0000-00000000004e",
+                  "applied_to_draft": true,
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "task": {
+                    "id": "00000000-0000-0000-0000-00000000004d",
+                    "canvas_id": "00000000-0000-0000-0000-000000000047",
+                    "project_id": "00000000-0000-0000-0000-000000000049",
+                    "goal": "排查近三月各品牌销售额异常波动",
+                    "mode": "autonomous",
+                    "status": "running",
+                    "max_steps": 6,
+                    "used_steps": 0,
+                    "remaining_steps": 6,
+                    "token_budget": 20000,
+                    "used_tokens": 0,
+                    "remaining_tokens": 20000,
+                    "estimated_cost_micro_usd": 0,
+                    "model_access_level_ceiling": "summary",
+                    "working_plan_json": {
+                      "schema_version": 2,
+                      "nodes": [],
+                      "edges": []
+                    },
+                    "base_canvas_version": 1,
+                    "findings": [],
+                    "applied_to_draft": false,
+                    "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                    "version": 1,
+                    "steps": [],
+                    "created_at": "2026-12-16T09:00:00Z",
+                    "updated_at": "2026-12-16T09:00:00Z",
+                    "finished_at": null
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空）",
+        "operationId": "getAnalysisProactiveInsights",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProactiveInsightsResponse"
+                },
+                "example": {
+                  "disabled": false,
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "findings": [],
+                  "task_id": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）",
+        "operationId": "generateAnalysisProactiveInsights",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateProactiveInsightsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProactiveInsightsResponse"
+                },
+                "example": {
+                  "disabled": false,
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "findings": [],
+                  "task_id": null
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
+    "/api/v1/tenant/analysis/autonomous/budget": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看 AI 自主探索与主动洞察预算配置上限与用量汇总",
+        "operationId": "getAnalysisAutonomousBudget",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "canvas_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutonomousBudgetSummaryResponse"
+                },
+                "example": {
+                  "max_steps_limit": 6,
+                  "token_budget_limit": 20000,
+                  "proactive_insights_disabled": false,
+                  "project_id": null,
+                  "canvas_id": null,
+                  "total_tasks": 1,
+                  "running_tasks": 1,
+                  "paused_tasks": 0,
+                  "completed_tasks": 0,
+                  "stopped_tasks": 0,
+                  "budget_exhausted_tasks": 0,
+                  "failed_tasks": 0,
+                  "total_used_steps": 2,
+                  "total_used_tokens": 2400,
+                  "total_estimated_cost_micro_usd": 1200,
+                  "personal_used_steps": 2,
+                  "personal_used_tokens": 2400,
+                  "personal_estimated_cost_micro_usd": 1200,
+                  "personal_running_tasks": 1,
+                  "personal_completed_tasks": 0
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/data-sources": {
       "get": {
         "tags": [
@@ -37094,6 +39705,7 @@
                         "monthly_sales_metrics",
                         "employee_targets"
                       ],
+                      "connector_config": {},
                       "status": "enabled",
                       "last_tested_at": "2026-12-10T10:00:00Z",
                       "last_test_ok": true,
@@ -37172,6 +39784,7 @@
                     "monthly_sales_metrics",
                     "employee_targets"
                   ],
+                  "connector_config": {},
                   "status": "enabled",
                   "last_tested_at": "2026-12-10T10:00:00Z",
                   "last_test_ok": true,
@@ -37351,6 +39964,7 @@
                     "monthly_sales_metrics",
                     "employee_targets"
                   ],
+                  "connector_config": {},
                   "status": "enabled",
                   "last_tested_at": "2026-12-10T10:00:00Z",
                   "last_test_ok": true,
@@ -37453,6 +40067,7 @@
                     "monthly_sales_metrics",
                     "employee_targets"
                   ],
+                  "connector_config": {},
                   "status": "enabled",
                   "last_tested_at": "2026-12-10T10:00:00Z",
                   "last_test_ok": true,
@@ -37589,6 +40204,7 @@
                     "monthly_sales_metrics",
                     "employee_targets"
                   ],
+                  "connector_config": {},
                   "status": "enabled",
                   "last_tested_at": "2026-12-10T10:00:00Z",
                   "last_test_ok": true,
@@ -37710,6 +40326,7 @@
                     "monthly_sales_metrics",
                     "employee_targets"
                   ],
+                  "connector_config": {},
                   "status": "enabled",
                   "last_tested_at": "2026-12-10T10:00:00Z",
                   "last_test_ok": true,
@@ -44495,6 +47112,50 @@
         "title": "AnalysisRuleKind",
         "description": "版本化业务标准化规则类型枚举（Q28）。"
       },
+      "AnalysisScheduleRunStatus": {
+        "type": "string",
+        "enum": [
+          "queued",
+          "running",
+          "succeeded",
+          "pending_review",
+          "published",
+          "failed",
+          "blocked_revoked",
+          "skipped_duplicate"
+        ],
+        "title": "AnalysisScheduleRunStatus",
+        "description": "第三阶段调度执行与自动报告人工审核状态（含故障重试幂等与撤权阻断）。"
+      },
+      "AnalysisScheduleStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "paused",
+          "revoked"
+        ],
+        "title": "AnalysisScheduleStatus",
+        "description": "第三阶段后台调度启停与撤权状态。"
+      },
+      "AnalysisScheduleTargetKind": {
+        "type": "string",
+        "enum": [
+          "canvas_run",
+          "derived_refresh",
+          "auto_report"
+        ],
+        "title": "AnalysisScheduleTargetKind",
+        "description": "第三阶段后台调度目标类型（Q37 / Q46）。"
+      },
+      "AnalysisScheduleTriggerKind": {
+        "type": "string",
+        "enum": [
+          "cron",
+          "on_source_update"
+        ],
+        "title": "AnalysisScheduleTriggerKind",
+        "description": "第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。"
+      },
       "AnnouncementDeleteResponse": {
         "properties": {
           "deleted_id": {
@@ -45620,6 +48281,159 @@
         "title": "AnnouncementVersionSummary",
         "description": "公告版本摘要。"
       },
+      "AnomalyDetectConfig": {
+        "properties": {
+          "value_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "检测数值列",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "column"
+          },
+          "group_by": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 8,
+            "title": "可选分组维度",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "columns"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "iqr",
+              "zscore",
+              "mad_z"
+            ],
+            "title": "异常检测算法",
+            "default": "mad_z",
+            "x-labels": {
+              "iqr": "四分位距（IQR）",
+              "mad_z": "稳健中位数绝对偏差（MAD Z-Score）",
+              "zscore": "均值标准差（Z-Score）"
+            }
+          },
+          "threshold": {
+            "type": "number",
+            "maximum": 100.0,
+            "exclusiveMinimum": 0.0,
+            "title": "异常判定阈值",
+            "description": "高于该阈值标记为异常（MAD/Z-Score 常用 3.0，IQR 常用 1.5）。",
+            "default": 3.0
+          },
+          "output_score_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "异常分值输出列",
+            "default": "anomaly_score"
+          },
+          "output_flag_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "异常标记输出列",
+            "default": "is_anomaly"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value_column"
+        ],
+        "title": "AnomalyDetectConfig",
+        "description": "纯 Polars 向量化异常检测节点配置（支持全局或分组 IQR / Z-Score / MAD Z-Score）。"
+      },
+      "AnomalyDetectNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "const": "anomaly_detect",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/AnomalyDetectConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "AnomalyDetectNode"
+      },
+      "ApplyAutonomousDraftResponse": {
+        "properties": {
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Id"
+          },
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "draft_revision": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Draft Revision"
+          },
+          "applied_to_draft": {
+            "type": "boolean",
+            "title": "Applied To Draft",
+            "default": true
+          },
+          "working_plan_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Working Plan Json"
+          },
+          "task": {
+            "$ref": "#/components/schemas/AutonomousTaskItem"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "task_id",
+          "canvas_id",
+          "draft_revision",
+          "working_plan_json",
+          "task"
+        ],
+        "title": "ApplyAutonomousDraftResponse",
+        "description": "将自主探索工作副本写入调用者个人草稿的结果响应（绝不修改正式画布）。"
+      },
       "ApplyGrantsResult": {
         "properties": {
           "created": {
@@ -46263,6 +49077,106 @@
         "title": "AssignableServiceRoleOption",
         "description": "可分配给服务账号的角色选项（已排除 tenant_admin 及含禁止权限的角色）。"
       },
+      "AssociationRulesConfig": {
+        "properties": {
+          "transaction_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "事务/订单标识列",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "column"
+          },
+          "item_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "商品/项标识列",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "column"
+          },
+          "min_support": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "最小支持度",
+            "default": 0.05
+          },
+          "min_confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "最小置信度",
+            "default": 0.3
+          },
+          "min_lift": {
+            "type": "number",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "最小提升度",
+            "default": 1.0
+          },
+          "max_rules": {
+            "type": "integer",
+            "maximum": 500.0,
+            "minimum": 1.0,
+            "title": "最大输出规则数",
+            "default": 50
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "transaction_column",
+          "item_column"
+        ],
+        "title": "AssociationRulesConfig",
+        "description": "Apriori 关联规则挖掘节点配置（显式输出支持度、置信度、提升度、共现次数与非因果局限提示）。"
+      },
+      "AssociationRulesNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "const": "association_rules",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/AssociationRulesConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "AssociationRulesNode"
+      },
       "AuditActorType": {
         "type": "string",
         "enum": [
@@ -46315,6 +49229,491 @@
         "title": "AuditOutcome",
         "description": "平台审计操作结果。"
       },
+      "AutonomousBudgetSummaryResponse": {
+        "properties": {
+          "max_steps_limit": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Steps Limit",
+            "description": "当前租户生效的单任务最大步数上限"
+          },
+          "token_budget_limit": {
+            "type": "integer",
+            "minimum": 1000.0,
+            "title": "Token Budget Limit",
+            "description": "当前租户生效的单任务令牌预算上限"
+          },
+          "proactive_insights_disabled": {
+            "type": "boolean",
+            "title": "Proactive Insights Disabled",
+            "description": "当前租户是否已关闭主动分析洞察"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "total_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Tasks"
+          },
+          "running_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Running Tasks"
+          },
+          "paused_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Paused Tasks"
+          },
+          "completed_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Completed Tasks"
+          },
+          "stopped_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Stopped Tasks"
+          },
+          "budget_exhausted_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Budget Exhausted Tasks"
+          },
+          "failed_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Failed Tasks"
+          },
+          "total_used_steps": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Used Steps"
+          },
+          "total_used_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Used Tokens"
+          },
+          "total_estimated_cost_micro_usd": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Estimated Cost Micro Usd"
+          },
+          "personal_used_steps": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Used Steps"
+          },
+          "personal_used_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Used Tokens"
+          },
+          "personal_estimated_cost_micro_usd": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Estimated Cost Micro Usd"
+          },
+          "personal_running_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Running Tasks"
+          },
+          "personal_completed_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Completed Tasks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_steps_limit",
+          "token_budget_limit",
+          "proactive_insights_disabled",
+          "total_tasks",
+          "running_tasks",
+          "paused_tasks",
+          "completed_tasks",
+          "stopped_tasks",
+          "budget_exhausted_tasks",
+          "failed_tasks",
+          "total_used_steps",
+          "total_used_tokens",
+          "total_estimated_cost_micro_usd",
+          "personal_used_steps",
+          "personal_used_tokens",
+          "personal_estimated_cost_micro_usd",
+          "personal_running_tasks",
+          "personal_completed_tasks"
+        ],
+        "title": "AutonomousBudgetSummaryResponse",
+        "description": "AI 自主探索与主动洞察预算看板汇总响应（Q54）。"
+      },
+      "AutonomousFindingItem": {
+        "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "statistical_finding",
+              "hypothesis",
+              "recommendation",
+              "limitation"
+            ],
+            "title": "Category",
+            "description": "认识论类别：fact / statistical_finding / hypothesis / recommendation / limitation"
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title",
+            "description": "发现简短标题"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Detail",
+            "description": "发现详细说明"
+          },
+          "evidence_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Node Id",
+            "description": "关联的工作副本画布节点标识（无对应节点时可为空）"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence",
+            "description": "可信度等级：high / medium / low"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "category",
+          "title",
+          "detail",
+          "confidence"
+        ],
+        "title": "AutonomousFindingItem",
+        "description": "结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。"
+      },
+      "AutonomousStepItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "task_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Task Id"
+          },
+          "step_no": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Step No"
+          },
+          "action_kind": {
+            "type": "string",
+            "title": "Action Kind"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "undone",
+              "blocked",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "plan_before_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Plan Before Json"
+          },
+          "plan_after_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Plan After Json"
+          },
+          "evidence_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Evidence Json"
+          },
+          "tokens_used": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokens Used"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "task_id",
+          "step_no",
+          "action_kind",
+          "status",
+          "summary",
+          "plan_before_json",
+          "plan_after_json",
+          "evidence_json",
+          "tokens_used",
+          "created_at"
+        ],
+        "title": "AutonomousStepItem",
+        "description": "单个自主探索步骤的工作副本前后快照与核查证据。"
+      },
+      "AutonomousTaskItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "autonomous",
+              "proactive_insight"
+            ],
+            "title": "Mode"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "paused",
+              "completed",
+              "stopped",
+              "budget_exhausted",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "max_steps": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Steps"
+          },
+          "used_steps": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used Steps"
+          },
+          "remaining_steps": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remaining Steps"
+          },
+          "token_budget": {
+            "type": "integer",
+            "minimum": 1000.0,
+            "title": "Token Budget"
+          },
+          "used_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used Tokens"
+          },
+          "remaining_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remaining Tokens"
+          },
+          "estimated_cost_micro_usd": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Estimated Cost Micro Usd"
+          },
+          "model_access_level_ceiling": {
+            "$ref": "#/components/schemas/DatasetModelAccessLevel"
+          },
+          "working_plan_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Working Plan Json"
+          },
+          "base_canvas_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Canvas Version"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AutonomousFindingItem"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "applied_to_draft": {
+            "type": "boolean",
+            "title": "Applied To Draft",
+            "default": false
+          },
+          "owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Employee Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/AutonomousStepItem"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "canvas_id",
+          "goal",
+          "mode",
+          "status",
+          "max_steps",
+          "used_steps",
+          "remaining_steps",
+          "token_budget",
+          "used_tokens",
+          "remaining_tokens",
+          "estimated_cost_micro_usd",
+          "model_access_level_ceiling",
+          "working_plan_json",
+          "base_canvas_version",
+          "owner_employee_id",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AutonomousTaskItem",
+        "description": "自主探索任务详情（含独立工作副本、预算消耗、四档上限与步骤轨迹）。"
+      },
+      "AutonomousTaskListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AutonomousTaskItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "AutonomousTaskListResponse",
+        "description": "自主探索任务列表响应。"
+      },
       "CancelAccessReviewCampaignRequest": {
         "properties": {
           "expected_version": {
@@ -46347,6 +49746,63 @@
         ],
         "title": "CancelApprovalRequest",
         "description": "发起人撤回审批单请求体。"
+      },
+      "CanvasCacheListResponse": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NodeCacheEntryItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "total"
+        ],
+        "title": "CanvasCacheListResponse",
+        "description": "单画布增量缓存条目清单。"
+      },
+      "CanvasCachePurgeResponse": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "purged_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Purged Count"
+          },
+          "released_file_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Released File Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "purged_count",
+          "released_file_count"
+        ],
+        "title": "CanvasCachePurgeResponse",
+        "description": "手动清除单画布增量缓存结果。"
       },
       "CanvasChange": {
         "properties": {
@@ -48360,7 +51816,13 @@
             },
             "type": "array",
             "title": "Allowed Tables",
-            "description": "允许访问的业务表名白名单"
+            "description": "允许访问的业务表名或资源路径白名单"
+          },
+          "connector_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Connector Config",
+            "description": "扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经 password 字段加密落库）"
           }
         },
         "additionalProperties": false,
@@ -49255,6 +52717,127 @@
         ],
         "title": "CreateRoleRequest",
         "description": "新增角色请求体。"
+      },
+      "CreateScheduleRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisScheduleTargetKind"
+          },
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "derived_dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived Dataset Id"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Id"
+          },
+          "trigger_kind": {
+            "$ref": "#/components/schemas/AnalysisScheduleTriggerKind",
+            "default": "cron"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "timezone": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Timezone",
+            "default": "Asia/Shanghai"
+          },
+          "parameters": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Scalar"
+              }
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Parameters"
+          },
+          "delivery_config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Delivery Config"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "target_kind"
+        ],
+        "title": "CreateScheduleRequest",
+        "description": "创建分析定时/数据更新触发调度请求。"
       },
       "CreateServiceAccountKeyRequest": {
         "properties": {
@@ -50715,6 +54298,12 @@
             "type": "array",
             "title": "Allowed Tables",
             "description": "允许查询与结构探测的白名单表名清单"
+          },
+          "connector_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Connector Config",
+            "description": "扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存）"
           },
           "status": {
             "$ref": "#/components/schemas/DataSourceStatus",
@@ -55351,6 +58940,28 @@
         "title": "ExistingInitialAdminInput",
         "description": "初始租户管理员入参：选择已有平台账号模式。"
       },
+      "ExpiredCacheCleanupResponse": {
+        "properties": {
+          "purged_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Purged Count"
+          },
+          "released_file_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Released File Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "purged_count",
+          "released_file_count"
+        ],
+        "title": "ExpiredCacheCleanupResponse",
+        "description": "批量清理过期增量缓存结果。"
+      },
       "ExportJobResponse": {
         "properties": {
           "export_id": {
@@ -56662,6 +60273,54 @@
         ],
         "title": "FormulaNode"
       },
+      "GenerateProactiveInsightsRequest": {
+        "properties": {
+          "goal": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Goal",
+            "description": "可选洞察关注主题；留空时按画布当前结构执行默认巡检"
+          },
+          "max_steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Steps"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500000.0,
+                "minimum": 1000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "GenerateProactiveInsightsRequest",
+        "description": "触发画布主动洞察请求（租户关闭主动洞察时必须 403 阻断）。"
+      },
       "GrantCopyCreatedCounts": {
         "properties": {
           "role_assignments": {
@@ -57874,6 +61533,227 @@
         ],
         "title": "MissingNode"
       },
+      "MlClusterConfig": {
+        "properties": {
+          "feature_columns": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 16,
+            "minItems": 1,
+            "title": "聚类特征列",
+            "description": "用于聚类的数值度量列，建议选择量纲可比或启用标准化。",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "columns"
+          },
+          "k": {
+            "type": "integer",
+            "maximum": 12.0,
+            "minimum": 2.0,
+            "title": "聚类簇数（k）",
+            "description": "预设聚类数量，范围 2 至 12。",
+            "default": 3
+          },
+          "standardize": {
+            "type": "boolean",
+            "title": "Z-Score 特征标准化",
+            "description": "按特征均值与标准差归一化，避免大数值量纲主导聚类结果。",
+            "default": true
+          },
+          "max_iter": {
+            "type": "integer",
+            "maximum": 200.0,
+            "minimum": 1.0,
+            "title": "最大迭代轮数",
+            "default": 50
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "确定性随机种子",
+            "default": 42
+          },
+          "output_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "聚类编号输出列",
+            "default": "cluster_id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "feature_columns"
+        ],
+        "title": "MlClusterConfig",
+        "description": "确定性 K-Means++ 数值特征聚类节点配置。"
+      },
+      "MlClusterNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "const": "ml_cluster",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/MlClusterConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "MlClusterNode"
+      },
+      "MlSupervisedConfig": {
+        "properties": {
+          "task_kind": {
+            "type": "string",
+            "enum": [
+              "regression",
+              "binary_classification"
+            ],
+            "title": "建模任务类型",
+            "x-labels": {
+              "binary_classification": "L2 逻辑回归二分类",
+              "regression": "线性 / 岭回归（Ridge / OLS）"
+            }
+          },
+          "feature_columns": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 32,
+            "minItems": 1,
+            "title": "特征列（自变量）",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "columns"
+          },
+          "target_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "目标列（因变量）",
+            "description": "回归任务需连续数值列；二分类任务仅接受 0/1 或布尔值列。",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "column"
+          },
+          "regularization": {
+            "type": "number",
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "L2 正则化系数",
+            "default": 0.0001
+          },
+          "test_ratio": {
+            "type": "number",
+            "maximum": 0.5,
+            "minimum": 0.05,
+            "title": "留出测试集比例",
+            "default": 0.2
+          },
+          "seed": {
+            "type": "integer",
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "确定性随机种子",
+            "default": 42
+          },
+          "prediction_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "预测值输出列",
+            "default": "predicted_value"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "task_kind",
+          "feature_columns",
+          "target_column"
+        ],
+        "title": "MlSupervisedConfig",
+        "description": "受控回归与二分类节点配置（Ridge/OLS 与 L2 逻辑回归，带留出集评估与置换特征重要性）。"
+      },
+      "MlSupervisedNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "const": "ml_supervised",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/MlSupervisedConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "MlSupervisedNode"
+      },
       "MoveDepartmentRequest": {
         "properties": {
           "new_parent_id": {
@@ -58926,6 +62806,134 @@
         "title": "NewInitialAdminInput",
         "description": "初始租户管理员入参：新建平台账号模式。"
       },
+      "NodeCacheEntryItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "title": "Port"
+          },
+          "cache_key_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Cache Key Sha256"
+          },
+          "owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Employee Id"
+          },
+          "scope_signature_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Scope Signature Sha256"
+          },
+          "upstream_dataset_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Upstream Dataset Ids"
+          },
+          "plan_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Plan Sha256"
+          },
+          "stored_file_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Stored File Id"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count"
+          },
+          "column_schema": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Column Schema"
+          },
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed",
+            "default": false
+          },
+          "result_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Result Sha256"
+          },
+          "metadata_json": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata Json"
+          },
+          "hit_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Hit Count"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "last_hit_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Hit At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "canvas_id",
+          "node_id",
+          "port",
+          "cache_key_sha256",
+          "owner_employee_id",
+          "scope_signature_sha256",
+          "plan_sha256",
+          "stored_file_id",
+          "row_count",
+          "result_sha256",
+          "hit_count",
+          "expires_at",
+          "created_at"
+        ],
+        "title": "NodeCacheEntryItem",
+        "description": "单条画布节点增量缓存条目摘要（不含任何原始业务数据行）。"
+      },
       "NodeEvidence": {
         "properties": {
           "run_id": {
@@ -59195,6 +63203,25 @@
                 "type": "null"
               }
             ]
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evaluation",
+            "description": "可控 ML/异常/预测/关联算子的结构化评估指标与局限说明"
+          },
+          "cache_hit": {
+            "type": "boolean",
+            "title": "Cache Hit",
+            "description": "本节点是否命中实时权限与版本隔离的增量缓存",
+            "default": false
           }
         },
         "type": "object",
@@ -60540,6 +64567,21 @@
                   "$ref": "#/components/schemas/CleanNode"
                 },
                 {
+                  "$ref": "#/components/schemas/MlClusterNode"
+                },
+                {
+                  "$ref": "#/components/schemas/MlSupervisedNode"
+                },
+                {
+                  "$ref": "#/components/schemas/AnomalyDetectNode"
+                },
+                {
+                  "$ref": "#/components/schemas/TsForecastNode"
+                },
+                {
+                  "$ref": "#/components/schemas/AssociationRulesNode"
+                },
+                {
                   "$ref": "#/components/schemas/StandardizeNode"
                 },
                 {
@@ -60568,6 +64610,8 @@
                 "propertyName": "type",
                 "mapping": {
                   "aggregate": "#/components/schemas/AggregateNode",
+                  "anomaly_detect": "#/components/schemas/AnomalyDetectNode",
+                  "association_rules": "#/components/schemas/AssociationRulesNode",
                   "chart": "#/components/schemas/ChartNode",
                   "clean": "#/components/schemas/CleanNode",
                   "convert_type": "#/components/schemas/ConvertNode",
@@ -60579,6 +64623,8 @@
                   "join": "#/components/schemas/JoinNode",
                   "lookup": "#/components/schemas/LookupNode",
                   "missing_values": "#/components/schemas/MissingNode",
+                  "ml_cluster": "#/components/schemas/MlClusterNode",
+                  "ml_supervised": "#/components/schemas/MlSupervisedNode",
                   "org_match": "#/components/schemas/OrgMatchNode",
                   "output": "#/components/schemas/OutputNode",
                   "post_calc": "#/components/schemas/RatioNode",
@@ -60590,6 +64636,7 @@
                   "standardize": "#/components/schemas/StandardizeNode",
                   "subflow": "#/components/schemas/SubflowNode",
                   "trim": "#/components/schemas/TrimNode",
+                  "ts_forecast": "#/components/schemas/TsForecastNode",
                   "union": "#/components/schemas/UnionNode",
                   "validate_unique": "#/components/schemas/UniqueNode",
                   "window_stats": "#/components/schemas/WindowStatsNode"
@@ -62261,6 +66308,11 @@
             "title": "Data Source Id",
             "description": "编辑已有数据源且未重填密码时传入，用于复用已加密存储的密码进行连通性预检"
           },
+          "db_kind": {
+            "$ref": "#/components/schemas/DataSourceDbKind",
+            "description": "只读数据源类型（postgresql / http_json / clickhouse_http / remote_file_https）",
+            "default": "postgresql"
+          },
           "host": {
             "type": "string",
             "maxLength": 255,
@@ -62314,6 +66366,20 @@
             "$ref": "#/components/schemas/DataSourceSslMode",
             "description": "SSL 连接模式",
             "default": "prefer"
+          },
+          "allowed_tables": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Allowed Tables",
+            "description": "扩展只读连接器预检白名单资源路径"
+          },
+          "connector_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Connector Config",
+            "description": "扩展只读连接器非密附加配置"
           }
         },
         "additionalProperties": false,
@@ -62378,6 +66444,46 @@
           "combine",
           "lookup"
         ]
+      },
+      "ProactiveInsightsResponse": {
+        "properties": {
+          "disabled": {
+            "type": "boolean",
+            "title": "Disabled"
+          },
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/AutonomousFindingItem"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "task_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "disabled",
+          "canvas_id"
+        ],
+        "title": "ProactiveInsightsResponse",
+        "description": "可关闭主动分析洞察查询/触发响应（Q44）。"
       },
       "ProfileAccountInfo": {
         "properties": {
@@ -64196,6 +68302,37 @@
         "title": "ResetPlatformAdminPasswordResponse",
         "description": "管理页重置平台管理员密码响应（临时密码仅本次返回）。"
       },
+      "ReviewScheduleRunRequest": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Action"
+          },
+          "review_note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Note"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "title": "ReviewScheduleRunRequest",
+        "description": "自动定期报告人工复核门禁审批请求（approve 发布不可变快照 / reject 驳回不发布）。"
+      },
       "RevokeAnnouncementRequest": {
         "properties": {
           "reason": {
@@ -65579,6 +69716,12 @@
             ],
             "title": "Expected Input Versions",
             "description": "可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT"
+          },
+          "use_cache": {
+            "type": "boolean",
+            "title": "Use Cache",
+            "description": "是否启用权限与版本隔离的节点级增量缓存（含临时 Excel 或未汇总涉人明细时自动跳过）",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -65711,6 +69854,436 @@
             "type": "boolean"
           }
         ]
+      },
+      "ScheduleDeleteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ScheduleDeleteResponse",
+        "description": "删除分析调度返回结果。"
+      },
+      "ScheduleItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisScheduleTargetKind"
+          },
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "derived_dataset_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Derived Dataset Id"
+          },
+          "report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Id"
+          },
+          "trigger_kind": {
+            "$ref": "#/components/schemas/AnalysisScheduleTriggerKind"
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "timezone": {
+            "type": "string",
+            "title": "Timezone"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisScheduleStatus"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Scalar"
+            },
+            "type": "object",
+            "title": "Parameters"
+          },
+          "delivery_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Delivery Config"
+          },
+          "owner_account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Account Id"
+          },
+          "owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Employee Id"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Run At"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_run_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisScheduleRunStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "target_kind",
+          "trigger_kind",
+          "timezone",
+          "status",
+          "owner_account_id",
+          "owner_employee_id",
+          "version",
+          "can_edit",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ScheduleItem",
+        "description": "分析调度定义详情。"
+      },
+      "ScheduleListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "can_create": {
+            "type": "boolean",
+            "title": "Can Create"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "can_create"
+        ],
+        "title": "ScheduleListResponse",
+        "description": "当前用户有权查看的分析调度清单。"
+      },
+      "ScheduleRunItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "schedule_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Schedule Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          },
+          "trigger_source": {
+            "type": "string",
+            "enum": [
+              "cron",
+              "source_update",
+              "manual"
+            ],
+            "title": "Trigger Source"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisScheduleRunStatus"
+          },
+          "attempt_count": {
+            "type": "integer",
+            "title": "Attempt Count"
+          },
+          "outbox_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outbox Id"
+          },
+          "result_summary": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Result Summary"
+          },
+          "draft_report_snapshot": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Draft Report Snapshot"
+          },
+          "reviewed_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed By Employee Id"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "published_snapshot_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published Snapshot Version"
+          },
+          "delivered_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered At"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "deduplicated": {
+            "type": "boolean",
+            "title": "Deduplicated",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "schedule_id",
+          "idempotency_key",
+          "trigger_source",
+          "status",
+          "attempt_count",
+          "created_at"
+        ],
+        "title": "ScheduleRunItem",
+        "description": "单次调度运行与幂等交付台账详情。"
+      },
+      "ScheduleRunListResponse": {
+        "properties": {
+          "schedule_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Schedule Id"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduleRunItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "schedule_id",
+          "items"
+        ],
+        "title": "ScheduleRunListResponse",
+        "description": "某条调度的历史运行与交付台账列表。"
       },
       "SecretSettingState": {
         "properties": {
@@ -67445,6 +72018,109 @@
           "config"
         ],
         "title": "StandardizeNode"
+      },
+      "StartAutonomousTaskRequest": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id",
+            "description": "作为基线的正式画布标识（任务仅拷贝至独立工作副本，绝不覆写正式画布）"
+          },
+          "goal": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Goal",
+            "description": "探索目标或待核查问题"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "autonomous",
+              "proactive_insight"
+            ],
+            "title": "Mode",
+            "description": "运行模式：autonomous 或 proactive_insight",
+            "default": "autonomous"
+          },
+          "max_steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Steps",
+            "description": "可选步数上限（留空采用租户配置上限，不得超过租户上限）"
+          },
+          "token_budget": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500000.0,
+                "minimum": 1000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Budget",
+            "description": "可选令牌预算上限（留空采用租户配置上限，不得超过租户上限）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "goal"
+        ],
+        "title": "StartAutonomousTaskRequest",
+        "description": "发起有界预算 AI 自主探索或主动洞察任务请求。"
+      },
+      "StepAutonomousTaskRequest": {
+        "properties": {
+          "instruction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction",
+            "description": "可选补充指令（引导当前探索步骤侧重点）"
+          },
+          "action_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "profile_schema",
+                  "add_summary",
+                  "add_anomaly_check",
+                  "add_forecast",
+                  "synthesize_findings"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Kind",
+            "description": "可选显式指定探索动作类型；留空时按任务进度确定性选择下一步"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StepAutonomousTaskRequest",
+        "description": "推进单步自主探索工作副本请求。"
       },
       "StorageCategoryUsageItem": {
         "properties": {
@@ -70557,6 +75233,52 @@
         "title": "TransferEmployeeRequest",
         "description": "执行跨部门调岗请求体。"
       },
+      "TriggerScheduleRequest": {
+        "properties": {
+          "idempotency_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotency Key"
+          },
+          "trigger_source": {
+            "type": "string",
+            "enum": [
+              "cron",
+              "source_update",
+              "manual"
+            ],
+            "title": "Trigger Source",
+            "default": "manual"
+          },
+          "enqueue_only": {
+            "type": "boolean",
+            "title": "Enqueue Only",
+            "default": false
+          },
+          "parameter_overrides": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Scalar"
+              }
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Parameter Overrides"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "TriggerScheduleRequest",
+        "description": "触发调度运行请求（支持显式幂等键、触发来源与仅入队异步投递）。"
+      },
       "TrimConfig": {
         "properties": {
           "column": {
@@ -70632,6 +75354,147 @@
           "config"
         ],
         "title": "TrimNode"
+      },
+      "TsForecastConfig": {
+        "properties": {
+          "time_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "时间周期列",
+            "description": "支持日期、时间戳、递增数值期数或标准周期文本（如 2026-01 / 2026Q1）。",
+            "x-port": "main",
+            "x-widget": "column"
+          },
+          "value_column": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "预测数值列",
+            "x-port": "main",
+            "x-role": "measures",
+            "x-widget": "column"
+          },
+          "group_by": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "可选分组维度",
+            "x-port": "main",
+            "x-role": "dimensions",
+            "x-widget": "columns"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "moving_avg",
+              "holt_linear"
+            ],
+            "title": "预测方法",
+            "default": "holt_linear",
+            "x-labels": {
+              "holt_linear": "Holt 线性趋势指数平滑",
+              "moving_avg": "移动平均外推"
+            }
+          },
+          "horizon": {
+            "type": "integer",
+            "maximum": 36.0,
+            "minimum": 1.0,
+            "title": "预测步长（期数）",
+            "default": 3
+          },
+          "window": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 2.0,
+            "title": "移动平均窗口",
+            "default": 3,
+            "x-visible-if": {
+              "method": "moving_avg"
+            }
+          },
+          "alpha": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "水平平滑系数（alpha）",
+            "default": 0.4,
+            "x-visible-if": {
+              "method": "holt_linear"
+            }
+          },
+          "beta": {
+            "type": "number",
+            "exclusiveMaximum": 1.0,
+            "minimum": 0.0,
+            "title": "趋势平滑系数（beta）",
+            "default": 0.2,
+            "x-visible-if": {
+              "method": "holt_linear"
+            }
+          },
+          "confidence_level": {
+            "type": "number",
+            "maximum": 0.999,
+            "minimum": 0.5,
+            "title": "预测区间置信水平",
+            "default": 0.95
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "time_column",
+          "value_column"
+        ],
+        "title": "TsForecastConfig",
+        "description": "确定性时间序列预测节点配置（移动平均与 Holt 线性平滑，附回测误差与置信区间）。"
+      },
+      "TsForecastNode": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Config Version"
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Id"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "type": {
+            "type": "string",
+            "const": "ts_forecast",
+            "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/TsForecastConfig"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "config_version",
+          "id",
+          "type",
+          "config"
+        ],
+        "title": "TsForecastNode"
       },
       "UnavailableDelegationItem": {
         "properties": {
@@ -71074,7 +75937,20 @@
             },
             "type": "array",
             "title": "Allowed Tables",
-            "description": "允许访问的业务表名白名单"
+            "description": "允许访问的业务表名或资源路径白名单"
+          },
+          "connector_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector Config",
+            "description": "扩展只读连接器非密附加配置（留空或不传表示保留现有配置）"
           }
         },
         "additionalProperties": false,
@@ -71917,6 +76793,113 @@
         ],
         "title": "UpdateRoleRequest",
         "description": "编辑角色请求体（角色编码不可修改，需携带当前版本号进行乐观锁校验）。"
+      },
+      "UpdateScheduleRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "trigger_kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisScheduleTriggerKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cron_expr": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expr"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          },
+          "parameters": {
+            "anyOf": [
+              {
+                "patternProperties": {
+                  "^[a-z][a-z0-9_]{0,62}$": {
+                    "$ref": "#/components/schemas/Scalar"
+                  }
+                },
+                "type": "object",
+                "maxProperties": 32
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameters"
+          },
+          "delivery_config": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Config"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "UpdateScheduleRequest",
+        "description": "更新分析调度定义请求（带乐观锁 expected_version）。"
       },
       "UpdateServiceAccountRequest": {
         "properties": {

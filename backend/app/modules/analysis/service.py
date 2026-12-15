@@ -52,12 +52,37 @@ from app.db.tenant.audit import TenantAuditCategory
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
-from app.engine.analytics.execution import Execution, lineage
+from app.engine.analytics.execution import Execution, lineage, node_upstream_plan_sha256
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, Node, PythonNode, SqlNode, SubflowNode, registry
-from app.engine.analytics.plan import Parameter, Plan, digest
+from app.engine.analytics.plan import Parameter, Plan, digest, result_rows
 from app.modules.analysis import evidence, excel, runs
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.autonomous_service import (
+    apply_task_to_draft,
+    generate_proactive_insights,
+    get_autonomous_budget_summary,
+    get_autonomous_task,
+    get_proactive_insights,
+    list_autonomous_tasks,
+    pause_autonomous_task,
+    resume_autonomous_task,
+    start_autonomous_task,
+    step_autonomous_task,
+    stop_autonomous_task,
+    undo_last_step,
+)
+from app.modules.analysis.cache_service import (
+    cleanup_expired_cache,
+    cleanup_expired_cache_for_tenant,
+    compute_frame_sha256,
+    compute_scope_signature_sha256,
+    list_canvas_cache_entries,
+    lookup_node_cache,
+    plan_has_temp_excel,
+    purge_canvas_cache,
+    store_node_cache,
+)
 from app.modules.analysis.comments_service import (
     create_node_comment,
     delete_node_comment,
@@ -147,6 +172,21 @@ from app.modules.analysis.rules_service import (
     list_rule_sets,
     publish_rule_version,
 )
+from app.modules.analysis.schedules_service import (
+    create_schedule,
+    delete_schedule,
+    execute_queued_schedule_run,
+    execute_schedule_run,
+    get_schedule,
+    list_schedule_runs,
+    list_schedules,
+    pause_schedule,
+    resume_schedule,
+    review_auto_report_run,
+    trigger_on_source_update_schedules,
+    trigger_schedule_run,
+    update_schedule,
+)
 from app.modules.analysis.schemas import (
     DatasetChange,
     DatasetDefinition,
@@ -215,8 +255,11 @@ __all__ = [
     "analysis_snapshot",
     "analysis_snapshot_with_access",
     "append_dataset_batch",
+    "apply_task_to_draft",
     "canvases",
     "change",
+    "cleanup_expired_cache",
+    "cleanup_expired_cache_for_tenant",
     "create_analysis_export",
     "create_dashboard",
     "create_derived_dataset",
@@ -225,12 +268,14 @@ __all__ = [
     "create_project",
     "create_report",
     "create_rule_set",
+    "create_schedule",
     "create_subflow",
     "delete_dashboard",
     "delete_dataset_batch",
     "delete_node_comment",
     "delete_report",
     "delete_rule_set",
+    "delete_schedule",
     "delete_subflow",
     "describe_analysis",
     "diff_canvas_versions",
@@ -238,18 +283,27 @@ __all__ = [
     "discard_draft",
     "download_analysis_export",
     "ensure_model_target_authorized",
+    "execute_queued_schedule_run",
+    "execute_schedule_run",
     "explain_rule_impact",
     "export_report_snapshot",
+    "generate_proactive_insights",
+    "get_autonomous_budget_summary",
+    "get_autonomous_task",
     "get_canvas",
     "get_dashboard",
     "get_draft",
     "get_lineage_and_impact",
+    "get_proactive_insights",
     "get_project",
     "get_report",
     "get_report_snapshot",
     "get_rule_set",
+    "get_schedule",
     "get_subflow",
     "list_analysis_exports",
+    "list_autonomous_tasks",
+    "list_canvas_cache_entries",
     "list_canvas_runs",
     "list_canvas_versions",
     "list_dashboards",
@@ -261,17 +315,22 @@ __all__ = [
     "list_report_snapshots",
     "list_reports",
     "list_rule_sets",
+    "list_schedule_runs",
+    "list_schedules",
     "list_subflows",
     "modify_canvas",
     "node_input",
     "node_types",
     "parse_model_access_level",
+    "pause_autonomous_task",
+    "pause_schedule",
     "prepare_proposal",
     "preview_draft",
     "proposal_input",
     "publish_proposal",
     "publish_rule_version",
     "publish_static_report",
+    "purge_canvas_cache",
     "purge_proposals",
     "query_dashboard_data",
     "read_analysis_facts",
@@ -283,6 +342,9 @@ __all__ = [
     "resolve_effective_model_access",
     "resolve_node_comment",
     "resolve_requested_field_bindings",
+    "resume_autonomous_task",
+    "resume_schedule",
+    "review_auto_report_run",
     "review_proposal",
     "rollback_canvas_version",
     "run_canvas",
@@ -291,9 +353,16 @@ __all__ = [
     "save_canvas",
     "save_draft",
     "select_qualified_model_candidate",
+    "start_autonomous_task",
+    "step_autonomous_task",
+    "stop_autonomous_task",
+    "trigger_on_source_update_schedules",
+    "trigger_schedule_run",
+    "undo_last_step",
     "update_dashboard",
     "update_project",
     "update_report",
+    "update_schedule",
     "update_subflow",
     "validate_draft",
     "verify_analysis_export",
@@ -1746,9 +1815,92 @@ async def _run(
             and not ctx.is_service_account
         ):
             binding = evidence.binding(ctx, identifier, request.version, versions, limits.threshold)
+    cache_eligible = (
+        request.use_cache
+        and not schema_only
+        and not candidate
+        and identifier is not None
+        and platform is not None
+        and not request.excel_inputs
+        and not request.parameters
+        and not plan_has_temp_excel(plan)
+        and not ctx.is_support_session
+        and not ctx.is_service_account
+    )
+    cache_scope_sig: str | None = None
+    if cache_eligible:
+        source_digests: dict[str, object] = {
+            str(view_key): [
+                compute_frame_sha256(src_view.frame),
+                src_view.person_key is not None,
+                src_view.lookup is not None,
+            ]
+            for view_key, src_view in sorted(views.items(), key=lambda pair: str(pair[0]))
+        }
+        org_lookup_digests: dict[str, str] = {
+            f"{lookup_key[0]}:{lookup_key[1]}": compute_frame_sha256(lookup_frame)
+            for lookup_key, lookup_frame in sorted(org_lookups.items())
+        }
+        cache_scope_sig = compute_scope_signature_sha256(
+            {
+                "employee_id": str(ctx.employee_id),
+                "auth_policy_revision": ctx.grants.policy_version,
+                "project_id": str(project_id) if project_id is not None else None,
+                "dataset_versions": {str(k): v for k, v in sorted(live_dataset_versions.items())},
+                "input_versions": {str(k): v for k, v in sorted(live_input_versions.items())},
+                "source_digests": source_digests,
+                "org_lookup_digests": org_lookup_digests,
+            }
+        )
     await db.rollback()
     if tracker:
         tracker.prepare(graph, recipe)
+        if cache_eligible and cache_scope_sig is not None and identifier is not None and request.node_id is not None:
+            target_port = request.port or "output"
+            upstream_sha = node_upstream_plan_sha256(plan, parameters, node_id=request.node_id)
+            cached = await lookup_node_cache(
+                ctx,
+                db,
+                canvas_id=identifier,
+                node_id=request.node_id,
+                port=target_port,
+                scope_signature_sha256=cache_scope_sig,
+                upstream_plan_sha256=upstream_sha,
+                dataset_versions=live_dataset_versions,
+                min_group_size=limits.threshold,
+                storage_root=settings.file_storage_root,
+                plan=plan,
+                has_temp_excel=False,
+                clock=clock,
+                record_hit=True,
+            )
+            if cached is not None and isinstance(cached.metadata.get("node_result_meta"), dict):
+                await db.commit()
+                meta = cached.metadata["node_result_meta"]
+                raw_ev = meta.get("node_evidence")
+                node_ev = dto.NodeEvidence.model_validate(raw_ev) if isinstance(raw_ev, dict) else None
+                cached_node_result = dto.NodeResult(
+                    node_evidence=node_ev,
+                    node_id=request.node_id,
+                    port=target_port,
+                    columns={k: str(v) for k, v in cached.frame.schema.items()},
+                    rows=result_rows(cached.frame),
+                    row_count=meta.get("row_count"),
+                    truncated=meta.get("truncated"),
+                    suppressed=cached.suppressed,
+                    small_groups=int(meta.get("small_groups") or 0),
+                    min_group_size=limits.threshold,
+                    dimensions=list(meta.get("dimensions") or []),
+                    schema_only=False,
+                    protected_display="—" if cached.suppressed else None,
+                    evaluation=meta.get("evaluation"),
+                    cache_hit=True,
+                )
+                cached_result = dto.AnalysisResult(nodes=[cached_node_result])
+                if tracker.stream:
+                    tracker.stream.prepare(cached_result, tracker.status, candidate, limits.output_bytes)
+                return cached_result
+            await db.rollback()
         result = await evaluate(
             graph,
             parameters,
@@ -1763,6 +1915,51 @@ async def _run(
             org_lookups=org_lookups,
             evidence_context=evidence_context,
         )
+        if cache_eligible and cache_scope_sig is not None and identifier is not None and platform is not None:
+            stored_any = False
+            states_map = result._states or {}
+            for nr in result.nodes:
+                st = states_map.get((nr.node_id, nr.port))
+                if (
+                    st is None
+                    or nr.schema_only
+                    or st.view.person_key is not None
+                    or st.view.lookup is not None
+                    or st.hidden
+                    or plan_has_temp_excel(plan, nr.node_id)
+                ):
+                    continue
+                await store_node_cache(
+                    ctx,
+                    db,
+                    platform,
+                    canvas_id=identifier,
+                    node_id=nr.node_id,
+                    port=nr.port,
+                    scope_signature_sha256=cache_scope_sig,
+                    upstream_plan_sha256=node_upstream_plan_sha256(plan, parameters, node_id=nr.node_id),
+                    dataset_versions=live_dataset_versions,
+                    min_group_size=limits.threshold,
+                    storage_root=settings.file_storage_root,
+                    state=st,
+                    plan=plan,
+                    has_temp_excel=False,
+                    metadata={
+                        "node_result_meta": {
+                            "row_count": nr.row_count,
+                            "truncated": nr.truncated,
+                            "small_groups": nr.small_groups,
+                            "dimensions": nr.dimensions,
+                            "evaluation": nr.evaluation,
+                            "node_evidence": nr.node_evidence.model_dump(mode="json") if nr.node_evidence else None,
+                        }
+                    },
+                    clock=clock,
+                    commit=False,
+                )
+                stored_any = True
+            if stored_any:
+                await db.commit()
         if binding is not None:
             evidence.attach_evidence(result, plan, box, binding, clock)
         if tracker.stream:

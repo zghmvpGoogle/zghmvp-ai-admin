@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { DataSourceDbKind } from './dataSourceDbKind';
+import type { DataSourceItemConnectorConfig } from './dataSourceItemConnectorConfig';
 import type { DataSourceSslMode } from './dataSourceSslMode';
 import type { DataSourceStatus } from './dataSourceStatus';
 
@@ -40,6 +41,8 @@ export interface DataSourceItem {
   ssl_mode: DataSourceSslMode;
   /** 允许查询与结构探测的白名单表名清单 */
   allowed_tables?: string[];
+  /** 扩展只读连接器非密附加配置（禁止含密码或令牌，凭据一律经加密密码字段保存） */
+  connector_config?: DataSourceItemConnectorConfig;
   /** 数据源状态：enabled / disabled */
   status: DataSourceStatus;
   /** 最近一次连接测试时间 */

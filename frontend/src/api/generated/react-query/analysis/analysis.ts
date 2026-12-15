@@ -40,6 +40,12 @@ import type {
   AnalysisProjectMembersReplace,
   AnalysisProjectUpdate,
   AnalysisResult,
+  ApplyAutonomousDraftResponse,
+  AutonomousBudgetSummaryResponse,
+  AutonomousTaskItem,
+  AutonomousTaskListResponse,
+  CanvasCacheListResponse,
+  CanvasCachePurgeResponse,
   CanvasChange,
   CanvasGrantSave,
   CanvasItem,
@@ -50,7 +56,9 @@ import type {
   CanvasSave,
   CanvasVersionDiff,
   CanvasVersionList,
+  CleanupExpiredAnalysisCacheParams,
   Confirmation,
+  CreateScheduleRequest,
   DashboardChange,
   DashboardCreate,
   DashboardDataQuery,
@@ -72,6 +80,7 @@ import type {
   DeleteAnalysisDatasetParams,
   DeleteAnalysisReportParams,
   DeleteAnalysisRuleSetParams,
+  DeleteAnalysisScheduleParams,
   DeleteAnalysisSubflowParams,
   DerivedDatasetChange,
   DerivedDatasetCreate,
@@ -89,14 +98,19 @@ import type {
   DynamicReportRenderResponse,
   ErrorResponse,
   ExcelPreview,
+  ExpiredCacheCleanupResponse,
   ExportAnalysisReportSnapshotParams,
   FileBatchAppend,
   FileBatchChange,
   FileBatchList,
   FileDatasetChange,
   FileDatasetCreate,
+  GenerateProactiveInsightsRequest,
+  GetAnalysisAutonomousBudgetParams,
   GetAnalysisDraftParams,
   InspectAnalysisExcelBody,
+  ListAnalysisAutonomousTasksParams,
+  ListAnalysisCanvasCacheParams,
   ListAnalysisCanvasRunsParams,
   ListAnalysisCanvasesParams,
   ListAnalysisDashboardsParams,
@@ -106,10 +120,15 @@ import type {
   ListAnalysisNodeCommentsParams,
   ListAnalysisReportsParams,
   ListAnalysisRuleSetsParams,
+  ListAnalysisScheduleRunsParams,
+  ListAnalysisSchedulesParams,
   ListAnalysisSubflowsParams,
   NodeTypes,
+  PauseAnalysisScheduleParams,
+  ProactiveInsightsResponse,
   ProposalRequest,
   ProposalReview,
+  PurgeAnalysisCanvasCacheParams,
   ReportChange,
   ReportCreate,
   ReportDeleteResponse,
@@ -119,6 +138,8 @@ import type {
   ReportSnapshotDetail,
   ReportSnapshotList,
   ReportUpdate,
+  ResumeAnalysisScheduleParams,
+  ReviewScheduleRunRequest,
   RuleImpactReport,
   RuleSetChange,
   RuleSetCreate,
@@ -128,11 +149,20 @@ import type {
   RuleVersionPublish,
   Run,
   RunStatus,
+  ScheduleDeleteResponse,
+  ScheduleItem,
+  ScheduleListResponse,
+  ScheduleRunItem,
+  ScheduleRunListResponse,
+  StartAutonomousTaskRequest,
+  StepAutonomousTaskRequest,
   SubflowChange,
   SubflowCreate,
   SubflowItem,
   SubflowList,
-  SubflowUpdate
+  SubflowUpdate,
+  TriggerScheduleRequest,
+  UpdateScheduleRequest
 } from '../../model';
 
 import { apiFetch } from '../../../../lib/api-client';
@@ -8178,6 +8208,2589 @@ export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeo
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getExportAnalysisReportSnapshotQueryOptions(reportId,publishVersion,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAnalysisCanvasCacheResponse200 = {
+  data: CanvasCacheListResponse
+  status: 200
+}
+
+export type listAnalysisCanvasCacheResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisCanvasCacheResponseSuccess = (listAnalysisCanvasCacheResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisCanvasCacheResponseError = (listAnalysisCanvasCacheResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisCanvasCacheResponse = (listAnalysisCanvasCacheResponseSuccess | listAnalysisCanvasCacheResponseError)
+
+export const getListAnalysisCanvasCacheUrl = (canvasId: string,
+    params?: ListAnalysisCanvasCacheParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/canvases/${canvasId}/cache?${stringifiedParams}` : `/api/v1/tenant/analysis/canvases/${canvasId}/cache`
+}
+
+/**
+ * @summary 查看指定画布当前有效的节点增量缓存条目（默认仅本人范围）
+ */
+export const listAnalysisCanvasCache = async (canvasId: string,
+    params?: ListAnalysisCanvasCacheParams, options?: RequestInit): Promise<listAnalysisCanvasCacheResponse> => {
+
+  return apiFetch<listAnalysisCanvasCacheResponse>(getListAnalysisCanvasCacheUrl(canvasId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisCanvasCacheQueryKey = (canvasId: string,
+    params?: ListAnalysisCanvasCacheParams,) => {
+    return [
+    `/api/v1/tenant/analysis/canvases/${canvasId}/cache`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisCanvasCacheQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError = ErrorResponse>(canvasId: string,
+    params?: ListAnalysisCanvasCacheParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisCanvasCacheQueryKey(canvasId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisCanvasCache>>> = ({ signal }) => listAnalysisCanvasCache(canvasId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: canvasId !== null && canvasId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisCanvasCacheQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisCanvasCache>>>
+export type ListAnalysisCanvasCacheQueryError = ErrorResponse
+
+
+/** @summary 查看指定画布当前有效的节点增量缓存条目（默认仅本人范围） */
+export function useListAnalysisCanvasCache<TData = Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError = ErrorResponse>(
+ canvasId: string,
+    params: undefined |  ListAnalysisCanvasCacheParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisCanvasCache>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisCanvasCache>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定画布当前有效的节点增量缓存条目（默认仅本人范围） */
+export function useListAnalysisCanvasCache<TData = Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisCanvasCacheParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisCanvasCache>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisCanvasCache>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定画布当前有效的节点增量缓存条目（默认仅本人范围） */
+export function useListAnalysisCanvasCache<TData = Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisCanvasCacheParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定画布当前有效的节点增量缓存条目（默认仅本人范围） */
+export function useListAnalysisCanvasCache<TData = Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError = ErrorResponse>(
+ canvasId: string,
+    params?: ListAnalysisCanvasCacheParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisCanvasCache>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisCanvasCacheQueryOptions(canvasId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type purgeAnalysisCanvasCacheResponse200 = {
+  data: CanvasCachePurgeResponse
+  status: 200
+}
+
+export type purgeAnalysisCanvasCacheResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type purgeAnalysisCanvasCacheResponseSuccess = (purgeAnalysisCanvasCacheResponse200) & {
+  headers: Headers;
+};
+export type purgeAnalysisCanvasCacheResponseError = (purgeAnalysisCanvasCacheResponseDefault) & {
+  headers: Headers;
+};
+
+export type purgeAnalysisCanvasCacheResponse = (purgeAnalysisCanvasCacheResponseSuccess | purgeAnalysisCanvasCacheResponseError)
+
+export const getPurgeAnalysisCanvasCacheUrl = (canvasId: string,
+    params?: PurgeAnalysisCanvasCacheParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/canvases/${canvasId}/cache?${stringifiedParams}` : `/api/v1/tenant/analysis/canvases/${canvasId}/cache`
+}
+
+/**
+ * @summary 手动清除指定画布的节点增量缓存并回收托管文件
+ */
+export const purgeAnalysisCanvasCache = async (canvasId: string,
+    params?: PurgeAnalysisCanvasCacheParams, options?: RequestInit): Promise<purgeAnalysisCanvasCacheResponse> => {
+
+  return apiFetch<purgeAnalysisCanvasCacheResponse>(getPurgeAnalysisCanvasCacheUrl(canvasId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getPurgeAnalysisCanvasCacheMutationKey = () => ['purgeAnalysisCanvasCache'] as const;
+
+export const getPurgeAnalysisCanvasCacheMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof purgeAnalysisCanvasCache>>, TError,PurgeAnalysisCanvasCacheMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof purgeAnalysisCanvasCache>>, TError,PurgeAnalysisCanvasCacheMutationVariables, TContext> => {
+
+const mutationKey = getPurgeAnalysisCanvasCacheMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof purgeAnalysisCanvasCache>>, PurgeAnalysisCanvasCacheMutationVariables> = (props) => {
+          const {canvasId,params} = props ?? {};
+
+          return  purgeAnalysisCanvasCache(canvasId,params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PurgeAnalysisCanvasCacheMutationResult = NonNullable<Awaited<ReturnType<typeof purgeAnalysisCanvasCache>>>
+
+    export type PurgeAnalysisCanvasCacheMutationError = ErrorResponse
+    export type PurgeAnalysisCanvasCacheMutationVariables = {canvasId: string;params?: PurgeAnalysisCanvasCacheParams}
+
+    /** @summary 手动清除指定画布的节点增量缓存并回收托管文件 */
+export const usePurgeAnalysisCanvasCache = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof purgeAnalysisCanvasCache>>, TError,PurgeAnalysisCanvasCacheMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof purgeAnalysisCanvasCache>>,
+        TError,
+        PurgeAnalysisCanvasCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPurgeAnalysisCanvasCacheMutationOptions(options), queryClient);
+    }
+    export type cleanupExpiredAnalysisCacheResponse200 = {
+  data: ExpiredCacheCleanupResponse
+  status: 200
+}
+
+export type cleanupExpiredAnalysisCacheResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type cleanupExpiredAnalysisCacheResponseSuccess = (cleanupExpiredAnalysisCacheResponse200) & {
+  headers: Headers;
+};
+export type cleanupExpiredAnalysisCacheResponseError = (cleanupExpiredAnalysisCacheResponseDefault) & {
+  headers: Headers;
+};
+
+export type cleanupExpiredAnalysisCacheResponse = (cleanupExpiredAnalysisCacheResponseSuccess | cleanupExpiredAnalysisCacheResponseError)
+
+export const getCleanupExpiredAnalysisCacheUrl = (params?: CleanupExpiredAnalysisCacheParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/cache/cleanup?${stringifiedParams}` : `/api/v1/tenant/analysis/cache/cleanup`
+}
+
+/**
+ * @summary 批量清理本租户已过期的节点增量缓存并回收托管文件
+ */
+export const cleanupExpiredAnalysisCache = async (params?: CleanupExpiredAnalysisCacheParams, options?: RequestInit): Promise<cleanupExpiredAnalysisCacheResponse> => {
+
+  return apiFetch<cleanupExpiredAnalysisCacheResponse>(getCleanupExpiredAnalysisCacheUrl(params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCleanupExpiredAnalysisCacheMutationKey = () => ['cleanupExpiredAnalysisCache'] as const;
+
+export const getCleanupExpiredAnalysisCacheMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cleanupExpiredAnalysisCache>>, TError,CleanupExpiredAnalysisCacheMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof cleanupExpiredAnalysisCache>>, TError,CleanupExpiredAnalysisCacheMutationVariables, TContext> => {
+
+const mutationKey = getCleanupExpiredAnalysisCacheMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cleanupExpiredAnalysisCache>>, CleanupExpiredAnalysisCacheMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  cleanupExpiredAnalysisCache(params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CleanupExpiredAnalysisCacheMutationResult = NonNullable<Awaited<ReturnType<typeof cleanupExpiredAnalysisCache>>>
+
+    export type CleanupExpiredAnalysisCacheMutationError = ErrorResponse
+    export type CleanupExpiredAnalysisCacheMutationVariables = {params?: CleanupExpiredAnalysisCacheParams}
+
+    /** @summary 批量清理本租户已过期的节点增量缓存并回收托管文件 */
+export const useCleanupExpiredAnalysisCache = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cleanupExpiredAnalysisCache>>, TError,CleanupExpiredAnalysisCacheMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cleanupExpiredAnalysisCache>>,
+        TError,
+        CleanupExpiredAnalysisCacheMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCleanupExpiredAnalysisCacheMutationOptions(options), queryClient);
+    }
+    export type listAnalysisSchedulesResponse200 = {
+  data: ScheduleListResponse
+  status: 200
+}
+
+export type listAnalysisSchedulesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisSchedulesResponseSuccess = (listAnalysisSchedulesResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisSchedulesResponseError = (listAnalysisSchedulesResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisSchedulesResponse = (listAnalysisSchedulesResponseSuccess | listAnalysisSchedulesResponseError)
+
+export const getListAnalysisSchedulesUrl = (params?: ListAnalysisSchedulesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/schedules?${stringifiedParams}` : `/api/v1/tenant/analysis/schedules`
+}
+
+/**
+ * @summary 列出当前用户可见的分析定时与触发调度
+ */
+export const listAnalysisSchedules = async (params?: ListAnalysisSchedulesParams, options?: RequestInit): Promise<listAnalysisSchedulesResponse> => {
+
+  return apiFetch<listAnalysisSchedulesResponse>(getListAnalysisSchedulesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisSchedulesQueryKey = (params?: ListAnalysisSchedulesParams,) => {
+    return [
+    `/api/v1/tenant/analysis/schedules`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisSchedulesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisSchedules>>, TError = ErrorResponse>(params?: ListAnalysisSchedulesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisSchedules>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisSchedulesQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisSchedules>>> = ({ signal }) => listAnalysisSchedules(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisSchedules>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisSchedulesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisSchedules>>>
+export type ListAnalysisSchedulesQueryError = ErrorResponse
+
+
+/** @summary 列出当前用户可见的分析定时与触发调度 */
+export function useListAnalysisSchedules<TData = Awaited<ReturnType<typeof listAnalysisSchedules>>, TError = ErrorResponse>(
+ params: undefined |  ListAnalysisSchedulesParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisSchedules>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisSchedules>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisSchedules>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户可见的分析定时与触发调度 */
+export function useListAnalysisSchedules<TData = Awaited<ReturnType<typeof listAnalysisSchedules>>, TError = ErrorResponse>(
+ params?: ListAnalysisSchedulesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisSchedules>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisSchedules>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisSchedules>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户可见的分析定时与触发调度 */
+export function useListAnalysisSchedules<TData = Awaited<ReturnType<typeof listAnalysisSchedules>>, TError = ErrorResponse>(
+ params?: ListAnalysisSchedulesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisSchedules>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户可见的分析定时与触发调度 */
+export function useListAnalysisSchedules<TData = Awaited<ReturnType<typeof listAnalysisSchedules>>, TError = ErrorResponse>(
+ params?: ListAnalysisSchedulesParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisSchedules>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisSchedulesQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type createAnalysisScheduleResponse200 = {
+  data: ScheduleItem
+  status: 200
+}
+
+export type createAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type createAnalysisScheduleResponseSuccess = (createAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type createAnalysisScheduleResponseError = (createAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type createAnalysisScheduleResponse = (createAnalysisScheduleResponseSuccess | createAnalysisScheduleResponseError)
+
+export const getCreateAnalysisScheduleUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/schedules`
+}
+
+/**
+ * @summary 新建分析定时或数据更新触发调度（禁止绑定含临时 Excel 的资产）
+ */
+export const createAnalysisSchedule = async (createScheduleRequest: CreateScheduleRequest, options?: RequestInit): Promise<createAnalysisScheduleResponse> => {
+
+  return apiFetch<createAnalysisScheduleResponse>(getCreateAnalysisScheduleUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(createScheduleRequest)
+  }
+);}
+
+
+
+
+
+export const getCreateAnalysisScheduleMutationKey = () => ['createAnalysisSchedule'] as const;
+
+export const getCreateAnalysisScheduleMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisSchedule>>, TError,CreateAnalysisScheduleMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof createAnalysisSchedule>>, TError,CreateAnalysisScheduleMutationVariables, TContext> => {
+
+const mutationKey = getCreateAnalysisScheduleMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAnalysisSchedule>>, CreateAnalysisScheduleMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAnalysisSchedule(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAnalysisScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof createAnalysisSchedule>>>
+    export type CreateAnalysisScheduleMutationBody = CreateScheduleRequest
+    export type CreateAnalysisScheduleMutationError = ErrorResponse
+    export type CreateAnalysisScheduleMutationVariables = {data: CreateScheduleRequest}
+
+    /** @summary 新建分析定时或数据更新触发调度（禁止绑定含临时 Excel 的资产） */
+export const useCreateAnalysisSchedule = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisSchedule>>, TError,CreateAnalysisScheduleMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAnalysisSchedule>>,
+        TError,
+        CreateAnalysisScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAnalysisScheduleMutationOptions(options), queryClient);
+    }
+    export type getAnalysisScheduleResponse200 = {
+  data: ScheduleItem
+  status: 200
+}
+
+export type getAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisScheduleResponseSuccess = (getAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisScheduleResponseError = (getAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisScheduleResponse = (getAnalysisScheduleResponseSuccess | getAnalysisScheduleResponseError)
+
+export const getGetAnalysisScheduleUrl = (scheduleId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/schedules/${scheduleId}`
+}
+
+/**
+ * @summary 查看单个分析调度详情
+ */
+export const getAnalysisSchedule = async (scheduleId: string, options?: RequestInit): Promise<getAnalysisScheduleResponse> => {
+
+  return apiFetch<getAnalysisScheduleResponse>(getGetAnalysisScheduleUrl(scheduleId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisScheduleQueryKey = (scheduleId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/schedules/${scheduleId}`
+    ] as const;
+    }
+
+
+export const getGetAnalysisScheduleQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisSchedule>>, TError = ErrorResponse>(scheduleId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisSchedule>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisScheduleQueryKey(scheduleId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisSchedule>>> = ({ signal }) => getAnalysisSchedule(scheduleId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: scheduleId !== null && scheduleId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisSchedule>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisScheduleQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisSchedule>>>
+export type GetAnalysisScheduleQueryError = ErrorResponse
+
+
+/** @summary 查看单个分析调度详情 */
+export function useGetAnalysisSchedule<TData = Awaited<ReturnType<typeof getAnalysisSchedule>>, TError = ErrorResponse>(
+ scheduleId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisSchedule>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisSchedule>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisSchedule>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个分析调度详情 */
+export function useGetAnalysisSchedule<TData = Awaited<ReturnType<typeof getAnalysisSchedule>>, TError = ErrorResponse>(
+ scheduleId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisSchedule>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisSchedule>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisSchedule>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个分析调度详情 */
+export function useGetAnalysisSchedule<TData = Awaited<ReturnType<typeof getAnalysisSchedule>>, TError = ErrorResponse>(
+ scheduleId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisSchedule>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看单个分析调度详情 */
+export function useGetAnalysisSchedule<TData = Awaited<ReturnType<typeof getAnalysisSchedule>>, TError = ErrorResponse>(
+ scheduleId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisSchedule>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisScheduleQueryOptions(scheduleId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type updateAnalysisScheduleResponse200 = {
+  data: ScheduleItem
+  status: 200
+}
+
+export type updateAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type updateAnalysisScheduleResponseSuccess = (updateAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type updateAnalysisScheduleResponseError = (updateAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateAnalysisScheduleResponse = (updateAnalysisScheduleResponseSuccess | updateAnalysisScheduleResponseError)
+
+export const getUpdateAnalysisScheduleUrl = (scheduleId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/schedules/${scheduleId}`
+}
+
+/**
+ * @summary 更新分析调度配置（带乐观锁 expected_version）
+ */
+export const updateAnalysisSchedule = async (scheduleId: string,
+    updateScheduleRequest: UpdateScheduleRequest, options?: RequestInit): Promise<updateAnalysisScheduleResponse> => {
+
+  return apiFetch<updateAnalysisScheduleResponse>(getUpdateAnalysisScheduleUrl(scheduleId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateScheduleRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateAnalysisScheduleMutationKey = () => ['updateAnalysisSchedule'] as const;
+
+export const getUpdateAnalysisScheduleMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisSchedule>>, TError,UpdateAnalysisScheduleMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisSchedule>>, TError,UpdateAnalysisScheduleMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAnalysisScheduleMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAnalysisSchedule>>, UpdateAnalysisScheduleMutationVariables> = (props) => {
+          const {scheduleId,data} = props ?? {};
+
+          return  updateAnalysisSchedule(scheduleId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAnalysisScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof updateAnalysisSchedule>>>
+    export type UpdateAnalysisScheduleMutationBody = UpdateScheduleRequest
+    export type UpdateAnalysisScheduleMutationError = ErrorResponse
+    export type UpdateAnalysisScheduleMutationVariables = {scheduleId: string;data: UpdateScheduleRequest}
+
+    /** @summary 更新分析调度配置（带乐观锁 expected_version） */
+export const useUpdateAnalysisSchedule = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAnalysisSchedule>>, TError,UpdateAnalysisScheduleMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAnalysisSchedule>>,
+        TError,
+        UpdateAnalysisScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAnalysisScheduleMutationOptions(options), queryClient);
+    }
+    export type deleteAnalysisScheduleResponse200 = {
+  data: ScheduleDeleteResponse
+  status: 200
+}
+
+export type deleteAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type deleteAnalysisScheduleResponseSuccess = (deleteAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type deleteAnalysisScheduleResponseError = (deleteAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type deleteAnalysisScheduleResponse = (deleteAnalysisScheduleResponseSuccess | deleteAnalysisScheduleResponseError)
+
+export const getDeleteAnalysisScheduleUrl = (scheduleId: string,
+    params?: DeleteAnalysisScheduleParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/schedules/${scheduleId}?${stringifiedParams}` : `/api/v1/tenant/analysis/schedules/${scheduleId}`
+}
+
+/**
+ * @summary 删除分析调度及其历史运行台账
+ */
+export const deleteAnalysisSchedule = async (scheduleId: string,
+    params?: DeleteAnalysisScheduleParams, options?: RequestInit): Promise<deleteAnalysisScheduleResponse> => {
+
+  return apiFetch<deleteAnalysisScheduleResponse>(getDeleteAnalysisScheduleUrl(scheduleId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAnalysisScheduleMutationKey = () => ['deleteAnalysisSchedule'] as const;
+
+export const getDeleteAnalysisScheduleMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisSchedule>>, TError,DeleteAnalysisScheduleMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisSchedule>>, TError,DeleteAnalysisScheduleMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAnalysisScheduleMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAnalysisSchedule>>, DeleteAnalysisScheduleMutationVariables> = (props) => {
+          const {scheduleId,params} = props ?? {};
+
+          return  deleteAnalysisSchedule(scheduleId,params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAnalysisScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAnalysisSchedule>>>
+
+    export type DeleteAnalysisScheduleMutationError = ErrorResponse
+    export type DeleteAnalysisScheduleMutationVariables = {scheduleId: string;params?: DeleteAnalysisScheduleParams}
+
+    /** @summary 删除分析调度及其历史运行台账 */
+export const useDeleteAnalysisSchedule = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAnalysisSchedule>>, TError,DeleteAnalysisScheduleMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAnalysisSchedule>>,
+        TError,
+        DeleteAnalysisScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAnalysisScheduleMutationOptions(options), queryClient);
+    }
+    export type pauseAnalysisScheduleResponse200 = {
+  data: ScheduleItem
+  status: 200
+}
+
+export type pauseAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type pauseAnalysisScheduleResponseSuccess = (pauseAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type pauseAnalysisScheduleResponseError = (pauseAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type pauseAnalysisScheduleResponse = (pauseAnalysisScheduleResponseSuccess | pauseAnalysisScheduleResponseError)
+
+export const getPauseAnalysisScheduleUrl = (scheduleId: string,
+    params?: PauseAnalysisScheduleParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/schedules/${scheduleId}/pause?${stringifiedParams}` : `/api/v1/tenant/analysis/schedules/${scheduleId}/pause`
+}
+
+/**
+ * @summary 暂停分析调度
+ */
+export const pauseAnalysisSchedule = async (scheduleId: string,
+    params?: PauseAnalysisScheduleParams, options?: RequestInit): Promise<pauseAnalysisScheduleResponse> => {
+
+  return apiFetch<pauseAnalysisScheduleResponse>(getPauseAnalysisScheduleUrl(scheduleId,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPauseAnalysisScheduleMutationKey = () => ['pauseAnalysisSchedule'] as const;
+
+export const getPauseAnalysisScheduleMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseAnalysisSchedule>>, TError,PauseAnalysisScheduleMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof pauseAnalysisSchedule>>, TError,PauseAnalysisScheduleMutationVariables, TContext> => {
+
+const mutationKey = getPauseAnalysisScheduleMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pauseAnalysisSchedule>>, PauseAnalysisScheduleMutationVariables> = (props) => {
+          const {scheduleId,params} = props ?? {};
+
+          return  pauseAnalysisSchedule(scheduleId,params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PauseAnalysisScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof pauseAnalysisSchedule>>>
+
+    export type PauseAnalysisScheduleMutationError = ErrorResponse
+    export type PauseAnalysisScheduleMutationVariables = {scheduleId: string;params?: PauseAnalysisScheduleParams}
+
+    /** @summary 暂停分析调度 */
+export const usePauseAnalysisSchedule = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseAnalysisSchedule>>, TError,PauseAnalysisScheduleMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof pauseAnalysisSchedule>>,
+        TError,
+        PauseAnalysisScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPauseAnalysisScheduleMutationOptions(options), queryClient);
+    }
+    export type resumeAnalysisScheduleResponse200 = {
+  data: ScheduleItem
+  status: 200
+}
+
+export type resumeAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type resumeAnalysisScheduleResponseSuccess = (resumeAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type resumeAnalysisScheduleResponseError = (resumeAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type resumeAnalysisScheduleResponse = (resumeAnalysisScheduleResponseSuccess | resumeAnalysisScheduleResponseError)
+
+export const getResumeAnalysisScheduleUrl = (scheduleId: string,
+    params?: ResumeAnalysisScheduleParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/schedules/${scheduleId}/resume?${stringifiedParams}` : `/api/v1/tenant/analysis/schedules/${scheduleId}/resume`
+}
+
+/**
+ * @summary 恢复分析调度（恢复前重验资产与无临时 Excel 约束）
+ */
+export const resumeAnalysisSchedule = async (scheduleId: string,
+    params?: ResumeAnalysisScheduleParams, options?: RequestInit): Promise<resumeAnalysisScheduleResponse> => {
+
+  return apiFetch<resumeAnalysisScheduleResponse>(getResumeAnalysisScheduleUrl(scheduleId,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getResumeAnalysisScheduleMutationKey = () => ['resumeAnalysisSchedule'] as const;
+
+export const getResumeAnalysisScheduleMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeAnalysisSchedule>>, TError,ResumeAnalysisScheduleMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof resumeAnalysisSchedule>>, TError,ResumeAnalysisScheduleMutationVariables, TContext> => {
+
+const mutationKey = getResumeAnalysisScheduleMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resumeAnalysisSchedule>>, ResumeAnalysisScheduleMutationVariables> = (props) => {
+          const {scheduleId,params} = props ?? {};
+
+          return  resumeAnalysisSchedule(scheduleId,params,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResumeAnalysisScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof resumeAnalysisSchedule>>>
+
+    export type ResumeAnalysisScheduleMutationError = ErrorResponse
+    export type ResumeAnalysisScheduleMutationVariables = {scheduleId: string;params?: ResumeAnalysisScheduleParams}
+
+    /** @summary 恢复分析调度（恢复前重验资产与无临时 Excel 约束） */
+export const useResumeAnalysisSchedule = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeAnalysisSchedule>>, TError,ResumeAnalysisScheduleMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resumeAnalysisSchedule>>,
+        TError,
+        ResumeAnalysisScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResumeAnalysisScheduleMutationOptions(options), queryClient);
+    }
+    export type listAnalysisScheduleRunsResponse200 = {
+  data: ScheduleRunListResponse
+  status: 200
+}
+
+export type listAnalysisScheduleRunsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisScheduleRunsResponseSuccess = (listAnalysisScheduleRunsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisScheduleRunsResponseError = (listAnalysisScheduleRunsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisScheduleRunsResponse = (listAnalysisScheduleRunsResponseSuccess | listAnalysisScheduleRunsResponseError)
+
+export const getListAnalysisScheduleRunsUrl = (scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/schedules/${scheduleId}/runs?${stringifiedParams}` : `/api/v1/tenant/analysis/schedules/${scheduleId}/runs`
+}
+
+/**
+ * @summary 查看指定调度的历史执行与幂等交付台账
+ */
+export const listAnalysisScheduleRuns = async (scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams, options?: RequestInit): Promise<listAnalysisScheduleRunsResponse> => {
+
+  return apiFetch<listAnalysisScheduleRunsResponse>(getListAnalysisScheduleRunsUrl(scheduleId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisScheduleRunsQueryKey = (scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/schedules/${scheduleId}/runs`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisScheduleRunsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError = ErrorResponse>(scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisScheduleRunsQueryKey(scheduleId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>> = ({ signal }) => listAnalysisScheduleRuns(scheduleId,params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: scheduleId !== null && scheduleId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisScheduleRunsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>>
+export type ListAnalysisScheduleRunsQueryError = ErrorResponse
+
+
+/** @summary 查看指定调度的历史执行与幂等交付台账 */
+export function useListAnalysisScheduleRuns<TData = Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError = ErrorResponse>(
+ scheduleId: string,
+    params: undefined |  ListAnalysisScheduleRunsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisScheduleRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisScheduleRuns>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定调度的历史执行与幂等交付台账 */
+export function useListAnalysisScheduleRuns<TData = Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError = ErrorResponse>(
+ scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisScheduleRuns>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisScheduleRuns>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定调度的历史执行与幂等交付台账 */
+export function useListAnalysisScheduleRuns<TData = Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError = ErrorResponse>(
+ scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定调度的历史执行与幂等交付台账 */
+export function useListAnalysisScheduleRuns<TData = Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError = ErrorResponse>(
+ scheduleId: string,
+    params?: ListAnalysisScheduleRunsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisScheduleRuns>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisScheduleRunsQueryOptions(scheduleId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type triggerAnalysisScheduleResponse200 = {
+  data: ScheduleRunItem
+  status: 200
+}
+
+export type triggerAnalysisScheduleResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type triggerAnalysisScheduleResponseSuccess = (triggerAnalysisScheduleResponse200) & {
+  headers: Headers;
+};
+export type triggerAnalysisScheduleResponseError = (triggerAnalysisScheduleResponseDefault) & {
+  headers: Headers;
+};
+
+export type triggerAnalysisScheduleResponse = (triggerAnalysisScheduleResponseSuccess | triggerAnalysisScheduleResponseError)
+
+export const getTriggerAnalysisScheduleUrl = (scheduleId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/schedules/${scheduleId}/trigger`
+}
+
+/**
+ * @summary 手动或幂等触发调度执行（执行前重验实时权限；自动报告仅生成待复核草稿）
+ */
+export const triggerAnalysisSchedule = async (scheduleId: string,
+    triggerScheduleRequest: TriggerScheduleRequest, options?: RequestInit): Promise<triggerAnalysisScheduleResponse> => {
+
+  return apiFetch<triggerAnalysisScheduleResponse>(getTriggerAnalysisScheduleUrl(scheduleId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(triggerScheduleRequest)
+  }
+);}
+
+
+
+
+
+export const getTriggerAnalysisScheduleMutationKey = () => ['triggerAnalysisSchedule'] as const;
+
+export const getTriggerAnalysisScheduleMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof triggerAnalysisSchedule>>, TError,TriggerAnalysisScheduleMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof triggerAnalysisSchedule>>, TError,TriggerAnalysisScheduleMutationVariables, TContext> => {
+
+const mutationKey = getTriggerAnalysisScheduleMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof triggerAnalysisSchedule>>, TriggerAnalysisScheduleMutationVariables> = (props) => {
+          const {scheduleId,data} = props ?? {};
+
+          return  triggerAnalysisSchedule(scheduleId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TriggerAnalysisScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof triggerAnalysisSchedule>>>
+    export type TriggerAnalysisScheduleMutationBody = TriggerScheduleRequest
+    export type TriggerAnalysisScheduleMutationError = ErrorResponse
+    export type TriggerAnalysisScheduleMutationVariables = {scheduleId: string;data: TriggerScheduleRequest}
+
+    /** @summary 手动或幂等触发调度执行（执行前重验实时权限；自动报告仅生成待复核草稿） */
+export const useTriggerAnalysisSchedule = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof triggerAnalysisSchedule>>, TError,TriggerAnalysisScheduleMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof triggerAnalysisSchedule>>,
+        TError,
+        TriggerAnalysisScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTriggerAnalysisScheduleMutationOptions(options), queryClient);
+    }
+    export type reviewAnalysisScheduleRunResponse200 = {
+  data: ScheduleRunItem
+  status: 200
+}
+
+export type reviewAnalysisScheduleRunResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type reviewAnalysisScheduleRunResponseSuccess = (reviewAnalysisScheduleRunResponse200) & {
+  headers: Headers;
+};
+export type reviewAnalysisScheduleRunResponseError = (reviewAnalysisScheduleRunResponseDefault) & {
+  headers: Headers;
+};
+
+export type reviewAnalysisScheduleRunResponse = (reviewAnalysisScheduleRunResponseSuccess | reviewAnalysisScheduleRunResponseError)
+
+export const getReviewAnalysisScheduleRunUrl = (scheduleId: string,
+    runId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/schedules/${scheduleId}/runs/${runId}/review`
+}
+
+/**
+ * @summary 自动定期报告人工复核门禁（approve 发布不可变静态快照 / reject 驳回不发布）
+ */
+export const reviewAnalysisScheduleRun = async (scheduleId: string,
+    runId: string,
+    reviewScheduleRunRequest: ReviewScheduleRunRequest, options?: RequestInit): Promise<reviewAnalysisScheduleRunResponse> => {
+
+  return apiFetch<reviewAnalysisScheduleRunResponse>(getReviewAnalysisScheduleRunUrl(scheduleId,runId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(reviewScheduleRunRequest)
+  }
+);}
+
+
+
+
+
+export const getReviewAnalysisScheduleRunMutationKey = () => ['reviewAnalysisScheduleRun'] as const;
+
+export const getReviewAnalysisScheduleRunMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviewAnalysisScheduleRun>>, TError,ReviewAnalysisScheduleRunMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof reviewAnalysisScheduleRun>>, TError,ReviewAnalysisScheduleRunMutationVariables, TContext> => {
+
+const mutationKey = getReviewAnalysisScheduleRunMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof reviewAnalysisScheduleRun>>, ReviewAnalysisScheduleRunMutationVariables> = (props) => {
+          const {scheduleId,runId,data} = props ?? {};
+
+          return  reviewAnalysisScheduleRun(scheduleId,runId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReviewAnalysisScheduleRunMutationResult = NonNullable<Awaited<ReturnType<typeof reviewAnalysisScheduleRun>>>
+    export type ReviewAnalysisScheduleRunMutationBody = ReviewScheduleRunRequest
+    export type ReviewAnalysisScheduleRunMutationError = ErrorResponse
+    export type ReviewAnalysisScheduleRunMutationVariables = {scheduleId: string;runId: string;data: ReviewScheduleRunRequest}
+
+    /** @summary 自动定期报告人工复核门禁（approve 发布不可变静态快照 / reject 驳回不发布） */
+export const useReviewAnalysisScheduleRun = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof reviewAnalysisScheduleRun>>, TError,ReviewAnalysisScheduleRunMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof reviewAnalysisScheduleRun>>,
+        TError,
+        ReviewAnalysisScheduleRunMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReviewAnalysisScheduleRunMutationOptions(options), queryClient);
+    }
+    export type listAnalysisAutonomousTasksResponse200 = {
+  data: AutonomousTaskListResponse
+  status: 200
+}
+
+export type listAnalysisAutonomousTasksResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisAutonomousTasksResponseSuccess = (listAnalysisAutonomousTasksResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisAutonomousTasksResponseError = (listAnalysisAutonomousTasksResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisAutonomousTasksResponse = (listAnalysisAutonomousTasksResponseSuccess | listAnalysisAutonomousTasksResponseError)
+
+export const getListAnalysisAutonomousTasksUrl = (params?: ListAnalysisAutonomousTasksParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/autonomous/tasks?${stringifiedParams}` : `/api/v1/tenant/analysis/autonomous/tasks`
+}
+
+/**
+ * @summary 列出当前用户有界自主探索与主动洞察任务
+ */
+export const listAnalysisAutonomousTasks = async (params?: ListAnalysisAutonomousTasksParams, options?: RequestInit): Promise<listAnalysisAutonomousTasksResponse> => {
+
+  return apiFetch<listAnalysisAutonomousTasksResponse>(getListAnalysisAutonomousTasksUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisAutonomousTasksQueryKey = (params?: ListAnalysisAutonomousTasksParams,) => {
+    return [
+    `/api/v1/tenant/analysis/autonomous/tasks`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisAutonomousTasksQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError = ErrorResponse>(params?: ListAnalysisAutonomousTasksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisAutonomousTasksQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>> = ({ signal }) => listAnalysisAutonomousTasks(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisAutonomousTasksQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>>
+export type ListAnalysisAutonomousTasksQueryError = ErrorResponse
+
+
+/** @summary 列出当前用户有界自主探索与主动洞察任务 */
+export function useListAnalysisAutonomousTasks<TData = Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError = ErrorResponse>(
+ params: undefined |  ListAnalysisAutonomousTasksParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户有界自主探索与主动洞察任务 */
+export function useListAnalysisAutonomousTasks<TData = Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError = ErrorResponse>(
+ params?: ListAnalysisAutonomousTasksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户有界自主探索与主动洞察任务 */
+export function useListAnalysisAutonomousTasks<TData = Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError = ErrorResponse>(
+ params?: ListAnalysisAutonomousTasksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 列出当前用户有界自主探索与主动洞察任务 */
+export function useListAnalysisAutonomousTasks<TData = Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError = ErrorResponse>(
+ params?: ListAnalysisAutonomousTasksParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisAutonomousTasks>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisAutonomousTasksQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type startAnalysisAutonomousTaskResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type startAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type startAnalysisAutonomousTaskResponseSuccess = (startAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type startAnalysisAutonomousTaskResponseError = (startAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type startAnalysisAutonomousTaskResponse = (startAnalysisAutonomousTaskResponseSuccess | startAnalysisAutonomousTaskResponseError)
+
+export const getStartAnalysisAutonomousTaskUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks`
+}
+
+/**
+ * @summary 启动有界预算 AI 自主探索任务（仅操作独立工作副本，绝不修改正式画布）
+ */
+export const startAnalysisAutonomousTask = async (startAutonomousTaskRequest: StartAutonomousTaskRequest, options?: RequestInit): Promise<startAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<startAnalysisAutonomousTaskResponse>(getStartAnalysisAutonomousTaskUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(startAutonomousTaskRequest)
+  }
+);}
+
+
+
+
+
+export const getStartAnalysisAutonomousTaskMutationKey = () => ['startAnalysisAutonomousTask'] as const;
+
+export const getStartAnalysisAutonomousTaskMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAnalysisAutonomousTask>>, TError,StartAnalysisAutonomousTaskMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof startAnalysisAutonomousTask>>, TError,StartAnalysisAutonomousTaskMutationVariables, TContext> => {
+
+const mutationKey = getStartAnalysisAutonomousTaskMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startAnalysisAutonomousTask>>, StartAnalysisAutonomousTaskMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  startAnalysisAutonomousTask(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartAnalysisAutonomousTaskMutationResult = NonNullable<Awaited<ReturnType<typeof startAnalysisAutonomousTask>>>
+    export type StartAnalysisAutonomousTaskMutationBody = StartAutonomousTaskRequest
+    export type StartAnalysisAutonomousTaskMutationError = ErrorResponse
+    export type StartAnalysisAutonomousTaskMutationVariables = {data: StartAutonomousTaskRequest}
+
+    /** @summary 启动有界预算 AI 自主探索任务（仅操作独立工作副本，绝不修改正式画布） */
+export const useStartAnalysisAutonomousTask = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAnalysisAutonomousTask>>, TError,StartAnalysisAutonomousTaskMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof startAnalysisAutonomousTask>>,
+        TError,
+        StartAnalysisAutonomousTaskMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStartAnalysisAutonomousTaskMutationOptions(options), queryClient);
+    }
+    export type getAnalysisAutonomousTaskResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type getAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisAutonomousTaskResponseSuccess = (getAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisAutonomousTaskResponseError = (getAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisAutonomousTaskResponse = (getAnalysisAutonomousTaskResponseSuccess | getAnalysisAutonomousTaskResponseError)
+
+export const getGetAnalysisAutonomousTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}`
+}
+
+/**
+ * @summary 查看自主探索任务工作副本、步骤轨迹与分级发现
+ */
+export const getAnalysisAutonomousTask = async (taskId: string, options?: RequestInit): Promise<getAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<getAnalysisAutonomousTaskResponse>(getGetAnalysisAutonomousTaskUrl(taskId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisAutonomousTaskQueryKey = (taskId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/autonomous/tasks/${taskId}`
+    ] as const;
+    }
+
+
+export const getGetAnalysisAutonomousTaskQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError = ErrorResponse>(taskId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisAutonomousTaskQueryKey(taskId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>> = ({ signal }) => getAnalysisAutonomousTask(taskId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: taskId !== null && taskId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisAutonomousTaskQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>>
+export type GetAnalysisAutonomousTaskQueryError = ErrorResponse
+
+
+/** @summary 查看自主探索任务工作副本、步骤轨迹与分级发现 */
+export function useGetAnalysisAutonomousTask<TData = Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError = ErrorResponse>(
+ taskId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisAutonomousTask>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisAutonomousTask>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看自主探索任务工作副本、步骤轨迹与分级发现 */
+export function useGetAnalysisAutonomousTask<TData = Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError = ErrorResponse>(
+ taskId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisAutonomousTask>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisAutonomousTask>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看自主探索任务工作副本、步骤轨迹与分级发现 */
+export function useGetAnalysisAutonomousTask<TData = Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError = ErrorResponse>(
+ taskId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看自主探索任务工作副本、步骤轨迹与分级发现 */
+export function useGetAnalysisAutonomousTask<TData = Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError = ErrorResponse>(
+ taskId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousTask>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisAutonomousTaskQueryOptions(taskId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type stepAnalysisAutonomousTaskResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type stepAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type stepAnalysisAutonomousTaskResponseSuccess = (stepAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type stepAnalysisAutonomousTaskResponseError = (stepAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type stepAnalysisAutonomousTaskResponse = (stepAnalysisAutonomousTaskResponseSuccess | stepAnalysisAutonomousTaskResponseError)
+
+export const getStepAnalysisAutonomousTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/step`
+}
+
+/**
+ * @summary 在有界步数与令牌预算内推进一步自主探索工作副本
+ */
+export const stepAnalysisAutonomousTask = async (taskId: string,
+    stepAutonomousTaskRequest: StepAutonomousTaskRequest, options?: RequestInit): Promise<stepAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<stepAnalysisAutonomousTaskResponse>(getStepAnalysisAutonomousTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(stepAutonomousTaskRequest)
+  }
+);}
+
+
+
+
+
+export const getStepAnalysisAutonomousTaskMutationKey = () => ['stepAnalysisAutonomousTask'] as const;
+
+export const getStepAnalysisAutonomousTaskMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>, TError,StepAnalysisAutonomousTaskMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>, TError,StepAnalysisAutonomousTaskMutationVariables, TContext> => {
+
+const mutationKey = getStepAnalysisAutonomousTaskMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>, StepAnalysisAutonomousTaskMutationVariables> = (props) => {
+          const {taskId,data} = props ?? {};
+
+          return  stepAnalysisAutonomousTask(taskId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StepAnalysisAutonomousTaskMutationResult = NonNullable<Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>>
+    export type StepAnalysisAutonomousTaskMutationBody = StepAutonomousTaskRequest
+    export type StepAnalysisAutonomousTaskMutationError = ErrorResponse
+    export type StepAnalysisAutonomousTaskMutationVariables = {taskId: string;data: StepAutonomousTaskRequest}
+
+    /** @summary 在有界步数与令牌预算内推进一步自主探索工作副本 */
+export const useStepAnalysisAutonomousTask = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>, TError,StepAnalysisAutonomousTaskMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>,
+        TError,
+        StepAnalysisAutonomousTaskMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStepAnalysisAutonomousTaskMutationOptions(options), queryClient);
+    }
+    export type pauseAnalysisAutonomousTaskResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type pauseAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type pauseAnalysisAutonomousTaskResponseSuccess = (pauseAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type pauseAnalysisAutonomousTaskResponseError = (pauseAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type pauseAnalysisAutonomousTaskResponse = (pauseAnalysisAutonomousTaskResponseSuccess | pauseAnalysisAutonomousTaskResponseError)
+
+export const getPauseAnalysisAutonomousTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/pause`
+}
+
+/**
+ * @summary 暂停进行中的自主探索任务
+ */
+export const pauseAnalysisAutonomousTask = async (taskId: string, options?: RequestInit): Promise<pauseAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<pauseAnalysisAutonomousTaskResponse>(getPauseAnalysisAutonomousTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPauseAnalysisAutonomousTaskMutationKey = () => ['pauseAnalysisAutonomousTask'] as const;
+
+export const getPauseAnalysisAutonomousTaskMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseAnalysisAutonomousTask>>, TError,PauseAnalysisAutonomousTaskMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof pauseAnalysisAutonomousTask>>, TError,PauseAnalysisAutonomousTaskMutationVariables, TContext> => {
+
+const mutationKey = getPauseAnalysisAutonomousTaskMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pauseAnalysisAutonomousTask>>, PauseAnalysisAutonomousTaskMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  pauseAnalysisAutonomousTask(taskId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PauseAnalysisAutonomousTaskMutationResult = NonNullable<Awaited<ReturnType<typeof pauseAnalysisAutonomousTask>>>
+
+    export type PauseAnalysisAutonomousTaskMutationError = ErrorResponse
+    export type PauseAnalysisAutonomousTaskMutationVariables = {taskId: string}
+
+    /** @summary 暂停进行中的自主探索任务 */
+export const usePauseAnalysisAutonomousTask = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pauseAnalysisAutonomousTask>>, TError,PauseAnalysisAutonomousTaskMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof pauseAnalysisAutonomousTask>>,
+        TError,
+        PauseAnalysisAutonomousTaskMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPauseAnalysisAutonomousTaskMutationOptions(options), queryClient);
+    }
+    export type resumeAnalysisAutonomousTaskResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type resumeAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type resumeAnalysisAutonomousTaskResponseSuccess = (resumeAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type resumeAnalysisAutonomousTaskResponseError = (resumeAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type resumeAnalysisAutonomousTaskResponse = (resumeAnalysisAutonomousTaskResponseSuccess | resumeAnalysisAutonomousTaskResponseError)
+
+export const getResumeAnalysisAutonomousTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/resume`
+}
+
+/**
+ * @summary 恢复已暂停的自主探索任务
+ */
+export const resumeAnalysisAutonomousTask = async (taskId: string, options?: RequestInit): Promise<resumeAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<resumeAnalysisAutonomousTaskResponse>(getResumeAnalysisAutonomousTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getResumeAnalysisAutonomousTaskMutationKey = () => ['resumeAnalysisAutonomousTask'] as const;
+
+export const getResumeAnalysisAutonomousTaskMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeAnalysisAutonomousTask>>, TError,ResumeAnalysisAutonomousTaskMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof resumeAnalysisAutonomousTask>>, TError,ResumeAnalysisAutonomousTaskMutationVariables, TContext> => {
+
+const mutationKey = getResumeAnalysisAutonomousTaskMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resumeAnalysisAutonomousTask>>, ResumeAnalysisAutonomousTaskMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  resumeAnalysisAutonomousTask(taskId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResumeAnalysisAutonomousTaskMutationResult = NonNullable<Awaited<ReturnType<typeof resumeAnalysisAutonomousTask>>>
+
+    export type ResumeAnalysisAutonomousTaskMutationError = ErrorResponse
+    export type ResumeAnalysisAutonomousTaskMutationVariables = {taskId: string}
+
+    /** @summary 恢复已暂停的自主探索任务 */
+export const useResumeAnalysisAutonomousTask = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resumeAnalysisAutonomousTask>>, TError,ResumeAnalysisAutonomousTaskMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resumeAnalysisAutonomousTask>>,
+        TError,
+        ResumeAnalysisAutonomousTaskMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResumeAnalysisAutonomousTaskMutationOptions(options), queryClient);
+    }
+    export type stopAnalysisAutonomousTaskResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type stopAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type stopAnalysisAutonomousTaskResponseSuccess = (stopAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type stopAnalysisAutonomousTaskResponseError = (stopAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type stopAnalysisAutonomousTaskResponse = (stopAnalysisAutonomousTaskResponseSuccess | stopAnalysisAutonomousTaskResponseError)
+
+export const getStopAnalysisAutonomousTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/stop`
+}
+
+/**
+ * @summary 终止自主探索任务并保留工作副本与核查轨迹
+ */
+export const stopAnalysisAutonomousTask = async (taskId: string, options?: RequestInit): Promise<stopAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<stopAnalysisAutonomousTaskResponse>(getStopAnalysisAutonomousTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getStopAnalysisAutonomousTaskMutationKey = () => ['stopAnalysisAutonomousTask'] as const;
+
+export const getStopAnalysisAutonomousTaskMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopAnalysisAutonomousTask>>, TError,StopAnalysisAutonomousTaskMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof stopAnalysisAutonomousTask>>, TError,StopAnalysisAutonomousTaskMutationVariables, TContext> => {
+
+const mutationKey = getStopAnalysisAutonomousTaskMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof stopAnalysisAutonomousTask>>, StopAnalysisAutonomousTaskMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  stopAnalysisAutonomousTask(taskId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StopAnalysisAutonomousTaskMutationResult = NonNullable<Awaited<ReturnType<typeof stopAnalysisAutonomousTask>>>
+
+    export type StopAnalysisAutonomousTaskMutationError = ErrorResponse
+    export type StopAnalysisAutonomousTaskMutationVariables = {taskId: string}
+
+    /** @summary 终止自主探索任务并保留工作副本与核查轨迹 */
+export const useStopAnalysisAutonomousTask = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stopAnalysisAutonomousTask>>, TError,StopAnalysisAutonomousTaskMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof stopAnalysisAutonomousTask>>,
+        TError,
+        StopAnalysisAutonomousTaskMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStopAnalysisAutonomousTaskMutationOptions(options), queryClient);
+    }
+    export type undoAnalysisAutonomousStepResponse200 = {
+  data: AutonomousTaskItem
+  status: 200
+}
+
+export type undoAnalysisAutonomousStepResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type undoAnalysisAutonomousStepResponseSuccess = (undoAnalysisAutonomousStepResponse200) & {
+  headers: Headers;
+};
+export type undoAnalysisAutonomousStepResponseError = (undoAnalysisAutonomousStepResponseDefault) & {
+  headers: Headers;
+};
+
+export type undoAnalysisAutonomousStepResponse = (undoAnalysisAutonomousStepResponseSuccess | undoAnalysisAutonomousStepResponseError)
+
+export const getUndoAnalysisAutonomousStepUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/undo`
+}
+
+/**
+ * @summary 确定性撤回最近一步自主探索工作副本改动（不退还已消耗预算）
+ */
+export const undoAnalysisAutonomousStep = async (taskId: string, options?: RequestInit): Promise<undoAnalysisAutonomousStepResponse> => {
+
+  return apiFetch<undoAnalysisAutonomousStepResponse>(getUndoAnalysisAutonomousStepUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getUndoAnalysisAutonomousStepMutationKey = () => ['undoAnalysisAutonomousStep'] as const;
+
+export const getUndoAnalysisAutonomousStepMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoAnalysisAutonomousStep>>, TError,UndoAnalysisAutonomousStepMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof undoAnalysisAutonomousStep>>, TError,UndoAnalysisAutonomousStepMutationVariables, TContext> => {
+
+const mutationKey = getUndoAnalysisAutonomousStepMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof undoAnalysisAutonomousStep>>, UndoAnalysisAutonomousStepMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  undoAnalysisAutonomousStep(taskId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UndoAnalysisAutonomousStepMutationResult = NonNullable<Awaited<ReturnType<typeof undoAnalysisAutonomousStep>>>
+
+    export type UndoAnalysisAutonomousStepMutationError = ErrorResponse
+    export type UndoAnalysisAutonomousStepMutationVariables = {taskId: string}
+
+    /** @summary 确定性撤回最近一步自主探索工作副本改动（不退还已消耗预算） */
+export const useUndoAnalysisAutonomousStep = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof undoAnalysisAutonomousStep>>, TError,UndoAnalysisAutonomousStepMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof undoAnalysisAutonomousStep>>,
+        TError,
+        UndoAnalysisAutonomousStepMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUndoAnalysisAutonomousStepMutationOptions(options), queryClient);
+    }
+    export type applyAnalysisAutonomousDraftResponse200 = {
+  data: ApplyAutonomousDraftResponse
+  status: 200
+}
+
+export type applyAnalysisAutonomousDraftResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type applyAnalysisAutonomousDraftResponseSuccess = (applyAnalysisAutonomousDraftResponse200) & {
+  headers: Headers;
+};
+export type applyAnalysisAutonomousDraftResponseError = (applyAnalysisAutonomousDraftResponseDefault) & {
+  headers: Headers;
+};
+
+export type applyAnalysisAutonomousDraftResponse = (applyAnalysisAutonomousDraftResponseSuccess | applyAnalysisAutonomousDraftResponseError)
+
+export const getApplyAnalysisAutonomousDraftUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/apply-draft`
+}
+
+/**
+ * @summary 将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布）
+ */
+export const applyAnalysisAutonomousDraft = async (taskId: string, options?: RequestInit): Promise<applyAnalysisAutonomousDraftResponse> => {
+
+  return apiFetch<applyAnalysisAutonomousDraftResponse>(getApplyAnalysisAutonomousDraftUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApplyAnalysisAutonomousDraftMutationKey = () => ['applyAnalysisAutonomousDraft'] as const;
+
+export const getApplyAnalysisAutonomousDraftMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>, TError,ApplyAnalysisAutonomousDraftMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>, TError,ApplyAnalysisAutonomousDraftMutationVariables, TContext> => {
+
+const mutationKey = getApplyAnalysisAutonomousDraftMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>, ApplyAnalysisAutonomousDraftMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  applyAnalysisAutonomousDraft(taskId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApplyAnalysisAutonomousDraftMutationResult = NonNullable<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>>
+
+    export type ApplyAnalysisAutonomousDraftMutationError = ErrorResponse
+    export type ApplyAnalysisAutonomousDraftMutationVariables = {taskId: string}
+
+    /** @summary 将自主探索工作副本写入调用者个人草稿（绝不直接覆写正式画布） */
+export const useApplyAnalysisAutonomousDraft = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>, TError,ApplyAnalysisAutonomousDraftMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof applyAnalysisAutonomousDraft>>,
+        TError,
+        ApplyAnalysisAutonomousDraftMutationVariables,
+        TContext
+      > => {
+      return useMutation(getApplyAnalysisAutonomousDraftMutationOptions(options), queryClient);
+    }
+    export type getAnalysisProactiveInsightsResponse200 = {
+  data: ProactiveInsightsResponse
+  status: 200
+}
+
+export type getAnalysisProactiveInsightsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisProactiveInsightsResponseSuccess = (getAnalysisProactiveInsightsResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisProactiveInsightsResponseError = (getAnalysisProactiveInsightsResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisProactiveInsightsResponse = (getAnalysisProactiveInsightsResponseSuccess | getAnalysisProactiveInsightsResponseError)
+
+export const getGetAnalysisProactiveInsightsUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/proactive-insights`
+}
+
+/**
+ * @summary 查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空）
+ */
+export const getAnalysisProactiveInsights = async (canvasId: string, options?: RequestInit): Promise<getAnalysisProactiveInsightsResponse> => {
+
+  return apiFetch<getAnalysisProactiveInsightsResponse>(getGetAnalysisProactiveInsightsUrl(canvasId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisProactiveInsightsQueryKey = (canvasId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/canvases/${canvasId}/proactive-insights`
+    ] as const;
+    }
+
+
+export const getGetAnalysisProactiveInsightsQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError = ErrorResponse>(canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisProactiveInsightsQueryKey(canvasId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>> = ({ signal }) => getAnalysisProactiveInsights(canvasId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: canvasId !== null && canvasId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisProactiveInsightsQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>>
+export type GetAnalysisProactiveInsightsQueryError = ErrorResponse
+
+
+/** @summary 查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空） */
+export function useGetAnalysisProactiveInsights<TData = Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError = ErrorResponse>(
+ canvasId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisProactiveInsights>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisProactiveInsights>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空） */
+export function useGetAnalysisProactiveInsights<TData = Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError = ErrorResponse>(
+ canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisProactiveInsights>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisProactiveInsights>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空） */
+export function useGetAnalysisProactiveInsights<TData = Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError = ErrorResponse>(
+ canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看指定画布的主动分析洞察（租户关闭时返回 disabled=true 且结果为空） */
+export function useGetAnalysisProactiveInsights<TData = Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError = ErrorResponse>(
+ canvasId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisProactiveInsights>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisProactiveInsightsQueryOptions(canvasId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type generateAnalysisProactiveInsightsResponse200 = {
+  data: ProactiveInsightsResponse
+  status: 200
+}
+
+export type generateAnalysisProactiveInsightsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type generateAnalysisProactiveInsightsResponseSuccess = (generateAnalysisProactiveInsightsResponse200) & {
+  headers: Headers;
+};
+export type generateAnalysisProactiveInsightsResponseError = (generateAnalysisProactiveInsightsResponseDefault) & {
+  headers: Headers;
+};
+
+export type generateAnalysisProactiveInsightsResponse = (generateAnalysisProactiveInsightsResponseSuccess | generateAnalysisProactiveInsightsResponseError)
+
+export const getGenerateAnalysisProactiveInsightsUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/proactive-insights`
+}
+
+/**
+ * @summary 为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）
+ */
+export const generateAnalysisProactiveInsights = async (canvasId: string,
+    generateProactiveInsightsRequest: GenerateProactiveInsightsRequest, options?: RequestInit): Promise<generateAnalysisProactiveInsightsResponse> => {
+
+  return apiFetch<generateAnalysisProactiveInsightsResponse>(getGenerateAnalysisProactiveInsightsUrl(canvasId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(generateProactiveInsightsRequest)
+  }
+);}
+
+
+
+
+
+export const getGenerateAnalysisProactiveInsightsMutationKey = () => ['generateAnalysisProactiveInsights'] as const;
+
+export const getGenerateAnalysisProactiveInsightsMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>, TError,GenerateAnalysisProactiveInsightsMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>, TError,GenerateAnalysisProactiveInsightsMutationVariables, TContext> => {
+
+const mutationKey = getGenerateAnalysisProactiveInsightsMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>, GenerateAnalysisProactiveInsightsMutationVariables> = (props) => {
+          const {canvasId,data} = props ?? {};
+
+          return  generateAnalysisProactiveInsights(canvasId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GenerateAnalysisProactiveInsightsMutationResult = NonNullable<Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>>
+    export type GenerateAnalysisProactiveInsightsMutationBody = GenerateProactiveInsightsRequest
+    export type GenerateAnalysisProactiveInsightsMutationError = ErrorResponse
+    export type GenerateAnalysisProactiveInsightsMutationVariables = {canvasId: string;data: GenerateProactiveInsightsRequest}
+
+    /** @summary 为指定画布生成分级主动分析洞察（租户关闭时强制返回 403） */
+export const useGenerateAnalysisProactiveInsights = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>, TError,GenerateAnalysisProactiveInsightsMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>,
+        TError,
+        GenerateAnalysisProactiveInsightsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGenerateAnalysisProactiveInsightsMutationOptions(options), queryClient);
+    }
+    export type getAnalysisAutonomousBudgetResponse200 = {
+  data: AutonomousBudgetSummaryResponse
+  status: 200
+}
+
+export type getAnalysisAutonomousBudgetResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type getAnalysisAutonomousBudgetResponseSuccess = (getAnalysisAutonomousBudgetResponse200) & {
+  headers: Headers;
+};
+export type getAnalysisAutonomousBudgetResponseError = (getAnalysisAutonomousBudgetResponseDefault) & {
+  headers: Headers;
+};
+
+export type getAnalysisAutonomousBudgetResponse = (getAnalysisAutonomousBudgetResponseSuccess | getAnalysisAutonomousBudgetResponseError)
+
+export const getGetAnalysisAutonomousBudgetUrl = (params?: GetAnalysisAutonomousBudgetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/autonomous/budget?${stringifiedParams}` : `/api/v1/tenant/analysis/autonomous/budget`
+}
+
+/**
+ * @summary 查看 AI 自主探索与主动洞察预算配置上限与用量汇总
+ */
+export const getAnalysisAutonomousBudget = async (params?: GetAnalysisAutonomousBudgetParams, options?: RequestInit): Promise<getAnalysisAutonomousBudgetResponse> => {
+
+  return apiFetch<getAnalysisAutonomousBudgetResponse>(getGetAnalysisAutonomousBudgetUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAnalysisAutonomousBudgetQueryKey = (params?: GetAnalysisAutonomousBudgetParams,) => {
+    return [
+    `/api/v1/tenant/analysis/autonomous/budget`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAnalysisAutonomousBudgetQueryOptions = <TData = Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError = ErrorResponse>(params?: GetAnalysisAutonomousBudgetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAnalysisAutonomousBudgetQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>> = ({ signal }) => getAnalysisAutonomousBudget(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAnalysisAutonomousBudgetQueryResult = NonNullable<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>>
+export type GetAnalysisAutonomousBudgetQueryError = ErrorResponse
+
+
+/** @summary 查看 AI 自主探索与主动洞察预算配置上限与用量汇总 */
+export function useGetAnalysisAutonomousBudget<TData = Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError = ErrorResponse>(
+ params: undefined |  GetAnalysisAutonomousBudgetParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看 AI 自主探索与主动洞察预算配置上限与用量汇总 */
+export function useGetAnalysisAutonomousBudget<TData = Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError = ErrorResponse>(
+ params?: GetAnalysisAutonomousBudgetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>,
+          TError,
+          Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看 AI 自主探索与主动洞察预算配置上限与用量汇总 */
+export function useGetAnalysisAutonomousBudget<TData = Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError = ErrorResponse>(
+ params?: GetAnalysisAutonomousBudgetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看 AI 自主探索与主动洞察预算配置上限与用量汇总 */
+export function useGetAnalysisAutonomousBudget<TData = Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError = ErrorResponse>(
+ params?: GetAnalysisAutonomousBudgetParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAnalysisAutonomousBudget>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAnalysisAutonomousBudgetQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

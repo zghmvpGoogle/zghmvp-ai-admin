@@ -21,4 +21,6 @@ export interface Run {
   expected_dataset_versions?: RunExpectedDatasetVersions;
   /** 可选：校验持久化文件数据集输入批次版本，追加/删除批次变更时返回 409 OBJECT_VERSION_CONFLICT */
   expected_input_versions?: RunExpectedInputVersions;
+  /** 是否启用权限与版本隔离的节点级增量缓存（含临时 Excel 或未汇总涉人明细时自动跳过） */
+  use_cache?: boolean;
 }

@@ -499,6 +499,46 @@ def _extract_resolved_ips(
     return resolved
 
 
+def assert_safe_extended_host_static(host: str) -> None:
+    """保存/更新扩展只读连接器时的静态主机防 SSRF 校验（实时连通时仍强制执行完整 DNS 与重定向防护）。"""
+    hostname = host.strip()
+    if (
+        not hostname
+        or _WHITESPACE_OR_CTRL_RE.search(hostname)
+        or "%" in hostname
+        or "," in hostname
+        or "\\" in hostname
+    ):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "外部连接地址缺少合法主机名，已拒绝访问",
+            detail={"reason": "ssrf_invalid_host"},
+        )
+    lowered_host = hostname.rstrip(".").lower()
+    if lowered_host in _BLOCKED_HOSTNAMES or any(lowered_host.endswith(sfx) for sfx in _BLOCKED_HOSTNAME_SUFFIXES):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "目标主机属于本地、内网或云元数据受限地址，已按防 SSRF 策略拦截",
+            detail={"reason": "ssrf_host_forbidden"},
+        )
+    ip_literal = _parse_ip_literal(hostname)
+    if ip_literal is not None:
+        if not _is_public_global_ip(ip_literal):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "目标主机属于本地、内网、链路本地或保留网段，已按防 SSRF 策略拦截",
+                detail={"reason": "ssrf_ip_forbidden"},
+            )
+        return
+    labels = [label for label in lowered_host.split(".") if label]
+    if not labels or all(label.isdigit() or _HEX_LABEL_RE.fullmatch(label) is not None for label in labels):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "目标主机禁止使用非常规数字或十六进制 IP 变体，已按防 SSRF 策略拦截",
+            detail={"reason": "ssrf_host_forbidden"},
+        )
+
+
 def validate_and_resolve_external_url(
     raw_url: str,
     *,
