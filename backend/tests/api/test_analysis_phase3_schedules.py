@@ -50,6 +50,7 @@ from app.db.tenant.analysis import (
     AnalysisScheduleTriggerKind,
 )
 from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.files import StoredFile
 from app.db.tenant.outbox import TenantOutbox
 from app.main import create_app
 from app.modules.analysis import (
@@ -3046,5 +3047,668 @@ def test_p3_astra_r1_derived_tx_atomicity_stale_recovery_procrastinate_retry_and
                         assert pub_cnt == 0
                 finally:
                     eng.dispose()
+        finally:
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commit_file_safety(
+    platform_admin_url: str,
+) -> None:
+    """Astra R2 阻塞 1 回归：提交后异常绝不撤销成功台账或重放产出 v3、超时接管后旧尝试迟到被防重入令牌阻断
+    （含派生刷新与自动报告草稿），以及提交结果不确定时先核实持久状态绝不误删已落库 Parquet 文件。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = make_url(url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        enc_key = generate_encryption_key()
+        box = SecretBox(enc_key)
+        settings = _make_settings(url, secrets.token_hex(32), enc_key)
+
+        owner_acc = sample.accounts["赵磊"]
+        owner_emp = owner_acc.employee_ids_by_tenant["A"]
+        _grant_tenant_role(
+            tenant_a_db_url,
+            employee_id=owner_emp,
+            department_id=tenant_a.departments["sales_1"],
+            permission_codes=[
+                ANALYSIS_DATASET_READ,
+                ANALYSIS_DATASET_MANAGE,
+                ANALYSIS_CANVAS_READ,
+                ANALYSIS_CANVAS_MANAGE,
+                ANALYSIS_CANVAS_EXECUTE,
+                USER_EMPLOYEE_READ,
+                ORG_DEPARTMENT_READ,
+            ],
+        )
+
+        app = create_app(settings=settings)
+        t0 = datetime(2026, 12, 16, 2, 0, 0, tzinfo=UTC)
+        clock = _fixed_clock(t0)
+
+        def _query_db_state(
+            derived_ds_id: UUID,
+            run_id: UUID,
+            downstream_sched_id: UUID | None = None,
+        ) -> dict[str, object]:
+            eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+            try:
+                with eng.connect() as conn:
+                    snap_rows = conn.execute(
+                        sa.select(AnalysisDerivedSnapshot.snapshot_version, StoredFile.storage_key)
+                        .join(StoredFile, StoredFile.id == AnalysisDerivedSnapshot.stored_file_id)
+                        .where(AnalysisDerivedSnapshot.dataset_id == derived_ds_id)
+                        .order_by(AnalysisDerivedSnapshot.snapshot_version.asc())
+                    ).all()
+                    run_row = conn.execute(
+                        sa.select(
+                            AnalysisScheduleRun.status,
+                            AnalysisScheduleRun.delivered_at,
+                            AnalysisScheduleRun.attempt_count,
+                        ).where(AnalysisScheduleRun.id == run_id)
+                    ).one()
+                    audits = conn.execute(
+                        sa.select(TenantAuditEvent.outcome, TenantAuditEvent.detail).where(
+                            TenantAuditEvent.action == TenantAuditAction.ANALYSIS_SCHEDULE_RUN.value,
+                            TenantAuditEvent.target_id == str(run_id),
+                        )
+                    ).all()
+                    outbox_cnt = 0
+                    if downstream_sched_id is not None:
+                        outbox_rows = (
+                            conn.execute(
+                                sa.select(TenantOutbox.payload).where(
+                                    TenantOutbox.task_name == dto.ANALYSIS_SCHEDULE_TASK_NAME
+                                )
+                            )
+                            .scalars()
+                            .all()
+                        )
+                        outbox_cnt = sum(
+                            1
+                            for p in outbox_rows
+                            if isinstance(p, dict) and p.get("schedule_id") == str(downstream_sched_id)
+                        )
+                    return {
+                        "versions": [int(r[0]) for r in snap_rows],
+                        "storage_keys": [str(r[1]) for r in snap_rows],
+                        "status": str(run_row[0]),
+                        "delivered_at": run_row[1],
+                        "attempt_count": int(run_row[2]),
+                        "succeeded_audits": sum(
+                            1
+                            for out, det in audits
+                            if out == "allowed" and isinstance(det, dict) and det.get("status") == "succeeded"
+                        ),
+                        "failed_audits": sum(
+                            1
+                            for out, det in audits
+                            if out == "denied" and isinstance(det, dict) and det.get("status") == "failed"
+                        ),
+                        "outbox_count": outbox_cnt,
+                    }
+            finally:
+                eng.dispose()
+
+        try:
+            with TestClient(app, base_url="https://testserver") as client:
+                owner_headers = _auth(_login_tenant(client, username=owner_acc.username, tenant_id=tenant_a.tenant_id))
+
+                proj_resp = client.post(f"{ANALYSIS}/projects", headers=owner_headers, json={"name": "R2防重入项目"})
+                assert proj_resp.status_code == 200, proj_resp.text
+                project_id = UUID(proj_resp.json()["id"])
+
+                ds_resp = client.post(
+                    f"{ANALYSIS}/datasets/file",
+                    headers=owner_headers,
+                    json={
+                        "name": "R2市场底表",
+                        "project_id": str(project_id),
+                        "original_filename": "r2_base.csv",
+                        "batch_label": "首批",
+                        "xlsx": _b64("brand,revenue\nBrandA,150\nBrandB,350\n"),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "brand", "kind": "dimension"},
+                            {"index": 2, "name": "revenue", "kind": "measure"},
+                        ],
+                        "policies": [
+                            {
+                                "project_id": str(project_id),
+                                "grantee_type": "employee",
+                                "grantee_id": str(owner_emp),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "allowed_operations": ["read", "run", "edit", "export"],
+                                "model_access_level": "summary",
+                            }
+                        ],
+                    },
+                )
+                assert ds_resp.status_code == 200, ds_resp.text
+                ds_id = ds_resp.json()["id"]
+
+                canvas_resp = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=owner_headers,
+                    json={
+                        "name": "R2汇总画布",
+                        "project_id": str(project_id),
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_id},
+                                },
+                                {
+                                    "id": "agg",
+                                    "type": "aggregate",
+                                    "config_version": 1,
+                                    "config": {
+                                        "groups": ["brand"],
+                                        "measures": [{"op": "sum", "column": "revenue", "alias": "total_rev"}],
+                                        "display": "table",
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "src",
+                                    "source_port": "output",
+                                    "target": "agg",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert canvas_resp.status_code == 200, canvas_resp.text
+                canvas_id = UUID(canvas_resp.json()["id"])
+
+                def _create_derived_and_schedules(tag: str) -> tuple[UUID, UUID, UUID]:
+                    derived_ds = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: derived_service.create_derived_dataset(
+                                ctx,
+                                db,
+                                p,
+                                payload=p2a.DerivedDatasetCreate(
+                                    name=f"R2派生集_{tag}",
+                                    project_id=project_id,
+                                    canvas_id=canvas_id,
+                                    canvas_version=1,
+                                    node_id="agg",
+                                    port="output",
+                                    run_id=uuid4(),
+                                ),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                            ),
+                        )
+                    )
+                    # 下游画布依赖该派生集，并挂载 on_source_update 调度，用于断言下游发件箱精确只投递 1 次
+                    dn_canvas_resp = client.post(
+                        f"{ANALYSIS}/canvases",
+                        headers=owner_headers,
+                        json={
+                            "name": f"R2下游画布_{tag}",
+                            "project_id": str(project_id),
+                            "definition": {
+                                "schema_version": 2,
+                                "nodes": [
+                                    {
+                                        "id": "dn_src",
+                                        "type": "dataset",
+                                        "config_version": 1,
+                                        "config": {"dataset_id": str(derived_ds.id)},
+                                    }
+                                ],
+                                "edges": [],
+                            },
+                        },
+                    )
+                    assert dn_canvas_resp.status_code == 200, dn_canvas_resp.text
+                    dn_canvas_id = UUID(dn_canvas_resp.json()["id"])
+
+                    refresh_sched = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.create_schedule(
+                                ctx,
+                                db,
+                                p,
+                                payload=dto.CreateScheduleRequest(
+                                    name=f"R2刷新调度_{tag}",
+                                    project_id=project_id,
+                                    target_kind=AnalysisScheduleTargetKind.DERIVED_REFRESH,
+                                    derived_dataset_id=derived_ds.id,
+                                    trigger_kind=AnalysisScheduleTriggerKind.CRON,
+                                    cron_expr="0 8 * * *",
+                                ),
+                                clock=clock,
+                            ),
+                        )
+                    )
+                    dn_sched = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.create_schedule(
+                                ctx,
+                                db,
+                                p,
+                                payload=dto.CreateScheduleRequest(
+                                    name=f"R2下游触发_{tag}",
+                                    project_id=project_id,
+                                    target_kind=AnalysisScheduleTargetKind.CANVAS_RUN,
+                                    canvas_id=dn_canvas_id,
+                                    trigger_kind=AnalysisScheduleTriggerKind.ON_SOURCE_UPDATE,
+                                ),
+                                clock=clock,
+                            ),
+                        )
+                    )
+                    return derived_ds.id, refresh_sched.id, dn_sched.id
+
+                # === 边界 1（Astra R2 精确复现）：真实刷新提交后抛出 RuntimeError，台账保持 succeeded/delivered_at ===
+                # 同幂等键重放后快照仍仅 [1, 2]，下游发件箱与成功交付审计各仅 1 次。
+                ds1_id, sched1_id, dn1_sched_id = _create_derived_and_schedules("post_commit")
+                orig_refresh = derived_service.refresh_derived_dataset
+                injected_once = False
+
+                def _wrap_post_commit_boom[**P, R](
+                    fn: Callable[P, Awaitable[R]],
+                ) -> Callable[P, Awaitable[R]]:
+                    async def _inner(*args: P.args, **kwargs: P.kwargs) -> R:
+                        nonlocal injected_once
+                        res = await fn(*args, **kwargs)
+                        if not injected_once:
+                            injected_once = True
+                            raise RuntimeError("模拟真实提交后连接闪断异常")
+                        return res
+
+                    return _inner
+
+                _post_commit_boom = _wrap_post_commit_boom(orig_refresh)
+
+                with patch.object(derived_service, "refresh_derived_dataset", side_effect=_post_commit_boom):
+                    first_run = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=sched1_id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="r2-post-commit-001"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                            ),
+                        )
+                    )
+                assert injected_once is True
+                assert first_run.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert first_run.delivered_at is not None
+                assert first_run.attempt_count == 1
+                assert first_run.result_summary["snapshot_version"] == 2
+                first_delivered_at = first_run.delivered_at
+
+                state_after_boom = _query_db_state(ds1_id, first_run.id, dn1_sched_id)
+                assert state_after_boom["versions"] == [1, 2]
+                assert state_after_boom["status"] == "succeeded"
+                assert state_after_boom["delivered_at"] == first_delivered_at
+                assert state_after_boom["attempt_count"] == 1
+                assert state_after_boom["outbox_count"] == 1
+                assert state_after_boom["succeeded_audits"] == 1
+                assert state_after_boom["failed_audits"] == 0
+                keys_after_boom = state_after_boom["storage_keys"]
+                assert isinstance(keys_after_boom, list)
+                assert (settings.file_storage_root / str(keys_after_boom[-1])).is_file()
+
+                # 同幂等键重放：严格去重返回 v2，不新建 v3，保留首次 delivered_at，下游发件箱与成功审计各仅 1 次
+                replay_run = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                            ctx,
+                            db,
+                            p,
+                            schedule_id=sched1_id,
+                            payload=dto.TriggerScheduleRequest(idempotency_key="r2-post-commit-001"),
+                            box=box,
+                            settings=settings,
+                            clock=clock,
+                        ),
+                    )
+                )
+                assert replay_run.deduplicated is True
+                assert replay_run.id == first_run.id
+                assert replay_run.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert replay_run.attempt_count == 1
+                assert replay_run.delivered_at == first_delivered_at
+                assert replay_run.result_summary["snapshot_version"] == 2
+
+                state_after_replay = _query_db_state(ds1_id, first_run.id, dn1_sched_id)
+                assert state_after_replay["versions"] == [1, 2]
+                assert state_after_replay["outbox_count"] == 1
+                assert state_after_replay["succeeded_audits"] == 1
+                assert state_after_replay["failed_audits"] == 0
+
+                # === 边界 2：超时接管后旧尝试迟到（正常完成迟到 + 异常失败迟到）均被防重入令牌阻断 ===
+                ds2_id, sched2_id, dn2_sched_id = _create_derived_and_schedules("stale_fencing")
+                t_takeover = t0 + timedelta(minutes=10)
+
+                async def _run_stale_fencing_race() -> tuple[dto.ScheduleRunItem, dto.ScheduleRunItem]:
+                    attempt1_entered = asyncio.Event()
+                    release_attempt1 = asyncio.Event()
+                    orig_ref = derived_service.refresh_derived_dataset
+                    call_idx = 0
+
+                    def _wrap_gated_refresh[**P, R](
+                        fn: Callable[P, Awaitable[R]],
+                    ) -> Callable[P, Awaitable[R]]:
+                        async def _inner(*args: P.args, **kwargs: P.kwargs) -> R:
+                            nonlocal call_idx
+                            call_idx += 1
+                            my_idx = call_idx
+                            if my_idx == 1:
+                                attempt1_entered.set()
+                                await release_attempt1.wait()
+                            return await fn(*args, **kwargs)
+
+                        return _inner
+
+                    _gated_refresh = _wrap_gated_refresh(orig_ref)
+
+                    with patch.object(derived_service, "refresh_derived_dataset", side_effect=_gated_refresh):
+                        task1 = asyncio.create_task(
+                            _run_service_as(
+                                url,
+                                tenant_a_db_url,
+                                tenant_id=tenant_a.tenant_id,
+                                tenant_code=tenant_a.code,
+                                tenant_name=tenant_a.name,
+                                account_id=owner_acc.account_id,
+                                employee_id=owner_emp,
+                                fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                    ctx,
+                                    db,
+                                    p,
+                                    schedule_id=sched2_id,
+                                    payload=dto.TriggerScheduleRequest(idempotency_key="r2-stale-fencing-001"),
+                                    box=box,
+                                    settings=settings,
+                                    clock=_fixed_clock(t0),
+                                ),
+                            )
+                        )
+                        await attempt1_entered.wait()
+                        # 超时后由尝试 2 以同一幂等键接管执行并成功提交 v2
+                        res2 = await _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=sched2_id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="r2-stale-fencing-001"),
+                                box=box,
+                                settings=settings,
+                                clock=_fixed_clock(t_takeover),
+                            ),
+                        )
+                        release_attempt1.set()
+                        res1 = await task1
+                        return res1, res2
+
+                stale_res1, takeover_res2 = asyncio.run(_run_stale_fencing_race())
+                assert takeover_res2.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert takeover_res2.attempt_count == 2
+                assert takeover_res2.delivered_at == t_takeover
+                assert takeover_res2.result_summary["snapshot_version"] == 2
+                # 迟到的尝试 1 被防重入令牌阻断并整体回滚，不得生成 v3 也不得覆写尝试 2 的成功态
+                assert stale_res1.id == takeover_res2.id
+                assert stale_res1.deduplicated is True
+                assert stale_res1.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert stale_res1.attempt_count == 2
+
+                fencing_state = _query_db_state(ds2_id, takeover_res2.id, dn2_sched_id)
+                assert fencing_state["versions"] == [1, 2]
+                assert fencing_state["status"] == "succeeded"
+                assert fencing_state["delivered_at"] == t_takeover
+                assert fencing_state["attempt_count"] == 2
+                assert fencing_state["outbox_count"] == 1
+                assert fencing_state["succeeded_audits"] == 1
+                assert fencing_state["failed_audits"] == 0
+
+                # === 边界 3：自动报告超时接管后旧尝试迟到（成功完成或抛错）均绝不覆盖新尝试 pending_review 草稿 ===
+                rep_resp = client.post(
+                    f"{ANALYSIS}/reports",
+                    headers=owner_headers,
+                    json={
+                        "title": "R2自动报告防重入",
+                        "mode": AnalysisReportMode.STATIC.value,
+                        "project_id": str(project_id),
+                        "blocks": [
+                            {
+                                "block_id": "b1",
+                                "block_type": "canvas_table",
+                                "title": "汇总表",
+                                "canvas_id": str(canvas_id),
+                                "node_id": "agg",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_resp.status_code == 200, rep_resp.text
+                rep2_id = UUID(rep_resp.json()["id"])
+
+                rep2_sched = asyncio.run(
+                    _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=lambda ctx, db, p: schedules_service.create_schedule(
+                            ctx,
+                            db,
+                            p,
+                            payload=dto.CreateScheduleRequest(
+                                name="R2自动报告防重入调度",
+                                project_id=project_id,
+                                target_kind=AnalysisScheduleTargetKind.AUTO_REPORT,
+                                report_id=rep2_id,
+                                trigger_kind=AnalysisScheduleTriggerKind.CRON,
+                                cron_expr="0 9 * * *",
+                            ),
+                            clock=clock,
+                        ),
+                    )
+                )
+
+                async def _run_auto_report_stale_race() -> tuple[dto.ScheduleRunItem, dto.ScheduleRunItem]:
+                    entered = asyncio.Event()
+                    release = asyncio.Event()
+                    orig_draft_fn = schedules_service._run_auto_report_draft_target
+                    idx = 0
+
+                    def _wrap_gated_report[**P, R](
+                        fn: Callable[P, Awaitable[R]],
+                    ) -> Callable[P, Awaitable[R]]:
+                        async def _inner(*args: P.args, **kwargs: P.kwargs) -> R:
+                            nonlocal idx
+                            idx += 1
+                            my_idx = idx
+                            if my_idx == 1:
+                                entered.set()
+                                await release.wait()
+                                raise RuntimeError("旧尝试超时后迟到失败")
+                            return await fn(*args, **kwargs)
+
+                        return _inner
+
+                    _gated_report = _wrap_gated_report(orig_draft_fn)
+
+                    with patch.object(schedules_service, "_run_auto_report_draft_target", side_effect=_gated_report):
+                        t1 = asyncio.create_task(
+                            _run_service_as(
+                                url,
+                                tenant_a_db_url,
+                                tenant_id=tenant_a.tenant_id,
+                                tenant_code=tenant_a.code,
+                                tenant_name=tenant_a.name,
+                                account_id=owner_acc.account_id,
+                                employee_id=owner_emp,
+                                fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                    ctx,
+                                    db,
+                                    p,
+                                    schedule_id=rep2_sched.id,
+                                    payload=dto.TriggerScheduleRequest(idempotency_key="r2-report-stale-001"),
+                                    box=box,
+                                    settings=settings,
+                                    clock=_fixed_clock(t0),
+                                ),
+                            )
+                        )
+                        await entered.wait()
+                        r2 = await _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=rep2_sched.id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="r2-report-stale-001"),
+                                box=box,
+                                settings=settings,
+                                clock=_fixed_clock(t_takeover),
+                            ),
+                        )
+                        release.set()
+                        r1 = await t1
+                        return r1, r2
+
+                rep_stale_r1, rep_takeover_r2 = asyncio.run(_run_auto_report_stale_race())
+                assert rep_takeover_r2.status is AnalysisScheduleRunStatus.PENDING_REVIEW
+                assert rep_takeover_r2.attempt_count == 2
+                assert rep_stale_r1.deduplicated is True
+                assert rep_stale_r1.status is AnalysisScheduleRunStatus.PENDING_REVIEW
+                assert rep_stale_r1.attempt_count == 2
+
+                # === 边界 4：db.commit() 真实提交后抛出不确定异常，绝不误删已被数据库快照引用的 Parquet 文件 ===
+                ds3_id, sched3_id, dn3_sched_id = _create_derived_and_schedules("uncertain_commit")
+
+                async def _run_uncertain_commit() -> dto.ScheduleRunItem:
+                    async def _wrapped(ctx: TenantContext, db: AsyncSession, p: AsyncSession) -> dto.ScheduleRunItem:
+                        orig_commit = db.commit
+                        armed = False
+                        fired = False
+
+                        async def _arm_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
+                            nonlocal armed
+                            armed = True
+
+                        async def _commit_then_drop() -> None:
+                            nonlocal fired
+                            await orig_commit()
+                            if armed and not fired:
+                                fired = True
+                                raise RuntimeError("模拟 db.commit() 已持久化后发生连接中断")
+
+                        with patch.object(db, "commit", side_effect=_commit_then_drop):
+                            res = await schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=sched3_id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="r2-uncertain-commit-001"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                                on_deliver=_arm_on_deliver,
+                            )
+                        assert fired is True
+                        return res
+
+                    return await _run_service_as(
+                        url,
+                        tenant_a_db_url,
+                        tenant_id=tenant_a.tenant_id,
+                        tenant_code=tenant_a.code,
+                        tenant_name=tenant_a.name,
+                        account_id=owner_acc.account_id,
+                        employee_id=owner_emp,
+                        fn=_wrapped,
+                    )
+
+                uncertain_res = asyncio.run(_run_uncertain_commit())
+                assert uncertain_res.status is AnalysisScheduleRunStatus.SUCCEEDED
+                assert uncertain_res.delivered_at is not None
+                assert uncertain_res.result_summary["snapshot_version"] == 2
+                uncertain_state = _query_db_state(ds3_id, uncertain_res.id, dn3_sched_id)
+                assert uncertain_state["versions"] == [1, 2]
+                assert uncertain_state["status"] == "succeeded"
+                assert uncertain_state["outbox_count"] == 1
+                assert uncertain_state["succeeded_audits"] == 1
+                assert uncertain_state["failed_audits"] == 0
+                uncertain_keys = uncertain_state["storage_keys"]
+                assert isinstance(uncertain_keys, list)
+                assert len(uncertain_keys) == 2
+                # v2 已持久化至数据库，对应 Parquet 文件必须完整保留在磁盘上
+                assert (settings.file_storage_root / str(uncertain_keys[1])).is_file()
         finally:
             asyncio.run(cleanup_golden_sample(sample))
