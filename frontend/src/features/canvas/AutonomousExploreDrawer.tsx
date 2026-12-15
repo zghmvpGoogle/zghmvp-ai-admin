@@ -192,11 +192,25 @@ function resolveAutonomousError(error: unknown): string | null {
         }
         return '当前账号无权执行该操作，或当前租户已关闭主动洞察功能。'
       case ErrorCode.VALIDATION_FAILED:
+        if (reason === 'autonomous_field_clarification_required') {
+          const dims = Array.isArray(detail?.available_dimensions)
+            ? (detail.available_dimensions as unknown[]).filter((x): x is string => typeof x === 'string')
+            : []
+          const measures = Array.isArray(detail?.available_measures)
+            ? (detail.available_measures as unknown[]).filter((x): x is string => typeof x === 'string')
+            : []
+          const hints: string[] = []
+          if (dims.length > 0) hints.push(`可选维度：${dims.join('、')}`)
+          if (measures.length > 0) hints.push(`可选度量：${measures.join('、')}`)
+          return hints.length > 0
+            ? `请明确指定要分析的列名（${hints.join('；')}），系统不会自动代选首个字段。`
+            : '请明确指定要分析的维度列或度量列名称，系统不会自动代选首个字段。'
+        }
         if (reason === 'autonomous_field_not_found') {
           return '步骤指令中指定的字段不在当前画布可见列中，请核对列名后重新输入。'
         }
         if (reason === 'autonomous_field_ambiguous') {
-          return '当前步骤仅支持单一数值指标列，请仅指定一个指标字段后重试。'
+          return '步骤指令命中了多个候选字段，请仅明确指定目标字段后重试。'
         }
         if (reason === 'autonomous_source_ambiguous') {
           return '当前画布包含多个数据来源，请在指令中指明目标来源或唯一字段后重试。'
@@ -206,6 +220,12 @@ function resolveAutonomousError(error: unknown): string | null {
         }
         return '请求参数或当前任务状态不支持此操作，请核对预算上限与任务状态后重试。'
       case ErrorCode.AI_UNAVAILABLE:
+        if (reason === 'route_not_configured') {
+          return '当前分析对话场景尚未配置主备模型路由，请先在 AI 路由配置中完成设置。'
+        }
+        if (reason === 'primary_model_unavailable') {
+          return '当前分析场景主模型不可用，已按安全策略暂停执行。'
+        }
         return '租户自主探索预算策略暂未就绪，已安全暂停执行。'
       case ErrorCode.ANALYSIS_LIMIT:
         return '已达到任务步数或 Token 预算上限，无法继续推进。'

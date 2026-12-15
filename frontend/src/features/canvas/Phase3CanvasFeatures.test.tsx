@@ -1216,4 +1216,85 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     await user.click(await screen.findByTestId('apply-autonomous-draft-btn'))
     expect(await screen.findByText(/正式画布已升级新版本.*已阻止过期工作副本覆盖个人草稿/)).toBeVisible()
   })
+
+  it('步骤字段需澄清或未配置主备路由时，展示清晰中文提示并附可选维度与度量', async () => {
+    const user = userEvent.setup()
+    const existingTask: AutonomousTaskItem = {
+      id: AUTO_TASK_ID,
+      canvas_id: savedCanvas.id,
+      project_id: null,
+      goal: '测试字段澄清提示',
+      mode: 'autonomous',
+      status: 'running',
+      max_steps: 5,
+      used_steps: 0,
+      remaining_steps: 5,
+      token_budget: 20_000,
+      used_tokens: 0,
+      remaining_tokens: 20_000,
+      estimated_cost_micro_usd: 0,
+      model_access_level_ceiling: 'summary',
+      working_plan_json: savedCanvas.definition as unknown as Record<string, unknown>,
+      base_canvas_version: 3,
+      findings: [],
+      applied_to_draft: false,
+      owner_employee_id: '00000000-0000-4000-8000-000000000801',
+      version: 1,
+      steps: [],
+      created_at: '2026-12-16T01:00:00Z',
+      updated_at: '2026-12-16T01:00:00Z',
+      finished_at: null,
+    }
+
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [existingTask], total: 1 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(existingTask)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/step`, () =>
+        HttpResponse.json(
+          {
+            code: 'VALIDATION_FAILED',
+            message: '请明确指定列名',
+            detail: {
+              reason: 'autonomous_field_clarification_required',
+              available_dimensions: ['brand', 'month'],
+              available_measures: ['revenue', 'ad_spend'],
+            },
+          },
+          { status: 422 },
+        ),
+      ),
+    )
+
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByTestId('step-autonomous-task-btn'))
+    const alert = await screen.findByTestId('autonomous-error-alert')
+    expect(alert).toHaveTextContent('可选维度：brand、month')
+    expect(alert).toHaveTextContent('可选度量：revenue、ad_spend')
+    expect(alert).toHaveTextContent('不会自动代选首个字段')
+  })
 })

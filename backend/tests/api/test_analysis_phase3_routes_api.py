@@ -18,6 +18,7 @@ from app.core.settings import AppEnv, Settings
 from app.main import create_app
 from app.modules.data_sources.connector import InspectedColumn, InspectedTable, ProbeConnectionResult
 from app.tenancy import dispose_all_tenant_engines
+from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
@@ -325,16 +326,27 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert snap_resp.status_code == 200, snap_resp.text
 
                 # 5. 有界自主探索、工作副本隔离、单步 Undo、应用到个人草稿、预算看板与主动洞察开关
-                # 按 ADR 0024 Q16：未配置逐模型授权时默认禁止外发（Fail-Closed 403），显式授权后再启动探索
+                # 5a. 未配置 analysis_chat 主备模型路由时严格 Fail-Closed 503（即使写入随机 UUID 授权也绝不放行）
+                set_tenant_model_tier_grants(client, hdr, {uuid4(): "detail"})
+                unrouted_start = client.post(
+                    "/api/v1/tenant/analysis/autonomous/tasks",
+                    headers=hdr,
+                    json={"canvas_id": canvas_id, "goal": "无路由时即便随机模型授权也应 Fail-Closed", "max_steps": 2},
+                )
+                assert unrouted_start.status_code == 503, unrouted_start.text
+                assert (unrouted_start.json().get("detail") or {}).get("reason") == "route_not_configured"
+
+                # 5b. 写入真实 analysis_chat 平台路由：主模型未获授权（仅有无关随机 UUID 授权）仍 Fail-Closed 403
+                real_model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
                 denied_start = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
                     headers=hdr,
-                    json={"canvas_id": canvas_id, "goal": "未授权模型尝试启动", "max_steps": 2},
+                    json={"canvas_id": canvas_id, "goal": "未授权真实主模型尝试启动", "max_steps": 2},
                 )
                 assert denied_start.status_code == 403, denied_start.text
                 assert (denied_start.json().get("detail") or {}).get("reason") == "model_not_authorized"
 
-                set_tenant_model_tier_grants(client, hdr, {uuid4(): "summary"})
+                set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
                 before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
                 t_start = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -344,13 +356,26 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert t_start.status_code == 200, t_start.text
                 task_id = t_start.json()["id"]
 
-                t_step = client.post(
+                # 中文业务词“聚焦收入列”未精确匹配到列名 revenue 时必须 422 要求澄清，绝不静默代选首个度量
+                clarify_step = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
                     headers=hdr,
                     json={"action_kind": "add_anomaly_check", "instruction": "聚焦收入列"},
                 )
+                assert clarify_step.status_code == 422, clarify_step.text
+                assert (clarify_step.json().get("detail") or {}).get("reason") == (
+                    "autonomous_field_clarification_required"
+                )
+                assert "revenue" in (clarify_step.json().get("detail") or {}).get("available_measures", [])
+
+                t_step = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
+                    headers=hdr,
+                    json={"action_kind": "add_anomaly_check", "instruction": "对 revenue 做异常检测"},
+                )
                 assert t_step.status_code == 200, t_step.text
                 assert t_step.json()["used_steps"] == 1
+                assert t_step.json()["working_plan_json"]["nodes"][-1]["config"]["value_column"] == "revenue"
                 assert len(t_step.json()["findings"]) >= 1
                 assert all(
                     f["category"] in {"fact", "statistical_finding", "hypothesis", "recommendation", "limitation"}

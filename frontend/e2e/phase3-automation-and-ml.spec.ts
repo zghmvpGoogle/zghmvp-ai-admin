@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
-import { expect, test } from '@playwright/test'
+import { expect, request as playwrightRequest, test } from '@playwright/test'
 import { startFullstackEnv } from './support/fullstack-harness'
 import { clickSidebarMenuLink } from './support/ui-helpers'
 
@@ -96,7 +96,64 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
     const adminEmpId = meJson.employee?.employee_id
     expect(adminEmpId).toBeTruthy()
 
-    // 按 ADR 0024 Q16 持久化配置逐模型分析数据访问授权，使自主探索与主动洞察按真实授权档位执行
+    // 配置真实的平台 AI 供应商、模型与 analysis_chat 场景默认路由，再为该真实模型持久化授予 summary 档位（无占位 UUID）
+    const platApiCtx = await playwrightRequest.newContext({ baseURL: env.backendURL })
+    let realModelId = ''
+    try {
+      const platLogin = await platApiCtx.post('/api/v1/session/login', {
+        data: { login: seed.adminUsername, password: adminPwd },
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      })
+      expect(platLogin.ok(), await platLogin.text()).toBe(true)
+      const loginToken = ((await platLogin.json()) as { access_token: string }).access_token
+
+      const enterPlat = await platApiCtx.post('/api/v1/session/platform', {
+        headers: { Authorization: `Bearer ${loginToken}`, 'X-Requested-With': 'XMLHttpRequest' },
+      })
+      expect(enterPlat.ok(), await enterPlat.text()).toBe(true)
+      const platToken = ((await enterPlat.json()) as { access_token: string }).access_token
+      const platHeaders = { Authorization: `Bearer ${platToken}`, 'X-Requested-With': 'XMLHttpRequest' }
+
+      const putProv = await platApiCtx.put('/api/v1/platform/ai/providers/deepseek', {
+        headers: platHeaders,
+        data: {
+          enabled: true,
+          api_key: 'sk-e2e-p3-dummy-key-123456',
+          clear_api_key: false,
+          dev_base_url: null,
+          expected_version: 0,
+        },
+      })
+      expect(putProv.ok(), await putProv.text()).toBe(true)
+
+      const createModel = await platApiCtx.post('/api/v1/platform/ai/providers/deepseek/models', {
+        headers: platHeaders,
+        data: {
+          model_name: 'deepseek-chat',
+          display_name: 'DeepSeek 主模型',
+          input_price_per_million: 2,
+          output_price_per_million: 8,
+          enabled: true,
+        },
+      })
+      expect(createModel.ok(), await createModel.text()).toBe(true)
+      realModelId = ((await createModel.json()) as { model_id: string }).model_id
+      expect(realModelId).toBeTruthy()
+
+      const putRoute = await platApiCtx.put('/api/v1/platform/ai/scene-routes/analysis_chat', {
+        headers: platHeaders,
+        data: {
+          primary_model_id: realModelId,
+          backup_model_id: null,
+          prompt_version: 'v3',
+          expected_version: 0,
+        },
+      })
+      expect(putRoute.ok(), await putRoute.text()).toBe(true)
+    } finally {
+      await platApiCtx.dispose()
+    }
+
     const settingsRes = await page.request.get(`${api}/settings`, { headers })
     expect(settingsRes.ok()).toBe(true)
     const settingsJson = (await settingsRes.json()) as { config_version: number }
@@ -108,7 +165,7 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
           {
             key: 'analysis.model_tier_grants',
             action: 'set',
-            value: JSON.stringify({ '00000000-0000-4000-8000-000000000501': 'summary' }),
+            value: JSON.stringify({ [realModelId]: 'summary' }),
           },
         ],
       },

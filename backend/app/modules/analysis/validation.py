@@ -1351,7 +1351,8 @@ async def evaluate(
                     continue
                 shape = checked_port.shape
                 if (
-                    shape.view.person_key is not None
+                    shape.hidden
+                    or shape.view.person_key is not None
                     or shape.view.lookup is not None
                     or shape.person_aggregate
                     or checked_port.lookup_node is not None

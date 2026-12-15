@@ -27,6 +27,7 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import JsonValue
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
@@ -64,15 +65,11 @@ from app.modules.analysis.model_access import (
     ModelAccessCandidate,
     SourceAccessInput,
     build_model_candidate_from_route_target,
-    level_rank,
-    max_model_access_level,
     min_model_access_level,
     model_access_label_zh,
     parse_model_access_level,
     read_tenant_allowed_model_access_levels,
-    read_tenant_model_tier_grants,
     select_qualified_model_candidate,
-    source_purpose_ceiling,
 )
 from app.modules.analysis.validation import (
     all_columns_for_definition,
@@ -181,16 +178,6 @@ def _read_autonomous_limits(tenant_id: UUID) -> _AutonomousLimits:
     )
 
 
-def _highest_allowed_level_within(
-    cap: DatasetModelAccessLevel,
-    allowed_set: frozenset[DatasetModelAccessLevel],
-) -> DatasetModelAccessLevel:
-    eligible = [
-        lvl for lvl in allowed_set if lvl is not DatasetModelAccessLevel.NONE and level_rank(lvl) <= level_rank(cap)
-    ]
-    return max_model_access_level(*eligible) if eligible else DatasetModelAccessLevel.NONE
-
-
 async def _load_model_candidate(
     platform: AsyncSession,
     *,
@@ -236,88 +223,58 @@ async def _resolve_sources_model_access(
             primary_model_id = platform_route.primary_model_id
             backup_model_id = platform_route.backup_model_id
 
-    if primary_model_id is not None:
-        primary_cand = await _load_model_candidate(
-            platform, model_id=primary_model_id, tenant_id=tenant_id, is_backup=False
-        )
-        if primary_cand is None:
-            return (
-                DatasetModelAccessLevel.NONE,
-                None,
-                None,
-                "primary_model_unavailable",
-                "当前分析场景主模型不可用，已按 Fail-Closed 停止执行",
-            )
-        backup_cand: ModelAccessCandidate | None = None
-        if backup_model_id is not None:
-            backup_cand = await _load_model_candidate(
-                platform, model_id=backup_model_id, tenant_id=tenant_id, is_backup=True
-            )
-        candidates: list[ModelAccessCandidate] = [primary_cand]
-        if backup_cand is not None:
-            candidates.append(backup_cand)
-        selected_cand, decision = select_qualified_model_candidate(
-            candidates,
-            sources=sources,
-            purpose="detail_analysis",
-            requested_level=DatasetModelAccessLevel.SCHEMA,
-            tenant_allowed_levels=tenant_allowed,
-        )
-        if not decision.allowed or selected_cand is None:
-            return (
-                DatasetModelAccessLevel.NONE,
-                None,
-                None,
-                decision.denied_reason or "model_access_denied",
-                decision.denied_message or "主备模型均未获得当前画布所需数据访问档位，已停止执行",
-            )
-        return (
-            decision.ceiling_level,
-            selected_cand.model_id,
-            selected_cand.model_name,
-            None,
-            None,
-        )
-
-    # 2. 若租户尚未配置场景路由：严格核验逐模型授权映射，绝不在空授权时跳过限制，绝不取无关模型最大值（防越权升档）
-    model_grants = read_tenant_model_tier_grants(tenant_id)
-    if not model_grants:
+    if primary_model_id is None:
+        # 严格与 app/ai/gateway.py 对齐：未配置 analysis_chat 主备路由时直接 Fail-Closed，
+        # 绝不回退读取无关或不存在的模型 UUID 授权放行。
         return (
             DatasetModelAccessLevel.NONE,
             None,
             None,
-            "model_not_authorized",
-            "租户尚未为任何 AI 模型授予分析数据访问权限（新模型默认禁止外发），请先完成逐模型授权",
+            "route_not_configured",
+            "当前分析对话场景（analysis_chat）尚未配置主备模型路由，已按 Fail-Closed 停止执行",
         )
 
-    policy_levels: list[DatasetModelAccessLevel] = []
-    for src in sources:
-        if src.source_kind == "excel":
-            policy_levels.append(DatasetModelAccessLevel.SCHEMA)
-        elif src.uses_legacy_object_grants:
-            policy_levels.append(
-                DatasetModelAccessLevel.SUMMARY if src.protected_summary_available else DatasetModelAccessLevel.SCHEMA
-            )
-        elif not src.has_explicit_policy:
-            policy_levels.append(DatasetModelAccessLevel.NONE)
-        else:
-            policy_levels.append(src.policy_model_access_level)
-
-    policy_ceiling = min_model_access_level(*policy_levels)
-    src_cap = source_purpose_ceiling(sources, purpose="detail_analysis")
-    # 未绑定单一路由时保守取全部已配置模型授权的交集下界（绝不取最大值）
-    granted_cap = min_model_access_level(*model_grants.values())
-    combined_cap = min_model_access_level(policy_ceiling, src_cap, granted_cap)
-    effective = _highest_allowed_level_within(combined_cap, tenant_allowed)
-    if effective is DatasetModelAccessLevel.NONE:
+    primary_cand = await _load_model_candidate(
+        platform, model_id=primary_model_id, tenant_id=tenant_id, is_backup=False
+    )
+    if primary_cand is None:
         return (
             DatasetModelAccessLevel.NONE,
             None,
             None,
-            "model_access_denied",
-            "当前画布来源或租户逐模型授权交集为禁止外发，无法执行自主探索",
+            "primary_model_unavailable",
+            "当前分析场景主模型不可用，已按 Fail-Closed 停止执行",
         )
-    return effective, None, None, None, None
+    backup_cand: ModelAccessCandidate | None = None
+    if backup_model_id is not None:
+        backup_cand = await _load_model_candidate(
+            platform, model_id=backup_model_id, tenant_id=tenant_id, is_backup=True
+        )
+    candidates: list[ModelAccessCandidate] = [primary_cand]
+    if backup_cand is not None:
+        candidates.append(backup_cand)
+    selected_cand, decision = select_qualified_model_candidate(
+        candidates,
+        sources=sources,
+        purpose="detail_analysis",
+        requested_level=DatasetModelAccessLevel.SCHEMA,
+        tenant_allowed_levels=tenant_allowed,
+    )
+    if not decision.allowed or selected_cand is None:
+        return (
+            DatasetModelAccessLevel.NONE,
+            None,
+            None,
+            decision.denied_reason or "model_access_denied",
+            decision.denied_message or "主备模型均未获得当前画布所需数据访问档位，已停止执行",
+        )
+    return (
+        decision.ceiling_level,
+        selected_cand.model_id,
+        selected_cand.model_name,
+        None,
+        None,
+    )
 
 
 async def _load_autonomous_canvas_context(
@@ -493,6 +450,15 @@ def _assert_model_ceiling_allows_exploration(
     denied_message: str | None = None,
 ) -> None:
     if ceiling is DatasetModelAccessLevel.NONE:
+        if denied_reason in ("route_not_configured", "primary_model_unavailable"):
+            raise AppError(
+                ErrorCode.AI_UNAVAILABLE,
+                denied_message or "当前分析对话场景尚未配置可用主备模型路由，已停止执行",
+                detail={
+                    "reason": denied_reason,
+                    "ceiling_level": DatasetModelAccessLevel.NONE.value,
+                },
+            )
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
             denied_message or "当前画布来源或租户策略未开放任何模型数据访问档位（禁止外发），无法执行自主探索",
@@ -680,18 +646,16 @@ def _ensure_positions(plan_dict: dict[str, Any]) -> dict[str, dict[str, int]]:
     return positions
 
 
-def _measure_from_aggregate_node(agg_node: dict[str, Any] | None) -> str | None:
+def _measures_from_aggregate_node(agg_node: dict[str, Any] | None) -> tuple[str, ...]:
     if agg_node is None:
-        return None
+        return ()
     cfg = agg_node.get("config")
     if not isinstance(cfg, dict):
-        return None
+        return ()
     measures = cfg.get("measures")
-    if isinstance(measures, list) and measures:
-        first = measures[0]
-        if isinstance(first, dict) and isinstance(first.get("alias"), str):
-            return first["alias"]
-    return None
+    if not isinstance(measures, list):
+        return ()
+    return tuple(str(m["alias"]) for m in measures if isinstance(m, dict) and isinstance(m.get("alias"), str))
 
 
 _NON_FIELD_ASCII_TOKENS: Final[frozenset[str]] = frozenset(
@@ -784,6 +748,90 @@ _FIELD_CUE_ASCII_RE: Final[re.Pattern[str]] = re.compile(
 )
 _CN_EXPLICIT_FIELD_CUE_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:字段|列|维度|度量|指标)\s*[「『\"'`]+([^\s「」『』\"'`,，。；;、：:]+)[」』\"'`]+"
+)
+_CN_CUE_STOP_WORDS: Final[str] = (
+    r"(?:按|以|分|各|对|求|做|进行|执行|计算|统计|汇总|分组|预测|监测|检测|聚焦|查看|筛选|排序|分析|核查|对比|展示|生成|输出|并|(?<![总求])和|与|及|的)"
+)
+_CN_FIELD_CUE_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:按|以|分|各|对|求|计算|统计|汇总|分组|预测|监测|检测|聚焦|查看|筛选|排序)"
+    rf"\s*((?:(?!{_CN_CUE_STOP_WORDS})[\u4e00-\u9fff]){{1,12}})"
+)
+_CN_FIELD_OP_SUFFIX_RE: Final[re.Pattern[str]] = re.compile(
+    r"(?:异常检测|异常监测|趋势预测|去重人数|平均值|最大值|最小值|记录数|汇总结果|平均|均值|总和|求和|合计|总额|最大|最高|峰值|最小|最低|计数|条数|笔数|次数|人数|分布|汇总|统计|异常|离群|趋势|预测|检测|监测|分析|核查|筛查|排序|分组|对比|结果|明细|字段|维度|度量|指标|列)+$"
+)
+_GENERIC_CN_ANALYSIS_TERMS: Final[frozenset[str]] = frozenset(
+    {
+        "",
+        "人数",
+        "总人数",
+        "去重人数",
+        "行数",
+        "总行数",
+        "条数",
+        "笔数",
+        "次数",
+        "计数",
+        "记录数",
+        "数量",
+        "分布",
+        "汇总",
+        "汇总结果",
+        "当前汇总",
+        "前置汇总",
+        "上游汇总",
+        "结果",
+        "上游结果",
+        "当前结果",
+        "数据",
+        "全表",
+        "全局",
+        "全部",
+        "全量",
+        "所有",
+        "当前",
+        "上游",
+        "明细",
+        "异常",
+        "离群",
+        "峰值",
+        "高值",
+        "低值",
+        "高位",
+        "趋势",
+        "走势",
+        "基线",
+        "预测",
+        "分位",
+        "排名",
+        "均值",
+        "平均",
+        "总和",
+        "合计",
+        "总额",
+        "最大",
+        "最小",
+        "命中",
+        "未命中",
+        "不命中",
+        "匹配",
+        "未匹配",
+        "不匹配",
+        "分支",
+        "输出",
+        "图表",
+        "表格",
+        "节点",
+        "来源",
+        "字段",
+        "维度",
+        "度量",
+        "指标",
+        "步骤",
+    }
+)
+_EXPLICIT_NUMERIC_AGG_OP_RE: Final[re.Pattern[str]] = re.compile(
+    r"平均|均值|总和|求和|合计|总额|最大|最高|峰值|最小|最低|\b(?:avg|mean|sum|min|max)\b",
+    re.IGNORECASE,
 )
 _DEPARTMENT_REQUEST_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:按|分|各|以)\s*部门|部门\s*(?:维度|分组|汇总|统计|对比)"
@@ -899,6 +947,84 @@ def _has_department_column(columns: Sequence[str]) -> bool:
         if lower in _DEPARTMENT_COL_HINTS or "department" in lower or "dept" in lower or "部门" in col:
             return True
     return False
+
+
+def _extract_unmatched_chinese_cues(
+    text: str,
+    *,
+    known_columns: Sequence[str],
+    ignored_phrases: Sequence[str],
+    already_unknown: Sequence[str],
+) -> list[str]:
+    """提取文本中以中文业务词引出但未命中任何可见列名的字段线索，阻断静默错选或回落。"""
+    masked = text
+    # 按长度降序以分隔符遮蔽已命中的可见列名与来源名称，既防止中文列名内部误报，也阻止动词跨过已匹配列吃入后续运算词。
+    for phrase in sorted({*known_columns, *ignored_phrases}, key=len, reverse=True):
+        if not phrase:
+            continue
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", phrase):
+            pat = re.compile(rf"(?<![A-Za-z0-9_]){re.escape(phrase)}(?![A-Za-z0-9_])", re.IGNORECASE)
+            masked = pat.sub(";", masked)
+        else:
+            masked = masked.replace(phrase, ";")
+
+    known_set = {c.lower() for c in known_columns}
+    ignored_set = {p.lower() for p in ignored_phrases if p}
+    unknown_set = {u.lower() for u in already_unknown}
+    cues: list[str] = []
+    for m in _CN_FIELD_CUE_RE.finditer(masked):
+        raw = m.group(1).strip()
+        if not raw:
+            continue
+        cleaned = _CN_FIELD_OP_SUFFIX_RE.sub("", raw).strip()
+        if not cleaned:
+            continue
+        if cleaned in _GENERIC_CN_ANALYSIS_TERMS or raw in _GENERIC_CN_ANALYSIS_TERMS:
+            continue
+        low = cleaned.lower()
+        if low in known_set or low in ignored_set or low in unknown_set:
+            continue
+        if cleaned not in cues:
+            cues.append(cleaned)
+    return cues
+
+
+def _find_near_synonym_candidates(term: str, known_columns: Sequence[str]) -> list[str]:
+    """检查未精确命中的词项是否局部命中多个近义候选列（如“收入”对应“月度收入/累计收入”）。"""
+    low = term.lower()
+    if len(low) < 2:
+        return []
+    matches = [col for col in known_columns if low in col.lower() and col.lower() != low]
+    return list(dict.fromkeys(matches))
+
+
+def _raise_field_clarification(
+    message: str,
+    *,
+    available_dimensions: Sequence[str],
+    available_measures: Sequence[str],
+    unmatched_terms: Sequence[str] = (),
+    source_node_id: str | None = None,
+) -> None:
+    detail: dict[str, JsonValue] = {
+        "reason": "autonomous_field_clarification_required",
+        "available_dimensions": _jlist(available_dimensions),
+        "available_measures": _jlist(available_measures),
+    }
+    if unmatched_terms:
+        detail["unmatched_terms"] = _jlist(unmatched_terms)
+    if source_node_id is not None:
+        detail["source_node_id"] = source_node_id
+    raise AppError(ErrorCode.VALIDATION_FAILED, message, detail=detail)
+
+
+def _format_available_columns_hint(dimensions: Sequence[str], measures: Sequence[str]) -> str:
+    parts: list[str] = []
+    if dimensions:
+        parts.append(f"可选维度：{', '.join(dimensions)}")
+    if measures:
+        parts.append(f"可选度量：{', '.join(measures)}")
+    return "；".join(parts) if parts else "当前来源无可用可见列"
 
 
 def _scan_text_for_fields(
@@ -1100,6 +1226,65 @@ def _resolve_step_field_bindings(
     mentioned_fields: list[str] = []
     unknown_fields: list[str] = []
     explicit_field_binding = False
+    ignored_phrases = [spec.source_name for spec in canvas_ctx.source_nodes if spec.source_name]
+
+    def _check_unknown_or_ambiguous(terms: Sequence[str], *, label: str) -> None:
+        for term in terms:
+            near = _find_near_synonym_candidates(term, all_known_cols)
+            if len(near) >= 2:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"{label}中的「{term}」同时接近多个可见字段（{', '.join(near)}），请明确指定具体列名",
+                    detail={
+                        "reason": "autonomous_field_ambiguous",
+                        "ambiguous_term": term,
+                        "candidate_fields": _jlist(near),
+                        "available_dimensions": _jlist(canvas_ctx.dimensions),
+                        "available_measures": _jlist(canvas_ctx.measures),
+                    },
+                )
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"{label}包含当前可见字段中不存在的列名：{', '.join(terms)}，已停止构造错误节点",
+            detail={
+                "reason": "autonomous_field_not_found",
+                "unknown_fields": _jlist(terms),
+                "available_dimensions": _jlist(canvas_ctx.dimensions),
+                "available_measures": _jlist(canvas_ctx.measures),
+            },
+        )
+
+    def _check_unmatched_cn_cues(text: str, *, label: str) -> None:
+        cn_cues = _extract_unmatched_chinese_cues(
+            text,
+            known_columns=all_known_cols,
+            ignored_phrases=ignored_phrases,
+            already_unknown=unknown_fields,
+        )
+        if not cn_cues:
+            return
+        for cue in cn_cues:
+            near = _find_near_synonym_candidates(cue, all_known_cols)
+            if len(near) >= 2:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"{label}中的业务词「{cue}」对应多个候选字段（{', '.join(near)}），请明确指定具体列名",
+                    detail={
+                        "reason": "autonomous_field_ambiguous",
+                        "ambiguous_term": cue,
+                        "candidate_fields": _jlist(near),
+                        "available_dimensions": _jlist(canvas_ctx.dimensions),
+                        "available_measures": _jlist(canvas_ctx.measures),
+                    },
+                )
+        hint = _format_available_columns_hint(canvas_ctx.dimensions, canvas_ctx.measures)
+        _raise_field_clarification(
+            f"{label}中的业务词「{'、'.join(cn_cues)}」未精确匹配到当前可见列名，请明确指定列名（{hint}）",
+            available_dimensions=canvas_ctx.dimensions,
+            available_measures=canvas_ctx.measures,
+            unmatched_terms=cn_cues,
+            source_node_id=chosen_node_id,
+        )
 
     if instruction and instruction.strip():
         mentioned_fields, unknown_fields = _scan_text_for_fields(
@@ -1109,16 +1294,8 @@ def _resolve_step_field_bindings(
             strict_all_ascii=True,
         )
         if unknown_fields:
-            raise AppError(
-                ErrorCode.VALIDATION_FAILED,
-                f"步骤指令包含当前可见字段中不存在的列名：{', '.join(unknown_fields)}，已停止构造错误节点",
-                detail={
-                    "reason": "autonomous_field_not_found",
-                    "unknown_fields": _jlist(unknown_fields),
-                    "available_dimensions": _jlist(canvas_ctx.dimensions),
-                    "available_measures": _jlist(canvas_ctx.measures),
-                },
-            )
+            _check_unknown_or_ambiguous(unknown_fields, label="步骤指令")
+        _check_unmatched_cn_cues(instruction, label="步骤指令")
         if mentioned_fields:
             explicit_field_binding = True
 
@@ -1130,16 +1307,7 @@ def _resolve_step_field_bindings(
             strict_all_ascii=False,
         )
         if goal_unknown:
-            raise AppError(
-                ErrorCode.VALIDATION_FAILED,
-                f"探索目标包含当前可见字段中不存在的列名：{', '.join(goal_unknown)}，已停止构造错误节点",
-                detail={
-                    "reason": "autonomous_field_not_found",
-                    "unknown_fields": _jlist(goal_unknown),
-                    "available_dimensions": _jlist(canvas_ctx.dimensions),
-                    "available_measures": _jlist(canvas_ctx.measures),
-                },
-            )
+            _check_unknown_or_ambiguous(goal_unknown, label="探索目标")
         if goal_mentioned:
             mentioned_fields = goal_mentioned
             explicit_field_binding = True
@@ -1283,33 +1451,45 @@ def _resolve_step_field_bindings(
     mentioned_agg_aliases = tuple(f for f in mentioned_fields if f in agg_aliases and f not in mentioned_measures)
 
     if action_kind == "add_summary":
-        if explicit_field_binding:
-            bound_groups = mentioned_dims
-            bound_measures = mentioned_measures
-            if not bound_groups and not bound_measures:
-                raise AppError(
-                    ErrorCode.VALIDATION_FAILED,
-                    "汇总指令未匹配到当前来源的有效维度或度量列",
-                    detail={
-                        "reason": "autonomous_field_not_found",
-                        "available_dimensions": _jlist(chosen_dims),
-                        "available_measures": _jlist(chosen_measures),
-                    },
-                )
-        else:
-            bound_groups = (chosen_dims[0],) if chosen_dims else ()
-            bound_measures = (chosen_measures[0],) if chosen_measures else ()
+        if not explicit_field_binding:
+            hint = _format_available_columns_hint(chosen_dims, chosen_measures)
+            _raise_field_clarification(
+                f"汇总步骤未明确指定可见的维度列或度量列，系统不会自动代选首个字段，请澄清目标列名（{hint}）",
+                available_dimensions=chosen_dims,
+                available_measures=chosen_measures,
+                source_node_id=chosen_node_id,
+            )
+        bound_groups = mentioned_dims
+        bound_measures = mentioned_measures
+        if not bound_groups and not bound_measures:
+            hint = _format_available_columns_hint(chosen_dims, chosen_measures)
+            _raise_field_clarification(
+                f"汇总指令未匹配到当前来源的有效维度或度量列，请明确指定列名（{hint}）",
+                available_dimensions=chosen_dims,
+                available_measures=chosen_measures,
+                source_node_id=chosen_node_id,
+            )
+        probe_op_text = instruction if (instruction and instruction.strip()) else goal
+        is_person_summary = chosen_person or canvas_ctx.person_related
+        if not is_person_summary and not bound_measures and _EXPLICIT_NUMERIC_AGG_OP_RE.search(probe_op_text):
+            hint = _format_available_columns_hint(chosen_dims, chosen_measures)
+            _raise_field_clarification(
+                f"汇总指令指定了数值聚合方式（{agg_op}），但未明确目标度量列名，请澄清度量列（{hint}）",
+                available_dimensions=chosen_dims,
+                available_measures=chosen_measures,
+                source_node_id=chosen_node_id,
+            )
         return _StepFieldBinding(
             source_node_id=chosen_node_id,
             source_port=chosen_port,
             parent_node=node_by_id.get(chosen_node_id),
-            source_person_related=chosen_person or canvas_ctx.person_related,
+            source_person_related=is_person_summary,
             dimensions=chosen_dims,
             measures=chosen_measures,
             bound_groups=bound_groups,
             bound_measures=bound_measures,
             bound_agg_op=agg_op,
-            explicit_field_binding=explicit_field_binding,
+            explicit_field_binding=True,
         )
 
     candidate_metrics = list(dict.fromkeys([*mentioned_measures, *mentioned_agg_aliases]))
@@ -1367,22 +1547,42 @@ def _resolve_step_field_bindings(
                 },
             )
     else:
-        if explicit_source_node_id is not None and not is_person:
-            parent_node = node_by_id.get(chosen_node_id)
-            parent_port = chosen_port
-            if parent_node is not None and parent_node.get("type") == "aggregate":
-                target_metric = _measure_from_aggregate_node(parent_node)
-            else:
-                target_metric = chosen_measures[0] if chosen_measures else None
-        else:
-            parent_node = latest_agg if is_person else (latest_agg or node_by_id.get(chosen_node_id))
-            parent_port = "output" if (parent_node is latest_agg and latest_agg is not None) else chosen_port
-            if parent_node is not None:
-                target_metric = (
-                    _measure_from_aggregate_node(parent_node)
-                    if parent_node.get("type") == "aggregate"
-                    else (chosen_measures[0] if chosen_measures else None)
+        # 未显式点名指标列时，仅允许确定性承接唯一输出指标的上游汇总节点；绝不回落到原始表首个度量或首个维度。
+        candidate_agg_node: dict[str, Any] | None = None
+        if explicit_source_node_id is not None:
+            target_node_obj = node_by_id.get(chosen_node_id)
+            if target_node_obj is not None and target_node_obj.get("type") == "aggregate":
+                candidate_agg_node = target_node_obj
+        elif latest_agg is not None:
+            candidate_agg_node = latest_agg
+
+        if candidate_agg_node is not None:
+            agg_out_aliases = _measures_from_aggregate_node(candidate_agg_node)
+            if len(agg_out_aliases) == 1:
+                parent_node = candidate_agg_node
+                parent_port = "output"
+                target_metric = agg_out_aliases[0]
+            elif len(agg_out_aliases) > 1:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"上游汇总节点包含多个输出指标（{', '.join(agg_out_aliases)}），请明确指定目标指标列名",
+                    detail={
+                        "reason": "autonomous_field_ambiguous",
+                        "candidate_fields": _jlist(agg_out_aliases),
+                        "available_dimensions": _jlist(chosen_dims),
+                        "available_measures": _jlist(agg_out_aliases),
+                    },
                 )
+
+        if target_metric is None:
+            available_m = list(dict.fromkeys([*chosen_measures, *agg_aliases]))
+            hint = _format_available_columns_hint(chosen_dims, available_m)
+            _raise_field_clarification(
+                f"异常检测或趋势预测步骤必须明确目标数值指标列（或先构造单一指标汇总节点），系统不会自动代选首个字段（{hint}）",
+                available_dimensions=chosen_dims,
+                available_measures=available_m,
+                source_node_id=chosen_node_id,
+            )
 
     return _StepFieldBinding(
         source_node_id=chosen_node_id,
@@ -1391,10 +1591,10 @@ def _resolve_step_field_bindings(
         source_person_related=is_person,
         dimensions=chosen_dims,
         measures=chosen_measures,
-        bound_groups=mentioned_dims if explicit_field_binding else ((chosen_dims[0],) if chosen_dims else ()),
+        bound_groups=mentioned_dims,
         bound_measures=(target_metric,) if target_metric is not None else (),
         bound_agg_op=agg_op,
-        explicit_field_binding=explicit_field_binding,
+        explicit_field_binding=bool(candidate_metrics) or explicit_field_binding,
     )
 
 
@@ -1440,7 +1640,6 @@ def _apply_exploration_step(
     ceiling_zh = model_access_label_zh(effective_ceiling)
     dims = binding.dimensions
     measures = binding.measures
-    first_dim = binding.bound_groups[0] if binding.bound_groups else (dims[0] if dims else None)
     instruction_suffix = f"（结合指令：{instruction[:80]}）" if instruction else ""
 
     findings: list[p3.AutonomousFindingItem] = []
@@ -1512,8 +1711,6 @@ def _apply_exploration_step(
                 agg_measures = [
                     {"op": agg_op, "column": m_col, "alias": f"{m_col}_{agg_op}"} for m_col in binding.bound_measures
                 ]
-                if not binding.explicit_field_binding:
-                    agg_measures.append({"op": "count", "column": None, "alias": "row_count"})
                 measure_desc = "、".join(f"{m_col}({agg_op})" for m_col in binding.bound_measures)
         else:
             agg_measures = [{"op": "count", "column": None, "alias": "row_count"}]
@@ -1573,75 +1770,36 @@ def _apply_exploration_step(
     elif action_kind == "add_anomaly_check":
         parent_node = binding.parent_node
         parent_edge_port = source_port
-        if parent_node is None:
-            if source_node_id is None:
-                raise AppError(ErrorCode.VALIDATION_FAILED, "工作副本缺少上游节点，无法追加异常检测步骤")
-            agg_id = _next_unique_key(existing_node_ids, "auto_agg", step_no)
-            existing_node_ids.add(agg_id)
-            agg_edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
-            existing_edge_ids.add(agg_edge_id)
-            parent_node = {
-                "id": agg_id,
-                "type": "aggregate",
-                "label": "保护汇总前置",
-                "config_version": 1,
-                "config": {
-                    "groups": list(binding.bound_groups),
-                    "measures": [{"op": "distinct_person", "column": None, "alias": "person_count"}],
-                    "display": "table",
-                },
-            }
-            nodes.append(parent_node)
-            edges.append(
-                {
-                    "id": agg_edge_id,
-                    "source": source_node_id,
-                    "source_port": source_port,
-                    "target": agg_id,
-                    "target_port": "main",
-                    "ordinal": 0,
-                }
+        if parent_node is None or not binding.bound_measures:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"异常检测步骤必须绑定明确的数值指标列（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=source_node_id,
             )
-            positions[agg_id] = {"x": 80 + len(nodes) * 220, "y": 140}
-            parent_edge_port = "output"
+            raise AssertionError("unreachable")
 
         parent_id = str(parent_node["id"])
-        target_measure = (
-            binding.bound_measures[0]
-            if binding.bound_measures
-            else (_measure_from_aggregate_node(parent_node) if parent_node.get("type") == "aggregate" else None)
-        )
+        target_measure = binding.bound_measures[0]
         added_node_id = _next_unique_key(existing_node_ids, "auto_anom", step_no)
         edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
 
-        if target_measure is not None:
-            nodes.append(
-                {
-                    "id": added_node_id,
-                    "type": "window_stats",
-                    "label": "自主异常分位监测",
-                    "config_version": 1,
-                    "config": {
-                        "metric": "percent_rank",
-                        "value_column": target_measure,
-                        "descending": True,
-                        "output_column": f"{target_measure}_pct_rank",
-                    },
-                }
-            )
-            detail_text = f"基于上游节点 {parent_id} 的数值列「{target_measure}」计算降序百分位排名，定位高位离群切片。"
-        else:
-            sort_col = first_dim or "row_count"
-            nodes.append(
-                {
-                    "id": added_node_id,
-                    "type": "sort",
-                    "label": "自主异常排序核查",
-                    "config_version": 1,
-                    "config": {"column": sort_col, "descending": True},
-                }
-            )
-            detail_text = f"当前上游缺少数值度量列，已按「{sort_col}」追加降序核查节点辅助筛查极端项。"
+        nodes.append(
+            {
+                "id": added_node_id,
+                "type": "window_stats",
+                "label": "自主异常分位监测",
+                "config_version": 1,
+                "config": {
+                    "metric": "percent_rank",
+                    "value_column": target_measure,
+                    "descending": True,
+                    "output_column": f"{target_measure}_pct_rank",
+                },
+            }
+        )
+        detail_text = f"基于上游节点 {parent_id} 的数值列「{target_measure}」计算降序百分位排名，定位高位离群切片。"
 
         edges.append(
             {
@@ -1677,77 +1835,37 @@ def _apply_exploration_step(
     elif action_kind == "add_forecast":
         parent_node = binding.parent_node
         parent_edge_port = source_port
-        if parent_node is None and source_node_id is not None:
-            agg_id = _next_unique_key(existing_node_ids, "auto_agg", step_no)
-            existing_node_ids.add(agg_id)
-            agg_edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
-            existing_edge_ids.add(agg_edge_id)
-            parent_node = {
-                "id": agg_id,
-                "type": "aggregate",
-                "label": "保护汇总前置",
-                "config_version": 1,
-                "config": {
-                    "groups": list(binding.bound_groups),
-                    "measures": [{"op": "distinct_person", "column": None, "alias": "person_count"}],
-                    "display": "table",
-                },
-            }
-            nodes.append(parent_node)
-            edges.append(
-                {
-                    "id": agg_edge_id,
-                    "source": source_node_id,
-                    "source_port": source_port,
-                    "target": agg_id,
-                    "target_port": "main",
-                    "ordinal": 0,
-                }
+        if parent_node is None or not binding.bound_measures:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"趋势预测步骤必须绑定明确的数值指标列（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=source_node_id,
             )
-            positions[agg_id] = {"x": 80 + len(nodes) * 220, "y": 140}
-            parent_edge_port = "output"
-
-        if parent_node is None:
-            raise AppError(ErrorCode.VALIDATION_FAILED, "工作副本缺少可用上游节点，无法追加趋势预测步骤")
+            raise AssertionError("unreachable")
 
         parent_id = str(parent_node["id"])
-        target_measure = (
-            binding.bound_measures[0]
-            if binding.bound_measures
-            else (_measure_from_aggregate_node(parent_node) if parent_node.get("type") == "aggregate" else None)
-        )
+        target_measure = binding.bound_measures[0]
         added_node_id = _next_unique_key(existing_node_ids, "auto_fcst", step_no)
         edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
 
-        if target_measure is not None:
-            nodes.append(
-                {
-                    "id": added_node_id,
-                    "type": "window_stats",
-                    "label": "自主趋势移动平均",
-                    "config_version": 1,
-                    "config": {
-                        "metric": "moving_avg",
-                        "value_column": target_measure,
-                        "window_size": 3,
-                        "min_samples": 1,
-                        "output_column": f"{target_measure}_ma3",
-                    },
-                }
-            )
-            trend_detail = f"对「{target_measure}」构造 3 期移动平均平滑基线，用于观察中期走势与偏离幅度。"
-        else:
-            sort_col = first_dim or "row_count"
-            nodes.append(
-                {
-                    "id": added_node_id,
-                    "type": "sort",
-                    "label": "自主趋势序列表",
-                    "config_version": 1,
-                    "config": {"column": sort_col, "descending": False},
-                }
-            )
-            trend_detail = f"当前未检测到可平滑数值列，已按「{sort_col}」升序排列以便核查周期序列。"
+        nodes.append(
+            {
+                "id": added_node_id,
+                "type": "window_stats",
+                "label": "自主趋势移动平均",
+                "config_version": 1,
+                "config": {
+                    "metric": "moving_avg",
+                    "value_column": target_measure,
+                    "window_size": 3,
+                    "min_samples": 1,
+                    "output_column": f"{target_measure}_ma3",
+                },
+            }
+        )
+        trend_detail = f"对「{target_measure}」构造 3 期移动平均平滑基线，用于观察中期走势与偏离幅度。"
 
         edges.append(
             {
@@ -2458,7 +2576,16 @@ async def apply_task_to_draft(
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑该画布，无法将探索工作副本写入个人草稿")
 
     req = payload if payload is not None else p3.ApplyAutonomousDraftRequest()
-    live_canvas_version = int(canvas_ctx.canvas.version)
+    # 行锁正式画布并重载最新版本号，消除并发保存画布与写入个人草稿之间的 TOCTOU 窗口。
+    locked_canvas = await db.scalar(
+        sa.select(AnalysisCanvas)
+        .where(AnalysisCanvas.id == canvas_ctx.canvas.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if locked_canvas is None:
+        raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
+    live_canvas_version = int(locked_canvas.version)
     task_base_version = int(task.base_canvas_version)
     if live_canvas_version != task_base_version:
         raise AppError(
@@ -2536,7 +2663,7 @@ async def apply_task_to_draft(
             },
         )
 
-    parameters = [Parameter.model_validate(p) for p in (canvas_ctx.canvas.parameters or [])]
+    parameters = [Parameter.model_validate(p) for p in (locked_canvas.parameters or [])]
     draft_content = dto.DraftContent(
         canvas_id=canvas_ctx.canvas.id,
         version=live_canvas_version,
@@ -2566,7 +2693,17 @@ async def apply_task_to_draft(
     task.applied_to_draft = True
     task.version = int(task.version) + 1
     task.updated_at = now
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError as exc:
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "个人草稿已在其他窗口并发写入，请刷新最新草稿状态后再确认覆写",
+            detail={
+                "reason": "draft_revision_conflict",
+                "current_canvas_version": live_canvas_version,
+            },
+        ) from exc
 
     await _audit_autonomous_task(
         db,
