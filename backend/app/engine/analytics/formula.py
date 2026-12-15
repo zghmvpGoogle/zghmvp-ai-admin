@@ -4,6 +4,7 @@ import ast
 import math
 import operator
 import re
+import unicodedata  # noqa: F401  隔离前预载，供 ast.parse 解析中文标识符
 from collections.abc import Callable
 from dataclasses import replace
 
@@ -24,7 +25,7 @@ _COMPARE: dict[type[ast.cmpop], Operation] = {
 
 
 def expression(text: str, columns: set[str]) -> pl.Expr:
-    if len(text) > 1024 or not re.fullmatch(r"[a-zA-Z0-9_ ()+*/.,<>=!\t\n-]+", text):
+    if len(text) > 1024 or not re.fullmatch(r"[a-zA-Z0-9_\u4e00-\u9fff ()+*/.,<>=!\t\n-]+", text):
         raise ValueError("公式包含不支持的字符")
     try:
         root = ast.parse(re.sub(r"\bif\s*\(", "case(", text.strip()), mode="eval")

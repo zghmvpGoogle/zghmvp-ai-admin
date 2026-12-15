@@ -9,7 +9,7 @@ export interface UniqueConfig {
   /**
      * @minItems 1
      * @maxItems 64
-     * @items.pattern ^[a-z][a-z0-9_]{0,62}$
+     * @items.pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$
      */
   keys: string[];
 }

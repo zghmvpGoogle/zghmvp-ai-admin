@@ -4,17 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { InspectAnalysisExcelBodyDepartmentMode } from './inspectAnalysisExcelBodyDepartmentMode';
 import type { InspectAnalysisExcelBodyFileFormat } from './inspectAnalysisExcelBodyFileFormat';
-import type { InspectAnalysisExcelBodyMapping } from './inspectAnalysisExcelBodyMapping';
+import type { InspectAnalysisExcelBodySelectedColumnsItem } from './inspectAnalysisExcelBodySelectedColumnsItem';
 
 export type InspectAnalysisExcelBody = {
   run_id: string;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   node_id: string;
-  dataset_id: string;
-  /** @minimum 1 */
-  version: number;
   /**
      * 仅本次预检使用的 Base64 表格文件
      * @minLength 1
@@ -51,8 +47,9 @@ export type InspectAnalysisExcelBody = {
   formula_errors_as_null?: boolean;
   /** 文件格式，默认自动识别 .xlsx / .csv */
   file_format?: InspectAnalysisExcelBodyFileFormat;
-  department?: number | null;
-  /** 预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径 */
-  department_mode?: InspectAnalysisExcelBodyDepartmentMode;
-  mapping?: InspectAnalysisExcelBodyMapping;
+  /**
+     * 核对预览并签发凭据时提交的保留列、字段名与维度/度量分类；留空表示结构探测
+     * @maxItems 64
+     */
+  selected_columns?: InspectAnalysisExcelBodySelectedColumnsItem[];
 };

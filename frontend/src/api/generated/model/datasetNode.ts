@@ -12,6 +12,6 @@ export interface DatasetNode {
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   label?: string | null;
-  config: DatasetConfig;
   type: 'dataset';
+  config: DatasetConfig;
 }

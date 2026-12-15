@@ -37,7 +37,19 @@ const field = z.object({
   maxItems: z.number().optional(),
   items: z.object({ $ref: z.string().optional() }).optional(),
   'x-widget': z
-    .enum(['dataset', 'column', 'columns', 'param', 'number', 'code', 'formula', 'table', 'display', 'mapping'])
+    .enum([
+      'dataset',
+      'excel_columns',
+      'column',
+      'columns',
+      'param',
+      'number',
+      'code',
+      'formula',
+      'table',
+      'display',
+      'mapping',
+    ])
     .optional(),
   'x-language': z.enum(['sql', 'python']).optional(),
   'x-labels': z.record(z.string(), z.string()).optional(),

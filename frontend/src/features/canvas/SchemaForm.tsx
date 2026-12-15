@@ -337,6 +337,42 @@ export function SchemaForm(props: Props) {
     }
     const render = () => {
       switch (f['x-widget']) {
+        case 'excel_columns': {
+          const cols =
+            value && typeof value === 'object' && !Array.isArray(value)
+              ? Object.entries(value as Record<string, unknown>).filter(
+                  (entry): entry is [string, 'dimension' | 'measure'] =>
+                    entry[1] === 'dimension' || entry[1] === 'measure',
+                )
+              : []
+          return (
+            <div key={key} className="grid min-w-0 gap-1.5">
+              <span className="text-xs font-medium text-foreground">
+                {label}（{formatNumber(cols.length)} 列）
+              </span>
+              {cols.length > 0 ? (
+                <div className="flex max-h-36 flex-wrap gap-1 overflow-y-auto rounded-md border border-separator/80 bg-surface-secondary/30 p-2">
+                  {cols.map(([colName, kind]) => (
+                    <span
+                      key={colName}
+                      className="inline-flex items-center gap-1 rounded-sm border border-separator bg-surface px-1.5 py-0.5 text-[11px] text-foreground"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="size-1.5 shrink-0 rounded-full"
+                        style={{ background: kind === 'measure' ? 'var(--chart-3)' : 'var(--chart-1)' }}
+                      />
+                      <span className="max-w-36 truncate">{colName}</span>
+                      <span className="text-[10px] text-muted">{kind === 'measure' ? '度量' : '维度'}</span>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-muted">尚未挂载本地表格，请在下方选择 .xlsx / .csv 文件自动识别列结构。</p>
+              )}
+            </div>
+          )
+        }
         case 'dataset':
           return (
             <div key={key} className="grid min-w-0 gap-2">

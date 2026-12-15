@@ -1,4 +1,4 @@
-"""真实授权、隔离读取、端口祖先、运行号与跨账号边界。"""
+"""纯自由本地表格输入（无模板、无部门列、中文字段、CSV/多行表头）、本地域隔离与跨账号边界。"""
 
 import asyncio
 import base64
@@ -7,7 +7,6 @@ import secrets
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from httpx2 import Response
 from openpyxl import Workbook
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
@@ -22,15 +21,13 @@ from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup
 API = "/api/v1/tenant/analysis"
 
 
-def workbook(department: str, last: str | None, name: str) -> str:
+def workbook(region: str, amount: object) -> str:
     book = Workbook()
     sheet = book.create_sheet("明细")
-    sheet.append(["非表头"])
-    sheet.append(["部门编号", "name", "未授权列"])
-    for _ in range(9):
-        sheet.append([department, name, "不可出现在预览中"])
-    sheet.append([])
-    sheet.append([last, name, "不可出现在预览中"])
+    sheet.append(["2026年台账说明"])
+    sheet.append(["区域", "销售额", "未选列"])
+    for _ in range(10):
+        sheet.append([region, amount, "不可出现在执行结果中"])
     output = io.BytesIO()
     book.save(output)
     return base64.b64encode(output.getvalue()).decode()
@@ -44,10 +41,8 @@ def test_excel_run(platform_admin_url: str) -> None:
         try:
             with db.begin() as c:
                 for permission in (
-                    "analysis:dataset:read",
                     "analysis:canvas:read",
                     "analysis:canvas:execute",
-                    "org:department:read",
                 ):
                     c.execute(
                         text("INSERT INTO role_permissions(role_id,permission_code) VALUES (:role,:perm)"),
@@ -62,216 +57,253 @@ def test_excel_run(platform_admin_url: str) -> None:
                 owner = login(tenant.initial_admin_username)
                 user = sample.accounts["李华"]
                 limited = login(user.username)
-                manager = sample.accounts["王芳"]
-                grants = [
-                    {
-                        "grantee_type": "employee",
-                        "grantee_id": str(account.employee_ids_by_tenant["A"]),
-                        "access_level": "read",
-                    }
-                    for account in (user, manager)
-                ]
                 dataset = client.post(
                     API + "/datasets",
                     headers=owner,
-                    json={"name": "模板", "definition": {"kind": "departments"}, "grants": grants},
+                    json={"name": "部门库表", "definition": {"kind": "departments"}, "grants": []},
                 ).json()["id"]
                 employee = client.post(
                     API + "/datasets",
                     headers=owner,
                     json={"name": "人员", "definition": {"kind": "employees"}, "grants": []},
                 ).json()["id"]
-                root = {"id": "file", "type": "excel", "config_version": 1, "config": {"dataset_id": dataset}}
+
+                # 1. 纯自由本地表格画布（不绑定任何数据库数据集、无需部门列，原生中文字段全链路可用）
+                excel_cols = {"区域": "dimension", "销售额": "measure"}
+                root = {"id": "file", "type": "excel", "config_version": 1, "config": {"columns": excel_cols}}
                 graph = {
                     "schema_version": 2,
-                    "nodes": [root, {**root, "id": "other"}, {**root, "id": "actual", "type": "dataset"}],
-                    "edges": [],
+                    "nodes": [
+                        root,
+                        {
+                            "id": "agg",
+                            "type": "aggregate",
+                            "config_version": 1,
+                            "config": {
+                                "groups": ["区域"],
+                                "measures": [{"op": "sum", "column": "销售额", "alias": "总销售额"}],
+                            },
+                        },
+                        {
+                            "id": "sql_node",
+                            "type": "sql",
+                            "config_version": 1,
+                            "config": {
+                                "code_source": "user",
+                                "sql": 'SELECT "区域", sum("销售额") FROM dataset GROUP BY "区域"',
+                            },
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "e1",
+                            "source": "file",
+                            "source_port": "output",
+                            "target": "agg",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "e2",
+                            "source": "file",
+                            "source_port": "output",
+                            "target": "sql_node",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
                 }
-                saved = client.post(API + "/canvases", headers=owner, json={"name": "部门数据", "definition": graph})
+                saved = client.post(
+                    API + "/canvases", headers=owner, json={"name": "纯自由表格分析", "definition": graph}
+                )
                 assert saved.status_code == 200, saved.text
                 path = API + "/canvases/" + saved.json()["id"]
                 assert client.post(path + "/schema", headers=owner, json={"version": 1}).status_code == 200
-                assert (
-                    client.post(path + "/execute", headers=owner, json={"version": 1, "node_id": "actual"}).status_code
-                    == 200
-                )
+                # 未附带文件运行必须 422
                 assert client.post(path + "/execute", headers=owner, json={"version": 1}).status_code == 422
-                draft = {"definition": graph, "dataset_versions": {dataset: 1}}
+
+                # 2. 草稿禁止夹带文件原文或其他未允许字段
+                draft = {
+                    "canvas_id": saved.json()["id"],
+                    "version": 1,
+                    "definition": graph,
+                    "dataset_versions": {},
+                }
                 bad = {
                     **draft,
-                    "definition": {**graph, "nodes": [{**root, "config": {"dataset_id": dataset, "xlsx": "私密"}}]},
+                    "definition": {**graph, "nodes": [{**root, "config": {"columns": excel_cols, "xlsx": "私密"}}]},
                 }
                 assert client.put(API + "/draft", headers=owner, json=bad).status_code == 422
-                good = str(tenant.departments["sales_1"])
-                forbidden = str(tenant.departments["finance"])
+
+                # 3. 仅有画布读写/执行权（无数据集读权、无部门读权）即可完成自由表格预检
                 inspect = API + "/excel/inspect"
                 run_id = str(uuid4())
-                body = {
-                    "run_id": run_id,
-                    "node_id": "file",
-                    "dataset_id": dataset,
-                    "version": 1,
-                    "xlsx": workbook(good, good, "临时甲"),
-                }
-                sheets = client.post(inspect, headers=owner, json=body)
+                body: dict[str, object] = {"run_id": run_id, "node_id": "file", "xlsx": workbook("华东", "¥1,000")}
+                sheets = client.post(inspect, headers=limited, json=body)
                 assert sheets.status_code == 200, sheets.text
                 assert sheets.json()["sheets"] == ["Sheet", "明细"]
                 assert sheets.headers["cache-control"] == "no-store"
-                assert client.post(inspect, headers=owner, json={**body, "dataset_id": employee}).status_code == 403
+
+                # 4. 结构探测返回前 15 行网格及自动推断的原生中文字段名与维度/度量
                 body.update(sheet="明细", header=2)
-                columns = client.post(inspect, headers=owner, json=body)
-                assert columns.status_code == 200, columns.text
-                assert columns.json()["suggested"] == {"name": 2}
-                # 签定修订：结构探测阶段仅向本人 no-store 返回拼接表头与前 15 行预览网格，授权预览仍不含未授权列
-                assert columns.json()["headers"] == ["部门编号", "name", "未授权列"]
-                assert len(columns.json()["grid"]) > 0
-                assert not columns.json()["rows"]
-                body.update(department=1, mapping={"name": 2})
-                assert client.post(inspect, headers=owner, json=body).status_code == 422
-                body.update(department_mode="uuid")
-                denied = client.post(
-                    inspect, headers=limited, json={**body, "xlsx": workbook(good, forbidden, "临时甲")}
-                )
-                assert denied.status_code == 403, denied.text
-                assert "临时甲" not in denied.text
-                assert "第 13 行" in denied.text
-                assert forbidden not in denied.text
-                assert client.post(inspect, headers=limited, json=body).status_code == 200
-                invalid = client.post(inspect, headers=owner, json={**body, "xlsx": workbook(good, good, "=1+2")})
-                assert invalid.status_code == 422
-                assert "1+2" not in invalid.text
-                assert client.post(inspect, headers=owner, json={**body, "mapping": {"salary": 2}}).status_code == 422
-                assert client.post(inspect, headers=owner, json={**body, "mapping": {"name": 1}}).status_code == 422
-                response = client.post(inspect, headers=owner, json=body)
-                assert response.status_code == 200, response.text
-                assert response.json()["rows"] == [{"name": "临时甲"}] * 8
-                assert response.json()["count"] == 10
-                assert good not in response.text
-                assert "不可出现在预览中" not in response.text
-                ticket = response.json()["ticket"]
-                run = {"version": 1, "run_id": run_id, "excel_inputs": {"file": ticket}, "node_id": "file"}
+                probe = client.post(inspect, headers=owner, json=body)
+                assert probe.status_code == 200, probe.text
+                assert [(c["name"], c["kind"]) for c in probe.json()["suggested_columns"]] == [
+                    ("区域", "dimension"),
+                    ("销售额", "measure"),
+                    ("未选列", "dimension"),
+                ]
+                assert len(probe.json()["grid"]) > 0
+                assert not probe.json()["rows"]
+
+                # 5. 无缓存值公式必须报 422
+                invalid_formula = client.post(inspect, headers=owner, json={**body, "xlsx": workbook("华东", "=1+2")})
+                assert invalid_formula.status_code == 422
+                assert "1+2" not in invalid_formula.text
+
+                # 6. 提交所选保留列（去掉未选列），签发短期凭据并执行画布（含中文汇总与中文 SQL）
+                selected = [
+                    {"index": 1, "name": "区域", "kind": "dimension"},
+                    {"index": 2, "name": "销售额", "kind": "measure"},
+                ]
+                body["selected_columns"] = selected
+                checked = client.post(inspect, headers=owner, json=body)
+                assert checked.status_code == 200, checked.text
+                assert checked.json()["count"] == 10
+                assert checked.json()["rows"] == [{"区域": "华东", "销售额": 1000.0}] * 8
+                assert "不可出现在执行结果中" not in checked.text
+                ticket = checked.json()["ticket"]
+
+                # 绑定 run_id 校验 + 执行成功 + 同 run_id 重放 409
+                run = {"version": 1, "run_id": run_id, "excel_inputs": {"file": ticket}}
                 assert (
                     client.post(path + "/execute", headers=owner, json={**run, "run_id": str(uuid4())}).status_code
                     == 422
                 )
                 result = client.post(path + "/execute", headers=owner, json=run)
                 assert result.status_code == 200, result.text
-                assert result.json()["nodes"][0]["rows"] == [{"name": "临时甲"}] * 10
-                assert not result.json()["nodes"][0]["evidence"]
+                nodes_by_id = {n["node_id"]: n for n in result.json()["nodes"]}
+                assert nodes_by_id["agg"]["rows"] == [{"区域": "华东", "总销售额": 10000.0}]
+                assert list(nodes_by_id["sql_node"]["rows"][0].values()) == ["华东", 10000.0]
+                assert not nodes_by_id["file"]["evidence"]
                 assert client.post(path + "/execute", headers=owner, json=run).status_code == 409
-                new = str(uuid4())
-                inputs = {}
-                for key, name in (("file", "临时乙"), ("other", "临时丙")):
-                    data = {**body, "run_id": new, "node_id": key, "xlsx": workbook(good, good, name)}
-                    inputs[key] = client.post(inspect, headers=owner, json=data).json()["ticket"]
-                rerun = client.post(
-                    path + "/execute", headers=owner, json={"version": 1, "run_id": new, "excel_inputs": inputs}
-                )
-                assert rerun.status_code == 200, rerun.text
-                assert [v["rows"][0]["name"] for v in rerun.json()["nodes"][:2]] == ["临时乙", "临时丙"]
+
+                # 7. 跨账号使用他人凭据必须拒绝（422），本人草稿预览正常通过
                 for headers, expected in ((limited, 422), (owner, 200)):
                     candidate = str(uuid4())
                     token = client.post(inspect, headers=headers, json={**body, "run_id": candidate}).json()["ticket"]
-                    preview = client.post(
+                    preview_resp = client.post(
                         API + "/draft/preview",
                         headers=owner,
                         json={
                             **draft,
                             "run_id": candidate,
                             "port": "output",
-                            "node_id": "file",
+                            "node_id": "agg",
                             "excel_inputs": {"file": token},
                         },
                     )
-                    assert preview.status_code == expected, preview.text
-                with db.begin() as c:
-                    root_name = c.execute(text("SELECT name FROM departments WHERE parent_id IS NULL")).scalar_one()
-                    c.execute(text("UPDATE departments SET name='销售一部' WHERE id=:id"), {"id": forbidden})
+                    assert preview_resp.status_code == expected, preview_resp.text
 
-                def mapped(mode: str, first: str, last: str | None, headers: dict[str, str]) -> Response:
-                    return client.post(
-                        inspect,
-                        headers=headers,
-                        json={
-                            **body,
-                            "run_id": str(uuid4()),
-                            "department_mode": mode,
-                            "xlsx": workbook(first, last, "临时甲"),
-                        },
-                    )
-
-                # 范围外同名部门既不制造歧义，也不被提示。授权范围同时包含两者时须消歧。
-                exact = mapped("name", "销售一部", "销售一部", limited)
-                assert exact.status_code == 200, exact.text
-                assert "销售一部" not in exact.text
-                assert good not in exact.text
-                duplicate = mapped("name", "销售二部", "销售一部", owner)
-                assert duplicate.status_code == 403, duplicate.text
-                assert "第 13 行" in duplicate.text
-                assert "重名" in duplicate.text
-                assert "完整路径" in duplicate.text
-                assert "销售一部" not in duplicate.text
-                full = f"{root_name}/华东大区/销售一部"
-                success = mapped("path", full, f"{root_name}/销售一部", owner)
-                assert success.status_code == 200, success.text
-                assert root_name not in success.text
-                # 首尾空白会自动去除并匹配成功；内部多余空格、空值、越权和不存在部门仍返回一致的 403 提示
-                assert mapped("name", "销售一部", " 销售一部 ", limited).status_code == 200
-                errors = []
-                for bad_value in (None, "销售 一部", "销售", "销售二部", "不存在"):
-                    rejected = mapped("name", "销售一部", bad_value, limited)
-                    assert rejected.status_code == 403, rejected.text
-                    assert "第 13 行" in rejected.text
-                    assert "临时甲" not in rejected.text
-                    errors.append(rejected.json()["message"])
-                assert len(set(errors)) == 1
-                assert mapped("path", full, "华东大区/销售一部", owner).status_code == 403
-                assert mapped("path", full, full, limited).status_code == 403
-                # 预检后仅撤销末行部门的读取权限，其他部门和模板仍获授权。
-                shared = client.put(path + "/grants", headers=owner, json={"version": 1, "grants": grants})
-                assert shared.status_code == 200, shared.text
-                east = login(manager.username)
-                candidate = str(uuid4())
-                verified = client.post(
+                # 8. 支持直接上传 CSV（含 GB18030 中文）执行
+                csv_run = str(uuid4())
+                csv_b64 = base64.b64encode("区域,销售额\n华南,250\n华南,750\n".encode("gb18030")).decode()
+                csv_ticket = client.post(
                     inspect,
-                    headers=east,
+                    headers=owner,
                     json={
-                        **body,
-                        "run_id": candidate,
-                        "department_mode": "name",
-                        "xlsx": workbook("销售一部", "销售二部", "临时甲"),
-                    },
-                )
-                assert verified.status_code == 200, verified.text
-                with db.begin() as c:
-                    c.execute(
-                        text(
-                            "INSERT INTO employee_deny_rules(id,employee_id,department_id,rule_type,permission_code) "
-                            "VALUES (:id,:employee,:department,'permission','org:department:read')"
-                        ),
-                        {
-                            "id": uuid4(),
-                            "employee": manager.employee_ids_by_tenant["A"],
-                            "department": tenant.departments["sales_2"],
-                        },
-                    )
-                    c.execute(text("UPDATE policy_version SET version=version+1"))
-                revoked = client.post(
-                    path + "/execute",
-                    headers=east,
-                    json={
-                        "version": 2,
-                        "run_id": candidate,
+                        "run_id": csv_run,
                         "node_id": "file",
-                        "excel_inputs": {"file": verified.json()["ticket"]},
+                        "xlsx": csv_b64,
+                        "sheet": "CSV",
+                        "header": 1,
+                        "selected_columns": selected,
                     },
+                ).json()["ticket"]
+                csv_exec = client.post(
+                    path + "/execute",
+                    headers=owner,
+                    json={"version": 1, "run_id": csv_run, "excel_inputs": {"file": csv_ticket}},
                 )
-                assert revoked.status_code == 403, revoked.text
-                assert "第 13 行" in revoked.text
-                assert "销售二部" not in revoked.text
-                assert "临时甲" not in client.get(path, headers=owner).text
+                assert csv_exec.status_code == 200, csv_exec.text
+                assert {n["node_id"]: n["rows"] for n in csv_exec.json()["nodes"]}["agg"] == [
+                    {"区域": "华南", "总销售额": 1000.0}
+                ]
+
+                # 9. 本地域安全隔离：禁止本地表格与数据库部门表 join，禁止涉人表 lookup 本地表格
+                for bad_graph in (
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            root,
+                            {"id": "db", "type": "dataset", "config_version": 1, "config": {"dataset_id": dataset}},
+                            {
+                                "id": "j",
+                                "type": "join",
+                                "config_version": 1,
+                                "config": {"left_key": "区域", "right_key": "name", "how": "inner"},
+                            },
+                        ],
+                        "edges": [
+                            {
+                                "id": "e1",
+                                "source": "file",
+                                "source_port": "output",
+                                "target": "j",
+                                "target_port": "left",
+                                "ordinal": 0,
+                            },
+                            {
+                                "id": "e2",
+                                "source": "db",
+                                "source_port": "output",
+                                "target": "j",
+                                "target_port": "right",
+                                "ordinal": 0,
+                            },
+                        ],
+                    },
+                    {
+                        "schema_version": 2,
+                        "nodes": [
+                            {"id": "emp", "type": "dataset", "config_version": 1, "config": {"dataset_id": employee}},
+                            root,
+                            {
+                                "id": "lk",
+                                "type": "lookup",
+                                "config_version": 1,
+                                "config": {"left_key": "department_name", "right_key": "区域"},
+                            },
+                        ],
+                        "edges": [
+                            {
+                                "id": "e1",
+                                "source": "emp",
+                                "source_port": "output",
+                                "target": "lk",
+                                "target_port": "left",
+                                "ordinal": 0,
+                            },
+                            {
+                                "id": "e2",
+                                "source": "file",
+                                "source_port": "output",
+                                "target": "lk",
+                                "target_port": "right",
+                                "ordinal": 0,
+                            },
+                        ],
+                    },
+                ):
+                    rejected = client.post(
+                        API + "/canvases", headers=owner, json={"name": "非法混连", "definition": bad_graph}
+                    )
+                    assert rejected.status_code == 422
+
+                # 10. 确认原始行数据既不进入画布定义也不进入租户审计日志
+                assert "华东" not in client.get(path, headers=owner).text
                 with db.begin() as c:
-                    assert "临时甲" not in str(c.execute(text("SELECT detail FROM tenant_audit_events")).all())
+                    assert "华东" not in str(c.execute(text("SELECT detail FROM tenant_audit_events")).all())
         finally:
             db.dispose()
             asyncio.run(cleanup_golden_sample(sample))

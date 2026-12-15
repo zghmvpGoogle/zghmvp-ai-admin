@@ -4,7 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
-import type { DatasetConfig } from './datasetConfig';
+import type { ExcelConfig } from './excelConfig';
 
 export interface ExcelNode {
   /** @minimum 1 */
@@ -12,6 +12,6 @@ export interface ExcelNode {
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */
   id: string;
   label?: string | null;
-  config: DatasetConfig;
   type: 'excel';
+  config: ExcelConfig;
 }

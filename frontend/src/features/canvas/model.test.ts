@@ -442,7 +442,7 @@ describe('端口图画布', () => {
           type: 'post_calc',
           id: 'divide',
           config_version: 1,
-          config: { alias: '非法', numerator: 'total', denominator: 'people' },
+          config: { alias: '非法;列', numerator: 'total', denominator: 'people' },
         }),
       ),
     ).toContain('字段名')

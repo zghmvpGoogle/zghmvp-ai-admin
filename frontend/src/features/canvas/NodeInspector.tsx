@@ -28,6 +28,7 @@ import {
   connect,
   describeIssue,
   disconnect,
+  excelColumnsOf,
   incoming,
   isDatabaseInput,
   isDraftEqual,
@@ -51,7 +52,7 @@ export type InspectorTab = 'props' | 'ai' | 'problems'
 
 export interface ExcelDesignSession {
   cachedFiles: Record<string, CachedExcelBinding>
-  onConfigure: (nodeId: string, dataset: DatasetItem) => Promise<void>
+  onConfigure: (nodeId: string) => Promise<void>
   onClear: (nodeId: string) => void
   onPreview?: (nodeId: string) => void
 }
@@ -236,9 +237,8 @@ function SelectedNodeBody({
     })
   const ready = !missing.length && !waiting
 
-  const selectedDataset = isSource(localNode)
-    ? datasets.find((d) => d.id === localNode.config.dataset_id && (localNode.type !== 'excel' || !d.person_related))
-    : undefined
+  const selectedDataset =
+    localNode.type === 'dataset' ? datasets.find((d) => d.id === localNode.config.dataset_id) : undefined
 
   const effectiveNode =
     ready && !isSource(node) && unconfigured(localNode) ? createNode(spec, node.id, selectedDataset, inputs) : localNode
@@ -400,9 +400,8 @@ function SelectedNodeBody({
       {/* Excel 输入说明与设计期引导 */}
       {node.type === 'excel' && (
         <p className="rounded-md border border-separator/80 bg-surface-secondary/50 p-2 text-xs leading-relaxed text-muted">
-          {datasets.some((d) => !d.person_related)
-            ? '先选择非涉人数据集作为字段模板，再选择本地 .xlsx 测试文件用于当前页实时预览。文件仅暂存于浏览器内存，不落盘、不写入草稿。'
-            : '暂无可用的非涉人数据集模板。请先在「数据集」页创建或获授非涉人数据集（如部门或非涉人外部表）。'}
+          直接选择本地 .xlsx / .csv / .tsv
+          文件，自动识别中英文字段名、多行表头与合并单元格，无需绑定模板或部门列。文件仅暂存于浏览器内存，服务端零落盘。
         </p>
       )}
 
@@ -456,12 +455,19 @@ function SelectedNodeBody({
           const options = draft.plan.nodes.flatMap((step) => {
             const from = specFor(specs, step.type)
             const stepName = nodeDisplayName(draft.plan, step.id, specs)
-            const dsName = isSource(step) ? datasets.find((d) => d.id === step.config.dataset_id)?.name : undefined
-            const displayTitle = isSource(step)
-              ? dsName
-                ? `${dsName}（${stepName}）`
-                : `${stepName}（未选）`
-              : stepName
+            const dsName =
+              step.type === 'dataset' ? datasets.find((d) => d.id === step.config.dataset_id)?.name : undefined
+            const excelCount = step.type === 'excel' ? Object.keys(excelColumnsOf(step) ?? {}).length : 0
+            const displayTitle =
+              step.type === 'excel'
+                ? excelCount > 0
+                  ? `${stepName}（${formatNumber(excelCount)} 列）`
+                  : `${stepName}（待选文件）`
+                : isSource(step)
+                  ? dsName
+                    ? `${dsName}（${stepName}）`
+                    : `${stepName}（未选）`
+                  : stepName
             return from.outputs
               .filter(
                 (p) =>
@@ -542,13 +548,6 @@ function SelectedNodeBody({
             }}
             change={(config) => {
               const nextNode = { ...effectiveNode, config } as Step
-              if (
-                effectiveNode.type === 'excel' &&
-                'dataset_id' in config &&
-                config.dataset_id !== effectiveNode.config.dataset_id
-              ) {
-                excelSession?.onClear(node.id)
-              }
               setLocalNode(nextNode)
               commitNode(nextNode, kind, 350)
             }}
@@ -569,7 +568,7 @@ function SelectedNodeBody({
       {ready && pivotWarning && <p className="text-xs text-muted">{pivotWarning}</p>}
 
       {/* Excel 输入设计期本地测试文件（仅当前页内存，支持改下游后自动重检实时预览） */}
-      {node.type === 'excel' && selectedDataset && excelSession && (
+      {node.type === 'excel' && excelSession && (
         <section
           aria-label="本地测试文件"
           className="grid gap-2 rounded-md border border-separator bg-surface-secondary/40 p-2.5 text-xs"
@@ -577,45 +576,44 @@ function SelectedNodeBody({
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1 font-medium text-foreground">
               <FileSpreadsheet size={13} className="shrink-0 text-link" aria-hidden />
-              本地测试文件（仅本页内存）
+              本地表格文件（仅本页内存）
             </span>
           </div>
           {(() => {
-            const cached = excelSession.cachedFiles[node.id]
-            const activeFile =
-              cached && cached.datasetId === selectedDataset.id && cached.datasetVersion === selectedDataset.version
-                ? cached
-                : undefined
+            const activeFile = excelSession.cachedFiles[node.id]
             if (!activeFile) {
               return (
                 <>
                   <p className="text-[11px] leading-relaxed text-muted">
-                    先挂载一份本地 .xlsx / .csv
-                    测试文件（支持多行表头与合并单元格），后续调整下游节点点击「预览当前节点」将自动重检并实时展示结果。
+                    挂载本地 .xlsx / .csv / .tsv 文件后，自动写入列结构并支持修改下游节点后实时预览。
                   </p>
                   <Button
                     size="sm"
                     variant="primary"
                     onPress={() => {
-                      void excelSession.onConfigure(node.id, selectedDataset)
+                      void excelSession.onConfigure(node.id)
                     }}
                   >
                     <FileSpreadsheet size={13} aria-hidden />
-                    选择测试文件 (.xlsx / .csv)
+                    选择表格文件 (.xlsx / .csv)
                   </Button>
                 </>
               )
             }
+            const headerLabel =
+              activeFile.headerEnd > activeFile.header
+                ? `第 ${formatNumber(activeFile.header)}~${formatNumber(activeFile.headerEnd)} 行`
+                : `第 ${formatNumber(activeFile.header)} 行`
             return (
               <>
                 <div className="grid gap-0.5 rounded-sm border border-separator/80 bg-surface p-2">
-                  <ProStatusDot tone="success" label="已挂载本页测试文件" />
+                  <ProStatusDot tone="success" label="已挂载本页表格文件" />
                   <span className="truncate font-medium text-foreground" title={activeFile.file.name}>
                     {activeFile.file.name}
                   </span>
                   <span className="text-[11px] text-muted tabular-nums">
-                    工作表「{activeFile.sheet}」· 表头第 {formatNumber(activeFile.header)} 行 · 映射{' '}
-                    {formatNumber(Object.keys(activeFile.mapping).length)} 列
+                    工作表「{activeFile.sheet}」· 表头{headerLabel} · 保留{' '}
+                    {formatNumber(activeFile.selectedColumns.length)} 列
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -635,10 +633,10 @@ function SelectedNodeBody({
                     size="sm"
                     variant="outline"
                     onPress={() => {
-                      void excelSession.onConfigure(node.id, selectedDataset)
+                      void excelSession.onConfigure(node.id)
                     }}
                   >
-                    更换文件
+                    更换 / 调表头
                   </Button>
                   <Button
                     size="sm"
@@ -853,7 +851,15 @@ export function NodeInspector({
                   <h3 className="font-medium text-muted">数据来源</h3>
                   <div className="grid gap-1">
                     {sources.map((entry) => {
-                      const ds = datasets.find((d) => d.id === entry.config.dataset_id)
+                      const ds =
+                        entry.type === 'dataset' ? datasets.find((d) => d.id === entry.config.dataset_id) : undefined
+                      const excelCount = entry.type === 'excel' ? Object.keys(excelColumnsOf(entry) ?? {}).length : 0
+                      const sourceSummary =
+                        entry.type === 'excel'
+                          ? excelCount > 0
+                            ? `本地表格 · ${formatNumber(excelCount)} 列`
+                            : '待选文件'
+                          : (ds?.name ?? '待选')
                       return (
                         <button
                           key={entry.id}
@@ -866,7 +872,7 @@ export function NodeInspector({
                           <span className="truncate font-medium text-foreground">
                             {nodeDisplayName(draft.plan, entry.id, specs)}
                           </span>
-                          <span className="shrink-0 text-[11px] text-muted">{ds?.name ?? '待选'}</span>
+                          <span className="shrink-0 text-[11px] text-muted">{sourceSummary}</span>
                         </button>
                       )
                     })}

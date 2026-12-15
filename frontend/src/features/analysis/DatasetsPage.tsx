@@ -254,9 +254,7 @@ function ReferencingCanvasesModal({
   const referencing = useMemo(() => {
     if (canvasesQuery.data?.status !== 200) return []
     return canvasesQuery.data.data.items.filter((canvas) =>
-      canvas.definition.nodes.some(
-        (node) => (node.type === 'dataset' || node.type === 'excel') && node.config.dataset_id === dataset.id,
-      ),
+      canvas.definition.nodes.some((node) => node.type === 'dataset' && node.config.dataset_id === dataset.id),
     )
   }, [canvasesQuery.data, dataset.id])
 

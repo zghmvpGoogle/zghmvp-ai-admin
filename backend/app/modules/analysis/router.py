@@ -338,18 +338,40 @@ async def validate_draft(
     return await service.validate_draft(ctx, db, platform, payload, box, settings)
 
 
+def _inline_schema_defs(schema: dict[str, object]) -> dict[str, object]:
+    """将 Pydantic 嵌套模型的 $defs 内联展开，供手写 openapi_extra.requestBody 生成合法 OpenAPI 契约。"""
+    defs = schema.get("$defs")
+    if not isinstance(defs, dict):
+        return schema
+
+    def resolve(node: object) -> object:
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/$defs/"):
+                name = ref.removeprefix("#/$defs/")
+                if name in defs:
+                    return resolve(defs[name])
+            return {k: resolve(v) for k, v in node.items() if k != "$defs"}
+        if isinstance(node, list):
+            return [resolve(item) for item in node]
+        return node
+
+    result = resolve(schema)
+    return result if isinstance(result, dict) else schema
+
+
 @router.post(
     "/excel/inspect",
     operation_id="inspectAnalysisExcel",
-    summary="核对当次运行的 Excel 工作表、部门与字段",
+    summary="核对当次运行的本地表格结构与列配置",
     openapi_extra={
         **route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
         "requestBody": {
             "required": True,
-            "content": {"application/json": {"schema": dto.ExcelInspection.model_json_schema()}},
+            "content": {"application/json": {"schema": _inline_schema_defs(dto.ExcelInspection.model_json_schema())}},
         },
     },
-    responses=contract_examples(dto.ExcelPreview(sheets=["部门"], columns=[], suggested={})),
+    responses=contract_examples(dto.ExcelPreview(sheets=["Sheet1"], columns=[])),
 )
 async def inspect_excel(
     request: Request,

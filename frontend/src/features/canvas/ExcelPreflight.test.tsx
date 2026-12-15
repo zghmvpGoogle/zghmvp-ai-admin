@@ -1,37 +1,29 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { DatasetItem, ExcelPreview, Plan } from '@/api/generated/model'
+import type { ExcelPreview, Plan } from '@/api/generated/model'
 import { inspectAnalysisExcel } from '@/api/generated/react-query/analysis/analysis'
 import { sessionStore } from '@/stores/session-store'
 import { contentOf } from './drafts'
 import { useExcelPreflight } from './ExcelPreflight'
 
 vi.mock('@/api/generated/react-query/analysis/analysis', () => ({ inspectAnalysisExcel: vi.fn() }))
-const dataset: DatasetItem = {
-  id: crypto.randomUUID(),
-  version: 1,
-  name: '部门',
-  kind: 'departments',
-  columns: { name: 'dimension' },
-  group_by: ['name'],
-  filterable: ['name'],
-  person_related: false,
-  can_edit: true,
-}
-const source = { type: 'excel' as const, config_version: 1, config: { dataset_id: dataset.id } }
+
+const datasetId = crypto.randomUUID()
+const excelColumns = { 区域: 'dimension' as const, 销售额: 'measure' as const }
 const plan: Plan = {
   schema_version: 2,
   nodes: [
-    { ...source, id: 'file' },
-    { ...source, id: 'other' },
-    { ...source, type: 'dataset', id: 'actual' },
+    { type: 'excel', id: 'file', config_version: 1, config: { columns: excelColumns } },
+    { type: 'excel', id: 'other', config_version: 1, config: { columns: excelColumns } },
+    { type: 'dataset', id: 'actual', config_version: 1, config: { dataset_id: datasetId } },
     { type: 'output', id: 'target', config_version: 1, config: {} },
   ],
   edges: [{ id: 'edge', source: 'file', source_port: 'output', target: 'target', target_port: 'main', ordinal: 0 }],
 }
-const base: ExcelPreview = { sheets: ['销售'], columns: [], suggested: {} }
+const base: ExcelPreview = { sheets: ['销售'], columns: [] }
 const respond = (data: ExcelPreview) => ({ status: 200 as const, data, headers: new Headers() })
+
 function mount(target?: string) {
   const result = vi.fn()
   function Harness() {
@@ -40,7 +32,7 @@ function mount(target?: string) {
       <>
         <button
           onClick={() => {
-            void excel.prepare(plan, target, [dataset]).then(result)
+            void excel.prepare(plan, target).then(result)
           }}
         >
           运行
@@ -52,17 +44,19 @@ function mount(target?: string) {
   render(<Harness />)
   return { result, user: userEvent.setup() }
 }
+
 function picker() {
   const input = document.querySelector('input[type="file"]')
   if (!(input instanceof HTMLInputElement)) throw new Error('没有文件选择器')
   return input
 }
+
 afterEach(() => {
   cleanup()
   vi.resetAllMocks()
 })
 
-it('旁支不索要文件，草稿仅保留模板依赖', async () => {
+it('旁支不索要文件，纯自由本地表格草稿不依赖后台数据集版本', async () => {
   const { user, result } = mount('actual')
   await user.click(screen.getByText('运行'))
   expect(result).toHaveBeenCalledWith({})
@@ -73,84 +67,119 @@ it('旁支不索要文件，草稿仅保留模板依赖', async () => {
       parameters: [],
       selected: 'file',
     },
-    { [dataset.id]: 1 },
+    {},
   )
-  expect(draft.dataset_versions).toEqual({ [dataset.id]: 1 })
+  expect(draft.dataset_versions).toEqual({})
 })
 
-it('只核对目标祖先，修改映射后须再次预览，确认后重跑须重新选择文件', async () => {
+it('选文件后自动读取结构与原生中文字段，修改列配置后须重新预览，确认后重跑可显式沿用', async () => {
   vi.mocked(inspectAnalysisExcel).mockImplementation((body) =>
     Promise.resolve(
       respond(
-        body.mapping
-          ? { ...base, ticket: '密封凭据', types: { name: '文本' }, rows: [{ name: '样本值' }], count: 1 }
+        body.selected_columns?.length
+          ? {
+              ...base,
+              columns: ['A', 'B', 'C'],
+              headers: ['区域', '销售额', '备注'],
+              ticket: '密封凭据',
+              types: { 区域: '文本', 销售额: '数值' },
+              rows: [{ 区域: '华东', 销售额: 1200 }],
+              count: 1,
+            }
           : body.sheet
-            ? { ...base, columns: ['A', 'B', 'C'], department: 1, suggested: { name: 2 } }
+            ? {
+                ...base,
+                columns: ['A', 'B', 'C'],
+                headers: ['区域', '销售额', '备注'],
+                total_rows: 1,
+                grid: [
+                  { row_number: 1, cells: ['区域', '销售额', '备注'] },
+                  { row_number: 2, cells: ['华东', '1200', 'ok'] },
+                ],
+                suggested_columns: [
+                  { index: 1, letter: 'A', header: '区域', name: '区域', kind: 'dimension', data_type: '文本' },
+                  { index: 2, letter: 'B', header: '销售额', name: '销售额', kind: 'measure', data_type: '数值' },
+                  { index: 3, letter: 'C', header: '备注', name: '备注', kind: 'dimension', data_type: '文本' },
+                ],
+              }
             : base,
       ),
     ),
   )
+
   const { user, result } = mount('target')
   await user.click(screen.getByText('运行'))
   expect(screen.getByText(/节点 Excel 输入 1/)).toBeInTheDocument()
-  expect(screen.queryByText(/节点 file/)).toBeNull()
-  expect(screen.getByText(/2 MiB.*\.xlsx.*\.csv.*多行合并表头/)).toBeVisible()
-  await user.upload(picker(), new File(['内容'], '测试.xlsx'))
-  await screen.findByText('工作表')
-  await user.click(screen.getByText('读取表头'))
-  expect(await screen.findByText('核对并预览')).toBeDisabled()
-  await user.click(screen.getByRole('button', { name: /部门匹配方式/ }))
-  await user.click(await screen.findByRole('option', { name: '唯一部门名称' }))
+  expect(screen.queryByText(/部门列/)).toBeNull()
+  expect(screen.queryByText(/部门匹配方式/)).toBeNull()
+
+  await user.upload(picker(), new File(['内容'], '销售台账.xlsx'))
+  // 选中文件后自动拉取首张工作表结构并呈现前 15 行网格与列配置
+  expect(await screen.findByRole('table', { name: '原始表结构预览' })).toBeVisible()
+  expect(screen.getByRole('table', { name: '列结构配置' })).toBeVisible()
+
   await user.click(screen.getByText('核对并预览'))
-  expect(await screen.findByText('样本值')).toBeInTheDocument()
+  const authorizedTable = await screen.findByRole('table', { name: '授权数据预览' })
+  expect(within(authorizedTable).getByText('华东')).toBeVisible()
   expect(result).not.toHaveBeenCalled()
-  expect(vi.mocked(inspectAnalysisExcel).mock.calls.at(-1)?.[0].department_mode).toBe('name')
-  await user.click(screen.getByRole('button', { name: /部门匹配方式/ }))
-  await user.click(await screen.findByRole('option', { name: '完整部门路径' }))
-  expect(screen.queryByText('样本值')).toBeNull()
-  expect(screen.getByText(/总部\/华东区\/销售部/)).toBeVisible()
-  await user.click(screen.getByText('核对并预览'))
-  expect(await screen.findByText('样本值')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: /name · 维度/ }))
-  await user.click(await screen.findByRole('option', { name: 'C 列' }))
-  expect(screen.queryByText('样本值')).toBeNull()
-  await user.click(screen.getByText('核对并预览'))
+
   await user.click(await screen.findByText('确认并运行'))
   const calls = vi.mocked(inspectAnalysisExcel).mock.calls.map(([request]) => request)
   expect(calls.at(-1)).toMatchObject({
     node_id: 'file',
-    department: 1,
-    department_mode: 'path',
-    mapping: { name: 3 },
     sheet: '销售',
     header: 1,
+    selected_columns: [
+      { index: 1, name: '区域', kind: 'dimension' },
+      { index: 2, name: '销售额', kind: 'measure' },
+    ],
   })
   expect(new Set(calls.map((body) => body.run_id)).size).toBe(1)
   expect(result).toHaveBeenCalledWith({ run_id: calls[0]?.run_id, excel_inputs: { file: '密封凭据' } })
-  expect(JSON.stringify(plan)).not.toContain('样本值')
+  expect(JSON.stringify(plan)).not.toContain('华东')
+
+  // 正式重跑提供显式「沿用测试文件」快捷按钮
   await user.click(screen.getByText('运行'))
-  expect(screen.getByRole('button', { name: '沿用测试文件（测试.xlsx）' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '沿用测试文件（销售台账.xlsx）' })).toBeVisible()
   await user.click(screen.getByText('取消'))
   expect(result).toHaveBeenLastCalledWith(null)
 })
 
-it('设计期挂载测试文件后预览自动静默重检不弹窗，失败回退弹窗，切换会话立即清空缓存', async () => {
+it('设计期挂载测试文件返回列结构、预览自动静默重检不弹窗，失败回退弹窗，切换会话清空缓存', async () => {
   let failSilent = false
   vi.mocked(inspectAnalysisExcel).mockImplementation((body) => {
-    if (failSilent && body.mapping) {
+    if (failSilent && body.selected_columns?.length) {
       return Promise.reject(new Error('网络错误'))
     }
     return Promise.resolve(
       respond(
-        body.mapping
-          ? { ...base, ticket: `凭据-${body.run_id}`, types: { name: '文本' }, rows: [{ name: '样本值' }], count: 1 }
+        body.selected_columns?.length
+          ? {
+              ...base,
+              columns: ['A', 'B'],
+              headers: ['区域', '销售额'],
+              ticket: `凭据-${body.run_id}`,
+              types: { 区域: '文本', 销售额: '数值' },
+              rows: [{ 区域: '华东', 销售额: 800 }],
+              count: 1,
+            }
           : body.sheet
-            ? { ...base, columns: ['A', 'B', 'C'], department: 1, suggested: { name: 2 } }
+            ? {
+                ...base,
+                columns: ['A', 'B'],
+                headers: ['区域', '销售额'],
+                total_rows: 1,
+                suggested_columns: [
+                  { index: 1, letter: 'A', header: '区域', name: '区域', kind: 'dimension', data_type: '文本' },
+                  { index: 2, letter: 'B', header: '销售额', name: '销售额', kind: 'measure', data_type: '数值' },
+                ],
+              }
             : base,
       ),
     )
   })
 
+  const mountedColumns: unknown[] = []
   const preparedResults: unknown[] = []
   function DesignHarness() {
     const excel = useExcelPreflight()
@@ -158,14 +187,16 @@ it('设计期挂载测试文件后预览自动静默重检不弹窗，失败回�
       <>
         <button
           onClick={() => {
-            void excel.configureNode(plan, 'file', dataset)
+            void excel.configureNode(plan, 'file').then((cols) => {
+              mountedColumns.push(cols)
+            })
           }}
         >
           挂载测试文件
         </button>
         <button
           onClick={() => {
-            void excel.prepare(plan, 'target', [dataset], undefined, { reuseCached: true }).then((res) => {
+            void excel.prepare(plan, 'target', undefined, undefined, { reuseCached: true }).then((res) => {
               preparedResults.push(res)
             })
           }}
@@ -182,19 +213,16 @@ it('设计期挂载测试文件后预览自动静默重检不弹窗，失败回�
   render(<DesignHarness />)
   expect(screen.getByTestId('cached-name')).toHaveTextContent('none')
 
-  // 1. 通过属性面板入口挂载测试文件
   await user.click(screen.getByText('挂载测试文件'))
   await user.upload(picker(), new File(['内容'], '设计期样例.xlsx'))
-  await screen.findByText('工作表')
-  await user.click(screen.getByText('读取表头'))
-  await user.click(await screen.findByRole('button', { name: /部门匹配方式/ }))
-  await user.click(await screen.findByRole('option', { name: '唯一部门名称' }))
+  await screen.findByRole('table', { name: '列结构配置' })
   await user.click(screen.getByText('核对并预览'))
   await user.click(await screen.findByText('确认并挂载'))
   expect(screen.getByTestId('cached-name')).toHaveTextContent('设计期样例.xlsx')
+  expect(mountedColumns).toEqual([excelColumns])
   expect(screen.queryByRole('dialog')).toBeNull()
 
-  // 2. 设计期预览自动静默重检，不弹窗且签发新 run_id 凭据
+  // 设计期预览静默重检，不弹窗且签发新 run_id 凭据
   const callsBefore = vi.mocked(inspectAnalysisExcel).mock.calls.length
   await user.click(screen.getByText('设计期预览'))
   await waitFor(() => {
@@ -208,17 +236,17 @@ it('设计期挂载测试文件后预览自动静默重检不弹窗，失败回�
     excel_inputs: { file: `凭据-${latestCall?.run_id ?? ''}` },
   })
 
-  // 3. 静默重检失败时自动回退弹出预检窗并预填文件与报错提示
+  // 静默重检失败自动回退弹出预检窗
   failSilent = true
   await user.click(screen.getByText('设计期预览'))
   const fallbackDialog = await screen.findByRole('dialog')
   expect(fallbackDialog).toBeVisible()
-  expect(within(fallbackDialog).getByText('无法核对缓存的 Excel 文件，请重新确认或更换文件。')).toBeVisible()
+  expect(within(fallbackDialog).getByText('无法核对缓存的表格文件，请重新确认或更换文件。')).toBeVisible()
   expect(within(fallbackDialog).getByText('设计期样例.xlsx')).toBeVisible()
   await user.click(within(fallbackDialog).getByText('取消'))
   failSilent = false
 
-  // 4. 切换会话版本立即释放本页内存缓存
+  // 切换会话版本立即清空本页内存缓存
   await act(async () => {
     sessionStore.getState().bumpSessionVersion()
     await Promise.resolve()
@@ -226,33 +254,73 @@ it('设计期挂载测试文件后预览自动静默重检不弹窗，失败回�
   expect(screen.getByTestId('cached-name')).toHaveTextContent('none')
 })
 
-it('解析期间取消会中断请求，切换会话清除弹窗', async () => {
-  vi.mocked(inspectAnalysisExcel).mockImplementation(() => new Promise(() => {}))
-  const { user, result } = mount()
+it('支持 .csv 上传、多行表头、点击网格行号刷新与自定义中文字段名', async () => {
+  vi.mocked(inspectAnalysisExcel).mockImplementation((body) => {
+    if (!body.sheet) {
+      return Promise.resolve(respond({ sheets: ['CSV'], columns: [], detected_format: 'csv' }))
+    }
+    if (!body.selected_columns?.length) {
+      return Promise.resolve(
+        respond({
+          sheets: ['CSV'],
+          columns: ['A', 'B'],
+          headers: ['区域', '2026Q1_销售额'],
+          total_rows: 2,
+          detected_format: 'csv',
+          grid: [
+            { row_number: 1, cells: ['报表标题', ''] },
+            { row_number: 2, cells: ['区域', '2026Q1_销售额'] },
+            { row_number: 3, cells: ['华东', '1500'] },
+          ],
+          merged_spans: [{ start_row: 1, end_row: 1, start_col: 1, end_col: 2 }],
+          suggested_columns: [
+            { index: 1, letter: 'A', header: '区域', name: '区域', kind: 'dimension', data_type: '文本' },
+            { index: 2, letter: 'B', header: '2026Q1_销售额', name: '销售额', kind: 'measure', data_type: '数值' },
+          ],
+        }),
+      )
+    }
+    return Promise.resolve(
+      respond({
+        sheets: ['CSV'],
+        columns: ['A', 'B'],
+        headers: ['区域', '2026Q1_销售额'],
+        ticket: 'csv-ticket',
+        types: { 区域: '文本', 销售额: '数值' },
+        rows: [{ 区域: '华东', 销售额: 1500 }],
+        count: 2,
+      }),
+    )
+  })
+
+  const { user, result } = mount('target')
   await user.click(screen.getByText('运行'))
-  await user.upload(picker(), new File(['内容'], '测试.xlsx'))
+  await user.upload(picker(), new File(['区域,销售额\n华东,1500\n'], '台账.csv', { type: 'text/csv' }))
+  expect(await screen.findByRole('table', { name: '原始表结构预览' })).toBeVisible()
+  expect(screen.getByText(/检测到 1 处合并单元格/)).toBeVisible()
+
+  await user.click(screen.getByText(/高级表结构设置/))
+  expect(screen.getByText('数据区合并单元格向下填充')).toBeVisible()
+  expect(screen.getByText('忽略隐藏行与隐藏列')).toBeVisible()
+
+  await user.click(screen.getByTitle('将第 2 行设为表头起始行并刷新'))
   await waitFor(() => {
-    expect(inspectAnalysisExcel).toHaveBeenCalledOnce()
+    expect(vi.mocked(inspectAnalysisExcel).mock.calls.at(-1)?.[0]).toMatchObject({
+      sheet: 'CSV',
+      header: 2,
+      header_end: 2,
+    })
   })
-  const signal = vi.mocked(inspectAnalysisExcel).mock.calls[0]?.[1]?.signal
-  await user.click(screen.getByText('取消'))
-  expect(signal?.aborted).toBe(true)
-  expect(result).toHaveBeenCalledWith(null)
-  await user.click(screen.getByText('运行'))
-  await act(async () => {
-    sessionStore.getState().bumpSessionVersion()
-    await Promise.resolve()
-  })
-  expect(screen.queryByRole('dialog')).toBeNull()
-  expect(result).toHaveBeenCalledTimes(2)
-  expect(result).toHaveBeenLastCalledWith(null)
+
+  await user.click(screen.getByText('核对并预览'))
+  const authorizedTable = await screen.findByRole('table', { name: '授权数据预览' })
+  expect(within(authorizedTable).getByText('华东')).toBeVisible()
+  await user.click(screen.getByText('确认并运行'))
+  expect(result).toHaveBeenCalledWith(expect.objectContaining({ excel_inputs: { file: 'csv-ticket' } }))
 })
 
-it('保留前端显式错误提示，空表头明确报错，画布 revision 变化时自动关闭弹窗', async () => {
-  vi.mocked(inspectAnalysisExcel)
-    .mockResolvedValueOnce(respond({ sheets: [], columns: [], suggested: {} }))
-    .mockResolvedValueOnce(respond(base))
-    .mockResolvedValueOnce(respond({ sheets: ['销售'], columns: [], suggested: {} }))
+it('解析期间取消会中断请求，切换会话清除弹窗，画布 revision 变化自动关闭', async () => {
+  vi.mocked(inspectAnalysisExcel).mockImplementation(() => new Promise(() => {}))
   const listeners = new Set<
     (state: { revision: string; saved?: unknown }, prev: { revision: string; saved?: unknown }) => void
   >()
@@ -280,7 +348,7 @@ it('保留前端显式错误提示，空表头明确报错，画布 revision 变
       <>
         <button
           onClick={() => {
-            void excel.prepare(plan, 'target', [dataset]).then(result)
+            void excel.prepare(plan, 'target').then(result)
           }}
         >
           运行
@@ -292,94 +360,19 @@ it('保留前端显式错误提示，空表头明确报错，画布 revision 变
   const user = userEvent.setup()
   render(<Harness />)
   await user.click(screen.getByText('运行'))
-  await user.upload(picker(), new File(['内容'], '空表.xlsx'))
-  expect(await screen.findByText('没有可见的工作表')).toBeVisible()
+  await user.upload(picker(), new File(['内容'], '测试.xlsx'))
+  await waitFor(() => {
+    expect(inspectAnalysisExcel).toHaveBeenCalledOnce()
+  })
+  const signal = vi.mocked(inspectAnalysisExcel).mock.calls[0]?.[1]?.signal
+  await user.click(screen.getByText('取消'))
+  expect(signal?.aborted).toBe(true)
+  expect(result).toHaveBeenCalledWith(null)
 
-  await user.upload(picker(), new File(['内容'], '空表头.xlsx'))
-  await screen.findByText('工作表')
-  await user.click(screen.getByText('读取表头'))
-  expect(await screen.findByText('当前表头行未读取到有效列，请调整表头行号后重试。')).toBeVisible()
-
+  await user.click(screen.getByText('运行'))
   await act(async () => {
     mockStore.bump()
     await Promise.resolve()
   })
   expect(screen.queryByRole('dialog')).toBeNull()
-  expect(result).toHaveBeenCalledWith(null)
-})
-
-it('支持 .csv 上传、多行表头、高级结构选项、前 15 行网格预览与真实表头列名映射', async () => {
-  vi.mocked(inspectAnalysisExcel).mockImplementation((body) => {
-    if (!body.sheet) {
-      return Promise.resolve(respond({ sheets: ['CSV'], columns: [], suggested: {}, detected_format: 'csv' }))
-    }
-    if (!body.mapping) {
-      return Promise.resolve(
-        respond({
-          sheets: ['CSV'],
-          columns: ['A', 'B', 'C'],
-          headers: ['部门名称', '2026Q1 / name', '2026Q1 / 备注'],
-          total_rows: 2,
-          detected_format: 'csv',
-          grid: [
-            { row_number: 1, cells: ['报表标题', '', ''] },
-            { row_number: 2, cells: ['部门名称', '2026Q1', '2026Q1'] },
-            { row_number: 3, cells: ['', 'name', '备注'] },
-            { row_number: 4, cells: ['销售一部', '项目甲', 'ok'] },
-          ],
-          merged_spans: [{ start_row: 2, end_row: 2, start_col: 2, end_col: 3 }],
-          department: 1,
-          suggested: { name: 2 },
-        }),
-      )
-    }
-    return Promise.resolve(
-      respond({
-        sheets: ['CSV'],
-        columns: ['A', 'B', 'C'],
-        headers: ['部门名称', '2026Q1 / name', '2026Q1 / 备注'],
-        suggested: { name: 2 },
-        ticket: 'csv-ticket',
-        types: { name: '文本' },
-        rows: [{ name: '项目甲' }],
-        count: 2,
-      }),
-    )
-  })
-
-  const { user, result } = mount('target')
-  await user.click(screen.getByText('运行'))
-  await user.upload(picker(), new File(['部门名称,name\n销售一部,项目甲\n'], '台账.csv', { type: 'text/csv' }))
-  await screen.findByText('工作表')
-
-  // 展开高级表结构设置并开启多行表头
-  await user.click(screen.getByText(/高级表结构设置/))
-  expect(screen.getByText('数据区合并单元格向下填充')).toBeVisible()
-  expect(screen.getByText('忽略隐藏行与隐藏列')).toBeVisible()
-
-  await user.click(screen.getByText('读取表头'))
-  // 验证前 15 行原始表结构网格与合并单元格提示显示
-  expect(await screen.findByRole('table', { name: '原始表结构预览' })).toBeVisible()
-  expect(screen.getByText(/检测到 1 处合并单元格/)).toBeVisible()
-  // 列映射下拉显示真实拼接表头名而非盲选字母
-  expect(screen.getByRole('button', { name: /部门列/ })).toHaveTextContent('A · 部门名称')
-  expect(screen.getByRole('button', { name: /name · 维度/ })).toHaveTextContent('B · 2026Q1 / name')
-
-  // 点击网格第 2 行行号快速切换表头起始行并刷新结构
-  await user.click(screen.getByTitle('将第 2 行设为表头起始行并刷新'))
-  await waitFor(() => {
-    expect(vi.mocked(inspectAnalysisExcel).mock.calls.at(-1)?.[0]).toMatchObject({
-      sheet: 'CSV',
-      header: 2,
-      header_end: 2,
-    })
-  })
-
-  await user.click(screen.getByRole('button', { name: /部门匹配方式/ }))
-  await user.click(await screen.findByRole('option', { name: '唯一部门名称' }))
-  await user.click(screen.getByText('核对并预览'))
-  const authorizedTable = await screen.findByRole('table', { name: '授权数据预览' })
-  expect(within(authorizedTable).getByText('项目甲')).toBeVisible()
-  await user.click(screen.getByText('确认并运行'))
-  expect(result).toHaveBeenCalledWith(expect.objectContaining({ excel_inputs: { file: 'csv-ticket' } }))
 })

@@ -29208,7 +29208,7 @@
                     {
                       "label": "Excel 输入",
                       "category": "数据来源",
-                      "description": "选择非涉人数据集作为字段模板，运行时选择 .xlsx 文件",
+                      "description": "直接选择本地 .xlsx / .csv / .tsv 文件，自动识别中英文字段名与多行表头",
                       "icon": "database",
                       "privacy": "source",
                       "transform": "identity",
@@ -29233,17 +29233,27 @@
                       "config_schema": {
                         "additionalProperties": false,
                         "properties": {
-                          "dataset_id": {
-                            "format": "uuid",
-                            "title": "数据集",
-                            "type": "string",
-                            "x-widget": "dataset"
+                          "columns": {
+                            "maxProperties": 64,
+                            "minProperties": 1,
+                            "patternProperties": {
+                              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                                "enum": [
+                                  "dimension",
+                                  "measure"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "title": "表格列结构",
+                            "type": "object",
+                            "x-widget": "excel_columns"
                           }
                         },
                         "required": [
-                          "dataset_id"
+                          "columns"
                         ],
-                        "title": "DatasetConfig",
+                        "title": "ExcelConfig",
                         "type": "object"
                       },
                       "can_add": true
@@ -29303,7 +29313,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "column": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "筛选列",
                             "type": "string",
                             "x-port": "main",
@@ -29438,7 +29448,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "column": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "筛选列",
                             "type": "string",
                             "x-port": "main",
@@ -29555,7 +29565,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "left_key": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "左表匹配列",
                             "type": "string",
                             "x-port": "left",
@@ -29563,7 +29573,7 @@
                             "x-widget": "column"
                           },
                           "right_key": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "右表唯一键",
                             "type": "string",
                             "x-port": "right",
@@ -29679,7 +29689,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "left_key": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "左表匹配列",
                             "type": "string",
                             "x-port": "left",
@@ -29687,7 +29697,7 @@
                             "x-widget": "column"
                           },
                           "right_key": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "右表唯一键",
                             "type": "string",
                             "x-port": "right",
@@ -29766,7 +29776,7 @@
                               "column": {
                                 "anyOf": [
                                   {
-                                    "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                                     "type": "string"
                                   },
                                   {
@@ -29790,7 +29800,7 @@
                                 "x-widget": "column"
                               },
                               "alias": {
-                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                                 "title": "输出列名",
                                 "type": "string",
                                 "x-initial": "total"
@@ -29808,7 +29818,7 @@
                         "properties": {
                           "groups": {
                             "items": {
-                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                               "type": "string"
                             },
                             "maxItems": 8,
@@ -29893,7 +29903,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "numerator": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "分子",
                             "type": "string",
                             "x-port": "main",
@@ -29901,7 +29911,7 @@
                             "x-widget": "column"
                           },
                           "denominator": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "分母",
                             "type": "string",
                             "x-index": 1,
@@ -29910,7 +29920,7 @@
                             "x-widget": "column"
                           },
                           "alias": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "比值列名",
                             "type": "string",
                             "x-initial": "ratio"
@@ -29966,8 +29976,8 @@
                             "maxProperties": 64,
                             "minProperties": 1,
                             "patternProperties": {
-                              "^[a-z][a-z0-9_]{0,62}$": {
-                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                                 "type": "string"
                               }
                             },
@@ -30022,7 +30032,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "column": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "排序列",
                             "type": "string",
                             "x-port": "main",
@@ -30080,7 +30090,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "column": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "处理列",
                             "type": "string",
                             "x-port": "main",
@@ -30147,7 +30157,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "column": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "处理列",
                             "type": "string",
                             "x-port": "main",
@@ -30234,7 +30244,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "column": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "处理列",
                             "type": "string",
                             "x-port": "main",
@@ -30304,7 +30314,7 @@
                         "properties": {
                           "keys": {
                             "items": {
-                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                               "type": "string"
                             },
                             "maxItems": 64,
@@ -30361,7 +30371,7 @@
                         "properties": {
                           "keys": {
                             "items": {
-                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                               "type": "string"
                             },
                             "maxItems": 64,
@@ -30372,7 +30382,7 @@
                             "x-widget": "columns"
                           },
                           "order_by": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "优先排序列",
                             "type": "string",
                             "x-port": "main",
@@ -30430,7 +30440,7 @@
                         "additionalProperties": false,
                         "properties": {
                           "alias": {
-                            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                             "title": "新列名称",
                             "type": "string",
                             "x-initial": "calculated"
@@ -30505,7 +30515,7 @@
                             "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
                             "maxLength": 8192,
                             "minLength": 1,
-                            "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
+                            "pattern": "^[a-zA-Z0-9_\\u4e00-\\u9fff\"(),* \\t\\r\\n]+$",
                             "title": "SQL 查询",
                             "type": "string",
                             "x-initial": "SELECT count(*) FROM dataset",
@@ -30584,7 +30594,7 @@
                           },
                           "groups": {
                             "items": {
-                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                               "type": "string"
                             },
                             "maxItems": 8,
@@ -30722,7 +30732,7 @@
                           "axis": {
                             "anyOf": [
                               {
-                                "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                                 "type": "string"
                               },
                               {
@@ -30737,7 +30747,7 @@
                           },
                           "measures": {
                             "items": {
-                              "pattern": "^[a-z][a-z0-9_]{0,62}$",
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
                               "type": "string"
                             },
                             "maxItems": 32,
@@ -30915,10 +30925,10 @@
                       {
                         "config_version": 1,
                         "id": "root",
+                        "type": "dataset",
                         "config": {
                           "dataset_id": "00000000-0000-4000-8000-000000000002"
-                        },
-                        "type": "dataset"
+                        }
                       }
                     ]
                   },
@@ -31461,7 +31471,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "核对当次运行的 Excel 工作表、部门与字段",
+        "summary": "核对当次运行的本地表格结构与列配置",
         "operationId": "inspectAnalysisExcel",
         "requestBody": {
           "content": {
@@ -31477,16 +31487,6 @@
                     "type": "string",
                     "pattern": "^[a-z][a-z0-9_]{0,62}$",
                     "title": "Node Id"
-                  },
-                  "dataset_id": {
-                    "type": "string",
-                    "format": "uuid",
-                    "title": "Dataset Id"
-                  },
-                  "version": {
-                    "type": "integer",
-                    "minimum": 1.0,
-                    "title": "Version"
                   },
                   "xlsx": {
                     "type": "string",
@@ -31535,7 +31535,7 @@
                     "minLength": 1,
                     "title": "Header Separator",
                     "description": "多行表头层级拼接分隔符",
-                    "default": " / "
+                    "default": "_"
                   },
                   "data_start": {
                     "anyOf": [
@@ -31588,47 +31588,45 @@
                     "description": "文件格式，默认自动识别 .xlsx / .csv",
                     "default": "auto"
                   },
-                  "department": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "maximum": 65.0,
-                        "minimum": 1.0
+                  "selected_columns": {
+                    "items": {
+                      "properties": {
+                        "index": {
+                          "type": "integer",
+                          "maximum": 65.0,
+                          "minimum": 1.0,
+                          "title": "Index",
+                          "description": "原始表格中的 1-based 有效列序号"
+                        },
+                        "name": {
+                          "type": "string",
+                          "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                          "title": "Name",
+                          "description": "输出字段名（支持中文与英文）"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "dimension",
+                            "measure"
+                          ],
+                          "title": "Kind",
+                          "description": "字段分类：dimension（维度）或 measure（度量）"
+                        }
                       },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Department"
-                  },
-                  "department_mode": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "uuid",
-                          "name",
-                          "path"
-                        ]
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ],
-                    "title": "Department Mode",
-                    "description": "预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径"
-                  },
-                  "mapping": {
-                    "patternProperties": {
-                      "^[a-z][a-z0-9_]{0,62}$": {
-                        "type": "integer",
-                        "maximum": 65.0,
-                        "minimum": 1.0
-                      }
+                      "additionalProperties": false,
+                      "type": "object",
+                      "required": [
+                        "index",
+                        "name",
+                        "kind"
+                      ],
+                      "title": "ExcelSelectedColumn"
                     },
-                    "type": "object",
-                    "maxProperties": 64,
-                    "title": "Mapping"
+                    "type": "array",
+                    "maxItems": 64,
+                    "title": "Selected Columns",
+                    "description": "核对预览并签发凭据时提交的保留列、字段名与维度/度量分类；留空表示结构探测"
                   }
                 },
                 "additionalProperties": false,
@@ -31636,8 +31634,6 @@
                 "required": [
                   "run_id",
                   "node_id",
-                  "dataset_id",
-                  "version",
                   "xlsx"
                 ],
                 "title": "ExcelInspection"
@@ -31656,17 +31652,16 @@
                 },
                 "example": {
                   "sheets": [
-                    "部门"
+                    "Sheet1"
                   ],
                   "columns": [],
                   "headers": [],
+                  "suggested_columns": [],
                   "total_rows": 0,
                   "detected_format": "xlsx",
                   "header_warning": null,
                   "grid": [],
                   "merged_spans": [],
-                  "suggested": {},
-                  "department": null,
                   "types": {},
                   "rows": [],
                   "count": 0,
@@ -36863,7 +36858,7 @@
           "groups": {
             "items": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
             },
             "type": "array",
             "maxItems": 8,
@@ -40498,7 +40493,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
               },
               {
                 "type": "null"
@@ -40512,7 +40507,7 @@
           "measures": {
             "items": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
             },
             "type": "array",
             "maxItems": 32,
@@ -40721,7 +40716,7 @@
         "properties": {
           "column": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "筛选列",
             "x-port": "main",
             "x-role": "columns",
@@ -40909,7 +40904,7 @@
         "properties": {
           "column": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "处理列",
             "x-port": "main",
             "x-widget": "column"
@@ -43295,13 +43290,13 @@
             ],
             "title": "Label"
           },
-          "config": {
-            "$ref": "#/components/schemas/DatasetConfig"
-          },
           "type": {
             "type": "string",
             "const": "dataset",
             "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/DatasetConfig"
           }
         },
         "additionalProperties": false,
@@ -43309,8 +43304,8 @@
         "required": [
           "config_version",
           "id",
-          "config",
-          "type"
+          "type",
+          "config"
         ],
         "title": "DatasetNode"
       },
@@ -43473,7 +43468,7 @@
           "keys": {
             "items": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
             },
             "type": "array",
             "maxItems": 64,
@@ -43484,7 +43479,7 @@
           },
           "order_by": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "优先排序列",
             "x-port": "main",
             "x-widget": "column"
@@ -46070,6 +46065,32 @@
         "title": "EstimateRecipientsResponse",
         "description": "预计收件人数响应。"
       },
+      "ExcelConfig": {
+        "properties": {
+          "columns": {
+            "patternProperties": {
+              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
+                "type": "string",
+                "enum": [
+                  "dimension",
+                  "measure"
+                ]
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "minProperties": 1,
+            "title": "表格列结构",
+            "x-widget": "excel_columns"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "columns"
+        ],
+        "title": "ExcelConfig"
+      },
       "ExcelGridRow": {
         "properties": {
           "row_number": {
@@ -46146,13 +46167,13 @@
             ],
             "title": "Label"
           },
-          "config": {
-            "$ref": "#/components/schemas/DatasetConfig"
-          },
           "type": {
             "type": "string",
             "const": "excel",
             "title": "Type"
+          },
+          "config": {
+            "$ref": "#/components/schemas/ExcelConfig"
           }
         },
         "additionalProperties": false,
@@ -46160,8 +46181,8 @@
         "required": [
           "config_version",
           "id",
-          "config",
-          "type"
+          "type",
+          "config"
         ],
         "title": "ExcelNode"
       },
@@ -46187,6 +46208,13 @@
             },
             "type": "array",
             "title": "Headers"
+          },
+          "suggested_columns": {
+            "items": {
+              "$ref": "#/components/schemas/ExcelSuggestedColumn"
+            },
+            "type": "array",
+            "title": "Suggested Columns"
           },
           "total_rows": {
             "type": "integer",
@@ -46226,24 +46254,6 @@
             },
             "type": "array",
             "title": "Merged Spans"
-          },
-          "suggested": {
-            "additionalProperties": {
-              "type": "integer"
-            },
-            "type": "object",
-            "title": "Suggested"
-          },
-          "department": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Department"
           },
           "types": {
             "additionalProperties": {
@@ -46290,10 +46300,57 @@
         "type": "object",
         "required": [
           "sheets",
-          "columns",
-          "suggested"
+          "columns"
         ],
         "title": "ExcelPreview"
+      },
+      "ExcelSuggestedColumn": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "title": "Index"
+          },
+          "letter": {
+            "type": "string",
+            "title": "Letter"
+          },
+          "header": {
+            "type": "string",
+            "title": "Header"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "dimension",
+              "measure"
+            ],
+            "title": "Kind"
+          },
+          "data_type": {
+            "type": "string",
+            "enum": [
+              "数值",
+              "文本"
+            ],
+            "title": "Data Type"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "index",
+          "letter",
+          "header",
+          "name",
+          "kind",
+          "data_type"
+        ],
+        "title": "ExcelSuggestedColumn"
       },
       "ExistingEmployeeAccountInput": {
         "properties": {
@@ -46946,7 +47003,7 @@
         "properties": {
           "alias": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "新列名称",
             "x-initial": "calculated"
           },
@@ -47557,7 +47614,7 @@
         "properties": {
           "left_key": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "左表匹配列",
             "x-port": "left",
             "x-role": "columns",
@@ -47565,7 +47622,7 @@
           },
           "right_key": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "右表唯一键",
             "x-port": "right",
             "x-role": "columns",
@@ -47834,7 +47891,7 @@
         "properties": {
           "left_key": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "左表匹配列",
             "x-port": "left",
             "x-role": "dimensions",
@@ -47842,7 +47899,7 @@
           },
           "right_key": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "右表唯一键",
             "x-port": "right",
             "x-role": "columns",
@@ -47982,7 +48039,7 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
               },
               {
                 "type": "null"
@@ -48005,7 +48062,7 @@
           },
           "alias": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "输出列名",
             "x-initial": "total"
           }
@@ -48022,7 +48079,7 @@
         "properties": {
           "column": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "处理列",
             "x-port": "main",
             "x-widget": "column"
@@ -52837,7 +52894,7 @@
           "groups": {
             "items": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
             },
             "type": "array",
             "maxItems": 8,
@@ -52948,7 +53005,7 @@
         "properties": {
           "numerator": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "分子",
             "x-port": "main",
             "x-role": "measures",
@@ -52956,7 +53013,7 @@
           },
           "denominator": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "分母",
             "x-index": 1,
             "x-port": "main",
@@ -52965,7 +53022,7 @@
           },
           "alias": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "比值列名",
             "x-initial": "ratio"
           }
@@ -54005,9 +54062,9 @@
         "properties": {
           "columns": {
             "patternProperties": {
-              "^[a-z][a-z0-9_]{0,62}$": {
+              "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
               }
             },
             "type": "object",
@@ -55008,7 +55065,7 @@
         "properties": {
           "column": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "排序列",
             "x-port": "main",
             "x-role": "columns",
@@ -55132,7 +55189,7 @@
             "type": "string",
             "maxLength": 8192,
             "minLength": 1,
-            "pattern": "^[a-zA-Z0-9_\"(),* \\t\\r\\n]+$",
+            "pattern": "^[a-zA-Z0-9_\\u4e00-\\u9fff\"(),* \\t\\r\\n]+$",
             "title": "SQL 查询",
             "description": "从 dataset 查询分组列和聚合值，支持 count、sum、avg。筛选请在上游配置。",
             "x-initial": "SELECT count(*) FROM dataset",
@@ -57773,7 +57830,7 @@
         "properties": {
           "column": {
             "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
             "title": "处理列",
             "x-port": "main",
             "x-widget": "column"
@@ -57956,7 +58013,7 @@
           "keys": {
             "items": {
               "type": "string",
-              "pattern": "^[a-z][a-z0-9_]{0,62}$"
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
             },
             "type": "array",
             "maxItems": 64,

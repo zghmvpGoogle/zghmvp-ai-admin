@@ -224,7 +224,7 @@ class PlanGraph:
                 self.issues.append(Issue(code="duplicate_node", node_id=identifier))
         for identifier in sorted(plan.positions.keys() - nodes.keys()):
             self.issues.append(Issue(code="unknown_position", node_id=identifier, field="positions"))
-        if not plan.dataset_ids:
+        if not plan.sources:
             self.issues.append(Issue(code="source_count"))
         for node in plan.nodes:
             if isinstance(node, LookupNode):

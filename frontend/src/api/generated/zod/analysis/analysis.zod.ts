@@ -119,7 +119,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeIdRegExp
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigOpDefault = `eq`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigVersionMin = 1;
@@ -128,7 +128,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourIdRegExp 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigOpDefault = `eq`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigVersionMin = 1;
@@ -137,8 +137,8 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveIdRegExp 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemFiveConfigHowDefault = `inner`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSixConfigVersionMin = 1;
 
@@ -152,19 +152,19 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenIdRegExp
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigGroupsMax = 8;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemEightConfigMeasuresMax = 32;
 
@@ -175,9 +175,9 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineIdRegExp 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemNineConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -190,7 +190,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneIdRegEx
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneoneConfigDescendingDefault = false;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigVersionMin = 1;
 
@@ -198,7 +198,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoIdRegEx
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnetwoConfigSideDefault = `both`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigVersionMin = 1;
 
@@ -206,7 +206,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeIdReg
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigTargetDefault = `date`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnethreeConfigDateFormatDefault = `iso`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigVersionMin = 1;
@@ -215,7 +215,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourIdRegE
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefourConfigActionDefault = `reject`;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigVersionMin = 1;
 
@@ -223,7 +223,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveIdRegE
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigKeysMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnefiveConfigKeysMax = 64;
 
@@ -233,11 +233,11 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixIdRegEx
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigKeysMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigKeysMax = 64;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesixConfigDescendingDefault = false;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenConfigVersionMin = 1;
 
@@ -245,7 +245,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenIdReg
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenLabelOneMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenLabelOneMax = 40;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenConfigExpressionMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnesevenConfigExpressionMax = 1024;
 
@@ -260,7 +260,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneeightConfi
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneeightConfigSqlMax = 8192;
 
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigVersionMin = 1;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -270,7 +270,7 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineLabelO
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigCodeMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigCodeMax = 4096;
 
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemOnenineConfigGroupsMax = 8;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwozeroConfigVersionMin = 1;
@@ -287,8 +287,8 @@ export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneLabelOn
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneLabelOneMax = 40;
 
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigChartTypeDefault = `bar`;
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigMeasuresMin = 1;
 export const reviewAnalysisProposal200ResponseCandidateOneNodesItemTwooneConfigMeasuresMax = 32;
 
@@ -318,18 +318,20 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneIdRegExp),
   "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemOneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("dataset").meta({ title: 'Type' })
+})
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoIdRegExp),
   "label": zod.union([zod.string().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoLabelOneMin).max(reviewAnalysisProposal200ResponseCandidateOneNodesItemTwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("excel").meta({ title: 'Type' }),
   "config": zod.object({
-  "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("excel").meta({ title: 'Type' })
+  "columns": zod.looseObject({
+
+})
+})
 }),zod.object({
   "config_version": zod.int().min(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(reviewAnalysisProposal200ResponseCandidateOneNodesItemThreeIdRegExp),
@@ -808,7 +810,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeIdR
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigOpDefault = `eq`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigVersionMin = 1;
@@ -817,7 +819,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourIdRe
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigOpDefault = `eq`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigVersionMin = 1;
@@ -826,8 +828,8 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveIdRe
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemFiveConfigHowDefault = `inner`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSixConfigVersionMin = 1;
 
@@ -841,19 +843,19 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenIdR
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigGroupsMax = 8;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemEightConfigMeasuresMax = 32;
 
@@ -864,9 +866,9 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineIdRe
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -879,7 +881,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneId
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneoneConfigDescendingDefault = false;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigVersionMin = 1;
 
@@ -887,7 +889,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoId
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnetwoConfigSideDefault = `both`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigVersionMin = 1;
 
@@ -895,7 +897,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethree
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigTargetDefault = `date`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnethreeConfigDateFormatDefault = `iso`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigVersionMin = 1;
@@ -904,7 +906,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourI
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefourConfigActionDefault = `reject`;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigVersionMin = 1;
 
@@ -912,7 +914,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveI
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigKeysMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnefiveConfigKeysMax = 64;
 
@@ -922,11 +924,11 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixId
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigKeysMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigKeysMax = 64;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesixConfigDescendingDefault = false;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenConfigVersionMin = 1;
 
@@ -934,7 +936,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneseven
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenLabelOneMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenLabelOneMax = 40;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenConfigExpressionMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnesevenConfigExpressionMax = 1024;
 
@@ -949,7 +951,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneeight
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneeightConfigSqlMax = 8192;
 
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigVersionMin = 1;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -959,7 +961,7 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineL
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigCodeMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigCodeMax = 4096;
 
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOnenineConfigGroupsMax = 8;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwozeroConfigVersionMin = 1;
@@ -976,8 +978,8 @@ export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneLa
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneLabelOneMax = 40;
 
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigChartTypeDefault = `bar`;
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigMeasuresMin = 1;
 export const listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwooneConfigMeasuresMax = 32;
 
@@ -1017,18 +1019,20 @@ export const ListAnalysisCanvases200Response = zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneIdRegExp),
   "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemOneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("dataset").meta({ title: 'Type' })
+})
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoIdRegExp),
   "label": zod.union([zod.string().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoLabelOneMin).max(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemTwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("excel").meta({ title: 'Type' }),
   "config": zod.object({
-  "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("excel").meta({ title: 'Type' })
+  "columns": zod.looseObject({
+
+})
+})
 }),zod.object({
   "config_version": zod.int().min(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(listAnalysisCanvases200ResponseItemsItemDefinitionNodesItemThreeIdRegExp),
@@ -1288,7 +1292,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemThreeIdRegExp = new RegExp
 export const saveAnalysisCanvasBodyDefinitionNodesItemThreeLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemThreeLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigOpDefault = `eq`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigVersionMin = 1;
@@ -1297,7 +1301,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemFourIdRegExp = new RegExp(
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigOpDefault = `eq`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigVersionMin = 1;
@@ -1306,8 +1310,8 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemFiveIdRegExp = new RegExp(
 export const saveAnalysisCanvasBodyDefinitionNodesItemFiveLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemFiveLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemFiveConfigHowDefault = `inner`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemSixConfigVersionMin = 1;
 
@@ -1321,19 +1325,19 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemSevenIdRegExp = new RegExp
 export const saveAnalysisCanvasBodyDefinitionNodesItemSevenLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemSevenLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigGroupsMax = 8;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemEightConfigMeasuresMax = 32;
 
@@ -1344,9 +1348,9 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemNineIdRegExp = new RegExp(
 export const saveAnalysisCanvasBodyDefinitionNodesItemNineLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemNineLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1359,7 +1363,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneIdRegExp = new RegEx
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneoneConfigDescendingDefault = false;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigVersionMin = 1;
 
@@ -1367,7 +1371,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoIdRegExp = new RegEx
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnetwoConfigSideDefault = `both`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigVersionMin = 1;
 
@@ -1375,7 +1379,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeIdRegExp = new Reg
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigTargetDefault = `date`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnethreeConfigDateFormatDefault = `iso`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigVersionMin = 1;
@@ -1384,7 +1388,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourIdRegExp = new RegE
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefourConfigActionDefault = `reject`;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigVersionMin = 1;
 
@@ -1392,7 +1396,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveIdRegExp = new RegE
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigKeysMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnefiveConfigKeysMax = 64;
 
@@ -1402,11 +1406,11 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixIdRegExp = new RegEx
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigKeysMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigKeysMax = 64;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesixConfigDescendingDefault = false;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenConfigVersionMin = 1;
 
@@ -1414,7 +1418,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenIdRegExp = new Reg
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenLabelOneMax = 40;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenConfigExpressionMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnesevenConfigExpressionMax = 1024;
 
@@ -1429,7 +1433,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOneeightConfigSqlMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOneeightConfigSqlMax = 8192;
 
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigVersionMin = 1;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1439,7 +1443,7 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineLabelOneMax = 40;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigCodeMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigCodeMax = 4096;
 
-export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemOnenineConfigGroupsMax = 8;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwozeroConfigVersionMin = 1;
@@ -1456,8 +1460,8 @@ export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneLabelOneMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneLabelOneMax = 40;
 
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigChartTypeDefault = `bar`;
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigMeasuresMin = 1;
 export const saveAnalysisCanvasBodyDefinitionNodesItemTwooneConfigMeasuresMax = 32;
 
@@ -1491,18 +1495,20 @@ export const SaveAnalysisCanvasBody = zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemOneIdRegExp),
   "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemOneLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemOneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("dataset").meta({ title: 'Type' })
+})
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemTwoIdRegExp),
   "label": zod.union([zod.string().min(saveAnalysisCanvasBodyDefinitionNodesItemTwoLabelOneMin).max(saveAnalysisCanvasBodyDefinitionNodesItemTwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("excel").meta({ title: 'Type' }),
   "config": zod.object({
-  "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("excel").meta({ title: 'Type' })
+  "columns": zod.looseObject({
+
+})
+})
 }),zod.object({
   "config_version": zod.int().min(saveAnalysisCanvasBodyDefinitionNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(saveAnalysisCanvasBodyDefinitionNodesItemThreeIdRegExp),
@@ -1756,7 +1762,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeIdRegExp = new 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigOpDefault = `eq`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigVersionMin = 1;
@@ -1765,7 +1771,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemFourIdRegExp = new R
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigOpDefault = `eq`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFourConfigParameterOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigVersionMin = 1;
@@ -1774,8 +1780,8 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveIdRegExp = new R
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemFiveConfigHowDefault = `inner`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSixConfigVersionMin = 1;
 
@@ -1789,19 +1795,19 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenIdRegExp = new 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigLeftKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemSevenConfigRightKeyRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigGroupsMax = 8;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemColumnOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresItemAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemEightConfigMeasuresMax = 32;
 
@@ -1812,9 +1818,9 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemNineIdRegExp = new R
 export const getAnalysisCanvas200ResponseDefinitionNodesItemNineLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemNineLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigNumeratorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigDenominatorRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemNineConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnezeroIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1827,7 +1833,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneIdRegExp = new
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneoneConfigDescendingDefault = false;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigVersionMin = 1;
 
@@ -1835,7 +1841,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoIdRegExp = new
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnetwoConfigSideDefault = `both`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigVersionMin = 1;
 
@@ -1843,7 +1849,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeIdRegExp = n
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigTargetDefault = `date`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnethreeConfigDateFormatDefault = `iso`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigVersionMin = 1;
@@ -1852,7 +1858,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourIdRegExp = ne
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigColumnRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefourConfigActionDefault = `reject`;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigVersionMin = 1;
 
@@ -1860,7 +1866,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveIdRegExp = ne
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigKeysMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnefiveConfigKeysMax = 64;
 
@@ -1870,11 +1876,11 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixIdRegExp = new
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigKeysItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigKeysMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigKeysMax = 64;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigOrderByRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesixConfigDescendingDefault = false;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenConfigVersionMin = 1;
 
@@ -1882,7 +1888,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenIdRegExp = n
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenLabelOneMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenLabelOneMax = 40;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenConfigAliasRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenConfigExpressionMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnesevenConfigExpressionMax = 1024;
 
@@ -1897,7 +1903,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOneeightConfigSqlMin
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOneeightConfigSqlMax = 8192;
 
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_"(),* \\t\\r\\n]+$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOneeightConfigSqlRegExp = new RegExp('^[a-zA-Z0-9_\\u4e00-\\u9fff"(),* \\t\\r\\n]+$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigVersionMin = 1;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
@@ -1907,7 +1913,7 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineLabelOneMax =
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigCodeMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigCodeMax = 4096;
 
-export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigGroupsItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemOnenineConfigGroupsMax = 8;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwozeroConfigVersionMin = 1;
@@ -1924,8 +1930,8 @@ export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneLabelOneMin = 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneLabelOneMax = 40;
 
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigChartTypeDefault = `bar`;
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigAxisOneRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigMeasuresItemRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigMeasuresMin = 1;
 export const getAnalysisCanvas200ResponseDefinitionNodesItemTwooneConfigMeasuresMax = 32;
 
@@ -1964,18 +1970,20 @@ export const GetAnalysisCanvas200Response = zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemOneIdRegExp),
   "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemOneLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemOneLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("dataset").meta({ title: 'Type' }),
   "config": zod.object({
   "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("dataset").meta({ title: 'Type' })
+})
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwoConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemTwoIdRegExp),
   "label": zod.union([zod.string().min(getAnalysisCanvas200ResponseDefinitionNodesItemTwoLabelOneMin).max(getAnalysisCanvas200ResponseDefinitionNodesItemTwoLabelOneMax),zod.null()]).optional(),
+  "type": zod.literal("excel").meta({ title: 'Type' }),
   "config": zod.object({
-  "dataset_id": zod.uuid()
-}),
-  "type": zod.literal("excel").meta({ title: 'Type' })
+  "columns": zod.looseObject({
+
+})
+})
 }),zod.object({
   "config_version": zod.int().min(getAnalysisCanvas200ResponseDefinitionNodesItemThreeConfigVersionMin),
   "id": zod.string().regex(getAnalysisCanvas200ResponseDefinitionNodesItemThreeIdRegExp),
@@ -2751,11 +2759,9 @@ export const ValidateAnalysisDraftDefaultResponse = zod.object({
 })
 
 /**
- * @summary 核对当次运行的 Excel 工作表、部门与字段
+ * @summary 核对当次运行的本地表格结构与列配置
  */
 export const inspectAnalysisExcelBodyNodeIdRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
-export const inspectAnalysisExcelBodyVersionMin = 1;
-
 export const inspectAnalysisExcelBodyXlsxMin = 1;
 export const inspectAnalysisExcelBodyXlsxMax = 2796204;
 
@@ -2769,7 +2775,7 @@ export const inspectAnalysisExcelBodyHeaderMax = 100;
 export const inspectAnalysisExcelBodyHeaderEndOneMin = 1;
 export const inspectAnalysisExcelBodyHeaderEndOneMax = 100;
 
-export const inspectAnalysisExcelBodyHeaderSeparatorDefault = ` / `;
+export const inspectAnalysisExcelBodyHeaderSeparatorDefault = `_`;
 export const inspectAnalysisExcelBodyHeaderSeparatorMin = 1;
 export const inspectAnalysisExcelBodyHeaderSeparatorMax = 8;
 
@@ -2784,16 +2790,17 @@ export const inspectAnalysisExcelBodyFillMergedCellsDefault = true;
 export const inspectAnalysisExcelBodyIgnoreHiddenDefault = false;
 export const inspectAnalysisExcelBodyFormulaErrorsAsNullDefault = true;
 export const inspectAnalysisExcelBodyFileFormatDefault = `auto`;
-export const inspectAnalysisExcelBodyDepartmentOneMin = 1;
-export const inspectAnalysisExcelBodyDepartmentOneMax = 65;
+export const inspectAnalysisExcelBodySelectedColumnsItemIndexMin = 1;
+export const inspectAnalysisExcelBodySelectedColumnsItemIndexMax = 65;
+
+export const inspectAnalysisExcelBodySelectedColumnsItemNameRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
+export const inspectAnalysisExcelBodySelectedColumnsMax = 64;
 
 
 
 export const InspectAnalysisExcelBody = zod.object({
   "run_id": zod.uuid(),
   "node_id": zod.string().regex(inspectAnalysisExcelBodyNodeIdRegExp),
-  "dataset_id": zod.uuid(),
-  "version": zod.int().min(inspectAnalysisExcelBodyVersionMin),
   "xlsx": zod.string().min(inspectAnalysisExcelBodyXlsxMin).max(inspectAnalysisExcelBodyXlsxMax).describe('仅本次预检使用的 Base64 表格文件'),
   "sheet": zod.union([zod.string().min(inspectAnalysisExcelBodySheetOneMin).max(inspectAnalysisExcelBodySheetOneMax),zod.null()]).optional(),
   "header": zod.int().min(inspectAnalysisExcelBodyHeaderMin).max(inspectAnalysisExcelBodyHeaderMax).default(inspectAnalysisExcelBodyHeaderDefault),
@@ -2805,13 +2812,14 @@ export const InspectAnalysisExcelBody = zod.object({
   "ignore_hidden": zod.boolean().default(inspectAnalysisExcelBodyIgnoreHiddenDefault).describe('是否忽略工作表中隐藏的行与列'),
   "formula_errors_as_null": zod.boolean().default(inspectAnalysisExcelBodyFormulaErrorsAsNullDefault).describe('是否将公式错误值（如 #DIV/0!）视为空值'),
   "file_format": zod.enum(['auto', 'xlsx', 'csv']).default(inspectAnalysisExcelBodyFileFormatDefault).describe('文件格式，默认自动识别 .xlsx / .csv'),
-  "department": zod.union([zod.int().min(inspectAnalysisExcelBodyDepartmentOneMin).max(inspectAnalysisExcelBodyDepartmentOneMax),zod.null()]).optional(),
-  "department_mode": zod.union([zod.enum(['uuid', 'name', 'path']),zod.null()]).optional().describe('预览时必选部门 UUID、授权范围内唯一名称或从根部门开始的完整路径'),
-  "mapping": zod.looseObject({
-
-}).optional()
+  "selected_columns": zod.array(zod.object({
+  "index": zod.int().min(inspectAnalysisExcelBodySelectedColumnsItemIndexMin).max(inspectAnalysisExcelBodySelectedColumnsItemIndexMax).describe('原始表格中的 1-based 有效列序号'),
+  "name": zod.string().regex(inspectAnalysisExcelBodySelectedColumnsItemNameRegExp).describe('输出字段名（支持中文与英文）'),
+  "kind": zod.enum(['dimension', 'measure']).describe('字段分类：dimension（维度）或 measure（度量）')
+})).max(inspectAnalysisExcelBodySelectedColumnsMax).optional().describe('核对预览并签发凭据时提交的保留列、字段名与维度/度量分类；留空表示结构探测')
 })
 
+export const inspectAnalysisExcel200ResponseSuggestedColumnsItemNameRegExp = new RegExp('^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$');
 export const inspectAnalysisExcel200ResponseTotalRowsDefault = 0;
 export const inspectAnalysisExcel200ResponseDetectedFormatDefault = `xlsx`;
 export const inspectAnalysisExcel200ResponseCountDefault = 0;
@@ -2820,6 +2828,14 @@ export const InspectAnalysisExcel200Response = zod.object({
   "sheets": zod.array(zod.string()),
   "columns": zod.array(zod.string()),
   "headers": zod.array(zod.string()).optional(),
+  "suggested_columns": zod.array(zod.object({
+  "index": zod.int(),
+  "letter": zod.string(),
+  "header": zod.string(),
+  "name": zod.string().regex(inspectAnalysisExcel200ResponseSuggestedColumnsItemNameRegExp),
+  "kind": zod.enum(['dimension', 'measure']),
+  "data_type": zod.enum(['数值', '文本'])
+})).optional(),
   "total_rows": zod.int().default(inspectAnalysisExcel200ResponseTotalRowsDefault),
   "detected_format": zod.enum(['xlsx', 'csv']).default(inspectAnalysisExcel200ResponseDetectedFormatDefault),
   "header_warning": zod.union([zod.string(),zod.null()]).optional(),
@@ -2833,8 +2849,6 @@ export const InspectAnalysisExcel200Response = zod.object({
   "start_col": zod.int(),
   "end_col": zod.int()
 })).optional(),
-  "suggested": zod.record(zod.string(), zod.int()),
-  "department": zod.union([zod.int(),zod.null()]).optional(),
   "types": zod.record(zod.string(), zod.string()).optional(),
   "rows": zod.array(zod.record(zod.string(), zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]))).optional(),
   "count": zod.int().default(inspectAnalysisExcel200ResponseCountDefault),

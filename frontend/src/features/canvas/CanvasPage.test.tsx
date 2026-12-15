@@ -134,7 +134,7 @@ async function pendingExcelRun(candidate = false) {
   const definition = {
     schema_version: 2,
     nodes: [
-      { id: 'file', type: 'excel', config_version: 1, config: { dataset_id: dataset.id } },
+      { id: 'file', type: 'excel', config_version: 1, config: { columns: { region: 'dimension' } } },
       {
         id: 'filtered',
         type: 'filter',
@@ -153,7 +153,7 @@ async function pendingExcelRun(candidate = false) {
     http.get(draftUrl, () =>
       HttpResponse.json({
         ...responseExamples.getAnalysisDraft['200'],
-        draft: candidate ? { definition, parameters, dataset_versions: { [dataset.id]: 1 } } : null,
+        draft: candidate ? { definition, parameters, dataset_versions: {} } : null,
       }),
     ),
   )
@@ -167,7 +167,7 @@ async function pendingExcelRun(candidate = false) {
   const prepare = vi.fn(() => pending)
   vi.spyOn(excel, 'useExcelPreflight').mockReturnValue({
     prepare,
-    configureNode: vi.fn().mockResolvedValue(false),
+    configureNode: vi.fn().mockResolvedValue(null),
     clearNode: vi.fn(),
     clearAll: vi.fn(),
     cachedFiles: {},

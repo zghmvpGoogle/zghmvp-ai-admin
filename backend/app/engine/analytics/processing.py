@@ -6,10 +6,10 @@ from typing import Annotated, Literal
 import polars as pl
 from pydantic import Field
 
-from app.engine.analytics.registry import BaseNode, Key, NodeInfo, Strict
+from app.engine.analytics.registry import BaseNode, FieldName, NodeInfo, Strict
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 
-Column = Annotated[Key, Field(title="处理列", json_schema_extra={"x-widget": "column", "x-port": "main"})]
+Column = Annotated[FieldName, Field(title="处理列", json_schema_extra={"x-widget": "column", "x-port": "main"})]
 
 
 class TrimConfig(Strict):
@@ -46,7 +46,7 @@ class MissingConfig(Strict):
 
 
 class UniqueConfig(Strict):
-    keys: list[Key] = Field(
+    keys: list[FieldName] = Field(
         title="判重列（可多选）",
         min_length=1,
         max_length=64,
@@ -55,7 +55,7 @@ class UniqueConfig(Strict):
 
 
 class DeduplicateConfig(UniqueConfig):
-    order_by: Key = Field(title="优先排序列", json_schema_extra={"x-widget": "column", "x-port": "main"})
+    order_by: FieldName = Field(title="优先排序列", json_schema_extra={"x-widget": "column", "x-port": "main"})
     descending: bool = Field(False, title="优先保留较大值（空值始终排在最后）")
 
 

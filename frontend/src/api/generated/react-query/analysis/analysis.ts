@@ -1889,7 +1889,7 @@ export const getInspectAnalysisExcelUrl = () => {
 }
 
 /**
- * @summary 核对当次运行的 Excel 工作表、部门与字段
+ * @summary 核对当次运行的本地表格结构与列配置
  */
 export const inspectAnalysisExcel = async (inspectAnalysisExcelBody: InspectAnalysisExcelBody, options?: RequestInit): Promise<inspectAnalysisExcelResponse> => {
 
@@ -1940,7 +1940,7 @@ const {mutation: mutationOptions} = options ?
     export type InspectAnalysisExcelMutationError = ErrorResponse
     export type InspectAnalysisExcelMutationVariables = {data: InspectAnalysisExcelBody}
 
-    /** @summary 核对当次运行的 Excel 工作表、部门与字段 */
+    /** @summary 核对当次运行的本地表格结构与列配置 */
 export const useInspectAnalysisExcel = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisExcel>>, TError,InspectAnalysisExcelMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<
