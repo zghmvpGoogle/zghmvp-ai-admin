@@ -23,12 +23,13 @@ from uuid import UUID
 import polars as pl
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
+from app.db.tenant.analysis import AnalysisDerivedSnapshot, AnalysisReportSnapshot
 from app.db.tenant.audit import TenantAuditEvent
 from app.main import create_app
 from app.tenancy import dispose_all_tenant_engines
@@ -1196,6 +1197,895 @@ def test_derived_upstream_revocation_readback_channels_and_report_export_audit(
                 )
                 assert del_u.status_code == 200, del_u.text
                 _assert_all_four_channels_blocked()
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_phase2_astra_blockers_pinned_lineage_export_propagation_and_snapshot_read_audit(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """第二阶段 Astra R1 三项阻塞全覆盖回归测试：
+    1. 历史快照版本固定与逐层复核：
+       - 换源（D1 来自 A -> R1 与嵌套 E -> 切到 B 刷新为 D2 -> 撤销 A 保留 B/D/E）：
+         R1 读取/导出与 E 执行全 403，D2 可读；
+       - 同源范围收窄（D1 全量 -> R_wide 与 E_wide -> 收窄 A 范围刷新为 D2）：
+         窄范围用户可读 D2，但读/导出 R_wide 与执行 E_wide 全 403；
+       - 仅升级标准化规则但权限不变（规则 v1->v2 刷新 D2）：R_rule v1 仍可 200 读取原规则 v1 数值零漂移；
+       - 证据缺失（清空派生 input_version）：静态快照与嵌套派生均 fail-closed 返回 403。
+    2. 上游导出权传递：
+       - 仅撤 A 的 export（保留 A 的 run 与 D/E 的 run+export）：
+         普通画布执行与静态快照查看 200 不受额外限制，导出/下载/发布/报告导出全 403；
+       - 保留 A 全量 run，仅收窄 A 的 export 行范围或字段策略：普通查看 200，导出/下载/报告导出全 403。
+    3. 静态快照查看（GET）放行与拒绝均在只读事务外可靠提交 TenantAuditEvent（不含业务行）。
+    """
+    storage_root = tmp_path / "phase2_astra_r1"
+    storage_root.mkdir()
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, platform_url):
+        sample = asyncio.run(build_golden_sample(platform_url))
+        try:
+            settings = Settings(
+                app_env=AppEnv.TEST,
+                platform_database_url=SecretStr(platform_url),
+                migration_database_url=SecretStr(platform_url),
+                token_signing_key=SecretStr(secrets.token_hex(32)),
+                config_encryption_key=SecretStr(generate_encryption_key()),
+                file_storage_root=storage_root,
+                file_delivery_mode=FileDeliveryMode.DIRECT,
+            )
+            app_instance = create_app(settings=settings)
+            tenant_a = sample.tenants["A"]
+            tenant_id_str = str(tenant_a.tenant_id)
+            tenant_db_url = (
+                make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+            )
+
+            def _fetch_audits(action: str) -> list[tuple[str, str | None, str | None, dict[str, object]]]:
+                eng = create_engine(tenant_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        rows = conn.execute(
+                            select(
+                                TenantAuditEvent.outcome,
+                                TenantAuditEvent.denied_reason,
+                                TenantAuditEvent.target_id,
+                                TenantAuditEvent.detail,
+                            )
+                            .where(TenantAuditEvent.action == action)
+                            .order_by(TenantAuditEvent.occurred_at.asc(), TenantAuditEvent.id.asc())
+                        ).all()
+                        return [(str(o), d, str(t) if t is not None else None, dict(j or {})) for o, d, t, j in rows]
+                finally:
+                    eng.dispose()
+
+            with TestClient(app_instance) as client:
+                admin_h = _login(client, username=tenant_a.initial_admin_username, tenant_id=tenant_id_str)
+                me_r = client.get("/api/v1/session/me", headers=admin_h)
+                assert me_r.status_code == 200, me_r.text
+                admin_emp_id = str(me_r.json()["employee"]["employee_id"])
+                admin_dept_id = str(next(iter(tenant_a.departments.values())))
+
+                # 准备两个同结构上游文件集 A 与 B
+                ds_a = _upload_csv_dataset(
+                    client,
+                    admin_h,
+                    name="上游源表A",
+                    csv_text="channel,month,revenue\neast,2026-01,1000\nwest,2026-01,500\n",
+                )
+                ds_b = _upload_csv_dataset(
+                    client,
+                    admin_h,
+                    name="上游源表B",
+                    csv_text="channel,month,revenue\neast,2026-01,2000\nwest,2026-01,800\n",
+                )
+                ds_a_id, ds_b_id = str(ds_a["id"]), str(ds_b["id"])
+                ds_vers: dict[str, int] = {ds_a_id: 1, ds_b_id: 1}
+
+                def _put_policies(ds_id: str, policies: list[dict[str, object]]) -> None:
+                    r = client.put(
+                        f"/api/v1/tenant/analysis/datasets/{ds_id}/policies",
+                        headers=admin_h,
+                        json={"version": ds_vers[ds_id], "policies": policies},
+                    )
+                    assert r.status_code == 200, r.text
+                    ds_vers[ds_id] += 1
+
+                def _full_allow_policy(emp_id: str) -> dict[str, object]:
+                    return {
+                        "grantee_type": "employee",
+                        "grantee_id": emp_id,
+                        "effect": "allow",
+                        "row_scope_mode": "all_rows",
+                        "allowed_operations": ["read", "run", "edit", "combine", "code", "export"],
+                        "model_access_level": "none",
+                    }
+
+                _put_policies(ds_a_id, [_full_allow_policy(admin_emp_id)])
+                _put_policies(ds_b_id, [_full_allow_policy(admin_emp_id)])
+
+                # -----------------------------------------------------------
+                # 场景 1a（换源）：D1 来自 A -> 发布 R1 与嵌套派生 E -> 画布切到 B 刷新为 D2 -> 撤销 A 保留 B/D/E
+                # -----------------------------------------------------------
+                c_src_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "派生源画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "n1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_a_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_src_r.status_code == 200, c_src_r.text
+                c_src_id = str(c_src_r.json()["id"])
+
+                d_create = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "一级派生集D",
+                        "canvas_id": c_src_id,
+                        "canvas_version": 1,
+                        "node_id": "n1",
+                        "port": "output",
+                    },
+                )
+                assert d_create.status_code == 200, d_create.text
+                ds_d_id = str(d_create.json()["id"])
+                ds_vers[ds_d_id] = int(d_create.json()["version"])
+
+                c_read_d_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "消费D画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "d1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_d_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_read_d_r.status_code == 200, c_read_d_r.text
+                c_read_d_id = str(c_read_d_r.json()["id"])
+
+                # 创建嵌套二级派生集 E（依赖 D1，血缘应固定 input_version=1）
+                e_create = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "嵌套二级派生集E",
+                        "canvas_id": c_read_d_id,
+                        "canvas_version": 1,
+                        "node_id": "d1",
+                        "port": "output",
+                    },
+                )
+                assert e_create.status_code == 200, e_create.text
+                ds_e_id = str(e_create.json()["id"])
+                ds_vers[ds_e_id] = int(e_create.json()["version"])
+
+                c_read_e_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "消费E画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "e1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_e_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_read_e_r.status_code == 200, c_read_e_r.text
+                c_read_e_id = str(c_read_e_r.json()["id"])
+
+                # 预建来自 D1 与 E 的可复核导出（供场景 2 验证旧文件下载）
+                exp_d_r = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/exports",
+                    headers=admin_h,
+                    json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                )
+                assert exp_d_r.status_code == 200, exp_d_r.text
+                exp_d_id = str(exp_d_r.json()["id"])
+
+                exp_e_r = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_read_e_id}/exports",
+                    headers=admin_h,
+                    json={"version": 1, "node_id": "e1", "port": "output", "export_format": "csv"},
+                )
+                assert exp_e_r.status_code == 200, exp_e_r.text
+                exp_e_id = str(exp_e_r.json()["id"])
+
+                # 基于 D1 发布静态报告 R1（v1 含 A 的 1000/500）
+                rep_r1 = client.post(
+                    "/api/v1/tenant/analysis/reports",
+                    headers=admin_h,
+                    json={
+                        "title": "D1静态封版报告",
+                        "mode": "static",
+                        "blocks": [
+                            {
+                                "block_id": "b1",
+                                "block_type": "canvas_table",
+                                "title": "渠道营收",
+                                "canvas_id": c_read_d_id,
+                                "node_id": "d1",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_r1.status_code == 200, rep_r1.text
+                rep_r1_id = str(rep_r1.json()["id"])
+                pub_r1 = client.post(
+                    f"/api/v1/tenant/analysis/reports/{rep_r1_id}/publish",
+                    headers=admin_h,
+                    json={"version": 1, "publish_note": "基于 D1(A) 封版"},
+                )
+                assert pub_r1.status_code == 200, pub_r1.text
+                r1_sha = str(pub_r1.json()["snapshot_sha256"])
+
+                # 验证正常 GET 快照（200）落库 ALLOWED 审计（无业务行）
+                snap_ok = client.get(f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1", headers=admin_h)
+                assert snap_ok.status_code == 200, snap_ok.text
+                read_audits = _fetch_audits("analysis_report.snapshot_read")
+                assert len(read_audits) == 1
+                assert read_audits[0][0] == "allowed"
+                assert read_audits[0][2] == rep_r1_id
+                assert read_audits[0][3]["report_id"] == rep_r1_id
+                assert read_audits[0][3]["publish_version"] == 1
+                assert read_audits[0][3]["snapshot_sha256"] == r1_sha
+                assert read_audits[0][3]["reason"] is None
+                assert "1000" not in json.dumps(read_audits[0][3], ensure_ascii=False)
+
+                # -----------------------------------------------------------
+                # 场景 2（上游导出权传递）：在 D 仍为 D1 时验证仅撤/收窄 A 的 export 权限
+                # -----------------------------------------------------------
+                # 2a：仅撤销 A 的 export（保留 A 的 read/run，D 与 E 保持全权限含 export）
+                _put_policies(
+                    ds_a_id,
+                    [
+                        {
+                            "grantee_type": "employee",
+                            "grantee_id": admin_emp_id,
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "allowed_operations": ["read", "run", "combine", "code"],
+                            "model_access_level": "none",
+                        }
+                    ],
+                )
+                # 普通查看不受额外限制
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/execute",
+                        headers=admin_h,
+                        json={"version": 1},
+                    ).status_code
+                    == 200
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_e_id}/execute",
+                        headers=admin_h,
+                        json={"version": 1},
+                    ).status_code
+                    == 200
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1",
+                        headers=admin_h,
+                    ).status_code
+                    == 200
+                )
+                # 全部交付/导出通道均应 403 阻断
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_e_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "e1", "port": "output", "export_format": "csv"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.get(f"/api/v1/tenant/analysis/exports/{exp_d_id}/download", headers=admin_h).status_code
+                    == 403
+                )
+                assert (
+                    client.get(f"/api/v1/tenant/analysis/exports/{exp_e_id}/download", headers=admin_h).status_code
+                    == 403
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1/export",
+                        headers=admin_h,
+                        params={"export_format": "json"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/publish",
+                        headers=admin_h,
+                        json={"version": 1, "publish_note": "缺上游 export 不应发布"},
+                    ).status_code
+                    == 403
+                )
+
+                # 2b：通过部门授予 A 全量 run，仅通过员工授予 A 收窄行过滤（channel == east）的 export
+                _put_policies(
+                    ds_a_id,
+                    [
+                        {
+                            "grantee_type": "department",
+                            "grantee_id": admin_dept_id,
+                            "include_descendants": True,
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "allowed_operations": ["read", "run", "combine", "code"],
+                            "model_access_level": "none",
+                        },
+                        {
+                            "grantee_type": "employee",
+                            "grantee_id": admin_emp_id,
+                            "effect": "allow",
+                            "row_scope_mode": "business_key",
+                            "row_scope_config": {"column": "channel", "values": ["east"]},
+                            "allowed_operations": ["read", "run", "export"],
+                            "model_access_level": "none",
+                        },
+                    ],
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1",
+                        headers=admin_h,
+                    ).status_code
+                    == 200
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.get(f"/api/v1/tenant/analysis/exports/{exp_d_id}/download", headers=admin_h).status_code
+                    == 403
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1/export",
+                        headers=admin_h,
+                        params={"export_format": "json"},
+                    ).status_code
+                    == 403
+                )
+
+                # 2c：通过部门授予 A 全量 run（plain），仅通过员工授予 A 的 export 字段 revenue 降级为 mask
+                _put_policies(
+                    ds_a_id,
+                    [
+                        {
+                            "grantee_type": "department",
+                            "grantee_id": admin_dept_id,
+                            "include_descendants": True,
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "allowed_operations": ["read", "run", "combine", "code"],
+                            "model_access_level": "none",
+                        },
+                        {
+                            "grantee_type": "employee",
+                            "grantee_id": admin_emp_id,
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "field_policies": {"revenue": "mask"},
+                            "allowed_operations": ["read", "export"],
+                            "model_access_level": "none",
+                        },
+                    ],
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1",
+                        headers=admin_h,
+                    ).status_code
+                    == 200
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.get(f"/api/v1/tenant/analysis/exports/{exp_d_id}/download", headers=admin_h).status_code
+                    == 403
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1/export",
+                        headers=admin_h,
+                        params={"export_format": "json"},
+                    ).status_code
+                    == 403
+                )
+
+                # 恢复 A 全权限后，完成场景 1a（换源）：把派生源画布切到 B 并刷新 D -> D2，然后撤销 A
+                _put_policies(ds_a_id, [_full_allow_policy(admin_emp_id)])
+                upd_src = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "id": c_src_id,
+                        "version": 1,
+                        "name": "派生源画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "n1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_b_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert upd_src.status_code == 200, upd_src.text
+                ref_d2 = client.post(
+                    f"/api/v1/tenant/analysis/derived-datasets/{ds_d_id}/refresh",
+                    headers=admin_h,
+                    json={"expected_version": ds_vers[ds_d_id]},
+                )
+                assert ref_d2.status_code == 200, ref_d2.text
+                ds_vers[ds_d_id] = int(ref_d2.json()["version"])
+
+                # 彻底撤销 A 权限，但保留 B、D、E 全部权限
+                _put_policies(ds_a_id, [])
+                # 读取已切换至 B 的 D2 仍应成功并看到 B 的 2000（绝不含 A 的 1000）
+                exec_d2 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/execute",
+                    headers=admin_h,
+                    json={"version": 1},
+                )
+                assert exec_d2.status_code == 200, exec_d2.text
+                assert "2000" in exec_d2.text
+                assert "1000" not in exec_d2.text
+
+                # 旧静态报告 R1（v1 冻结了 D1=A 的 1000）与旧嵌套派生 E（依赖 D1=A）必须 403 拒绝并落 DENIED 审计
+                read_before_deny = len(_fetch_audits("analysis_report.snapshot_read"))
+                r1_get_denied = client.get(
+                    f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1",
+                    headers=admin_h,
+                )
+                assert r1_get_denied.status_code == 403, r1_get_denied.text
+                read_after_deny = _fetch_audits("analysis_report.snapshot_read")
+                assert len(read_after_deny) == read_before_deny + 1
+                assert read_after_deny[-1][0] == "denied"
+                assert read_after_deny[-1][2] == rep_r1_id
+                assert read_after_deny[-1][3]["publish_version"] == 1
+                assert read_after_deny[-1][3]["snapshot_sha256"] is None
+                assert read_after_deny[-1][3]["reason"] is not None
+
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/1/export",
+                        headers=admin_h,
+                        params={"export_format": "json"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_read_e_id}/execute",
+                        headers=admin_h,
+                        json={"version": 1},
+                    ).status_code
+                    == 403
+                )
+
+                # -----------------------------------------------------------
+                # 场景 1b（同源刷新收窄取数范围）：宽范围 D3(all_rows) -> R_wide & E_wide -> 窄范围刷新 D4(east)
+                # -----------------------------------------------------------
+                _put_policies(ds_a_id, [_full_allow_policy(admin_emp_id)])
+                upd_back = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "id": c_src_id,
+                        "version": 2,
+                        "name": "派生源画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "n1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_a_id}}
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert upd_back.status_code == 200, upd_back.text
+                ref_d3 = client.post(
+                    f"/api/v1/tenant/analysis/derived-datasets/{ds_d_id}/refresh",
+                    headers=admin_h,
+                    json={"expected_version": ds_vers[ds_d_id]},
+                )
+                assert ref_d3.status_code == 200, ref_d3.text
+                ds_vers[ds_d_id] = int(ref_d3.json()["version"])
+
+                e_wide_r = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "宽范围嵌套派生E2",
+                        "canvas_id": c_read_d_id,
+                        "canvas_version": 1,
+                        "node_id": "d1",
+                        "port": "output",
+                    },
+                )
+                assert e_wide_r.status_code == 200, e_wide_r.text
+                ds_e_wide_id = str(e_wide_r.json()["id"])
+                c_e_wide = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "宽范围E2画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "ew",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_e_wide_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_e_wide.status_code == 200, c_e_wide.text
+                c_e_wide_id = str(c_e_wide.json()["id"])
+
+                pub_r1_v2 = client.post(
+                    f"/api/v1/tenant/analysis/reports/{rep_r1_id}/publish",
+                    headers=admin_h,
+                    json={"version": 1, "publish_note": "基于 D3(all_rows) 封版"},
+                )
+                assert pub_r1_v2.status_code == 200, pub_r1_v2.text
+
+                # 收窄 A 的行范围为 east 并刷新 D -> D4（仅含 east 行）
+                _put_policies(
+                    ds_a_id,
+                    [
+                        {
+                            "grantee_type": "employee",
+                            "grantee_id": admin_emp_id,
+                            "effect": "allow",
+                            "row_scope_mode": "business_key",
+                            "row_scope_config": {"column": "channel", "values": ["east"]},
+                            "allowed_operations": ["read", "run", "edit", "combine", "code", "export"],
+                            "model_access_level": "none",
+                        }
+                    ],
+                )
+                ref_d4 = client.post(
+                    f"/api/v1/tenant/analysis/derived-datasets/{ds_d_id}/refresh",
+                    headers=admin_h,
+                    json={"expected_version": ds_vers[ds_d_id]},
+                )
+                assert ref_d4.status_code == 200, ref_d4.text
+                ds_vers[ds_d_id] = int(ref_d4.json()["version"])
+
+                # 窄范围下直接读新快照 D4 放行（仅 east）
+                exec_d4 = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_read_d_id}/execute",
+                    headers=admin_h,
+                    json={"version": 1},
+                )
+                assert exec_d4.status_code == 200, exec_d4.text
+                # 但旧静态报告 v2 与旧宽范围嵌套 E2 必须按 D3 的 all_rows 复核 -> 403
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/2",
+                        headers=admin_h,
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.get(
+                        f"/api/v1/tenant/analysis/reports/{rep_r1_id}/snapshots/2/export",
+                        headers=admin_h,
+                        params={"export_format": "json"},
+                    ).status_code
+                    == 403
+                )
+                assert (
+                    client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_e_wide_id}/execute",
+                        headers=admin_h,
+                        json={"version": 1},
+                    ).status_code
+                    == 403
+                )
+
+                # -----------------------------------------------------------
+                # 场景 1c（仅升级规则但权限不变）：旧静态报告仍可读取原规则 v1 数值零漂移
+                # -----------------------------------------------------------
+                _put_policies(ds_a_id, [_full_allow_policy(admin_emp_id)])
+                rule_r1 = client.post(
+                    "/api/v1/tenant/analysis/rules",
+                    headers=admin_h,
+                    json={
+                        "name": "渠道口径规则",
+                        "rule_kind": "value_mapping",
+                        "change_note": "v1 映射为华东旧口径",
+                        "rules": [{"rule_id": "r1", "source": "east", "target": "华东旧口径"}],
+                    },
+                )
+                assert rule_r1.status_code == 200, rule_r1.text
+                rule_id = str(rule_r1.json()["id"])
+
+                c_rule_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "规则升级画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "s1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_a_id}},
+                                {
+                                    "id": "st1",
+                                    "type": "standardize",
+                                    "config_version": 1,
+                                    "config": {
+                                        "column": "channel",
+                                        "rule_set_id": rule_id,
+                                        "rule_version": 1,
+                                        "rules": [{"kind": "exact_map", "mapping": {"east": "华东旧口径"}}],
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "s1",
+                                    "source_port": "output",
+                                    "target": "st1",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert c_rule_r.status_code == 200, c_rule_r.text
+                c_rule_id = str(c_rule_r.json()["id"])
+
+                d_rule_r = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "规则派生集",
+                        "canvas_id": c_rule_id,
+                        "canvas_version": 1,
+                        "node_id": "st1",
+                        "port": "output",
+                    },
+                )
+                assert d_rule_r.status_code == 200, d_rule_r.text
+                d_rule_id = str(d_rule_r.json()["id"])
+                d_rule_ver = int(d_rule_r.json()["version"])
+
+                c_read_d_rule = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "name": "读取规则派生集",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "dr1",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": d_rule_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert c_read_d_rule.status_code == 200, c_read_d_rule.text
+                c_read_d_rule_id = str(c_read_d_rule.json()["id"])
+
+                rep_rule_r = client.post(
+                    "/api/v1/tenant/analysis/reports",
+                    headers=admin_h,
+                    json={
+                        "title": "规则封版对比报告",
+                        "mode": "static",
+                        "blocks": [
+                            {
+                                "block_id": "rb1",
+                                "block_type": "canvas_table",
+                                "title": "规则口径表",
+                                "canvas_id": c_read_d_rule_id,
+                                "node_id": "dr1",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_rule_r.status_code == 200, rep_rule_r.text
+                rep_rule_id = str(rep_rule_r.json()["id"])
+                pub_rule_v1 = client.post(
+                    f"/api/v1/tenant/analysis/reports/{rep_rule_id}/publish",
+                    headers=admin_h,
+                    json={"version": 1, "publish_note": "规则 v1 封版"},
+                )
+                assert pub_rule_v1.status_code == 200, pub_rule_v1.text
+                rule_v1_sha = str(pub_rule_v1.json()["snapshot_sha256"])
+
+                # 升级规则 v1 -> v2、升级画布并刷新派生集至 v2（权限全程不变）
+                rule_r2 = client.post(
+                    f"/api/v1/tenant/analysis/rules/{rule_id}/versions",
+                    headers=admin_h,
+                    json={
+                        "expected_version": 1,
+                        "change_note": "v2 改为华东新口径",
+                        "rules": [{"rule_id": "r1", "source": "east", "target": "华东新口径"}],
+                    },
+                )
+                assert rule_r2.status_code == 200, rule_r2.text
+                upd_c_rule = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "id": c_rule_id,
+                        "version": 1,
+                        "name": "规则升级画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {"id": "s1", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_a_id}},
+                                {
+                                    "id": "st1",
+                                    "type": "standardize",
+                                    "config_version": 1,
+                                    "config": {
+                                        "column": "channel",
+                                        "rule_set_id": rule_id,
+                                        "rule_version": 2,
+                                        "rules": [{"kind": "exact_map", "mapping": {"east": "华东新口径"}}],
+                                    },
+                                },
+                            ],
+                            "edges": [
+                                {
+                                    "id": "e1",
+                                    "source": "s1",
+                                    "source_port": "output",
+                                    "target": "st1",
+                                    "target_port": "main",
+                                    "ordinal": 0,
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert upd_c_rule.status_code == 200, upd_c_rule.text
+                ref_d_rule = client.post(
+                    f"/api/v1/tenant/analysis/derived-datasets/{d_rule_id}/refresh",
+                    headers=admin_h,
+                    json={"expected_version": d_rule_ver},
+                )
+                assert ref_d_rule.status_code == 200, ref_d_rule.text
+
+                # 权限未变：读取与导出静态报告 v1 仍应 200 放行，且数值精确保持规则 v1 原值不漂移
+                rule_snap_get = client.get(
+                    f"/api/v1/tenant/analysis/reports/{rep_rule_id}/snapshots/1",
+                    headers=admin_h,
+                )
+                assert rule_snap_get.status_code == 200, rule_snap_get.text
+                rule_snap_body = rule_snap_get.json()
+                assert rule_snap_body["snapshot_sha256"] == rule_v1_sha
+                rows_v1 = rule_snap_body["frozen_blocks"][0]["rows"]
+                assert any(r.get("channel") == "华东旧口径" for r in rows_v1)
+                assert not any(r.get("channel") == "华东新口径" for r in rows_v1)
+
+                rule_snap_exp = client.get(
+                    f"/api/v1/tenant/analysis/reports/{rep_rule_id}/snapshots/1/export",
+                    headers=admin_h,
+                    params={"export_format": "json"},
+                )
+                assert rule_snap_exp.status_code == 200, rule_snap_exp.text
+                assert "华东旧口径" in rule_snap_exp.content.decode("utf-8")
+
+                # -----------------------------------------------------------
+                # 场景 1d（证据缺失 fail-closed）：剥离历史快照版本依据后，静态快照与嵌套派生均 403 拒绝
+                # -----------------------------------------------------------
+                eng = create_engine(tenant_db_url, poolclass=NullPool)
+                try:
+                    with eng.begin() as conn:
+                        rep_ev = dict(
+                            conn.execute(
+                                select(AnalysisReportSnapshot.evidence_json).where(
+                                    AnalysisReportSnapshot.report_id == UUID(rep_rule_id),
+                                    AnalysisReportSnapshot.publish_version == 1,
+                                )
+                            ).scalar_one()
+                        )
+                        tampered_sources = [dict(s) for s in rep_ev["sources"]]
+                        tampered_sources[0]["input_version"] = None
+                        rep_ev["sources"] = tampered_sources
+                        conn.execute(
+                            update(AnalysisReportSnapshot)
+                            .where(
+                                AnalysisReportSnapshot.report_id == UUID(rep_rule_id),
+                                AnalysisReportSnapshot.publish_version == 1,
+                            )
+                            .values(evidence_json=rep_ev)
+                        )
+
+                        nested_lin = dict(
+                            conn.execute(
+                                select(AnalysisDerivedSnapshot.lineage_json).where(
+                                    AnalysisDerivedSnapshot.dataset_id == UUID(ds_e_id),
+                                    AnalysisDerivedSnapshot.snapshot_version == 1,
+                                )
+                            ).scalar_one()
+                        )
+                        tampered_lin_srcs = [dict(s) for s in nested_lin["sources"]]
+                        tampered_lin_srcs[0]["input_version"] = None
+                        nested_lin["sources"] = tampered_lin_srcs
+                        conn.execute(
+                            update(AnalysisDerivedSnapshot)
+                            .where(
+                                AnalysisDerivedSnapshot.dataset_id == UUID(ds_e_id),
+                                AnalysisDerivedSnapshot.snapshot_version == 1,
+                            )
+                            .values(lineage_json=nested_lin)
+                        )
+                finally:
+                    eng.dispose()
+
+                missing_ev_snap = client.get(
+                    f"/api/v1/tenant/analysis/reports/{rep_rule_id}/snapshots/1",
+                    headers=admin_h,
+                )
+                assert missing_ev_snap.status_code == 403, missing_ev_snap.text
+                missing_ev_nested = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{c_read_e_id}/execute",
+                    headers=admin_h,
+                    json={"version": 1},
+                )
+                assert missing_ev_nested.status_code == 403, missing_ev_nested.text
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
