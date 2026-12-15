@@ -1300,7 +1300,16 @@ def _verify_canvas(
         },
     )
     assert preview_multi.status_code == 200, preview_multi.text
-    assert preview_multi.json()["nodes"] == response.json()["nodes"]
+    preview_nodes = preview_multi.json()["nodes"]
+    formal_nodes = response.json()["nodes"]
+    assert len(preview_nodes) == len(formal_nodes)
+    for p_node, f_node in zip(preview_nodes, formal_nodes, strict=True):
+        p_ev = p_node.pop("node_evidence")
+        f_ev = f_node.pop("node_evidence")
+        assert p_ev["execution_mode"] == "sample_preview"
+        assert p_ev["is_sample"] is True
+        assert f_ev["execution_mode"] == "full"
+        assert p_node == f_node
     revoke_other = {**data, "id": second, "version": 1, "grants": []}
     assert client.post(datasets, headers=admin, json=revoke_other).status_code == 200
     assert client.get(multi_url, headers=runners[1]).status_code == 404
@@ -1350,12 +1359,20 @@ def _verify_canvas(
     preview_url = "/api/v1/tenant/analysis/draft/preview"
     preview = client.post(preview_url, headers=admin, json=draft)
     assert preview.status_code == 200, preview.text
-    assert preview.json()["nodes"] == [upstream, matched]
-    assert client.post(
+    preview_split = preview.json()["nodes"]
+    assert all(n["node_evidence"]["execution_mode"] == "sample_preview" for n in preview_split)
+    assert [{k: v for k, v in n.items() if k != "node_evidence"} for n in preview_split] == [
+        {k: v for k, v in n.items() if k != "node_evidence"} for n in (upstream, matched)
+    ]
+    unmatched_exec = client.post(
         split_url + "/execute",
         headers=admin,
         json={"version": 1, "node_id": "filtered", "port": "unmatched", "parameters": draft["values"]},
-    ).json()["nodes"] == [upstream, unmatched]
+    ).json()["nodes"]
+    assert all(n["node_evidence"]["execution_mode"] == "full" for n in unmatched_exec)
+    assert [{k: v for k, v in n.items() if k != "node_evidence"} for n in unmatched_exec] == [
+        {k: v for k, v in n.items() if k != "node_evidence"} for n in (upstream, unmatched)
+    ]
     assert client.delete(split_url + "?version=1", headers=admin).status_code == 200
     created = client.post(canvases, headers=admin, json=recipe)
     assert created.status_code == 200, created.text

@@ -16,6 +16,7 @@ from app.engine.analytics.nodes import (
     JoinNode,
     LookupNode,
     Node,
+    OrgMatchNode,
     OutputNode,
     PythonNode,
     RatioNode,
@@ -388,6 +389,19 @@ def summarize_node_logic(
 
     if isinstance(node, LookupNode):
         return [f"受控查维：左键 {node.config.left_key} → 右键 {node.config.right_key}"]
+
+    if isinstance(node, OrgMatchNode):
+        conflict_label = "标为待核对" if node.config.on_conflict == "mark_pending" else "阻断报错"
+        if node.config.mode == "employee_no":
+            extra = "（附带当前主部门，非历史归属）" if node.config.include_primary_department else ""
+            return [
+                f"经办工号左关联：左键 {node.config.left_key}{extra}",
+                f"冲突策略：{conflict_label} · 输出前缀 {node.config.output_prefix}",
+            ]
+        return [
+            f"授权部门左关联：左键 {node.config.left_key}（依据 {node.config.department_match_by}）",
+            f"冲突策略：{conflict_label} · 输出前缀 {node.config.output_prefix}",
+        ]
 
     return [f"节点计算：{node.info.label}（{node.type}）"]
 
