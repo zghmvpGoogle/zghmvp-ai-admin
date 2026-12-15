@@ -1,6 +1,6 @@
 # 开发流程细节
 
-根目录 `AGENTS.md`“开发流程”一节是规则本身，本文只补命令和清单。按 [ADR 0024](../adr/0024-external-data-analysis-refactor.md)，本项目正式开发、迁移、测试代码与整改**仅由 agy Neon XHigh 承担**（经 `scripts/with-agent-env.sh agy` 显式选定并核对实际模型，模型不可用、限流或额度异常即停报，不得擅自替换）；**Codex** 负责拆单、提交、独立验证、PR、合并与监督验收（按依赖串行派发，不直接写正式实现，未达标交回同一开发方修正）。
+根目录 `AGENTS.md`“开发流程”一节是规则本身，本文只补命令和清单。按 [ADR 0024](../adr/0024-external-data-analysis-refactor.md) 及主人最新分工授权，本项目正式开发、迁移、测试代码、整改，以及任务调度、命令执行、本地测试、Git 提交、PR 创建与合并**由 agy Neon XHigh 统一承担**（显式选定并核对实际模型，模型不可用、限流或额度异常即停报，不得擅自替换，按依赖串行推进）。
 
 ## 改动分档对应的检查
 
@@ -27,12 +27,12 @@
 
 范围：权限与认证、租户隔离、数据库迁移、审批流程、密钥与外部数据源。
 
-1. agy Neon XHigh 完成工作区编辑与自查后，由 Codex 独立复测合并前检查并提交、推送 PR。
-2. 请 Claude Opus 5.5（high）独立审核，提示词为“按 `docs/agents/review-prompt.md` 审 #N”，由 Codex 汇总把关；独立审核不可用时不得标记通过。
-3. 只修评论里的阻塞问题（交由 agy Neon XHigh 整改），推送后请审核方只复核阻塞项。
+1. agy Neon XHigh 完成工作区编辑、自查与完整合并前本机检查后，提交、推送并创建 PR。
+2. 请 Claude Opus 5.5（high）独立审核，提示词为“按 `docs/agents/review-prompt.md` 审 #N”；独立审核不可用时不得标记通过。
+3. 只修评论里的阻塞问题（由 agy Neon XHigh 整改并复测），推送后请审核方只复核阻塞项。
 4. 最多 2 轮修复；仍有阻塞就停下问主人。
 
-其他改动不单独审，由 agy Neon XHigh 自查并由 Codex 独立复测即可。
+其他改动不单独审，由 agy Neon XHigh 完成本机验证与自查后按审测 SHA 合并；第一阶段全部完成后统一交 **GPT-6.3-Astra（medium）**（astra 6.3 med）整体验收审核。
 
 ## 合并
 
