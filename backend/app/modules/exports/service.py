@@ -26,7 +26,7 @@ from fastapi.responses import Response
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, WriteOnlyCell
 from sqlalchemy import event, insert, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
 from app.auth import (
@@ -405,6 +405,119 @@ async def _write_snapshot_batch(
     )
 
 
+@dataclass(slots=True)
+class _ExportCommitFileGuard:
+    """绑定导出生成事务与落盘文件生命周期，区分提交前明确回滚与提交期结果不确定窗口。"""
+
+    export_id: UUID
+    file_id: UUID
+    full_path: Path
+    commit_attempted: bool = False
+    _sync_session: Session | None = None
+    _on_rollback: Callable[[Session], None] | None = None
+
+    def detach(self) -> None:
+        sync_sess = self._sync_session
+        if sync_sess is None:
+            return
+        if self._on_rollback is not None and event.contains(sync_sess, "after_rollback", self._on_rollback):
+            event.remove(sync_sess, "after_rollback", self._on_rollback)
+        self._sync_session = None
+        self._on_rollback = None
+
+
+def _attach_export_file_guard(
+    tenant_session: AsyncSession,
+    *,
+    export_id: UUID,
+    file_id: UUID,
+    full_path: Path,
+) -> _ExportCommitFileGuard:
+    sync_session = tenant_session.sync_session
+    owner_transaction = sync_session.get_transaction()
+    guard = _ExportCommitFileGuard(
+        export_id=export_id,
+        file_id=file_id,
+        full_path=full_path,
+        _sync_session=sync_session,
+    )
+
+    def _on_rollback(session: Session) -> None:
+        if session.get_transaction() is not owner_transaction or session.in_nested_transaction():
+            return
+        # 仅在尚未发出 COMMIT 的确定性回滚路径下立即删盘；COMMIT 期间异常交由独立连接核验后再决定。
+        # 不在 SQLAlchemy 事件回调内部调用 event.remove，避免迭代派发期间修改监听队列。
+        if guard.commit_attempted:
+            return
+        try:
+            full_path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("导出回滚文件清理失败", extra={"error_type": type(exc).__name__})
+
+    guard._on_rollback = _on_rollback
+    event.listen(sync_session, "after_rollback", _on_rollback)
+    return guard
+
+
+async def _commit_export_with_file_guard(
+    tenant_session: AsyncSession,
+    guard: _ExportCommitFileGuard | None,
+) -> None:
+    """提交导出生成事务；若 COMMIT 期间断连或异常，先经独立查询确认未落库再删盘，无法核实时保守保留文件。"""
+    if guard is None:
+        await tenant_session.commit()
+        return
+    guard.commit_attempted = True
+    try:
+        await tenant_session.commit()
+    except BaseException:
+        guard.detach()
+        with contextlib.suppress(Exception):
+            await tenant_session.rollback()
+        committed_on_server: bool | None = None
+        try:
+            bind = tenant_session.bind
+            stmt = select(ExportJob.status, ExportJob.file_id).where(ExportJob.id == guard.export_id)
+            if isinstance(bind, AsyncEngine):
+                async with bind.connect() as verify_conn:
+                    row = (await verify_conn.execute(stmt)).one_or_none()
+            else:
+                row = (await tenant_session.execute(stmt)).one_or_none()
+                with contextlib.suppress(Exception):
+                    await tenant_session.rollback()
+            committed_on_server = row is not None and row[0] == ExportJobStatus.READY.value and row[1] == guard.file_id
+        except Exception as verify_exc:
+            logger.warning(
+                "导出提交异常且复核连接失败，暂保留文件交由孤儿清理核对",
+                extra={
+                    "export_id": str(guard.export_id),
+                    "file_id": str(guard.file_id),
+                    "error_type": type(verify_exc).__name__,
+                },
+            )
+            committed_on_server = None
+        if committed_on_server is False:
+            try:
+                guard.full_path.unlink(missing_ok=True)
+            except OSError as unlink_exc:
+                logger.warning(
+                    "导出确认未提交后清理文件失败",
+                    extra={
+                        "export_id": str(guard.export_id),
+                        "file_id": str(guard.file_id),
+                        "error_type": type(unlink_exc).__name__,
+                    },
+                )
+        elif committed_on_server is True:
+            logger.warning(
+                "导出提交期间客户端断连，但数据库已确认提交成功，保留导出文件",
+                extra={"export_id": str(guard.export_id), "file_id": str(guard.file_id)},
+            )
+        raise
+    finally:
+        guard.detach()
+
+
 async def _generate_export_into_job[Q](
     *,
     source: ExportDataSource[Q],
@@ -421,7 +534,7 @@ async def _generate_export_into_job[Q](
     async_max_rows: int,
     on_progress: Callable[[int, int | None, str], Awaitable[None]] | None = None,
     expected_total_rows: int | None = None,
-) -> None:
+) -> _ExportCommitFileGuard | None:
     """同步与异步共用的唯一导出生成函数：以 fresh_ctx 逐批取数、写逐行授权快照、生成水印 .xlsx 并记录哈希与过期时间。"""
     actual_count = 0
     writer = None
@@ -466,7 +579,7 @@ async def _generate_export_into_job[Q](
             job.row_count = 0
             job.finished_at = now
             await tenant_session.flush()
-            return
+            return None
 
         if on_progress is not None:
             await on_progress(actual_count, actual_count, "正在生成水印文件")
@@ -499,17 +612,13 @@ async def _generate_export_into_job[Q](
         now=now,
     )
 
-    # 文件刚落盘就绑定到生成事务。只在该事务确实回滚时删除，提交后的平台异常没有清理权。
-    owner_transaction = tenant_session.sync_session.get_transaction()
-
-    def _remove_rolled_back_file(session: Session) -> None:
-        if session.get_transaction() is owner_transaction and not session.in_nested_transaction():
-            try:
-                full_path.unlink(missing_ok=True)
-            except OSError as exc:
-                logger.warning("导出回滚文件清理失败", extra={"error_type": type(exc).__name__})
-
-    event.listen(tenant_session.sync_session, "after_rollback", _remove_rolled_back_file)
+    # 文件刚落盘即绑定当前事务：提交前明确回滚立即删盘，提交期异常则先按库核验再决定。
+    file_guard = _attach_export_file_guard(
+        tenant_session,
+        export_id=job.id,
+        file_id=stored_file.id,
+        full_path=full_path,
+    )
     job.status = ExportJobStatus.READY.value
     job.row_count = actual_count
     job.file_id = stored_file.id
@@ -538,6 +647,7 @@ async def _generate_export_into_job[Q](
             "mode": mode,
         },
     )
+    return file_guard
 
 
 # 不注册为 AI 工具：正式导出会产生完整批量受限文件，签定表禁止开放给 AI 智能体。
@@ -667,7 +777,7 @@ async def create_export[Q](
                     "mode": "sync",
                 },
             )
-            await _generate_export_into_job(
+            file_guard = await _generate_export_into_job(
                 source=source,
                 fresh_ctx=fresh_ctx,
                 tenant_session=tenant_session,
@@ -682,7 +792,7 @@ async def create_export[Q](
                 async_max_rows=async_max,
             )
             resp = _to_export_job_response(job)
-            await tenant_session.commit()
+            await _commit_export_with_file_guard(tenant_session, file_guard)
             await platform_session.rollback()
             return 201, resp
 
@@ -1188,8 +1298,15 @@ async def reconcile_export_job(
         select(ExportJob).where(ExportJob.business_op_id == business_op_id).with_for_update(skip_locked=True)
     )
     if job is None:
-        # 生成事务仍持锁时不能因心跳延迟而抢占或覆盖它。
-        return None
+        exists = await tenant_session.scalar(select(ExportJob.id).where(ExportJob.business_op_id == business_op_id))
+        if exists is not None:
+            # 生成事务仍持行锁时不能抢占或覆盖它。
+            return None
+        logger.error(
+            "导出对账未找到对应的租户导出作业记录",
+            extra={"tenant_id": str(tenant_id), "business_op_id": str(business_op_id)},
+        )
+        raise RuntimeError("导出对账缺少对应的租户导出作业记录")
     if job.status in (ExportJobStatus.READY.value, ExportJobStatus.EMPTY.value):
         await mark_succeeded(
             platform_session,
@@ -1472,8 +1589,9 @@ async def execute_export_generate_task(
                         force=True,
                     )
 
+            file_guard: _ExportCommitFileGuard | None = None
             try:
-                await _generate_export_into_job(
+                file_guard = await _generate_export_into_job(
                     source=source,
                     fresh_ctx=fresh_ctx,
                     tenant_session=tenant_session,
@@ -1563,7 +1681,7 @@ async def execute_export_generate_task(
                 return False
 
             final_count = job.row_count
-            await tenant_session.commit()
+            await _commit_export_with_file_guard(tenant_session, file_guard)
             await platform_session.rollback()
             if business_op_id is not None:
                 async with platform_session_factory() as tc_sess, tc_sess.begin():

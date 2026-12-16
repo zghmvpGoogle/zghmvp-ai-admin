@@ -620,6 +620,20 @@ def test_export_worker_recovery(
                                         text("SELECT procrastinate_finish_job_v1(:j, 'failed', false)"), {"j": job_id}
                                     )
                         if fault == "heartbeat":
+                            # 心跳过期但 worker 记录仍在时不得抢先结束 doing 作业（#267 第 2 项）。
+                            await relay_all_ready_tenants_once(factory, engine_pool=pool)
+                            async with factory() as ps:
+                                assert (await ps.execute(dispatch_query)).scalar_one().status == "running"
+                                assert (
+                                    await ps.scalar(
+                                        text("SELECT status FROM procrastinate_jobs WHERE id=:j"),
+                                        {"j": job_id},
+                                    )
+                                    == "doing"
+                                )
+                            # Procrastinate 清理失联 worker 后（worker_id 置空），持行锁期间仍跳过，释锁后再回收。
+                            async with factory() as ps, ps.begin():
+                                await ps.execute(text("SELECT procrastinate_prune_stalled_workers_v1(120)"))
                             async with (
                                 factory() as ps,
                                 open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,

@@ -1,5 +1,6 @@
 """异步导出任务及中断对账。生成不自动重试，按已提交的租户记录恢复任务中心。"""
 
+import logging
 from pathlib import Path
 from uuid import UUID
 
@@ -14,7 +15,6 @@ from app.modules.exports import service as exports_service
 from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME, ExportGeneratePayload
 from app.tasks.contracts import EXPORT_GENERATE_CONTRACT
 from app.tasks.registry import NO_RETRY, TaskReconciliationRequired, register_task
-from app.tasks.scheduler import WORKER_STALE_SECONDS
 from app.tasks.tenant_context import (
     TenantTaskMaintenanceError,
     TenantTaskUnavailableError,
@@ -23,6 +23,8 @@ from app.tasks.tenant_context import (
 )
 from app.tenancy import TenantEnginePool, open_tenant_session
 
+logger = logging.getLogger(__name__)
+
 
 async def reconcile_interrupted_exports(
     tenant_id: UUID,
@@ -30,7 +32,7 @@ async def reconcile_interrupted_exports(
     *,
     engine_pool: TenantEnginePool | None,
 ) -> None:
-    """只回收当前运行序号对应的失联或终态作业，排队、待重试、恢复作废的作业均不处理。"""
+    """只回收当前运行序号对应的失联或终态作业，排队、待重试、恢复作废及 worker 记录仍在的 doing 作业均不抢占。"""
     async with platform_session_factory() as ps, ps.begin():
         abandoned = (
             await ps.execute(
@@ -41,30 +43,42 @@ async def reconcile_interrupted_exports(
                 LEFT JOIN procrastinate_workers w ON w.id = j.worker_id
                 WHERE d.tenant_id = :tenant AND d.task_name = :task
                   AND d.status IN ('queued', 'running') AND d.voided_by_restore_run_id IS NULL
-                  AND (j.status IN ('failed', 'aborted', 'cancelled', 'succeeded') OR (
-                      j.status = 'doing' AND (
-                          w.id IS NULL OR w.last_heartbeat < now() - make_interval(secs => :stale)
-                      )
-                  ))
+                  AND (
+                      j.status IN ('failed', 'aborted', 'cancelled', 'succeeded')
+                      OR (j.status = 'doing' AND w.id IS NULL)
+                  )
                 ORDER BY d.id FOR UPDATE OF d, j SKIP LOCKED
             """),
-                {"tenant": tenant_id, "task": EXPORT_GENERATE_TASK_NAME, "stale": WORKER_STALE_SECONDS},
+                {"tenant": tenant_id, "task": EXPORT_GENERATE_TASK_NAME},
             )
         ).all()
         if not abandoned:
             return
-        # 先提交租户库。平台库若在提交时断连，下一轮仍能按租户终态幂等补写。
+        # 先提交租户库。平台库若在提交时断连，下一轮仍能按租户终态幂等补写；单条缺失行以保存点隔离并记录告警。
         async with open_tenant_session(tenant_id, platform_session=ps, engine_pool=engine_pool) as ts, ts.begin():
             for row in abandoned:
-                succeeded = await exports_service.reconcile_export_job(
-                    ps, ts, tenant_id=tenant_id, business_op_id=row.business_op_id
-                )
-                if succeeded is not None and row.status == "doing":
-                    await ps.execute(
-                        text(
-                            "SELECT procrastinate_finish_job_v1(:id, CAST(:state AS procrastinate_job_status), false)"
-                        ),
-                        {"id": row.id, "state": "succeeded" if succeeded else "failed"},
+                try:
+                    async with ps.begin_nested(), ts.begin_nested():
+                        succeeded = await exports_service.reconcile_export_job(
+                            ps, ts, tenant_id=tenant_id, business_op_id=row.business_op_id
+                        )
+                        if succeeded is not None and row.status == "doing":
+                            await ps.execute(
+                                text(
+                                    "SELECT procrastinate_finish_job_v1("
+                                    ":id, CAST(:state AS procrastinate_job_status), false)"
+                                ),
+                                {"id": row.id, "state": "succeeded" if succeeded else "failed"},
+                            )
+                except Exception as exc:
+                    logger.error(
+                        "导出对账单条处理失败，已跳过异常记录并继续处理同租户其余作业",
+                        extra={
+                            "tenant_id": str(tenant_id),
+                            "business_op_id": str(row.business_op_id),
+                            "procrastinate_job_id": int(row.id),
+                            "exception_type": type(exc).__qualname__,
+                        },
                     )
 
 
