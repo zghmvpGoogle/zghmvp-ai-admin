@@ -505,6 +505,24 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "cancelAnalysisPlan": {
+    "200": {
+      "plan_id": "00000000-0000-4000-8000-000000000604",
+      "state": "cancelled"
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "资源不存在",
+      "detail": null
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    }
+  },
   "cancelAnalysisRun": {
     "200": {
       "run_id": "00000000-0000-0000-0000-000000000001",
@@ -16713,6 +16731,10 @@ export const errorHandlers = {
     "404": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/tenant/access-reviews/campaigns/:campaign_id/cancel", () => HttpResponse.json(responseExamples["cancelAccessReviewCampaign"]["409"], { status: 409 })),
   },
+  "cancelAnalysisPlan": {
+    "404": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/plans/:plan_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisPlan"]["404"], { status: 404 })),
+    "409": http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/plans/:plan_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisPlan"]["409"], { status: 409 })),
+  },
   "cancelPlatformApproval": {
     "404": http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["404"], { status: 404 })),
     "409": http.post("*/api/v1/platform/approvals/:approval_id/cancel", () => HttpResponse.json(responseExamples["cancelPlatformApproval"]["409"], { status: 409 })),
@@ -17856,6 +17878,7 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/plans/:plan_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisPlan"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAnalysisChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/apply-draft", () => HttpResponse.json(responseExamples["applyAnalysisAutonomousDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/pause", () => HttpResponse.json(responseExamples["pauseAnalysisAutonomousTask"]["200"], { status: 200 })),

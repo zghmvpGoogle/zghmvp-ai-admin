@@ -44432,6 +44432,102 @@
         "x-permission": "ai:assistant:use"
       }
     },
+    "/api/v1/tenant/ai/analysis/conversations/{conversation_id}/plans/{plan_id}/cancel": {
+      "post": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "取消本人待确认的复杂分析方案",
+        "operationId": "cancelAnalysisPlan",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Conversation Id"
+            }
+          },
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Plan Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelAnalysisPlanResponse"
+                },
+                "example": {
+                  "plan_id": "00000000-0000-4000-8000-000000000604",
+                  "state": "cancelled"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "资源不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
+      }
+    },
     "/api/v1/tenant/ai/conversations": {
       "post": {
         "tags": [
@@ -47564,6 +47660,19 @@
               }
             ],
             "title": "Evidence"
+          },
+          "confirmed_plan_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmed Plan Id",
+            "description": "已确认的复杂分析方案编号；提供后服务端按已绑定方案与基线复核后生成可执行画布提案"
           }
         },
         "additionalProperties": false,
@@ -51995,6 +52104,35 @@
         ],
         "title": "CancelAccessReviewCampaignRequest",
         "description": "取消进行中权限复核批次请求体（带乐观锁版本号）。"
+      },
+      "CancelAnalysisPlanResponse": {
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Plan Id",
+            "description": "待确认分析方案编号"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "cancelled",
+              "expired",
+              "superseded",
+              "confirmed"
+            ],
+            "title": "State",
+            "description": "方案最新状态"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan_id",
+          "state"
+        ],
+        "title": "CancelAnalysisPlanResponse",
+        "description": "取消待确认复杂分析方案响应。"
       },
       "CancelApprovalRequest": {
         "properties": {
@@ -82949,7 +83087,8 @@
             "default": "answered",
             "enum": [
               "answered",
-              "clarification_needed"
+              "clarification_needed",
+              "plan_confirmation_required"
             ],
             "title": "Status",
             "type": "string"
@@ -83085,6 +83224,228 @@
           "data"
         ],
         "title": "AnalysisClarificationPart",
+        "type": "object"
+      },
+      "AnalysisPlanOutline": {
+        "additionalProperties": false,
+        "description": "Q18 复杂分析任务前置待确认方案大纲载荷。",
+        "properties": {
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "status": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "confirmed",
+              "cancelled",
+              "expired",
+              "superseded"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "base_version": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Base Version"
+          },
+          "plan_revision": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Plan Revision"
+          },
+          "source_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Source Versions",
+            "type": "object"
+          },
+          "complexity_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Complexity Reasons",
+            "type": "array"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisPlanStep"
+            },
+            "minItems": 1,
+            "title": "Steps",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisPlanSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "field_bindings": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisFieldBinding"
+            },
+            "title": "Field Bindings",
+            "type": "array"
+          },
+          "methodology_notes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Methodology Notes",
+            "type": "array"
+          },
+          "required_model_access_level": {
+            "$ref": "#/components/schemas/DatasetModelAccessLevel",
+            "default": "schema"
+          },
+          "risk_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Risk Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "plan_id",
+          "turn_id",
+          "expires_at",
+          "complexity_reasons",
+          "steps"
+        ],
+        "title": "AnalysisPlanOutline",
+        "type": "object"
+      },
+      "AnalysisPlanOutlinePart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-plan-outline",
+            "default": "data-analysis-plan-outline",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisPlanOutline"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisPlanOutlinePart",
+        "type": "object"
+      },
+      "AnalysisPlanSource": {
+        "additionalProperties": false,
+        "description": "待确认方案涉及的数据来源摘要（仅授权显示名与版本，零业务行）。",
+        "properties": {
+          "source_code": {
+            "title": "Source Code",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "source_kind": {
+            "enum": [
+              "excel",
+              "file",
+              "derived",
+              "external",
+              "employees",
+              "departments"
+            ],
+            "title": "Source Kind",
+            "type": "string"
+          },
+          "protected": {
+            "default": false,
+            "title": "Protected",
+            "type": "boolean"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Version"
+          }
+        },
+        "required": [
+          "source_code",
+          "label",
+          "source_kind"
+        ],
+        "title": "AnalysisPlanSource",
+        "type": "object"
+      },
+      "AnalysisPlanStep": {
+        "additionalProperties": false,
+        "description": "待确认复杂分析方案的单个有序执行步骤。",
+        "properties": {
+          "step_no": {
+            "minimum": 1,
+            "title": "Step No",
+            "type": "integer"
+          },
+          "node_type": {
+            "title": "Node Type",
+            "type": "string"
+          },
+          "action_label": {
+            "title": "Action Label",
+            "type": "string"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "step_no",
+          "node_type",
+          "action_label",
+          "summary"
+        ],
+        "title": "AnalysisPlanStep",
         "type": "object"
       },
       "AnalysisProgress": {
@@ -83232,6 +83593,7 @@
             "data-ai-error": "#/components/schemas/AiErrorDataPart",
             "data-analysis-answer": "#/components/schemas/AnalysisAnswerPart",
             "data-analysis-clarification": "#/components/schemas/AnalysisClarificationPart",
+            "data-analysis-plan-outline": "#/components/schemas/AnalysisPlanOutlinePart",
             "data-analysis-progress": "#/components/schemas/AnalysisProgressPart",
             "data-analysis-proposal": "#/components/schemas/AnalysisProposalPart"
           },
@@ -83252,6 +83614,9 @@
           },
           {
             "$ref": "#/components/schemas/AnalysisClarificationPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisPlanOutlinePart"
           },
           {
             "$ref": "#/components/schemas/AnalysisProposalPart"

@@ -155,6 +155,17 @@ from app.modules.analysis.model_access import (
 from app.modules.analysis.nl_planner import analyze_nl_proposal_question
 from app.modules.analysis.node_evidence import EvidenceContext
 from app.modules.analysis.org_match_service import load_org_match_lookups
+from app.modules.analysis.plan_outline import (
+    PendingAnalysisPlan,
+    PlanExecutionSpec,
+    assess_plan_complexity,
+    build_plan_outline,
+    decrypt_plan_spec,
+    encrypt_plan_spec,
+    plan_base_digest,
+    plan_catalog_digest,
+    resolve_fixed_combine_plan,
+)
 from app.modules.analysis.projects_service import (
     create_project,
     get_project,
@@ -299,6 +310,8 @@ __all__ = [
     "NODE_TYPES_EXAMPLE",
     "EffectiveModelAccessDecision",
     "ModelAccessPurpose",
+    "PendingAnalysisPlan",
+    "PlanExecutionSpec",
     "SourceAccessInput",
     "TenantModelTierGrants",
     "access_public_share_link",
@@ -308,6 +321,8 @@ __all__ = [
     "append_dataset_batch",
     "apply_canvas_three_way_merge",
     "apply_task_to_draft",
+    "assess_plan_complexity",
+    "build_plan_outline",
     "build_public_share_security_headers",
     "canvases",
     "change",
@@ -326,6 +341,7 @@ __all__ = [
     "create_share_link",
     "create_subflow",
     "decide_deliverable_review",
+    "decrypt_plan_spec",
     "delete_dashboard",
     "delete_dataset_batch",
     "delete_node_comment",
@@ -339,6 +355,7 @@ __all__ = [
     "discard_draft",
     "dispatch_due_analysis_schedules",
     "download_analysis_export",
+    "encrypt_plan_spec",
     "ensure_model_target_authorized",
     "evaluate_public_share_embed_policy",
     "execute_queued_schedule_run",
@@ -390,6 +407,8 @@ __all__ = [
     "parse_model_access_level",
     "pause_autonomous_task",
     "pause_schedule",
+    "plan_base_digest",
+    "plan_catalog_digest",
     "prepare_autonomous_task_stream",
     "prepare_proposal",
     "preview_canvas_three_way_merge",
@@ -408,6 +427,7 @@ __all__ = [
     "replace_dataset_policies",
     "replace_project_members",
     "resolve_effective_model_access",
+    "resolve_fixed_combine_plan",
     "resolve_node_comment",
     "resolve_requested_field_bindings",
     "resume_autonomous_task",

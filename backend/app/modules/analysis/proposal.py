@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel
 
-from app.ai.analysis import AssistantInput, ClarificationPrompt, NlPlanHints
+from app.ai.analysis import AssistantInput, ClarificationPrompt, FixedCombinePlan, NlPlanHints
 from app.ai.proposal import (
     Chart,
     Condition,
@@ -205,6 +205,8 @@ def _check_department_proposal(
 ) -> None:
     if not vocabulary.department_ref:
         raise ValueError("当前数据集没有可确认的部门维度")
+    if cut_edges or removed_nodes:
+        raise ValueError("简单按部门汇总提案禁止删除已有节点或连线")
     allowed_refs = {vocabulary.department_ref, f"D1.{vocabulary.department_ref}"}
     primary_protected = vocabulary.protected if vocabulary.primary_protected is None else vocabulary.primary_protected
     expected_op = "distinct_person" if primary_protected else "count"
@@ -213,13 +215,22 @@ def _check_department_proposal(
         for n in base.draft.definition.nodes
         if n.type == "dataset" and str(n.config.get("dataset_id")) == str(base.dataset_id)
     }
-    aggregates: set[str] = set()
-    charts: set[str] = set()
+    added_sources: list[str] = []
+    aggregates: list[str] = []
+    charts: list[str] = []
+    added_edges: list[tuple[str, str, str, str]] = []
     for op in batch.operations:
-        if not isinstance(op, Configure):
+        if isinstance(op, Connect):
+            added_edges.append((refs[op.source], op.source_port, refs[op.target], op.target_port))
             continue
+        if not isinstance(op, Configure) or op.op != "add_node":
+            raise ValueError("简单按部门汇总提案禁止修改或删除已有节点")
+        nid = refs[op.node]
         if isinstance(op.config, Source):
-            primary_sources.add(refs[op.node])
+            if base.draft.definition.nodes:
+                raise ValueError("非空画布禁止重复添加数据集入口节点")
+            added_sources.append(nid)
+            primary_sources.add(nid)
         elif isinstance(op.config, Summary):
             if (
                 len(op.config.groups) != 1
@@ -228,33 +239,33 @@ def _check_department_proposal(
                 or op.config.column is not None
             ):
                 raise ValueError("按部门汇总只能使用主来源已确认的部门维度与对应统计方式")
-            aggregates.add(refs[op.node])
+            aggregates.append(nid)
         elif isinstance(op.config, Chart):
-            if intent == "bar" and (op.config.chart_type != "bar" or op.config.axis not in allowed_refs):
-                raise ValueError("按部门柱状图横轴必须使用主来源已确认的部门维度")
-            charts.add(refs[op.node])
-    if not aggregates or (intent == "bar" and not charts):
-        raise ValueError("缺少按部门汇总或柱状图节点")
-    incoming_sources: dict[str, set[str]] = {node_id: set() for node_id in aggregates | charts}
-    for edge in base.draft.definition.edges:
-        if edge.id in cut_edges or edge.source in removed_nodes or edge.target in removed_nodes:
-            continue
-        if edge.target in incoming_sources:
-            incoming_sources[edge.target].add(edge.source)
-    for op in batch.operations:
-        if isinstance(op, Connect):
-            target = refs[op.target]
-            if target in incoming_sources:
-                incoming_sources[target].add(refs[op.source])
-    if any(
-        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(primary_sources)
-        for node_id in aggregates
-    ):
+            if intent != "bar":
+                raise ValueError("按部门统计提案禁止擅自添加图表节点")
+            if op.config.chart_type != "bar" or op.config.axis not in allowed_refs or op.config.measures != ["M1"]:
+                raise ValueError("按部门柱状图横轴必须使用主来源已确认的部门维度且绑定 M1")
+            charts.append(nid)
+        else:
+            raise ValueError(f"简单按部门汇总提案禁止包含未请求的复杂节点：{op.config.type}")
+    if len(added_sources) > (0 if base.draft.definition.nodes else 1):
+        raise ValueError("简单按部门汇总提案至多新增一个主来源入口节点")
+    if len(aggregates) != 1 or (intent == "bar" and len(charts) != 1) or (intent == "summary" and charts):
+        raise ValueError("缺少按部门汇总或柱状图节点，或包含多余节点")
+    agg_id = aggregates[0]
+    expected_edges: list[tuple[str, str, str, str]] = []
+    agg_in = [e for e in added_edges if e[2] == agg_id]
+    if len(agg_in) != 1 or agg_in[0][0] not in primary_sources or agg_in[0][1] != "output" or agg_in[0][3] != "main":
         raise ValueError("按部门汇总必须连接当前主来源数据集")
-    if intent == "bar" and any(
-        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(aggregates) for node_id in charts
-    ):
-        raise ValueError("按部门柱状图必须连接本次部门汇总节点")
+    expected_edges.append(agg_in[0])
+    if intent == "bar":
+        chart_id = charts[0]
+        chart_in = [e for e in added_edges if e[2] == chart_id]
+        if len(chart_in) != 1 or chart_in[0][0] != agg_id or chart_in[0][1] != "output" or chart_in[0][3] != "main":
+            raise ValueError("按部门柱状图必须连接本次部门汇总节点")
+        expected_edges.append(chart_in[0])
+    if Counter(added_edges) != Counter(expected_edges):
+        raise ValueError("简单按部门汇总提案包含未授权的额外连线")
 
 
 def _primary_source_nodes(base: ProposalBase, vocabulary: Vocabulary) -> set[str]:
@@ -287,20 +298,31 @@ def _check_field_bound_proposal(
 ) -> None:
     if not target_group_ref or not target_operation:
         raise ValueError("缺少已确认的业务分组维度与统计方式")
+    if cut_edges or removed_nodes:
+        raise ValueError("简单业务维度汇总提案禁止删除已有节点或连线")
     allowed_group_refs = {target_group_ref, f"D1.{target_group_ref}"}
     allowed_measure_refs = (
         {target_measure_ref, f"D1.{target_measure_ref}"} if target_measure_ref is not None else {None}
     )
     primary_sources = _primary_source_nodes(base, vocabulary)
-    aggregates: set[str] = set()
-    charts: set[str] = set()
+    added_sources: list[str] = []
+    aggregates: list[str] = []
+    charts: list[str] = []
+    added_edges: list[tuple[str, str, str, str]] = []
     for op in batch.operations:
-        if not isinstance(op, Configure):
+        if isinstance(op, Connect):
+            added_edges.append((refs[op.source], op.source_port, refs[op.target], op.target_port))
             continue
+        if not isinstance(op, Configure) or op.op != "add_node":
+            raise ValueError("简单业务维度汇总提案禁止修改或删除已有节点")
+        nid = refs[op.node]
         if isinstance(op.config, Source):
             if base.dataset_id is None:
                 raise ValueError("纯文件画布不能引入后台数据集")
-            primary_sources.add(refs[op.node])
+            if base.draft.definition.nodes:
+                raise ValueError("非空画布禁止重复添加数据集入口节点")
+            added_sources.append(nid)
+            primary_sources.add(nid)
         elif isinstance(op.config, Summary):
             if (
                 len(op.config.groups) != 1
@@ -309,33 +331,220 @@ def _check_field_bound_proposal(
                 or op.config.column not in allowed_measure_refs
             ):
                 raise ValueError("业务维度汇总必须严格绑定已确认的字段与统计方式，禁止猜测其他字段")
-            aggregates.add(refs[op.node])
+            aggregates.append(nid)
         elif isinstance(op.config, Chart):
-            if intent == "field_bar" and (op.config.chart_type != "bar" or op.config.axis not in allowed_group_refs):
-                raise ValueError("柱状图横轴必须绑定已确认的业务维度")
-            charts.add(refs[op.node])
-    if not aggregates or (intent == "field_bar" and not charts):
-        raise ValueError("缺少按业务维度汇总或柱状图节点")
-    incoming_sources: dict[str, set[str]] = {node_id: set() for node_id in aggregates | charts}
-    for edge in base.draft.definition.edges:
-        if edge.id in cut_edges or edge.source in removed_nodes or edge.target in removed_nodes:
-            continue
-        if edge.target in incoming_sources:
-            incoming_sources[edge.target].add(edge.source)
+            if intent != "field_bar":
+                raise ValueError("业务维度汇总提案禁止擅自添加图表节点")
+            if (
+                op.config.chart_type != "bar"
+                or op.config.axis not in allowed_group_refs
+                or op.config.measures != ["M1"]
+            ):
+                raise ValueError("柱状图横轴必须绑定已确认的业务维度且度量绑定 M1")
+            charts.append(nid)
+        else:
+            raise ValueError(f"简单业务维度汇总提案禁止包含未请求的复杂节点：{op.config.type}")
+    if len(added_sources) > (0 if base.draft.definition.nodes else 1):
+        raise ValueError("简单业务维度汇总提案至多新增一个主来源入口节点")
+    if len(aggregates) != 1 or (intent == "field_bar" and len(charts) != 1) or (intent == "field_summary" and charts):
+        raise ValueError("缺少按业务维度汇总或柱状图节点，或包含多余节点")
+    agg_id = aggregates[0]
+    expected_edges: list[tuple[str, str, str, str]] = []
+    agg_in = [e for e in added_edges if e[2] == agg_id]
+    if len(agg_in) != 1 or agg_in[0][0] not in primary_sources or agg_in[0][1] != "output" or agg_in[0][3] != "main":
+        raise ValueError("业务维度汇总必须连接当前画布主来源节点")
+    expected_edges.append(agg_in[0])
+    if intent == "field_bar":
+        chart_id = charts[0]
+        chart_in = [e for e in added_edges if e[2] == chart_id]
+        if len(chart_in) != 1 or chart_in[0][0] != agg_id or chart_in[0][1] != "output" or chart_in[0][3] != "main":
+            raise ValueError("柱状图必须连接本次新增的业务维度汇总节点")
+        expected_edges.append(chart_in[0])
+    if Counter(added_edges) != Counter(expected_edges):
+        raise ValueError("简单业务维度汇总提案包含未授权的额外连线")
+
+
+def _check_simple_fixed_proposal(
+    base: ProposalBase,
+    batch: ProposalBatch,
+    refs: dict[str, str],
+    cut_edges: set[str],
+    removed_nodes: set[str],
+    *,
+    intent: Literal["line", "sort", "output", "branch", "remove"],
+) -> None:
+    """严格约束简单固定单步意图（line / sort / output / branch / remove），
+    防止借简单意图返回多节点复杂改图绕过 Q18 方案确认。"""
+    existing_by_id = {n.id: n for n in base.draft.definition.nodes}
+    if intent == "line":
+        if cut_edges or removed_nodes:
+            raise ValueError("改图类型为折线图禁止删除节点或连线")
+        if len(batch.operations) != 1:
+            raise ValueError("改为折线图只能包含单个图表节点更新操作，禁止借此绕过复杂方案确认")
+        op = batch.operations[0]
+        if not isinstance(op, Configure) or op.op != "update_node" or not isinstance(op.config, Chart):
+            raise ValueError("改为折线图只能更新已有图表节点")
+        if op.config.chart_type != "line":
+            raise ValueError("图表类型必须更新为折线图（line）")
+        target_id = refs[op.node]
+        if target_id not in existing_by_id or existing_by_id[target_id].type != "chart":
+            raise ValueError("目标节点不是已有图表节点")
+        if base.anchor and target_id != base.anchor:
+            raise ValueError("改为折线图只能修改当前选中的图表节点")
+        return
+
+    if intent == "remove":
+        if len(batch.operations) != 1 or not isinstance(batch.operations[0], Remove):
+            raise ValueError("删除选中节点只能包含单个删除操作，禁止附带新增或修改节点")
+        target_id = refs[batch.operations[0].node]
+        if base.anchor and target_id != base.anchor:
+            raise ValueError("只能删除当前选中的节点")
+        return
+
+    # sort / output / branch：仅允许精确新增 1 个对应节点 + 1 条来自选中锚点的连线
+    if cut_edges or removed_nodes:
+        raise ValueError("简单单步新增节点提案禁止删除已有节点或连线")
+    added_nodes: list[tuple[str, Configure]] = []
+    added_edges: list[Connect] = []
     for op in batch.operations:
         if isinstance(op, Connect):
-            target = refs[op.target]
-            if target in incoming_sources:
-                incoming_sources[target].add(refs[op.source])
-    if any(
-        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(primary_sources)
-        for node_id in aggregates
+            added_edges.append(op)
+        elif isinstance(op, Configure) and op.op == "add_node":
+            added_nodes.append((refs[op.node], op))
+        else:
+            raise ValueError("简单单步提案仅允许新增目标节点与一条连线，禁止借此执行复杂结构改动")
+    if len(added_nodes) != 1 or len(added_edges) != 1:
+        raise ValueError("简单单步提案必须恰好包含 1 个新增节点与 1 条连线，禁止借此绕过复杂方案确认")
+    new_nid, cfg_op = added_nodes[0]
+    link = added_edges[0]
+    if intent == "sort":
+        if not isinstance(cfg_op.config, Sort) or not cfg_op.config.descending:
+            raise ValueError("降序排序提案必须新增单个降序 sort 节点")
+    else:
+        if not isinstance(cfg_op.config, Output):
+            raise ValueError("输出/分支输出提案必须新增单个 output 节点")
+    src_id, tgt_id = refs[link.source], refs[link.target]
+    if tgt_id != new_nid or link.target_port != "main":
+        raise ValueError("新增连线必须连接到本次新增目标节点的 main 端口")
+    if base.anchor:
+        expected_port = base.anchor_port or "output"
+        if src_id != base.anchor or link.source_port != expected_port:
+            raise ValueError("新增单步节点必须连接自当前选中的锚点与端口")
+    elif src_id not in existing_by_id:
+        raise ValueError("新增单步节点必须连接到已有上游节点")
+
+
+def _check_fixed_combine_proposal(
+    base: ProposalBase,
+    batch: ProposalBatch,
+    vocabulary: Vocabulary,
+    refs: dict[str, str],
+    cut_edges: set[str],
+    removed_nodes: set[str],
+    *,
+    intent: Literal["join", "union", "lookup"],
+    fixed_combine: FixedCombinePlan | None,
+) -> None:
+    """严格按已确认的固定跨来源组合方案核验模型输出（来源节点、关联/查维键、顺序与精确步骤闭合）。"""
+    _ = base
+    if fixed_combine is None or fixed_combine.intent != intent:
+        raise ValueError("缺少已确认的跨来源组合方案规格")
+    if cut_edges or removed_nodes:
+        raise ValueError("跨来源组合提案禁止删除已有节点或连线")
+
+    added_nodes: dict[str, Configure] = {}
+    added_edges: list[tuple[str, str, str, str, int]] = []
+    for op in batch.operations:
+        if isinstance(op, Connect):
+            added_edges.append((refs[op.source], op.source_port, refs[op.target], op.target_port, op.ordinal))
+            continue
+        if not isinstance(op, Configure) or op.op != "add_node":
+            raise ValueError("跨来源组合提案禁止修改、替换或删除已有来源或节点")
+        nid = refs[op.node]
+        added_nodes[nid] = op
+
+    if intent == "join":
+        if len(fixed_combine.source_node_ids) != 2 or not fixed_combine.left_key or not fixed_combine.right_key:
+            raise ValueError("已确认的跨来源关联方案规格不完整")
+        if len(added_nodes) != 1:
+            raise ValueError("跨来源关联提案只能新增一个已确认的 join 节点，禁止加入未确认步骤")
+        join_id, join_op = next(iter(added_nodes.items()))
+        if not isinstance(join_op.config, Join):
+            raise ValueError("跨来源关联提案必须新增 join 节点")
+        if (
+            join_op.config.left_key != fixed_combine.left_key
+            or join_op.config.right_key != fixed_combine.right_key
+            or join_op.config.how != fixed_combine.how
+        ):
+            raise ValueError("模型输出的关联键或关联方式与用户确认方案不一致")
+        left_src, right_src = fixed_combine.source_node_ids
+        expected_edges = [
+            (left_src, "output", join_id, "left", 0),
+            (right_src, "output", join_id, "right", 0),
+        ]
+        if Counter(added_edges) != Counter(expected_edges):
+            raise ValueError("模型输出的关联来源或端口连线与用户确认方案不一致")
+        return
+
+    if intent == "union":
+        if len(fixed_combine.source_node_ids) < 2:
+            raise ValueError("已确认的追加合并方案至少需要两个来源")
+        if len(added_nodes) != 1:
+            raise ValueError("追加合并提案只能新增一个 union 节点，禁止替换来源或加入未确认操作")
+        union_id, union_op = next(iter(added_nodes.items()))
+        if not isinstance(union_op.config, Union):
+            raise ValueError("追加合并提案必须新增 union 节点")
+        expected_edges = [
+            (src_id, "output", union_id, "main", idx) for idx, src_id in enumerate(fixed_combine.source_node_ids)
+        ]
+        if Counter(added_edges) != Counter(expected_edges):
+            raise ValueError("模型输出的追加合并来源、端口或合并顺序与用户确认方案不一致")
+        return
+
+    # intent == "lookup"
+    if len(fixed_combine.source_node_ids) != 2 or not fixed_combine.left_key or not fixed_combine.right_key:
+        raise ValueError("已确认的受控查维方案规格不完整")
+    left_src, right_src = fixed_combine.source_node_ids
+    lookups = [(nid, op.config) for nid, op in added_nodes.items() if isinstance(op.config, Lookup)]
+    aggs = [(nid, op.config) for nid, op in added_nodes.items() if isinstance(op.config, Summary)]
+    filters = [(nid, op.config) for nid, op in added_nodes.items() if isinstance(op.config, Condition)]
+    if len(lookups) != 1 or len(aggs) != 1:
+        raise ValueError("受控查维提案必须恰好包含 1 个 lookup 节点与 1 个按部门保护汇总节点")
+    if len(filters) > (1 if fixed_combine.allow_right_param_filter else 0):
+        raise ValueError("受控查维提案包含未在确认方案中声明的筛选节点")
+    if len(added_nodes) != len(lookups) + len(aggs) + len(filters):
+        raise ValueError("受控查维提案包含未确认的额外节点类型")
+    lookup_id, lookup_cfg = lookups[0]
+    if lookup_cfg.left_key != fixed_combine.left_key or lookup_cfg.right_key != fixed_combine.right_key:
+        raise ValueError("模型输出的查维键与用户确认方案不一致")
+    agg_id, agg_cfg = aggs[0]
+    allowed_group_refs = {fixed_combine.left_key, _norm_primary_code(fixed_combine.left_key)}
+    if (
+        len(agg_cfg.groups) != 1
+        or agg_cfg.groups[0] not in allowed_group_refs
+        or agg_cfg.operation != "distinct_person"
+        or agg_cfg.column is not None
     ):
-        raise ValueError("业务维度汇总必须连接当前画布主来源节点")
-    if intent == "field_bar" and any(
-        not incoming_sources[node_id] or not incoming_sources[node_id].issubset(aggregates) for node_id in charts
-    ):
-        raise ValueError("柱状图必须连接本次新增的业务维度汇总节点")
+        raise ValueError("受控查维下游汇总必须按已确认部门维度执行 distinct_person 保护汇总")
+    expected_edges = [
+        (left_src, "output", lookup_id, "left", 0),
+        (lookup_id, "output", agg_id, "main", 0),
+    ]
+    if filters:
+        flt_id, flt_cfg = filters[0]
+        if (
+            flt_cfg.column != fixed_combine.right_key
+            or flt_cfg.parameter is None
+            or flt_cfg.parameter not in vocabulary.parameters
+            or flt_cfg.value_code is not None
+        ):
+            raise ValueError("查维右表筛选必须严格绑定已确认右表键与声明参数，禁止注入未确认条件")
+        expected_edges.append((right_src, "output", flt_id, "main", 0))
+        expected_edges.append((flt_id, "output", lookup_id, "right", 0))
+    else:
+        expected_edges.append((right_src, "output", lookup_id, "right", 0))
+    if Counter(added_edges) != Counter(expected_edges):
+        raise ValueError("受控查维提案连线与已确认方案拓扑不一致")
 
 
 def resolve_requested_field_bindings(
@@ -926,6 +1135,7 @@ def normalize(
     target_measure_ref: str | None = None,
     target_operation: str | None = None,
     nl_hints: NlPlanHints | None = None,
+    fixed_combine: FixedCombinePlan | None = None,
     value_literals: Mapping[str, str | int | float | bool] | None = None,
 ) -> list[Change]:
     graph = base.draft.definition
@@ -994,6 +1204,28 @@ def normalize(
             target_group_ref=target_group_ref,
             target_measure_ref=target_measure_ref,
             target_operation=target_operation,
+        )
+    elif intent in {"line", "sort", "output", "branch", "remove"}:
+        removed_edge_ids = {edges[code].id for code in cut}
+        _check_simple_fixed_proposal(
+            base,
+            batch,
+            refs,
+            removed_edge_ids,
+            removed,
+            intent=intent,  # type: ignore[arg-type]
+        )
+    elif intent in {"join", "union", "lookup"}:
+        removed_edge_ids = {edges[code].id for code in cut}
+        _check_fixed_combine_proposal(
+            base,
+            batch,
+            vocabulary,
+            refs,
+            removed_edge_ids,
+            removed,
+            intent=intent,  # type: ignore[arg-type]
+            fixed_combine=fixed_combine,
         )
     elif intent == "nl_proposal":
         removed_edge_ids = {edges[code].id for code in cut}

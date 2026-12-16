@@ -260,6 +260,55 @@ class AnalysisClarificationPart(BaseModel):
     data: AnalysisClarification
 
 
+class AnalysisPlanStep(BaseModel):
+    """待确认复杂分析方案的单个有序执行步骤。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    step_no: int = Field(ge=1)
+    node_type: str
+    action_label: str
+    summary: str
+
+
+class AnalysisPlanSource(BaseModel):
+    """待确认方案涉及的数据来源摘要（仅授权显示名与版本，零业务行）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source_code: str
+    label: str
+    source_kind: Literal["excel", "file", "derived", "external", "employees", "departments"]
+    protected: bool = False
+    version: int | None = None
+
+
+class AnalysisPlanOutline(BaseModel):
+    """Q18 复杂分析任务前置待确认方案大纲载荷。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: UUID
+    turn_id: UUID
+    status: Literal["pending", "confirmed", "cancelled", "expired", "superseded"] = "pending"
+    expires_at: datetime
+    base_version: int | None = Field(default=None, ge=1)
+    plan_revision: UUID | None = None
+    source_versions: dict[str, int] = Field(default_factory=dict)
+    complexity_reasons: list[str] = Field(min_length=1)
+    steps: list[AnalysisPlanStep] = Field(min_length=1)
+    sources: list[AnalysisPlanSource] = Field(default_factory=list)
+    field_bindings: list[AnalysisFieldBinding] = Field(default_factory=list)
+    methodology_notes: list[str] = Field(default_factory=list)
+    required_model_access_level: DatasetModelAccessLevel = DatasetModelAccessLevel.SCHEMA
+    risk_warnings: list[str] = Field(default_factory=list)
+
+
+class AnalysisPlanOutlinePart(BaseModel):
+    type: Literal["data-analysis-plan-outline"] = "data-analysis-plan-outline"
+    data: AnalysisPlanOutline
+
+
 class AnalysisProposal(BaseModel):
     proposal_id: UUID
     turn_id: UUID
@@ -281,7 +330,7 @@ class AnalysisAnswer(BaseModel):
     text: str
     node_code: str | None = None
     suppressed: bool = False
-    status: Literal["answered", "clarification_needed"] = "answered"
+    status: Literal["answered", "clarification_needed", "plan_confirmation_required"] = "answered"
     clarification_questions: list[str] = Field(default_factory=list)
     effective_model_access_level: DatasetModelAccessLevel | None = None
     used_model_id: UUID | None = None
@@ -299,6 +348,7 @@ AiDataPart = Annotated[
     | AiErrorDataPart
     | AnalysisProgressPart
     | AnalysisClarificationPart
+    | AnalysisPlanOutlinePart
     | AnalysisProposalPart
     | AnalysisAnswerPart,
     Field(discriminator="type"),

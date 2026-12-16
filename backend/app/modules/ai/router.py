@@ -59,6 +59,7 @@ from app.modules.ai.schemas import (
     AiWritingAssistResponse,
     AnalysisChatRequest,
     AnalysisConversationRequest,
+    CancelAnalysisPlanResponse,
     CreateAiConversationResponse,
     CreatePlatformAiModelRequest,
     PlatformAiModelItem,
@@ -934,6 +935,46 @@ async def stream_analysis_chat(
         inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
         platform_listener=getattr(request.app.state, "platform_listener", None),
     )
+
+
+@router.post(
+    "/tenant/ai/analysis/conversations/{conversation_id}/plans/{plan_id}/cancel",
+    operation_id="cancelAnalysisPlan",
+    summary="取消本人待确认的复杂分析方案",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(
+        CancelAnalysisPlanResponse(plan_id=_SAMPLE_CONF_ID, state="cancelled"),
+        errors={404: _ERR_NOT_FOUND, 409: _ERR_VERSION_CONFLICT},
+    ),
+)
+async def cancel_analysis_plan(
+    conversation_id: UUID,
+    plan_id: UUID,
+    auth_session: CurrentSessionDep,
+    tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    clock: ClockDep,
+) -> CancelAnalysisPlanResponse:
+    try:
+        result = await service.cancel_analysis_plan(
+            platform_session,
+            tenant_session,
+            ctx=tenant_ctx,
+            session_id=auth_session.session_id,
+            session_version=auth_session.session_version,
+            conversation_id=conversation_id,
+            plan_id=plan_id,
+            now=clock(),
+        )
+    except AppError as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("reason") == "plan_session_changed":
+            await tenant_session.commit()
+            await platform_session.rollback()
+        raise
+    await tenant_session.commit()
+    await platform_session.rollback()
+    return result
 
 
 @router.post(

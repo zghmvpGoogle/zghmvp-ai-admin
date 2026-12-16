@@ -14,4 +14,6 @@ export interface AnalysisChatRequest {
   question: string;
   proposal?: ProposalBase | null;
   evidence?: string | null;
+  /** 已确认的复杂分析方案编号；提供后服务端按已绑定方案与基线复核后生成可执行画布提案 */
+  confirmed_plan_id?: string | null;
 }

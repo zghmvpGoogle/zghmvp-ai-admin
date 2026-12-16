@@ -167,6 +167,18 @@ class NlJoinHint(Fragment):
     how: Literal["inner", "left", "right", "full"] = "left"
 
 
+class FixedCombinePlan(Fragment):
+    """固定跨来源意图（join / union / lookup）经本地无歧义绑定后的受控规划。"""
+
+    intent: Literal["join", "union", "lookup"]
+    source_codes: tuple[Annotated[str, Field(pattern=r"^D[1-9][0-9]?$", max_length=3)], ...]
+    source_node_ids: tuple[str, ...]
+    left_key: ScopedFieldCode | None = None
+    right_key: ScopedFieldCode | None = None
+    how: Literal["left", "inner", "right", "full"] | None = None
+    allow_right_param_filter: bool = False
+
+
 class NlPlanHints(Fragment):
     """发往核准模型的自然语言受控多步规划提示（零真实列名、零字面值、零用户自由文本）。"""
 
@@ -292,6 +304,7 @@ class ClarificationPrompt:
         "missing_dimension",
         "missing_time_window",
         "missing_join_key",
+        "missing_combine_sources",
         "unresolved_field",
         "ambiguous_field",
         "ambiguous_filter_logic",
@@ -541,6 +554,7 @@ class AnalysisTurn:
     target_measure_ref: str | None = None
     target_operation: Literal["distinct_person", "count", "sum", "avg"] | None = None
     nl_hints: NlPlanHints | None = None
+    fixed_combine: FixedCombinePlan | None = None
     value_literals: dict[str, str | int | float | bool] = field(default_factory=dict)
     authorize_target: Callable[[UUID, str, str, bool], Awaitable[tuple[str, UUID]]] | None = None
     effective_model_access_level: str | None = None
@@ -619,6 +633,40 @@ class AnalysisTurn:
                 instruction += (
                     f"再新增 chart，chart_type 为 bar，axis 必须为 D1.{group_code}（或 {group_code}），"
                     'measures 为 ["M1"]，从新增汇总连入。'
+                )
+        if self.intent in {"join", "union", "lookup"}:
+            if self.fixed_combine is None or self.fixed_combine.intent != self.intent:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "缺少已确认的跨来源组合方案绑定")
+            sources_text = "、".join(self.fixed_combine.source_codes)
+            if self.intent == "join":
+                assert self.fixed_combine.left_key
+                assert self.fixed_combine.right_key
+                assert self.fixed_combine.how
+                instruction += (
+                    f"只新增一个 join 节点并连接 {sources_text} 的对应 roots 入口至 left/right 端口，"
+                    f"left_key 必须为 {self.fixed_combine.left_key}，right_key 必须为 {self.fixed_combine.right_key}，"
+                    f"how 必须为 {self.fixed_combine.how}；禁止猜测其他键列、替换来源或添加多余节点。"
+                )
+            elif self.intent == "union":
+                instruction += (
+                    f"只新增一个 union 节点并按顺序将 {sources_text} 的全部 roots 入口连入"
+                    " main 端口（ordinal 依次递增）；禁止替换来源或添加任何未确认节点。"
+                )
+            else:
+                assert self.fixed_combine.left_key
+                assert self.fixed_combine.right_key
+                filter_clause = (
+                    "若画布声明了维度参数 P1，可在 D2 入口与 lookup.right 之间至多新增一个"
+                    f" filter（column={self.fixed_combine.right_key}, parameter=P1）；"
+                    if self.fixed_combine.allow_right_param_filter
+                    else "禁止添加额外 filter 节点；"
+                )
+                instruction += (
+                    f"新增 lookup（left_key={self.fixed_combine.left_key},"
+                    f" right_key={self.fixed_combine.right_key}）"
+                    f"连接 D1 与 D2 入口，{filter_clause}"
+                    f"并在 lookup 后新增 aggregate（groups=[{self.fixed_combine.left_key}],"
+                    " operation=distinct_person）；禁止猜测其他键列或添加未确认步骤。"
                 )
         if self.intent == "nl_proposal":
             if self.nl_hints is None:

@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ErrorCode, type DatasetItem } from '@/api/generated/model'
@@ -19,10 +19,12 @@ const chatHooks = vi.hoisted(() => ({
   onFinish: undefined as
     ((event: { message: unknown; isAbort: boolean; isDisconnect: boolean; isError: boolean }) => void) | undefined,
   onData: undefined as ((part: { type: string; data?: unknown }) => void) | undefined,
+  onError: undefined as ((error: Error) => void) | undefined,
   error: undefined as Error | undefined,
 }))
 
 const aiApi = vi.hoisted(() => ({
+  cancelAnalysisPlan: vi.fn(),
   createAnalysisConversation: vi.fn(),
   getAnalysisConversation: vi.fn(),
   getListAnalysisConversationsQueryKey: () => ['analysis-conversations'],
@@ -40,9 +42,14 @@ const proposalApi = vi.hoisted(() => ({
 }))
 
 vi.mock('@ai-sdk/react', () => ({
-  useChat: (opts: { onFinish?: typeof chatHooks.onFinish; onData?: typeof chatHooks.onData }) => {
+  useChat: (opts: {
+    onFinish?: typeof chatHooks.onFinish
+    onData?: typeof chatHooks.onData
+    onError?: typeof chatHooks.onError
+  }) => {
     chatHooks.onFinish = opts.onFinish
     chatHooks.onData = opts.onData
+    chatHooks.onError = opts.onError
     return {
       messages: [],
       status: 'ready',
@@ -74,6 +81,11 @@ const dataset: DatasetItem = {
 beforeEach(() => {
   chatHooks.sendMessage.mockReset()
   chatHooks.error = undefined
+  aiApi.cancelAnalysisPlan.mockReset()
+  aiApi.cancelAnalysisPlan.mockResolvedValue({
+    status: 200,
+    data: { plan_id: 'plan-1', state: 'cancelled' },
+  })
   aiApi.createAnalysisConversation.mockReset()
   aiApi.createAnalysisConversation.mockResolvedValue({
     status: 201,
@@ -593,5 +605,255 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     }
     expect(excelSent.body.proposal?.dataset_id).toBeNull()
     expect(excelSent.body.proposal?.source_node_id).toBe('file1')
+  })
+
+  it('Q2-06：复杂任务先渲染分析方案确认卡片，确认后按 confirmedPlanId 触发提案，取消/修改/过期均可靠阻断', async () => {
+    const user = userEvent.setup()
+    const marketPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: marketDataset.id } }],
+      edges: [],
+    }
+    const sampleOutline = (planId: string, turnId: string) => ({
+      plan_id: planId,
+      turn_id: turnId,
+      status: 'pending' as const,
+      expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+      base_version: null,
+      plan_revision: null,
+      source_versions: { [`dataset:${marketDataset.id}`]: marketDataset.version },
+      complexity_reasons: ['包含去重清洗步骤，需先确认去重主键、保留排序依据及与筛选的执行顺序'],
+      steps: [
+        { step_no: 1, node_type: 'filter', action_label: '条件筛选', summary: '筛选区域等于「华东区」' },
+        { step_no: 2, node_type: 'deduplicate', action_label: '按主键去重', summary: '按采集编号去重' },
+        { step_no: 3, node_type: 'aggregate', action_label: '分组汇总', summary: '按品牌计算价格平均值' },
+        { step_no: 4, node_type: 'sort', action_label: '结果排序', summary: '按汇总指标从高到低降序排列' },
+      ],
+      sources: [
+        {
+          source_code: 'D1',
+          label: '门店市场采集表',
+          source_kind: 'external' as const,
+          protected: false,
+          version: 1,
+        },
+      ],
+      field_bindings: [
+        {
+          source_node_id: 'root',
+          dataset_id: marketDataset.id,
+          source_kind: 'external' as const,
+          port: 'output',
+          field_id: 'brand',
+          column: 'brand',
+          label: '品牌',
+          role: 'dimension' as const,
+          usage: 'group_by' as const,
+        },
+      ],
+      methodology_notes: ['执行顺序为「先执行条件筛选，再按采集编号去重」。'],
+      required_model_access_level: 'schema' as const,
+      risk_warnings: ['确认本方案仅授权生成画布工作副本改动提案，绝不替代正式保存或高危写入确认。'],
+    })
+
+    // 1. 复杂任务先返回方案大纲，不打开 ProposalCard、不调用 reviewAnalysisProposal
+    mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: marketPlan,
+      selected: 'root',
+    })
+    chatHooks.sendMessage.mockImplementationOnce((_msg, opts?: { body?: { proposal?: { turn_id?: string } } }) => {
+      const tid = opts?.body?.proposal?.turn_id ?? 'turn-1'
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: sampleOutline('plan-1', tid),
+      })
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: { run_id: 'run-1', text: '请确认分析方案', status: 'plan_confirmation_required' },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-plan', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '只看华东区按采集编号去重后统计各品牌平均价格并降序')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+
+    const card = await screen.findByRole('region', { name: '分析方案确认卡片' })
+    expect(card).toHaveTextContent('待确认分析方案')
+    expect(card).toHaveTextContent('预计模型访问档位：结构')
+    expect(card).toHaveTextContent('条件筛选')
+    expect(card).toHaveTextContent('按主键去重')
+    expect(card).toHaveTextContent('门店市场采集表')
+    expect(card).toHaveTextContent('绝不替代正式保存或高危写入确认')
+    expect(proposalApi.reviewAnalysisProposal).not.toHaveBeenCalled()
+    expect(screen.queryByRole('region', { name: '画布改动提案' })).toBeNull()
+
+    // 2. 点击「确认方案并生成提案」后附带 confirmedPlanId 发起流，收到提案后卡片转为已确认
+    proposalApi.reviewAnalysisProposal.mockResolvedValue({
+      status: 200,
+      data: {
+        proposal_id: 'prop-confirmed-1',
+        state: 'ready',
+        operation_count: 4,
+        candidate: {
+          schema_version: 2,
+          nodes: [
+            ...marketPlan.nodes,
+            {
+              id: 'agg_1',
+              type: 'aggregate',
+              config_version: 1,
+              config: { groups: ['brand'], measures: [{ op: 'avg', column: 'price', alias: 'total' }] },
+            },
+          ],
+          edges: [
+            { id: 'e1', source: 'root', source_port: 'output', target: 'agg_1', target_port: 'main', ordinal: 0 },
+          ],
+        },
+      },
+    })
+    chatHooks.sendMessage.mockImplementationOnce(
+      (_msg, opts?: { body?: { proposal?: { turn_id?: string }; confirmedPlanId?: string } }) => {
+        const tid = opts?.body?.proposal?.turn_id ?? 'turn-2'
+        chatHooks.onData?.({
+          type: 'data-analysis-proposal',
+          data: { proposal_id: 'prop-confirmed-1', turn_id: tid, base_version: null },
+        })
+        chatHooks.onFinish?.({
+          message: { id: 'm-prop', role: 'assistant', parts: [] },
+          isAbort: false,
+          isDisconnect: false,
+          isError: false,
+        })
+        return Promise.resolve()
+      },
+    )
+
+    await user.click(within(card).getByRole('button', { name: '确认方案并生成提案' }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(2)
+    })
+    const confirmMsg = chatHooks.sendMessage.mock.calls[1]?.[0] as { text?: string }
+    expect(confirmMsg.text).toBe('确认分析方案并生成提案')
+    const confirmBody = chatHooks.sendMessage.mock.calls[1]?.[1] as {
+      body: { confirmedPlanId?: string; proposal?: { turn_id?: string } }
+    }
+    expect(confirmBody.body.confirmedPlanId).toBe('plan-1')
+    expect(await screen.findByText(/已按确认方案生成待审阅提案/)).toBeVisible()
+    expect(await screen.findByRole('region', { name: '画布改动提案' })).toBeVisible()
+
+    // 3. 取消方案与修改方案要求闭环 + 画布编辑导致本地过期阻断
+    cleanup()
+    chatHooks.sendMessage.mockReset()
+    aiApi.cancelAnalysisPlan.mockResolvedValue({
+      status: 200,
+      data: { plan_id: 'plan-2', state: 'cancelled' },
+    })
+    const { editor: editor2 } = mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: marketPlan,
+      selected: 'root',
+    })
+    chatHooks.sendMessage.mockImplementationOnce((_msg, opts?: { body?: { proposal?: { turn_id?: string } } }) => {
+      const tid = opts?.body?.proposal?.turn_id ?? 'turn-cancel'
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: sampleOutline('plan-2', tid),
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-plan2', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+    await user.type(screen.getByRole('textbox'), '对比门店甲和门店乙的均价')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    const card2 = await screen.findByRole('region', { name: '分析方案确认卡片' })
+    await user.click(within(card2).getByRole('button', { name: '修改方案要求' }))
+    await waitFor(() => {
+      expect(aiApi.cancelAnalysisPlan).toHaveBeenCalledWith('conv-1', 'plan-2', expect.any(Object))
+    })
+    expect(screen.getByRole('textbox')).toHaveValue('对比门店甲和门店乙的均价')
+    expect(card2).toHaveTextContent('已取消分析方案')
+
+    // 4. 画布本地修改后，确认按钮立即禁用并提示过期
+    chatHooks.sendMessage.mockImplementationOnce((_msg, opts?: { body?: { proposal?: { turn_id?: string } } }) => {
+      const tid = opts?.body?.proposal?.turn_id ?? 'turn-stale'
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: sampleOutline('plan-3', tid),
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-plan3', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(2)
+    })
+    const card3 = await screen.findByRole('region', { name: '分析方案确认卡片' })
+    expect(card3).toHaveTextContent('待确认分析方案')
+    // 模拟用户编辑画布导致 revision 变更
+    act(() => {
+      editor2.store.setState({ revision: 'rev-changed-locally' })
+    })
+    await waitFor(() => {
+      expect(within(card3).getByRole('button', { name: '确认方案并生成提案' })).toBeDisabled()
+    })
+    expect(card3).toHaveTextContent('方案基线或状态已变更，无法继续确认')
+
+    // 5. 服务端返回 409 冲突（如策略变更/过期）时，卡片转为失效并展示服务端具体原因
+    cleanup()
+    chatHooks.sendMessage.mockReset()
+    mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: marketPlan,
+      selected: 'root',
+    })
+    chatHooks.sendMessage.mockImplementationOnce((_msg, opts?: { body?: { proposal?: { turn_id?: string } } }) => {
+      const tid = opts?.body?.proposal?.turn_id ?? 'turn-409'
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: sampleOutline('plan-409', tid),
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-plan409', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+    await user.type(screen.getByRole('textbox'), '对比门店甲和门店乙的均价')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    const card409 = await screen.findByRole('region', { name: '分析方案确认卡片' })
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onError?.(
+        new ApiError(409, {
+          code: ErrorCode.OBJECT_VERSION_CONFLICT,
+          message: '当前权限策略已变更，待确认分析方案已失效，请重新规划',
+        }),
+      )
+      return Promise.resolve()
+    })
+    await user.click(within(card409).getByRole('button', { name: '确认方案并生成提案' }))
+    expect(await within(card409).findByText('当前权限策略已变更，待确认分析方案已失效，请重新规划')).toBeVisible()
+    expect(within(card409).getByRole('button', { name: '确认方案并生成提案' })).toBeDisabled()
   })
 })
