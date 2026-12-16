@@ -1910,4 +1910,104 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     })
     expect(screen.getByTestId('autonomous-task-status-chip')).toHaveTextContent('已暂停')
   })
+
+  it('Q2-08：自主探索步骤卡片清晰展示四档实际生效档位、数据范围与采样局限提示', async () => {
+    const taskWithTiers = makeTask({
+      status: 'running',
+      used_steps: 2,
+      remaining_steps: 2,
+      model_access_level_ceiling: 'detail',
+      steps: [
+        {
+          id: '00000000-0000-4000-8000-000000000801',
+          task_id: AUTO_TASK_ID,
+          step_no: 1,
+          action_kind: 'add_summary',
+          status: 'completed',
+          summary: '默认优先采用受控汇总档位完成品牌均价对比。',
+          plan_before_json: { schema_version: 2, nodes: [], edges: [] },
+          plan_after_json: { schema_version: 2, nodes: [], edges: [] },
+          evidence_json: {},
+          tokens_used: 180,
+          input_tokens: 120,
+          output_tokens: 60,
+          actual_cost_cny: '0.000800',
+          tokens_is_estimated: false,
+          nodes_executed: true,
+          execution_status: 'executed',
+          decision_source: 'model',
+          model_name: 'deepseek-chat',
+          effective_model_access_level: 'summary',
+          data_scope_kind: 'full',
+          sample_limitation: null,
+          created_at: '2026-12-16T10:00:00Z',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000802',
+          task_id: AUTO_TASK_ID,
+          step_no: 2,
+          action_kind: 'synthesize_findings',
+          status: 'completed',
+          summary: '按需降档至脱敏样本档诊断脏值记录。',
+          plan_before_json: { schema_version: 2, nodes: [], edges: [] },
+          plan_after_json: { schema_version: 2, nodes: [], edges: [] },
+          evidence_json: {},
+          tokens_used: 260,
+          input_tokens: 180,
+          output_tokens: 80,
+          actual_cost_cny: '0.001100',
+          tokens_is_estimated: false,
+          nodes_executed: true,
+          execution_status: 'executed',
+          decision_source: 'model',
+          model_name: 'deepseek-chat',
+          effective_model_access_level: 'sample',
+          data_scope_kind: 'sample',
+          sample_limitation:
+            '本步请求「明细」诊断，但当前有效模型访问上限为「样本」，已按安全边界降档至「样本」档仅发送有界脱敏样本切片（未发送明细级切片）。',
+          created_at: '2026-12-16T10:01:00Z',
+        },
+      ],
+    })
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [taskWithTiers], total: 1 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(taskWithTiers)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+    )
+
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          presentation="side"
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByTestId('autonomous-step-model-tier-1')).toHaveTextContent(
+      '受控汇总（summary） · 全量汇总',
+    )
+    expect(screen.queryByTestId('autonomous-step-sample-limitation-1')).toBeNull()
+    expect(screen.getByTestId('autonomous-step-model-tier-2')).toHaveTextContent('脱敏样本（sample） · 有界样本')
+    expect(screen.getByTestId('autonomous-step-sample-limitation-2')).toHaveTextContent(
+      '降档至「样本」档仅发送有界脱敏样本切片',
+    )
+  })
 })

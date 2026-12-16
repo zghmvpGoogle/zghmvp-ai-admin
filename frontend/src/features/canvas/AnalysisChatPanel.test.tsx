@@ -107,6 +107,7 @@ function mountPanel(
     plan?: Draft['plan']
     selected?: string
     canvasId?: string
+    evidence?: string | null
     context?: ReturnType<typeof describeSelection>
   },
 ) {
@@ -137,6 +138,7 @@ function mountPanel(
     {
       tenant: 'tenant-1',
       canvasId: options && 'canvasId' in options ? options.canvasId : 'canvas-1',
+      evidence: options && 'evidence' in options ? options.evidence : undefined,
       editor,
       context: options?.context,
     },
@@ -1035,5 +1037,123 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     await waitFor(() => {
       expect(screen.queryByRole('region', { name: '多轮分析上下文' })).toBeNull()
     })
+  })
+
+  it('Q2-08：四档按需授权展示样本/明细分片范围与采样局限提示，越档 403 展示明确拦截告警', async () => {
+    const user = userEvent.setup()
+    const marketDataset: DatasetItem = {
+      id: '33333333-3333-4333-8333-333333333333',
+      name: '华东市场采价表',
+      person_related: false,
+      kind: 'external',
+      group_by: ['region', 'brand'],
+      columns: { region: 'dimension', brand: 'dimension', price: 'measure' },
+      version: 1,
+      filterable: ['region'],
+      can_edit: true,
+    }
+    const plan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: marketDataset.id } }],
+      edges: [],
+    }
+    mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan,
+      selected: 'root',
+      evidence: 'sealed-row-slice-token',
+      context: {
+        nodeCode: 'N1',
+        title: '读取数据集 1 · 输出',
+        explanation: '市场采价明细表。',
+        diagnosis: '',
+        next: '先分组汇总，再比较各组指标。',
+        approved: false,
+        rowEvidenceApproved: true,
+        started: Date.now(),
+      },
+    })
+
+    // 1. 抽样诊断：展示 sample 档位、有界样本范围徽标与采样局限提示，发送时不构造 proposal
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: {
+          node_code: 'N1',
+          text: '已抽样检查前 10 条脱敏记录，发现 1 条异常备注。',
+          effective_model_access_level: 'sample',
+          data_scope_kind: 'sample',
+          sample_limitation:
+            '有界抽样诊断：仅外发脱敏样本前 10 / 共 15 行，仅用于异常记录、脏值排查与清洗规则识别，不可直接等同于全量统计结论。',
+          fact_citations: [],
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-q208-sample', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    await user.click(screen.getByRole('button', { name: '抽样检查异常记录和脏值' }))
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    const meta = await screen.findByRole('region', { name: '回答依据与模型档位' })
+    expect(meta).toHaveTextContent('本次模型数据访问档位：样本')
+    expect(screen.getByTestId('analysis-answer-scope-badge')).toHaveTextContent('数据范围：有界样本')
+    expect(screen.getByTestId('analysis-answer-sample-limitation')).toHaveTextContent(
+      '有界抽样诊断：仅外发脱敏样本前 10',
+    )
+    const sampleCallBody = chatHooks.sendMessage.mock.calls[0]?.[1] as {
+      body: { evidence?: string | null; proposal?: unknown }
+    }
+    expect(sampleCallBody.body.evidence).toBe('sealed-row-slice-token')
+    expect(sampleCallBody.body.proposal).toBeUndefined()
+
+    // 2. 明细分片核对：展示 detail 档位与有界明细分片范围
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: {
+          node_code: 'N1',
+          text: '已核对 15 条脱敏明细分片。',
+          effective_model_access_level: 'detail',
+          data_scope_kind: 'detail_slice',
+          sample_limitation:
+            '有界明细分片：仅外发脱敏明细分片前 15 / 共 15 行，仅用于局部逐行明细核对，不可等同于全表无界导出。',
+          fact_citations: [],
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-q208-detail', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '核对明细分片记录')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(screen.getByTestId('analysis-answer-scope-badge')).toHaveTextContent('数据范围：有界明细分片')
+    })
+    expect(meta).toHaveTextContent('本次模型数据访问档位：明细')
+    expect(screen.getByTestId('analysis-answer-sample-limitation')).toHaveTextContent('有界明细分片')
+
+    // 3. 越档或涉人阻断返回 403 -> 明确错误告警
+    chatHooks.sendMessage.mockRejectedValueOnce(
+      new ApiError(403, {
+        code: ErrorCode.PERMISSION_DENIED,
+        message: '当前运行者的数据集策略仅允许「汇总」模型访问，不足以承载本次所需的「样本」级别，已停止发送',
+      }),
+    )
+    await user.type(input, '抽样检查异常记录和脏值')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('仅允许「汇总」模型访问')
   })
 })

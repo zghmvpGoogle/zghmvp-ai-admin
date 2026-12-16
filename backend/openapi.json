@@ -38842,6 +38842,9 @@
                           "decision_source": "model",
                           "model_id": "00000000-0000-0000-0000-000000000050",
                           "model_name": "deepseek-chat",
+                          "effective_model_access_level": null,
+                          "data_scope_kind": null,
+                          "sample_limitation": null,
                           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                           "ai_run_id": "00000000-0000-0000-0000-000000000051",
                           "created_at": "2026-12-16T09:00:00Z"
@@ -38968,6 +38971,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39095,6 +39101,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39232,6 +39241,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39367,6 +39379,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39495,6 +39510,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39622,6 +39640,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39749,6 +39770,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -39876,6 +39900,9 @@
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
+                      "effective_model_access_level": null,
+                      "data_scope_kind": null,
+                      "sample_limitation": null,
                       "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                       "ai_run_id": "00000000-0000-0000-0000-000000000051",
                       "created_at": "2026-12-16T09:00:00Z"
@@ -40030,6 +40057,9 @@
                         "decision_source": "model",
                         "model_id": "00000000-0000-0000-0000-000000000050",
                         "model_name": "deepseek-chat",
+                        "effective_model_access_level": null,
+                        "data_scope_kind": null,
+                        "sample_limitation": null,
                         "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
                         "ai_run_id": "00000000-0000-0000-0000-000000000051",
                         "created_at": "2026-12-16T09:00:00Z"
@@ -48325,7 +48355,8 @@
             "type": "string",
             "enum": [
               "full",
-              "sample"
+              "sample",
+              "detail_slice"
             ],
             "title": "Scope Kind",
             "default": "full"
@@ -51815,6 +51846,48 @@
             ],
             "title": "Model Name",
             "description": "执行本次决策的核准模型名称"
+          },
+          "effective_model_access_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetModelAccessLevel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）"
+          },
+          "data_scope_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "schema_only",
+                  "full",
+                  "sample",
+                  "detail_slice"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Scope Kind",
+            "description": "本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）"
+          },
+          "sample_limitation": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 240
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Limitation",
+            "description": "本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明"
           },
           "decision_rationale": {
             "anyOf": [
@@ -83123,6 +83196,36 @@
             ],
             "default": null,
             "title": "Used Model Id"
+          },
+          "data_scope_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "schema_only",
+                  "full",
+                  "sample",
+                  "detail_slice"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Data Scope Kind"
+          },
+          "sample_limitation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sample Limitation"
           },
           "fact_citations": {
             "items": {

@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AnalysisAnswerDataScopeKind } from './analysisAnswerDataScopeKind';
 import type { AnalysisAnswerStatus } from './analysisAnswerStatus';
 import type { AnalysisFactCitation } from './analysisFactCitation';
 import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
@@ -17,5 +18,7 @@ export interface AnalysisAnswer {
   clarification_questions?: string[];
   effective_model_access_level?: DatasetModelAccessLevel | null;
   used_model_id?: string | null;
+  data_scope_kind?: AnalysisAnswerDataScopeKind;
+  sample_limitation?: string | null;
   fact_citations?: AnalysisFactCitation[];
 }

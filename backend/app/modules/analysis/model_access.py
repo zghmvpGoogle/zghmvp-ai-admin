@@ -247,6 +247,20 @@ def _highest_allowed_within(
     return max_model_access_level(*eligible) if eligible else DatasetModelAccessLevel.NONE
 
 
+def select_allowed_tier_within_ceiling(
+    *,
+    ceiling: DatasetModelAccessLevel,
+    requested: DatasetModelAccessLevel,
+    tenant_allowed_levels: Collection[DatasetModelAccessLevel] | None,
+) -> DatasetModelAccessLevel:
+    """在交集上限与请求档位内选取租户实际开放的最高合法档位（严格按集合成员判定，绝不放行缺口档位）。"""
+    if ceiling is DatasetModelAccessLevel.NONE or requested is DatasetModelAccessLevel.NONE:
+        return DatasetModelAccessLevel.NONE
+    cap = min_model_access_level(ceiling, requested)
+    allowed_set = _tenant_allowed_set(tenant_allowed_levels)
+    return _highest_allowed_within(cap, allowed_set)
+
+
 def resolve_effective_model_access(
     *,
     candidate: ModelAccessCandidate,
@@ -555,6 +569,7 @@ __all__ = [
     "read_tenant_model_tier_grants",
     "required_level_for_purpose",
     "resolve_effective_model_access",
+    "select_allowed_tier_within_ceiling",
     "select_qualified_model_candidate",
     "source_purpose_ceiling",
 ]

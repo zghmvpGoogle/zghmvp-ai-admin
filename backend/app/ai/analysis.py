@@ -34,6 +34,8 @@ type Intent = Literal[
     "fields",
     "nodes",
     "facts",
+    "sample_inspect",
+    "detail_inspect",
     "summary",
     "bar",
     "field_summary",
@@ -133,11 +135,26 @@ class Fact(Fragment):
     value: int | FiniteFloat
 
 
+class RowSliceEvidence(Fragment):
+    """受控有界样本或明细分片外发片段（仅非涉人、非临时表格，列键严格为批准代号 F1..Fn，经四重脱敏与字节截断）。"""
+
+    source: Literal["sample_records", "detail_records"]
+    node: NodeCode
+    scope_kind: Literal["sample", "detail_slice"]
+    total_rows: int | None = Field(default=None, ge=0)
+    returned_rows: int = Field(ge=0, le=30)
+    truncated: bool = True
+    sample_limitation: str = Field(max_length=240)
+    columns: dict[FieldCode, Literal["dimension", "measure"]]
+    rows: tuple[dict[FieldCode, str | int | float | bool | None], ...] = Field(max_length=30)
+
+
 class Facts(Fragment):
     source: Literal["protected_stats"] = "protected_stats"
     node: NodeCode
     suppressed: bool
     items: tuple[Fact, ...] = Field(max_length=50)
+    row_slice: RowSliceEvidence | None = None
 
 
 class NlFilterHint(Fragment):
@@ -230,6 +247,8 @@ QUESTIONS: dict[Intent, str] = {
     "fields": "有哪些可用字段",
     "nodes": "支持哪些节点类型",
     "facts": "解读本次汇总结果",
+    "sample_inspect": "抽样诊断本次结果的异常记录与脏值",
+    "detail_inspect": "核对本次结果的明细分片记录",
 }
 # 名称、代号和括号里的算式只参与本地分类，绝不把匹配内容拼到模型请求中。
 _FIELD = r"(?:[a-zA-Z_][a-zA-Z0-9_.]{0,63}|[\u4e00-\u9fff]{1,24})"
@@ -260,6 +279,16 @@ _PATTERNS: dict[Intent, str] = {
     "lookup": r"查维后按部门统计人数",
     "graph": r"(?:当前|这个|这张)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的|有哪些节点)?",
     "nodes": r"(?:支持|可以使用|有)?(?:哪些|什么)?节点(?:类型)?(?:有哪些|有什么)?",
+    "detail_inspect": (
+        r"(?:本次|当前|这个)?(?:节点|输出|结果)?(?:的)?"
+        r"(?:明细分片|逐行核对|逐行检查|逐行核查|逐行明细|明细核对|明细核查|核对明细|核查明细|查看明细|检查明细|明细记录|明细数据|原始明细)"
+        r"[\u4e00-\u9fffA-Za-z0-9_，,、]*"
+    ),
+    "sample_inspect": (
+        r"(?:本次|当前|这个)?(?:节点|输出|结果)?(?:的)?"
+        r"(?:抽样(?:诊断|检查|核查|排查|查看|分析|核对)?|样本(?:诊断|检查|核查|排查|数据|记录|特征)|抽查|(?:检查|核查|排查|诊断)(?:脏值|脏数据|清洗规则|异常记录|异常行))"
+        r"[\u4e00-\u9fffA-Za-z0-9_，,、]*"
+    ),
     # 先识别数值问题，避免将「汇总结果是什么」中的「汇总结果」误识别为字段名。
     "facts": (
         r"(?:本次|当前|这个)?(?:节点)?(?:运行|执行|分析|汇总|统计)?"
@@ -495,6 +524,11 @@ def parse_question(question: str) -> tuple[Intent, Comparison | None]:
     if re.fullmatch(r"(?:本次|当前|这个)?(?:节点|分组汇总|汇总)的结果(?:是什么|如何|怎么样)?", text):
         return "facts", None
     for intent, pattern in _PATTERNS.items():
+        if intent in ("sample_inspect", "detail_inspect") and re.search(
+            r"(?:不要|不用|不必|无需|别|禁止|不得|不看|不发|要不要|是否需要|不确定).{0,6}(?:抽样|样本|明细|逐行)",
+            text,
+        ):
+            continue
         if intent == "facts":
             # 先识别带业务维度/度量的改图提案（如按品牌统计价格平均值），避免被 facts 正则误吞。
             if field_spec := parse_field_proposal_request(question):
@@ -525,7 +559,7 @@ def draft_kind(intent: Intent) -> Literal["python", "sql", "formula"] | None:
     return "formula" if intent.startswith("formula_") else None
 
 
-PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts"}
+PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts", "sample_inspect", "detail_inspect"}
 DESCRIPTIONS = {
     PROPOSE: (
         "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集。"
@@ -539,7 +573,7 @@ DESCRIPTIONS = {
     ),
     DRAFT_FORMULA: "起草单列公式，使用 F 代号、四则运算、比较、if、coalesce、length 或 year。",
     DESCRIBE: "读取授权数据集、字段代号、节点类型与连接关系",
-    READ_FACTS: "读取已运行节点的受保护汇总",
+    READ_FACTS: "读取已运行节点的受保护汇总或经授权脱敏的有界样本/明细分片",
 }
 
 
@@ -550,6 +584,8 @@ class AnalysisTurn:
     facts: Facts | None
     check: Callable[[], Awaitable[None]]
     retry_limit: int
+    row_slice: RowSliceEvidence | None = None
+    row_slice_column_labels: dict[str, str] = field(default_factory=dict)
     anchor: NodeCode | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
     department_field: str | None = None
@@ -579,7 +615,9 @@ class AnalysisTurn:
     def tool(self) -> str:
         if self.intent in PROPOSAL_INTENTS:
             return self.proposal_tool
-        return READ_FACTS if self.intent == "facts" else DESCRIBE
+        if self.intent in ("facts", "sample_inspect", "detail_inspect"):
+            return READ_FACTS
+        return DESCRIBE
 
     def tool_instruction(self) -> str:
         instruction = f"本步只调用 {self.tool} 一次，不输出文本。"
@@ -777,10 +815,25 @@ class AnalysisTurn:
                     }
                 )
         if name in self.returned:
-            result = Proposed() if proposing else self.facts if name == READ_FACTS else self.catalog
+            result: Proposed | Fragment | None
+            if proposing:
+                result = Proposed()
+            elif name == READ_FACTS and self.intent in ("sample_inspect", "detail_inspect"):
+                result = self.row_slice
+            elif name == READ_FACTS:
+                result = self.facts
+            else:
+                result = self.catalog
             if result is None or (isinstance(result, Facts) and result.suppressed and result.items):
-                raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少可用的汇总依据")
-            fragments.append(type(result).model_validate_json(result.model_dump_json()).model_dump(mode="json"))
+                raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少可用的分析数据依据")
+            dumped_fragment = (
+                type(result)
+                .model_validate_json(result.model_dump_json())
+                .model_dump(mode="json", exclude_none=isinstance(result, Facts))
+            )
+            if isinstance(result, RowSliceEvidence) and result.total_rows is None:
+                dumped_fragment.pop("total_rows", None)
+            fragments.append(dumped_fragment)
             if self.retry_final:
                 fragments.append({"source": "issue_code", "code": "invalid_answer"})
         else:
@@ -819,7 +872,11 @@ class AnalysisTurn:
             "payload_bytes": len((instructions + body).encode())
             + sum(len((t.name + (t.description or "") + json.dumps(t.parameters_json_schema)).encode()) for t in tools),
             "catalog_count": int(proposing or DESCRIBE in self.returned),
-            "fact_count": len(self.facts.items) if self.facts and READ_FACTS in self.returned else 0,
+            "fact_count": (
+                len(self.facts.items)
+                if self.facts and READ_FACTS in self.returned
+                else (self.row_slice.returned_rows if self.row_slice and READ_FACTS in self.returned else 0)
+            ),
             "issue_count": int(fragments[-1].get("source") == "issue_code"),
         }
         return messages, ModelRequestParameters(function_tools=tools), schema_chars
@@ -841,12 +898,37 @@ class AnalysisTurn:
             return "提案已通过结构校验，请查看差异。"
         if output == "clarify":
             return _GUIDANCE
-        if (
-            self.intent in PROPOSAL_INTENTS
-            or output != self.intent
-            or (READ_FACTS if self.intent == "facts" else DESCRIBE) not in self.returned
-        ):
+        expected_tool = self.tool
+        if self.intent in PROPOSAL_INTENTS or output != self.intent or expected_tool not in self.returned:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "未取得可验证的分析回答")
+        if self.intent in ("sample_inspect", "detail_inspect"):
+            if self.row_slice is None:
+                raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少可用的样本或明细分片依据")
+            rs = self.row_slice
+            mode_title = "有界抽样诊断" if rs.scope_kind == "sample" else "有界明细分片核对"
+            col_names = [self.row_slice_column_labels.get(c, c) for c in rs.columns]
+            null_counts: list[str] = []
+            for code in rs.columns:
+                null_n = sum(1 for row in rs.rows if row.get(code) is None or row.get(code) == "")
+                if null_n > 0:
+                    null_counts.append(f"{self.row_slice_column_labels.get(code, code)} 空值 {null_n} 条")
+            quality_line = (
+                "样本内缺失/空值提示：" + "、".join(null_counts[:6]) + "。"
+                if null_counts
+                else "当前脱敏样本分片内未检出空值单元格。"
+            )
+            count_text = (
+                f"{rs.returned_rows} / 共 {rs.total_rows} 行"
+                if rs.total_rows is not None
+                else f"{rs.returned_rows} 行（未附带全量汇总统计）"
+            )
+            return (
+                f"节点 {rs.node} · {mode_title}"
+                f"（已脱敏核查 {count_text}，可见列 {len(col_names)} 项）\n"
+                f"核查列：{'、'.join(col_names) if col_names else '无'}。\n"
+                f"{quality_line}\n"
+                f"样本局限：{rs.sample_limitation}"
+            )
         if self.intent == "facts":
             if not self.facts:
                 raise AppError(ErrorCode.AI_UNAVAILABLE, "缺少汇总依据")

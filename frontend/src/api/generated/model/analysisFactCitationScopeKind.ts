@@ -11,4 +11,5 @@ export type AnalysisFactCitationScopeKind = typeof AnalysisFactCitationScopeKind
 export const AnalysisFactCitationScopeKind = {
   full: 'full',
   sample: 'sample',
+  detail_slice: 'detail_slice',
 } as const;

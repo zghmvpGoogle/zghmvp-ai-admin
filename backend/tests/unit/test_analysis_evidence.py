@@ -87,6 +87,7 @@ def test_still_oversized_skips_only_that_node(monkeypatch: pytest.MonkeyPatch) -
     assert second.evidence
     assert len(second.evidence) <= 512
     receipt = open_evidence(second.evidence, box, b"canvas", utc_now)
+    assert receipt.facts is not None
     assert receipt.facts.node == "N3"
     assert "乙的total最高，为 42" in answer(receipt, "total 最高")
 
@@ -97,6 +98,7 @@ def test_long_labels_keep_all_authorized_values_and_original_ordinals() -> None:
     receipt = issue(labels, values)
     assert receipt.groups is None
     assert receipt.aliases == ("total",)
+    assert receipt.facts is not None
     assert [(f.group, f.value) for f in receipt.facts.items] == list(enumerate(values, 1))
     summary = answer(receipt, "汇总结果")
     assert "按原始序号显示" in summary
@@ -141,6 +143,7 @@ def test_lookup_is_exact_unique_and_keeps_original_group_indices() -> None:
 
 def test_suppressed_result_has_no_labels_values_or_ordinal_fallback() -> None:
     receipt = issue(["甲" * 3000], [123456], suppressed=True)
+    assert receipt.facts is not None
     assert receipt.facts.suppressed
     assert receipt.groups == receipt.aliases == receipt.facts.items == ()
     text = answer(receipt, "M1 最高")
