@@ -41,18 +41,52 @@ export interface AutonomousBudgetSummaryResponse {
   total_used_steps: number;
   /** @minimum 0 */
   total_used_tokens: number;
+  /**
+     * 网关真实计量任务累计消耗 Token 总数
+     * @minimum 0
+     */
+  total_actual_tokens?: number;
+  /**
+     * 存量历史估算任务累计估算 Token 总数
+     * @minimum 0
+     */
+  total_legacy_estimated_tokens?: number;
+  /** 网关真实计量任务累计人民币费用（CNY） */
+  total_actual_cost_cny?: string;
   /** @minimum 0 */
   total_estimated_cost_micro_usd: number;
   /** @minimum 0 */
   personal_used_steps: number;
   /** @minimum 0 */
   personal_used_tokens: number;
+  /**
+     * 本人网关真实计量任务累计消耗 Token 总数
+     * @minimum 0
+     */
+  personal_actual_tokens?: number;
+  /**
+     * 本人存量历史估算任务累计估算 Token 总数
+     * @minimum 0
+     */
+  personal_legacy_estimated_tokens?: number;
+  /** 本人网关真实计量任务累计人民币费用（CNY） */
+  personal_actual_cost_cny?: string;
   /** @minimum 0 */
   personal_estimated_cost_micro_usd: number;
   /** @minimum 0 */
   personal_running_tasks: number;
   /** @minimum 0 */
   personal_completed_tasks: number;
-  /** 汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费） */
+  /**
+     * 采用网关真实计量的任务数
+     * @minimum 0
+     */
+  actual_metered_tasks?: number;
+  /**
+     * 仅含历史估算步骤的存量任务数
+     * @minimum 0
+     */
+  legacy_estimated_tasks?: number;
+  /** 汇总是否仅含历史估算消费（False 表示已包含真实网关计量或无历史估算任务） */
   tokens_is_estimated?: boolean;
 }

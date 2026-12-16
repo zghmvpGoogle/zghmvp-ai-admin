@@ -27,6 +27,7 @@ import secrets
 import ssl
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
@@ -37,6 +38,7 @@ import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import RequestUsage
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -770,7 +772,10 @@ def _make_test_autonomous_model_builder() -> InnerModelBuilder:
                 "proposed_findings": [],
             }
         tool_name = info.output_tools[0].name if info.output_tools else "final_result"
-        return ModelResponse(parts=[ToolCallPart(tool_name=tool_name, args=payload)])
+        return ModelResponse(
+            parts=[ToolCallPart(tool_name=tool_name, args=payload)],
+            usage=RequestUsage(input_tokens=560, output_tokens=240),
+        )
 
     return lambda _target, _timeout: (FunctionModel(_respond), None)
 
@@ -1142,6 +1147,8 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                             provider_code=AiProviderCode.DEEPSEEK,
                             model_name="deepseek-auto-e2e",
                             display_name="自主探索主模型",
+                            input_price_per_million=Decimal("2.0"),
+                            output_price_per_million=Decimal("8.0"),
                             enabled=True,
                         )
                         ps.add(route_model)
@@ -1297,11 +1304,13 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                             )
                         assert task.used_steps == 5
                         assert len(task.steps) == 5
-                        assert task.used_tokens > 0
-                        assert task.estimated_cost_micro_usd == task.used_tokens * 3
-                        assert task.tokens_is_estimated is True
+                        assert task.used_tokens == 4000
+                        assert task.estimated_cost_micro_usd == 0
+                        assert task.tokens_is_estimated is False
+                        assert task.actual_cost_cny is not None
+                        assert Decimal(task.actual_cost_cny) > Decimal("0")
                         assert task.nodes_executed is False
-                        assert all(st.tokens_is_estimated is True and st.nodes_executed is False for st in task.steps)
+                        assert all(st.tokens_is_estimated is False and st.nodes_executed is False for st in task.steps)
                         fcst_nodes = [
                             n
                             for n in task.working_plan_json["nodes"]
@@ -1534,8 +1543,12 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         assert summary.completed_tasks == 1
                         assert summary.total_used_steps == summary.personal_used_steps
                         assert summary.total_used_steps == 8  # 5 + 1 + 1 + 1（主动洞察经 1 次真实核准模型决策）
-                        assert summary.total_used_tokens > 0
-                        assert summary.total_estimated_cost_micro_usd == summary.total_used_tokens * 3
+                        assert summary.total_used_tokens == 6400
+                        assert summary.total_actual_tokens == 6400
+                        assert summary.total_legacy_estimated_tokens == 0
+                        assert summary.total_estimated_cost_micro_usd == 0
+                        assert summary.tokens_is_estimated is False
+                        assert Decimal(summary.total_actual_cost_cny) > Decimal("0")
                         await ts.rollback()
                         await ps.rollback()
 
@@ -2605,4 +2618,4 @@ def test_autonomous_forecast_uses_real_ts_forecast_and_truthful_unexecuted_estim
     assert all(f.execution_verified is False for f in findings)
     assert evidence["nodes_executed"] is False
     assert evidence["execution_status"] == "plan_only_unexecuted"
-    assert evidence["tokens_accounting_mode"] == "estimated"
+    assert evidence["tokens_accounting_mode"] == "actual"

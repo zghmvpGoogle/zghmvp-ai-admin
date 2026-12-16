@@ -764,13 +764,22 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     budget_exhausted_tasks: 0,
     failed_tasks: 0,
     total_used_steps: 1,
-    total_used_tokens: 1_200,
-    total_estimated_cost_micro_usd: 2_400,
+    total_used_tokens: 500,
+    total_actual_tokens: 500,
+    total_legacy_estimated_tokens: 0,
+    total_actual_cost_cny: '0.002080',
+    total_estimated_cost_micro_usd: 0,
     personal_used_steps: 1,
-    personal_used_tokens: 1_200,
-    personal_estimated_cost_micro_usd: 2_400,
+    personal_used_tokens: 500,
+    personal_actual_tokens: 500,
+    personal_legacy_estimated_tokens: 0,
+    personal_actual_cost_cny: '0.002080',
+    personal_estimated_cost_micro_usd: 0,
     personal_running_tasks: 1,
     personal_completed_tasks: 0,
+    actual_metered_tasks: 1,
+    legacy_estimated_tasks: 0,
+    tokens_is_estimated: false,
   }
 
   const AUTO_TASK_ID = '00000000-0000-4000-8000-000000000801'
@@ -792,7 +801,9 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
       token_budget: 24_000,
       used_tokens: 0,
       remaining_tokens: 24_000,
+      actual_cost_cny: '0.000000',
       estimated_cost_micro_usd: 0,
+      tokens_is_estimated: false,
       model_access_level_ceiling: 'summary',
       working_plan_json: { schema_version: 2, nodes: [{ id: 'root', type: 'dataset' }], edges: [] },
       base_canvas_version: 3,
@@ -843,9 +854,11 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
           status: 'running',
           used_steps: 1,
           remaining_steps: 5,
-          used_tokens: 1_500,
-          remaining_tokens: 22_500,
-          estimated_cost_micro_usd: 3_000,
+          used_tokens: 500,
+          remaining_tokens: 23_500,
+          actual_cost_cny: '0.002080',
+          estimated_cost_micro_usd: 0,
+          tokens_is_estimated: false,
           version: 2,
           steps: [
             {
@@ -858,7 +871,11 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
               plan_before_json: {},
               plan_after_json: {},
               evidence_json: {},
-              tokens_used: 1_500,
+              tokens_used: 500,
+              input_tokens: 320,
+              output_tokens: 180,
+              actual_cost_cny: '0.002080',
+              tokens_is_estimated: false,
               decision_source: 'model',
               model_id: '00000000-0000-4000-8000-000000000701',
               model_name: 'deepseek-chat',
@@ -883,9 +900,10 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
         const base = currentTask ?? makeTask()
         currentTask = {
           ...base,
-          // 撤销不退还已消耗步数与 Token 预算
+          // 撤销不退还已消耗步数、真实 Token 与费用
           used_steps: 1,
-          used_tokens: 1_500,
+          used_tokens: 500,
+          actual_cost_cny: '0.002080',
           version: 5,
           steps: (base.steps ?? []).map((s) => ({ ...s, status: 'undone' })),
         }
@@ -952,13 +970,16 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
       '核准模型判定先监测 revenue 离群分位以定位华东异常。',
     )
     expect(screen.getByTestId('budget-steps-progress')).toHaveTextContent('1 / 6 步')
-    expect(screen.getByTestId('budget-tokens-progress')).toHaveTextContent('1,500 / 24,000 Token')
-    expect(screen.getByTestId('budget-tokens-estimated-badge')).toHaveTextContent('估算值（非实际消费）')
-    expect(screen.getByTestId('budget-cost-card')).toHaveTextContent('$0.003')
-    expect(screen.getByTestId('budget-cost-card')).toHaveTextContent('非实际账单')
+    expect(screen.getByTestId('budget-tokens-progress')).toHaveTextContent('500 / 24,000 Token')
+    expect(screen.getByTestId('budget-tokens-actual-badge')).toHaveTextContent('网关真实计量')
+    expect(screen.getByTestId('budget-actual-cost-value')).toHaveTextContent('¥0.00208')
+    expect(screen.getByTestId('budget-cost-card')).toHaveTextContent('实际核算成本（CNY）')
+    expect(screen.getByTestId('autonomous-actual-tokens-badge')).toHaveTextContent('网关真实计量')
     expect(screen.getByTestId('autonomous-unexecuted-badge')).toHaveTextContent('节点尚未执行')
     expect(screen.getByTestId('autonomous-step-unexecuted-1')).toHaveTextContent('仅配置未执行')
-    expect(screen.getByTestId('autonomous-step-item-1')).toHaveTextContent('估算 1,500 Token（非实际消费）')
+    expect(screen.getByTestId('autonomous-step-tokens-1')).toHaveTextContent(
+      '实际消耗 500 Token（输入 320 / 输出 180 · ¥0.00208）',
+    )
 
     // 验证五类认识论分级徽章完整渲染，且未执行验证的发现显式标注「未执行验证」
     const findingsSection = screen.getByTestId('autonomous-findings-list')
@@ -987,7 +1008,8 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
       expect(screen.getByTestId('autonomous-step-item-1')).toHaveTextContent('已撤销')
     })
     expect(screen.getByTestId('budget-steps-progress')).toHaveTextContent('1 / 6 步')
-    expect(screen.getByTestId('budget-tokens-progress')).toHaveTextContent('1,500 / 24,000 Token')
+    expect(screen.getByTestId('budget-tokens-progress')).toHaveTextContent('500 / 24,000 Token')
+    expect(screen.getByTestId('budget-actual-cost-value')).toHaveTextContent('¥0.00208')
 
     // 5. 应用到个人草稿
     await user.click(screen.getByTestId('apply-autonomous-draft-btn'))
@@ -1334,5 +1356,100 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
 
     expect(screen.getByTestId('epistemic-badge-statistical_finding')).toHaveTextContent('待执行核验（非统计发现）')
     expect(screen.getByTestId('finding-unexecuted-badge-0')).toHaveTextContent('未执行验证')
+  })
+
+  it('平台月度额度耗尽（PLAN_LIMIT_EXCEEDED）展示明确中文提示，且历史估算任务继续标注估算徽章', async () => {
+    const user = userEvent.setup()
+    const legacyTask = makeTask({
+      goal: '历史估算任务回放',
+      used_steps: 1,
+      remaining_steps: 5,
+      used_tokens: 450,
+      remaining_tokens: 23_550,
+      actual_cost_cny: null,
+      estimated_cost_micro_usd: 1_350,
+      tokens_is_estimated: true,
+      steps: [
+        {
+          id: AUTO_STEP_ID,
+          task_id: AUTO_TASK_ID,
+          step_no: 1,
+          action_kind: 'profile_schema',
+          status: 'completed',
+          summary: '历史估算步骤',
+          plan_before_json: {},
+          plan_after_json: {},
+          evidence_json: {},
+          tokens_used: 450,
+          input_tokens: 0,
+          output_tokens: 0,
+          actual_cost_cny: null,
+          tokens_is_estimated: true,
+          nodes_executed: false,
+          created_at: '2026-12-15T09:00:00Z',
+        },
+      ],
+    })
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () => HttpResponse.json({ items: [legacyTask], total: 1 })),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(legacyTask)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () =>
+        HttpResponse.json({
+          ...baseBudget,
+          total_used_tokens: 450,
+          total_actual_tokens: 0,
+          total_legacy_estimated_tokens: 450,
+          total_actual_cost_cny: '0.000000',
+          total_estimated_cost_micro_usd: 1_350,
+          personal_used_tokens: 450,
+          personal_actual_tokens: 0,
+          personal_legacy_estimated_tokens: 450,
+          personal_actual_cost_cny: '0.000000',
+          personal_estimated_cost_micro_usd: 1_350,
+          actual_metered_tasks: 0,
+          legacy_estimated_tasks: 1,
+          tokens_is_estimated: true,
+        }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/step`, () =>
+        HttpResponse.json(
+          {
+            code: 'PLAN_LIMIT_EXCEEDED',
+            message: '本月平台 AI Token 额度不足',
+          },
+          { status: 403 },
+        ),
+      ),
+    )
+
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByTestId('budget-tokens-estimated-badge')).toHaveTextContent('估算值（非实际消费）')
+    expect(screen.getByTestId('autonomous-estimated-tokens-badge')).toHaveTextContent('历史估算任务')
+    expect(screen.getByTestId('budget-estimated-cost-value')).toHaveTextContent('$0.00135')
+
+    await user.click(screen.getByTestId('step-autonomous-task-btn'))
+    expect(await screen.findByTestId('autonomous-error-alert')).toHaveTextContent('平台本月 AI 额度已耗尽')
   })
 })

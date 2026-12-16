@@ -38787,6 +38787,7 @@
                       "token_budget": 20000,
                       "used_tokens": 680,
                       "remaining_tokens": 19320,
+                      "actual_cost_cny": null,
                       "estimated_cost_micro_usd": 2040,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
@@ -38830,6 +38831,9 @@
                             "tokens_accounting_mode": "estimated"
                           },
                           "tokens_used": 680,
+                          "input_tokens": 0,
+                          "output_tokens": 0,
+                          "actual_cost_cny": null,
                           "tokens_is_estimated": true,
                           "nodes_executed": false,
                           "decision_source": "model",
@@ -38906,6 +38910,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -38949,6 +38954,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39026,6 +39034,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -39069,6 +39078,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39156,6 +39168,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -39199,6 +39212,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39276,6 +39292,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -39319,6 +39336,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39396,6 +39416,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -39439,6 +39460,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39516,6 +39540,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -39559,6 +39584,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39636,6 +39664,7 @@
                   "token_budget": 20000,
                   "used_tokens": 680,
                   "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
                   "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
@@ -39679,6 +39708,9 @@
                         "tokens_accounting_mode": "estimated"
                       },
                       "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "decision_source": "model",
@@ -39783,6 +39815,7 @@
                     "token_budget": 20000,
                     "used_tokens": 680,
                     "remaining_tokens": 19320,
+                    "actual_cost_cny": null,
                     "estimated_cost_micro_usd": 2040,
                     "tokens_is_estimated": true,
                     "nodes_executed": false,
@@ -39826,6 +39859,9 @@
                           "tokens_accounting_mode": "estimated"
                         },
                         "tokens_used": 680,
+                        "input_tokens": 0,
+                        "output_tokens": 0,
+                        "actual_cost_cny": null,
                         "tokens_is_estimated": true,
                         "nodes_executed": false,
                         "decision_source": "model",
@@ -40050,12 +40086,20 @@
                   "failed_tasks": 0,
                   "total_used_steps": 2,
                   "total_used_tokens": 2400,
+                  "total_actual_tokens": 0,
+                  "total_legacy_estimated_tokens": 0,
+                  "total_actual_cost_cny": "0.000000",
                   "total_estimated_cost_micro_usd": 1200,
                   "personal_used_steps": 2,
                   "personal_used_tokens": 2400,
+                  "personal_actual_tokens": 0,
+                  "personal_legacy_estimated_tokens": 0,
+                  "personal_actual_cost_cny": "0.000000",
                   "personal_estimated_cost_micro_usd": 1200,
                   "personal_running_tasks": 1,
                   "personal_completed_tasks": 0,
+                  "actual_metered_tasks": 0,
+                  "legacy_estimated_tasks": 0,
                   "tokens_is_estimated": true
                 }
               }
@@ -51120,6 +51164,26 @@
             "minimum": 0.0,
             "title": "Total Used Tokens"
           },
+          "total_actual_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Actual Tokens",
+            "description": "网关真实计量任务累计消耗 Token 总数",
+            "default": 0
+          },
+          "total_legacy_estimated_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Legacy Estimated Tokens",
+            "description": "存量历史估算任务累计估算 Token 总数",
+            "default": 0
+          },
+          "total_actual_cost_cny": {
+            "type": "string",
+            "title": "Total Actual Cost Cny",
+            "description": "网关真实计量任务累计人民币费用（CNY）",
+            "default": "0.000000"
+          },
           "total_estimated_cost_micro_usd": {
             "type": "integer",
             "minimum": 0.0,
@@ -51134,6 +51198,26 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Personal Used Tokens"
+          },
+          "personal_actual_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Actual Tokens",
+            "description": "本人网关真实计量任务累计消耗 Token 总数",
+            "default": 0
+          },
+          "personal_legacy_estimated_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Personal Legacy Estimated Tokens",
+            "description": "本人存量历史估算任务累计估算 Token 总数",
+            "default": 0
+          },
+          "personal_actual_cost_cny": {
+            "type": "string",
+            "title": "Personal Actual Cost Cny",
+            "description": "本人网关真实计量任务累计人民币费用（CNY）",
+            "default": "0.000000"
           },
           "personal_estimated_cost_micro_usd": {
             "type": "integer",
@@ -51150,11 +51234,25 @@
             "minimum": 0.0,
             "title": "Personal Completed Tasks"
           },
+          "actual_metered_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Actual Metered Tasks",
+            "description": "采用网关真实计量的任务数",
+            "default": 0
+          },
+          "legacy_estimated_tasks": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Legacy Estimated Tasks",
+            "description": "仅含历史估算步骤的存量任务数",
+            "default": 0
+          },
           "tokens_is_estimated": {
             "type": "boolean",
             "title": "Tokens Is Estimated",
-            "description": "汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费）",
-            "default": true
+            "description": "汇总是否仅含历史估算消费（False 表示已包含真实网关计量或无历史估算任务）",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -51306,13 +51404,39 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Tokens Used",
-            "description": "步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）"
+            "description": "步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Input Tokens",
+            "description": "网关实测输入 Token 数（历史估算步骤为 0）",
+            "default": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Output Tokens",
+            "description": "网关实测输出 Token 数（历史估算步骤为 0）",
+            "default": 0
+          },
+          "actual_cost_cny": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Cost Cny",
+            "description": "按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空"
           },
           "tokens_is_estimated": {
             "type": "boolean",
             "title": "Tokens Is Estimated",
-            "description": "tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）",
-            "default": true
+            "description": "tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）",
+            "default": false
           },
           "nodes_executed": {
             "type": "boolean",
@@ -51479,12 +51603,24 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Used Tokens",
-            "description": "任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）"
+            "description": "任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）"
           },
           "remaining_tokens": {
             "type": "integer",
             "minimum": 0.0,
             "title": "Remaining Tokens"
+          },
+          "actual_cost_cny": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Cost Cny",
+            "description": "任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空"
           },
           "estimated_cost_micro_usd": {
             "type": "integer",
@@ -51494,8 +51630,8 @@
           "tokens_is_estimated": {
             "type": "boolean",
             "title": "Tokens Is Estimated",
-            "description": "used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）",
-            "default": true
+            "description": "任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）",
+            "default": false
           },
           "nodes_executed": {
             "type": "boolean",

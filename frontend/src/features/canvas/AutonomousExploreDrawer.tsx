@@ -186,6 +186,14 @@ export function formatMicroUsd(microUsd: number | null | undefined): string {
   return `$${formatNumber(usd, { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`
 }
 
+export function formatCnyCost(costCny: string | null | undefined): string {
+  if (costCny == null || costCny.trim() === '') return EMPTY_DISPLAY
+  const num = Number(costCny)
+  if (!Number.isFinite(num) || num < 0) return EMPTY_DISPLAY
+  if (num > 0 && num < 0.0001) return '< ¥0.0001'
+  return `¥${formatNumber(num, { minimumFractionDigits: 4, maximumFractionDigits: 6 })}`
+}
+
 function resolveAutonomousError(error: unknown): string | null {
   if (isGloballyHandledClientError(error)) return null
   if (error instanceof ApiError) {
@@ -254,6 +262,8 @@ function resolveAutonomousError(error: unknown): string | null {
         return 'AI 模型服务或租户自主探索预算策略暂不可用，已安全暂停执行。'
       case ErrorCode.ANALYSIS_LIMIT:
         return '已达到任务步数或 Token 预算上限，无法继续推进。'
+      case ErrorCode.PLAN_LIMIT_EXCEEDED:
+        return '平台本月 AI 额度已耗尽，无法继续执行自主探索，请联系管理员扩容或配置租户自有密钥。'
       case ErrorCode.OBJECT_VERSION_CONFLICT:
         if (reason === 'autonomous_canvas_version_stale') {
           return '正式画布已升级新版本，当前探索任务基于旧版创建，已阻止过期工作副本覆盖个人草稿；请基于最新画布重新启动探索。'
@@ -347,6 +357,7 @@ function BudgetProgressBar({
   testId,
   usedLabel = '已消耗',
   badgeText,
+  badgeColor = 'warning',
   badgeTestId,
 }: {
   label: string
@@ -356,6 +367,7 @@ function BudgetProgressBar({
   testId: string
   usedLabel?: string
   badgeText?: string
+  badgeColor?: 'warning' | 'success' | 'default'
   badgeTestId?: string
 }) {
   const safeLimit = Math.max(1, limit)
@@ -385,7 +397,7 @@ function BudgetProgressBar({
           {usedLabel} {formatNumber(pct)}%
         </span>
         {badgeText && (
-          <Chip size="sm" variant="soft" color="warning" data-testid={badgeTestId} className="h-4 px-1 text-[10px]">
+          <Chip size="sm" variant="soft" color={badgeColor} data-testid={badgeTestId} className="h-4 px-1 text-[10px]">
             {badgeText}
           </Chip>
         )}
@@ -711,8 +723,11 @@ function AutonomousExploreContent({
     ? activeTask.estimated_cost_micro_usd
     : (budgetData?.personal_estimated_cost_micro_usd ?? 0)
   const tokensIsEstimated = activeTask
-    ? (activeTask.tokens_is_estimated ?? true)
-    : (budgetData?.tokens_is_estimated ?? true)
+    ? (activeTask.tokens_is_estimated ?? false)
+    : (budgetData?.tokens_is_estimated ?? false)
+  const displayActualCostCny = activeTask
+    ? activeTask.actual_cost_cny
+    : (budgetData?.personal_actual_cost_cny ?? '0.000000')
 
   return (
     <Modal.Backdrop
@@ -822,8 +837,8 @@ function AutonomousExploreContent({
                     <Alert.Content>
                       <Alert.Title>仅在隔离工作副本中探索，绝不直接改动正式画布</Alert.Title>
                       <Alert.Description>
-                        每次步进均记录工作副本前后快照并受租户步数与估算 Token
-                        上限约束；探索步骤仅配置工作副本节点而尚未执行真实计算，需确认后手动「应用到个人草稿」并在画布中运行验收。
+                        每次步进均记录工作副本前后快照并受任务预算、租户上限与平台月度额度三重约束，按网关实测 Token
+                        与模型单价核算；探索步骤仅配置工作副本节点而尚未执行真实计算，需确认后手动「应用到个人草稿」并在画布中运行验收。
                       </Alert.Description>
                     </Alert.Content>
                   </Alert>
@@ -848,7 +863,7 @@ function AutonomousExploreContent({
                             ? '当前任务估算 Token 预算'
                             : '个人估算 Token / 租户上限'
                           : activeTask
-                            ? '当前任务 Token 预算'
+                            ? '当前任务真实 Token 预算'
                             : '个人已用 Token / 租户上限'
                       }
                       used={displayUsedTokens}
@@ -856,8 +871,9 @@ function AutonomousExploreContent({
                       unit="Token"
                       testId="budget-tokens-progress"
                       usedLabel={tokensIsEstimated ? '估算已用' : '已消耗'}
-                      badgeText={tokensIsEstimated ? '估算值（非实际消费）' : undefined}
-                      badgeTestId={tokensIsEstimated ? 'budget-tokens-estimated-badge' : undefined}
+                      badgeText={tokensIsEstimated ? '估算值（非实际消费）' : '网关真实计量'}
+                      badgeColor={tokensIsEstimated ? 'warning' : 'success'}
+                      badgeTestId={tokensIsEstimated ? 'budget-tokens-estimated-badge' : 'budget-tokens-actual-badge'}
                     />
                     <div
                       className="grid gap-1.5 rounded-lg border border-separator bg-surface p-2.5 text-xs"
@@ -865,10 +881,15 @@ function AutonomousExploreContent({
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium text-muted">
-                          {tokensIsEstimated ? '预估成本（非实际账单）' : '预估成本'}
+                          {tokensIsEstimated ? '预估成本（历史估算）' : '实际核算成本（CNY）'}
                         </span>
-                        <span className="font-semibold text-foreground tabular-nums">
-                          {formatMicroUsd(displayCostMicroUsd)}
+                        <span
+                          className="font-semibold text-foreground tabular-nums"
+                          data-testid={tokensIsEstimated ? 'budget-estimated-cost-value' : 'budget-actual-cost-value'}
+                        >
+                          {tokensIsEstimated
+                            ? formatMicroUsd(displayCostMicroUsd)
+                            : formatCnyCost(displayActualCostCny)}
                         </span>
                       </div>
                       <div className="text-[11px] text-muted">
@@ -881,8 +902,9 @@ function AutonomousExploreContent({
                           </span>
                         ) : budgetData ? (
                           <span className="tabular-nums">
-                            租户累计 {formatNumber(budgetData.total_tasks)} 个任务 · 成本{' '}
-                            {formatMicroUsd(budgetData.total_estimated_cost_micro_usd)}
+                            {tokensIsEstimated
+                              ? `租户累计 ${formatNumber(budgetData.total_tasks)} 个任务 · 估算 ${formatMicroUsd(budgetData.total_estimated_cost_micro_usd)}`
+                              : `租户累计 ${formatNumber(budgetData.total_tasks)} 个任务 · 实耗 ${formatCnyCost(budgetData.total_actual_cost_cny)}`}
                           </span>
                         ) : (
                           <span>等待加载预算策略…</span>
@@ -892,6 +914,9 @@ function AutonomousExploreContent({
                         <div className="text-[11px] text-muted tabular-nums">
                           单任务租户上限：{formatNumber(budgetData.max_steps_limit)} 步 /{' '}
                           {formatNumber(budgetData.token_budget_limit)} Token
+                          {(budgetData.legacy_estimated_tasks ?? 0) > 0 && !tokensIsEstimated
+                            ? ` · 另含 ${formatNumber(budgetData.legacy_estimated_tasks ?? 0)} 个历史估算任务`
+                            : ''}
                         </div>
                       )}
                     </div>
@@ -1039,14 +1064,23 @@ function AutonomousExploreContent({
                                   节点尚未执行
                                 </Chip>
                               )}
-                              {(activeTask.tokens_is_estimated ?? true) && (
+                              {tokensIsEstimated ? (
                                 <Chip
                                   size="sm"
                                   variant="soft"
                                   color="default"
                                   data-testid="autonomous-estimated-tokens-badge"
                                 >
-                                  Token 为估算值
+                                  历史估算任务
+                                </Chip>
+                              ) : (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color="success"
+                                  data-testid="autonomous-actual-tokens-badge"
+                                >
+                                  网关真实计量
                                 </Chip>
                               )}
                               {activeTask.applied_to_draft && (
@@ -1290,10 +1324,13 @@ function AutonomousExploreContent({
                                         </Chip>
                                       )}
                                     </div>
-                                    <span className="text-[11px] text-muted tabular-nums">
-                                      {(step.tokens_is_estimated ?? true)
-                                        ? `估算 ${formatNumber(step.tokens_used)} Token（非实际消费）`
-                                        : `实际消耗 ${formatNumber(step.tokens_used)} Token`}{' '}
+                                    <span
+                                      className="text-[11px] text-muted tabular-nums"
+                                      data-testid={`autonomous-step-tokens-${String(step.step_no)}`}
+                                    >
+                                      {(step.tokens_is_estimated ?? false)
+                                        ? `估算 ${formatNumber(step.tokens_used)} Token（历史估算）`
+                                        : `实际消耗 ${formatNumber(step.tokens_used)} Token（输入 ${formatNumber(step.input_tokens ?? 0)} / 输出 ${formatNumber(step.output_tokens ?? 0)}${step.actual_cost_cny != null ? ` · ${formatCnyCost(step.actual_cost_cny)}` : ''}）`}{' '}
                                       · {formatDateTimeMinute(step.created_at)}
                                     </span>
                                   </div>
