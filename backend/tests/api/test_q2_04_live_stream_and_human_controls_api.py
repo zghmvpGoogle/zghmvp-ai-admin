@@ -37,8 +37,10 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_READ,
 )
+from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import Settings
+from app.db.tenant.analysis import DatasetModelAccessLevel
 from app.engine.analytics.isolated_plan import Progress
 from app.engine.analytics.isolation import Job
 from app.main import create_app
@@ -740,6 +742,264 @@ def test_q2_04_counterexample3_unauthorized_and_revoked_controls_rejected(platfo
                 )
                 assert r_after_revoke.status_code == 404, r_after_revoke.text
                 assert revoked_model_calls == 1
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_q2_04_r1_blocker_reload_failure_on_task_state_changed_and_budget_exhausted(
+    platform_admin_url: str,
+) -> None:
+    """PR #394 R1 阻塞回归（先红后绿）：
+    流式循环在 `task_state_changed` 和 `budget_exhausted` 两个分支重读最新快照失败时，
+    严禁 `except AppError: pass` 吞错、严禁输出 `done` 帧或回传旧 `last_task`；
+    撤权（401/403/404）与任何重读 `AppError` 必须直接下发明确 `error` 帧且 `task is None`。
+    """
+    enc_key = generate_encryption_key()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            tenant_a = sample.tenants["A"]
+            owner = sample.accounts["李华"]
+            peer = sample.accounts["王芳"]
+            t_db_url = asyncio.run(_tenant_db_url(p_url, tenant_a.tenant_id))
+            for acc in (owner, peer):
+                _grant_tenant_role(
+                    t_db_url,
+                    employee_id=acc.employee_ids_by_tenant["A"],
+                    department_id=tenant_a.departments["sales_1"],
+                    permission_codes=[
+                        AI_ASSISTANT_USE,
+                        ANALYSIS_DATASET_READ,
+                        ANALYSIS_CANVAS_READ,
+                        ANALYSIS_CANVAS_EXECUTE,
+                    ],
+                )
+            settings = _make_test_settings(p_url, enc_key)
+            app = create_app(settings=settings)
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_hdr = _headers(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                admin_emp_id = str(
+                    client.get("/api/v1/session/me", headers=admin_hdr).json()["employee"]["employee_id"]
+                )
+                owner_hdr = _headers(_login_tenant(client, username=owner.username, tenant_id=tenant_a.tenant_id))
+                owner_emp_id = str(owner.employee_ids_by_tenant["A"])
+                peer_emp_id = str(peer.employee_ids_by_tenant["A"])
+
+                model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
+                set_tenant_model_tier_grants(client, admin_hdr, {model_id: "summary"})
+                proj_id, _, cv_id = _setup_project_dataset_canvas(
+                    client,
+                    admin_hdr=admin_hdr,
+                    admin_emp_id=admin_emp_id,
+                    member_emp_ids=[owner_emp_id, peer_emp_id],
+                )
+
+                def _set_project_members(emp_ids: list[str]) -> None:
+                    proj_get = client.get(f"/api/v1/tenant/analysis/projects/{proj_id}", headers=admin_hdr)
+                    assert proj_get.status_code == 200, proj_get.text
+                    rm_r = client.put(
+                        f"/api/v1/tenant/analysis/projects/{proj_id}/members",
+                        headers=admin_hdr,
+                        json={
+                            "version": int(proj_get.json()["version"]),
+                            "members": [
+                                {"grantee_type": "employee", "grantee_id": eid, "role": "analyst"} for eid in emp_ids
+                            ],
+                        },
+                    )
+                    assert rm_r.status_code == 200, rm_r.text
+
+                # --- 分支 1A：task_state_changed 后重读快照前撤权（移出项目 -> 404）---
+                t1 = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=owner_hdr,
+                        json={"canvas_id": cv_id, "goal": "阻塞回归：task_state_changed 撤权", "max_steps": 3},
+                    ).json()["id"]
+                )
+
+                async def _step_raise_state_changed_after_revoke(
+                    *_args: object,
+                    **_kwargs: object,
+                ) -> p3_auto.AutonomousTaskItem:
+                    await asyncio.to_thread(_set_project_members, [peer_emp_id])
+                    raise AppError(
+                        ErrorCode.OBJECT_VERSION_CONFLICT,
+                        "任务已被暂停或终止",
+                        detail={"reason": "task_state_changed", "status": "paused"},
+                    )
+
+                with patch.object(auto_svc, "step_autonomous_task", _step_raise_state_changed_after_revoke):
+                    r1 = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{t1}/stream",
+                        headers={**owner_hdr, "Accept": "application/x-ndjson"},
+                        json={},
+                    )
+                assert r1.status_code == 200, r1.text
+                frames1 = _parse_ndjson(r1.text)
+                assert [f["type"] for f in frames1] == ["task_snapshot", "step_started", "error"], frames1
+                assert frames1[-1]["status_code"] == 404
+                assert frames1[-1]["error"]["code"] == ErrorCode.NOT_FOUND.value
+                assert frames1[-1]["task"] is None
+
+                # 恢复项目成员，验证分支 1B（task_state_changed 重读遭遇非 404 错误也不得吞错或回传旧快照）
+                _set_project_members([owner_emp_id, peer_emp_id])
+                orig_reload = auto_svc._load_live_stream_task_snapshot
+                reload_calls_1b = 0
+
+                async def _reload_fail_503_second_time(
+                    ctx: TenantContext,
+                    *,
+                    task_id: UUID,
+                    account_id: UUID,
+                    employee_id: UUID,
+                    platform_session_factory: async_sessionmaker[AsyncSession],
+                    engine_pool: TenantEnginePool | None,
+                    clock: UtcClock,
+                ) -> tuple[
+                    TenantContext,
+                    p3_auto.AutonomousTaskItem,
+                    int,
+                    DatasetModelAccessLevel,
+                    str | None,
+                    str | None,
+                ]:
+                    nonlocal reload_calls_1b
+                    reload_calls_1b += 1
+                    if reload_calls_1b >= 2:
+                        raise AppError(ErrorCode.AI_UNAVAILABLE, "配置存储短暂不可用")
+                    return await orig_reload(
+                        ctx,
+                        task_id=task_id,
+                        account_id=account_id,
+                        employee_id=employee_id,
+                        platform_session_factory=platform_session_factory,
+                        engine_pool=engine_pool,
+                        clock=clock,
+                    )
+
+                async def _step_raise_state_changed(
+                    *_args: object,
+                    **_kwargs: object,
+                ) -> p3_auto.AutonomousTaskItem:
+                    raise AppError(
+                        ErrorCode.OBJECT_VERSION_CONFLICT,
+                        "任务状态已变更",
+                        detail={"reason": "task_state_changed", "status": "paused"},
+                    )
+
+                with (
+                    patch.object(auto_svc, "step_autonomous_task", _step_raise_state_changed),
+                    patch.object(auto_svc, "_load_live_stream_task_snapshot", _reload_fail_503_second_time),
+                ):
+                    r1b = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{t1}/stream",
+                        headers={**owner_hdr, "Accept": "application/x-ndjson"},
+                        json={},
+                    )
+                assert r1b.status_code == 200, r1b.text
+                frames1b = _parse_ndjson(r1b.text)
+                assert [f["type"] for f in frames1b] == ["task_snapshot", "step_started", "error"], frames1b
+                assert frames1b[-1]["status_code"] == 503
+                assert frames1b[-1]["error"]["code"] == ErrorCode.AI_UNAVAILABLE.value
+                assert frames1b[-1]["task"] is None
+
+                # --- 分支 2A：budget_exhausted 后重读快照前撤权（移出项目 -> 404）---
+                t2 = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=owner_hdr,
+                        json={"canvas_id": cv_id, "goal": "阻塞回归：budget_exhausted 撤权", "max_steps": 3},
+                    ).json()["id"]
+                )
+
+                async def _step_raise_budget_exhausted_after_revoke(
+                    *_args: object,
+                    **_kwargs: object,
+                ) -> p3_auto.AutonomousTaskItem:
+                    await asyncio.to_thread(_set_project_members, [peer_emp_id])
+                    raise AppError(
+                        ErrorCode.ANALYSIS_LIMIT,
+                        "任务预算已耗尽",
+                        detail={"reason": "budget_exhausted"},
+                    )
+
+                with patch.object(auto_svc, "step_autonomous_task", _step_raise_budget_exhausted_after_revoke):
+                    r2 = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{t2}/stream",
+                        headers={**owner_hdr, "Accept": "application/x-ndjson"},
+                        json={},
+                    )
+                assert r2.status_code == 200, r2.text
+                frames2 = _parse_ndjson(r2.text)
+                assert [f["type"] for f in frames2] == ["task_snapshot", "step_started", "error"], frames2
+                assert frames2[-1]["status_code"] == 404
+                assert frames2[-1]["error"]["code"] == ErrorCode.NOT_FOUND.value
+                assert frames2[-1]["task"] is None
+
+                # 恢复项目成员，验证分支 2B（budget_exhausted 重读遭遇 403 错误同样不得吞错或回传旧快照）
+                _set_project_members([owner_emp_id, peer_emp_id])
+                reload_calls_2b = 0
+
+                async def _reload_fail_403_second_time(
+                    ctx: TenantContext,
+                    *,
+                    task_id: UUID,
+                    account_id: UUID,
+                    employee_id: UUID,
+                    platform_session_factory: async_sessionmaker[AsyncSession],
+                    engine_pool: TenantEnginePool | None,
+                    clock: UtcClock,
+                ) -> tuple[
+                    TenantContext,
+                    p3_auto.AutonomousTaskItem,
+                    int,
+                    DatasetModelAccessLevel,
+                    str | None,
+                    str | None,
+                ]:
+                    nonlocal reload_calls_2b
+                    reload_calls_2b += 1
+                    if reload_calls_2b >= 2:
+                        raise AppError(ErrorCode.PERMISSION_DENIED, "会话权限已撤销")
+                    return await orig_reload(
+                        ctx,
+                        task_id=task_id,
+                        account_id=account_id,
+                        employee_id=employee_id,
+                        platform_session_factory=platform_session_factory,
+                        engine_pool=engine_pool,
+                        clock=clock,
+                    )
+
+                async def _step_raise_budget_exhausted(
+                    *_args: object,
+                    **_kwargs: object,
+                ) -> p3_auto.AutonomousTaskItem:
+                    raise AppError(
+                        ErrorCode.ANALYSIS_LIMIT,
+                        "任务预算已耗尽",
+                        detail={"reason": "budget_exhausted"},
+                    )
+
+                with (
+                    patch.object(auto_svc, "step_autonomous_task", _step_raise_budget_exhausted),
+                    patch.object(auto_svc, "_load_live_stream_task_snapshot", _reload_fail_403_second_time),
+                ):
+                    r2b = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{t2}/stream",
+                        headers={**owner_hdr, "Accept": "application/x-ndjson"},
+                        json={},
+                    )
+                assert r2b.status_code == 200, r2b.text
+                frames2b = _parse_ndjson(r2b.text)
+                assert [f["type"] for f in frames2b] == ["task_snapshot", "step_started", "error"], frames2b
+                assert frames2b[-1]["status_code"] == 403
+                assert frames2b[-1]["error"]["code"] == ErrorCode.PERMISSION_DENIED.value
+                assert frames2b[-1]["task"] is None
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

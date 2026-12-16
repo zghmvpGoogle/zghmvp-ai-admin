@@ -7749,6 +7749,22 @@ def _encode_stream_frame(frame: p3._StrictAutonomousSchema) -> bytes:
     return frame.model_dump_json().encode("utf-8") + b"\n"
 
 
+def _encode_stream_error_frame(
+    exc: AppError,
+    *,
+    task: p3.AutonomousTaskItem | None = None,
+) -> bytes:
+    """构造自主探索实时流错误帧：鉴权/权限/不可见错误（401/403/404）强制剥离 task 快照。"""
+    safe_task = None if exc.status_code in (401, 403, 404) else task
+    return _encode_stream_frame(
+        p3.AutonomousStreamErrorFrame(
+            status_code=exc.status_code,
+            error=ErrorResponse(code=exc.code, message=exc.message, detail=exc.detail),
+            task=safe_task,
+        )
+    )
+
+
 def _stop_reason_for_status(status: str) -> p3.AutonomousStreamStopReason:
     if status == AnalysisAutonomousStatus.COMPLETED.value:
         return "completed"
@@ -8016,13 +8032,7 @@ async def iter_autonomous_task_stream(
                 )
                 return
         except AppError as exc:
-            yield _encode_stream_frame(
-                p3.AutonomousStreamErrorFrame(
-                    status_code=exc.status_code,
-                    error=ErrorResponse(code=exc.code, message=exc.message, detail=exc.detail),
-                    task=last_task if exc.status_code not in (401, 403, 404) else None,
-                )
-            )
+            yield _encode_stream_error_frame(exc, task=last_task)
             return
 
         next_step_no = max((int(s.step_no) for s in live_snapshot.steps), default=0) + 1
@@ -8077,9 +8087,11 @@ async def iter_autonomous_task_stream(
                         engine_pool=engine_pool,
                         clock=clock,
                     )
-                    last_task = latest_snap
-                except AppError:
-                    pass
+                except AppError as reload_exc:
+                    # 重读权威任务状态失败不得吞错或回传过期 last_task（含撤权 401/403/404 与任何错误）
+                    yield _encode_stream_error_frame(reload_exc, task=None)
+                    return
+                last_task = latest_snap
                 yield _encode_stream_frame(
                     p3.AutonomousStreamDoneFrame(
                         stop_reason=_stop_reason_for_status(last_task.status),
@@ -8098,9 +8110,11 @@ async def iter_autonomous_task_stream(
                         engine_pool=engine_pool,
                         clock=clock,
                     )
-                    last_task = latest_snap
-                except AppError:
-                    pass
+                except AppError as reload_exc:
+                    # 重读权威任务状态失败不得吞错或回传过期 last_task（含撤权 401/403/404 与任何错误）
+                    yield _encode_stream_error_frame(reload_exc, task=None)
+                    return
+                last_task = latest_snap
                 yield _encode_stream_frame(
                     p3.AutonomousStreamDoneFrame(
                         stop_reason="budget_exhausted",
@@ -8109,13 +8123,7 @@ async def iter_autonomous_task_stream(
                 )
                 return
             if exc.code == ErrorCode.VALIDATION_FAILED and reason == "autonomous_field_clarification_required":
-                yield _encode_stream_frame(
-                    p3.AutonomousStreamErrorFrame(
-                        status_code=exc.status_code,
-                        error=ErrorResponse(code=exc.code, message=exc.message, detail=exc.detail),
-                        task=last_task,
-                    )
-                )
+                yield _encode_stream_error_frame(exc, task=last_task)
                 yield _encode_stream_frame(
                     p3.AutonomousStreamDoneFrame(
                         stop_reason="clarification_required",
@@ -8123,13 +8131,7 @@ async def iter_autonomous_task_stream(
                     )
                 )
                 return
-            yield _encode_stream_frame(
-                p3.AutonomousStreamErrorFrame(
-                    status_code=exc.status_code,
-                    error=ErrorResponse(code=exc.code, message=exc.message, detail=exc.detail),
-                    task=last_task if exc.status_code not in (401, 403, 404) else None,
-                )
-            )
+            yield _encode_stream_error_frame(exc, task=last_task)
             return
 
         last_task = updated_task
