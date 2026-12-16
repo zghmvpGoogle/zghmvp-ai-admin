@@ -159,6 +159,7 @@ class TenantAuditAction(StrEnum):
     AI_ANALYSIS_EGRESS = "ai.analysis_egress"
     AI_ANALYSIS_PROPOSAL = "ai.analysis_proposal"
     AI_ANALYSIS_PLAN = "ai.analysis_plan"
+    AI_ANALYSIS_CONTEXT = "ai.analysis_context"
     AI_TOOL_CALLED = "ai.tool_called"
     AI_PAGE_ASSIST_RUN = "ai.page_assist_run"
     AI_CONVERSATION_DELETED = "ai.conversation_deleted"
@@ -1449,6 +1450,21 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "permission_policy_rev": int,
                     "canvas_id": str,
                     "proposal_id": str,
+                    "failure_code": str,
+                }
+            ),
+        ),
+        TenantAuditAction.AI_ANALYSIS_CONTEXT: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.DATA_ACCESS,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "conversation_id": str,
+                    "run_id": str,
+                    "state": str,
+                    "turn_count": int,
+                    "permission_policy_rev": int,
+                    "canvas_id": str,
                     "failure_code": str,
                 }
             ),

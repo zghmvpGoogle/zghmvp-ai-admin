@@ -337,6 +337,23 @@ class AnalysisAnswer(BaseModel):
     fact_citations: list[AnalysisFactCitation] = Field(default_factory=list)
 
 
+class AnalysisContextSummary(BaseModel):
+    """会话级结构化多轮上下文脱敏展示摘要（绝不含原始行、PII、筛选明文常量或旧汇总数值）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    turn_count: int = Field(ge=0)
+    inherited_from_previous: bool = False
+    active_summary: list[str] = Field(default_factory=list)
+    pending_clarification_reason: str | None = None
+    context_invalidated_reason: str | None = None
+
+
+class AnalysisContextPart(BaseModel):
+    type: Literal["data-analysis-context"] = "data-analysis-context"
+    data: AnalysisContextSummary
+
+
 class AnalysisAnswerPart(BaseModel):
     type: Literal["data-analysis-answer"] = "data-analysis-answer"
     data: AnalysisAnswer
@@ -350,6 +367,7 @@ AiDataPart = Annotated[
     | AnalysisClarificationPart
     | AnalysisPlanOutlinePart
     | AnalysisProposalPart
+    | AnalysisContextPart
     | AnalysisAnswerPart,
     Field(discriminator="type"),
 ]

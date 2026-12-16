@@ -1,5 +1,6 @@
 """分析对话的输入快照、字段绑定澄清、复杂方案先确认、四档模型校验和受控回复。只供对话服务调用，不注册为 AI 工具。"""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -26,7 +27,13 @@ from app.ai.analysis import (
     parse_question,
 )
 from app.ai.comparison import Comparison
-from app.ai.protocol import AnalysisAnswer, AnalysisClarification, AnalysisFactCitation, AnalysisFieldBinding
+from app.ai.protocol import (
+    AnalysisAnswer,
+    AnalysisClarification,
+    AnalysisContextSummary,
+    AnalysisFactCitation,
+    AnalysisFieldBinding,
+)
 from app.ai.tools.registry import verify_live_ai_session_state
 from app.auth.authorization import has_permission_anywhere, refresh_tenant_grants
 from app.auth.permissions import ANALYSIS_CANVAS_EXECUTE
@@ -35,25 +42,240 @@ from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError
 from app.core.settings import Settings
-from app.db.tenant.ai import AnalysisPlanConfirmation, AnalysisProposal
+from app.db.tenant.ai import AnalysisConversationContext, AnalysisPlanConfirmation, AnalysisProposal
 from app.db.tenant.analysis import DatasetModelAccessLevel
 from app.engine.analytics.facts import compare_groups, format_percentage, format_value
 from app.modules.ai.schemas import AnalysisChatRequest
 from app.modules.analysis import service as analysis_service
 from app.modules.analysis.schemas import ProposalBase
 from app.modules.analysis.service import (
+    AnalysisConversationContextPayload,
+    LastPlanSummary,
     PendingAnalysisPlan,
+    PendingClarificationState,
     PlanExecutionSpec,
+    Vocabulary,
     assess_plan_complexity,
+    build_context_summary,
+    build_pending_clarification_state,
     build_plan_outline,
+    context_base_digest,
+    decrypt_conversation_context,
     decrypt_plan_spec,
+    draft_candidate_digest,
+    encrypt_conversation_context,
+    is_followup_question,
     plan_base_digest,
     plan_catalog_digest,
     resolve_fixed_combine_plan,
+    resolve_multi_turn_followup,
+    validate_context_consistency,
 )
 from app.tenancy import open_tenant_session
 
 _PLAN_TTL_MINUTES = 15
+_ANCHORED_LINE_FIXED_RE = re.compile(r"^(?:把(?:当前|选中)(?:的)?图表)?(?:改为|换成|改成)折线图[？?。！!]*$")
+_ANCHORED_SORT_FIXED_RE = re.compile(
+    r"^按(?:第一个)?汇总(?:值|指标)(?:从高到低|从大到小|降序)(?:排列|排序)?[？?。！!]*$"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PendingContextWrite:
+    """本轮待落库的结构化多轮上下文写入计划（仅含受控字段/算子/版本元数据，严禁原始行/PII/旧汇总值）。"""
+
+    payload: AnalysisConversationContextPayload
+    canvas_id: UUID | None
+    base_version: int | None
+    base_digest: str | None
+    catalog_digest: str | None
+    source_versions: dict[str, int]
+    policy_version: int
+    last_plan_id: UUID | None
+    last_proposal_id: UUID | None
+    turn_count: int
+    inherited: bool
+    invalidated_reason: str | None = None
+
+
+async def write_context_audit(
+    tenant: AsyncSession,
+    *,
+    conversation_id: UUID,
+    account_id: UUID,
+    employee_id: UUID,
+    run_id: UUID,
+    state: str,
+    turn_count: int,
+    policy_version: int,
+    canvas_id: UUID | None,
+    outcome: TenantAuditOutcome,
+    failure_code: str | None = None,
+) -> None:
+    """记录 Q2-07 会话级多轮上下文更新与失效审计事件（零业务原文、零密钥）。"""
+    detail: dict[str, str | int] = {
+        "conversation_id": str(conversation_id),
+        "run_id": str(run_id),
+        "state": state,
+        "turn_count": turn_count,
+        "permission_policy_rev": policy_version,
+    }
+    if canvas_id is not None:
+        detail["canvas_id"] = str(canvas_id)
+    if failure_code is not None:
+        detail["failure_code"] = failure_code
+    await write_tenant_audit(
+        tenant,
+        action=TenantAuditAction.AI_ANALYSIS_CONTEXT,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=account_id,
+        actor_employee_id=employee_id,
+        outcome=outcome,
+        denied_reason=failure_code,
+        target_type="analysis_conversation_context",
+        target_id=conversation_id,
+        detail=detail,
+    )
+
+
+async def upsert_conversation_context_in_tx(
+    tenant: AsyncSession,
+    *,
+    secret_box: SecretBox,
+    tenant_id: UUID,
+    conversation_id: UUID,
+    account_id: UUID,
+    employee_id: UUID,
+    run_id: UUID,
+    now: datetime,
+    write_plan: PendingContextWrite,
+) -> AnalysisContextSummary:
+    """在同一事务内加密写入会话级结构化多轮上下文，返回脱敏结构展示摘要。"""
+    ciphertext = encrypt_conversation_context(
+        secret_box,
+        write_plan.payload,
+        tenant_id=tenant_id,
+        conversation_id=conversation_id,
+        account_id=account_id,
+        employee_id=employee_id,
+    )
+    row = (
+        await tenant.execute(
+            select(AnalysisConversationContext)
+            .where(AnalysisConversationContext.conversation_id == conversation_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if row is None:
+        row = AnalysisConversationContext(
+            conversation_id=conversation_id,
+            account_id=account_id,
+            employee_id=employee_id,
+            canvas_id=write_plan.canvas_id,
+            base_version=write_plan.base_version,
+            base_digest=write_plan.base_digest,
+            catalog_digest=write_plan.catalog_digest,
+            source_versions=dict(write_plan.source_versions),
+            policy_version=write_plan.policy_version,
+            context_ciphertext=ciphertext,
+            last_run_id=run_id,
+            last_plan_id=write_plan.last_plan_id,
+            last_proposal_id=write_plan.last_proposal_id,
+            turn_count=write_plan.turn_count,
+            updated_at=now,
+            created_at=now,
+        )
+        tenant.add(row)
+    else:
+        row.canvas_id = write_plan.canvas_id
+        row.base_version = write_plan.base_version
+        row.base_digest = write_plan.base_digest
+        row.catalog_digest = write_plan.catalog_digest
+        row.source_versions = dict(write_plan.source_versions)
+        row.policy_version = write_plan.policy_version
+        row.context_ciphertext = ciphertext
+        row.last_run_id = run_id
+        row.last_plan_id = write_plan.last_plan_id
+        row.last_proposal_id = write_plan.last_proposal_id
+        row.turn_count = write_plan.turn_count
+        row.updated_at = now
+    await tenant.flush()
+    state = (
+        "clarification_pending"
+        if write_plan.payload.pending_clarification is not None
+        else "plan_pending"
+        if write_plan.payload.last_plan is not None and write_plan.payload.last_plan.state == "pending"
+        else "active"
+    )
+    await write_context_audit(
+        tenant,
+        conversation_id=conversation_id,
+        account_id=account_id,
+        employee_id=employee_id,
+        run_id=run_id,
+        state=state,
+        turn_count=write_plan.turn_count,
+        policy_version=write_plan.policy_version,
+        canvas_id=write_plan.canvas_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+    )
+    return build_context_summary(
+        write_plan.payload,
+        turn_count=write_plan.turn_count,
+        inherited=write_plan.inherited,
+        invalidated_reason=write_plan.invalidated_reason,
+    )
+
+
+async def _invalidate_context_and_reject(
+    tenant: AsyncSession,
+    *,
+    row: AnalysisConversationContext,
+    run_id: UUID,
+    live_policy_version: int,
+    now: datetime,
+    error_code: ErrorCode,
+    failure_code: str,
+    message: str,
+) -> NoReturn:
+    """回滚只读事务后在独立短写事务中作废过期/撤权上下文密文并写入拒绝审计，随即抛错阻止基于旧记忆续跑。"""
+    conv_id = row.conversation_id
+    account_id = row.account_id
+    employee_id = row.employee_id
+    canvas_id = row.canvas_id
+    turn_count = row.turn_count
+    await tenant.rollback()
+    async with tenant.begin():
+        locked = (
+            await tenant.execute(
+                select(AnalysisConversationContext)
+                .where(AnalysisConversationContext.conversation_id == conv_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if locked is not None:
+            locked.context_ciphertext = None
+            locked.base_digest = None
+            locked.catalog_digest = None
+            locked.source_versions = {}
+            locked.last_plan_id = None
+            locked.last_proposal_id = None
+            locked.policy_version = live_policy_version
+            locked.updated_at = now
+        await write_context_audit(
+            tenant,
+            conversation_id=conv_id,
+            account_id=account_id,
+            employee_id=employee_id,
+            run_id=run_id,
+            state="invalidated",
+            turn_count=turn_count,
+            policy_version=live_policy_version,
+            canvas_id=canvas_id,
+            outcome=TenantAuditOutcome.DENIED,
+            failure_code=failure_code,
+        )
+    raise AppError(error_code, message, detail={"reason": failure_code})
 
 
 async def write_plan_audit(
@@ -262,6 +484,11 @@ class AnalysisChat:
     confirmed_plan_id: UUID | None = None
     source_access_inputs: tuple[analysis_service.SourceAccessInput, ...] = ()
     purpose: analysis_service.ModelAccessPurpose = "structure_proposal"
+    context_write: PendingContextWrite | None = None
+    prior_turn_count: int = 0
+    inherited_context: bool = False
+    invalidated_context_reason: str | None = None
+    prior_context: AnalysisConversationContextPayload | None = None
 
     @property
     def question(self) -> str:
@@ -366,6 +593,11 @@ def _build_clarification_chat(
     available_dims: list[AnalysisFieldBinding],
     available_measures: list[AnalysisFieldBinding],
     retry_limit: int,
+    context_write: PendingContextWrite | None = None,
+    prior_turn_count: int = 0,
+    inherited_context: bool = False,
+    invalidated_context_reason: str | None = None,
+    prior_context: AnalysisConversationContextPayload | None = None,
 ) -> AnalysisChat:
     clarification = AnalysisClarification(
         status="clarification_needed",
@@ -394,6 +626,11 @@ def _build_clarification_chat(
         confirmed_plan_id=None,
         source_access_inputs=(),
         purpose="structure_proposal",
+        context_write=context_write,
+        prior_turn_count=prior_turn_count,
+        inherited_context=inherited_context,
+        invalidated_context_reason=invalidated_context_reason,
+        prior_context=prior_context,
     )
 
 
@@ -467,6 +704,34 @@ async def prepare_analysis_chat(
     confirmed_plan_base_digest: str | None = None
     confirmed_plan_catalog_digest: str | None = None
     confirmed_plan_source_versions: dict[str, int] | None = None
+    prior_turn_count = 0
+    prior_context: AnalysisConversationContextPayload | None = None
+    inherited_context = False
+    invalidated_context_reason: str | None = None
+    ctx_row: AnalysisConversationContext | None = None
+
+    if deps.conversation_id is not None and fresh.account_id is not None and fresh.employee_id is not None:
+        raw_ctx_row = await tenant.get(AnalysisConversationContext, deps.conversation_id)
+        if (
+            raw_ctx_row is not None
+            and raw_ctx_row.account_id == fresh.account_id
+            and raw_ctx_row.employee_id == fresh.employee_id
+        ):
+            ctx_row = raw_ctx_row
+            prior_turn_count = raw_ctx_row.turn_count
+            if raw_ctx_row.context_ciphertext is not None:
+                try:
+                    prior_context = decrypt_conversation_context(
+                        secret_box,
+                        raw_ctx_row.context_ciphertext,
+                        tenant_id=ctx.tenant_id,
+                        conversation_id=deps.conversation_id,
+                        account_id=fresh.account_id,
+                        employee_id=fresh.employee_id,
+                    )
+                except SecretBoxDecryptError, ValueError:
+                    prior_context = None
+                    invalidated_context_reason = "context_corrupted"
 
     if request.confirmed_plan_id is not None:
         # 已确认复杂方案续跑：严格校验归属/会话/状态/过期/策略版本/基线摘要/上游版本与可见字段，
@@ -641,139 +906,415 @@ async def prepare_analysis_chat(
         confirmed_plan_base_digest = current_base_digest
         confirmed_plan_catalog_digest = current_catalog_digest
         confirmed_plan_source_versions = dict(vocabulary.source_versions)
+        inherited_context = prior_turn_count > 0
     else:
         # 0. 先拦截 SQL/Python 注入、越权代码执行或试图绕过签章/保护的指令（不干扰既有合法「起草 SQL/Python/公式」）
         if inject_msg := detect_injection_or_unauthorized_code(request.question):
             raise AppError(ErrorCode.VALIDATION_FAILED, inject_msg)
 
-        # 先识别缺失业务维度、分母（如门店覆盖率缺目标门店全集分母）、时间口径或跨表匹配关系的提问，零模型调用直接澄清。
-        if question_clarification := detect_question_clarification(request.question):
-            available_dims: list[AnalysisFieldBinding] = []
-            available_measures: list[AnalysisFieldBinding] = []
-            if request.proposal is not None:
-                try:
-                    _, _, vocab = await analysis_service.proposal_input(fresh, tenant, canvas_id, request.proposal)
-                except KeyError, ValueError:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
-                available_dims, available_measures = _candidate_bindings_from_vocabulary(vocab.bindings)
-            else:
-                # 确认用户至少具备访问当前分析会话的基础权限
-                await analysis_service.analysis_snapshot(fresh, tenant, canvas_id)
-            return _build_clarification_chat(
-                question_clarification,
-                available_dims=available_dims,
-                available_measures=available_measures,
-                retry_limit=retry_limit,
-            )
+        # 0.5 检查当前会话是否存在有效多轮上下文，并区分澄清续接/增量追问 vs 独立新问
+        followup_resolved = False
+        anchor_node = (
+            next((n for n in request.proposal.draft.definition.nodes if n.id == request.proposal.anchor), None)
+            if request.proposal is not None
+            else None
+        )
+        skip_followup_for_anchored_fixed = (
+            anchor_node is not None
+            and anchor_node.type == "chart"
+            and bool(_ANCHORED_LINE_FIXED_RE.fullmatch(request.question.strip()))
+        ) or (
+            anchor_node is not None
+            and anchor_node.type == "aggregate"
+            and bool(_ANCHORED_SORT_FIXED_RE.fullmatch(request.question.strip()))
+        )
 
-        legacy_intent_error: AppError | None = None
-        parsed_intent: Intent | None = None
-        try:
-            parsed_intent, comparison = parse_question(request.question)
-        except AppError as exc:
-            legacy_intent_error = exc
-
-        intent: Intent
-        if parsed_intent is not None:
-            # 当用户未传汇总凭据且处于可编辑画布协作态发起「对比 A 和 B 的均价」类提问时，
-            # 不应被既有 facts 对比正则误吞而报缺凭据，应转入受控自然语言条件提案路径。
-            if (
-                parsed_intent == "facts"
-                and comparison is not None
-                and request.evidence is None
-                and request.proposal is not None
-                and any(k in request.question for k in ("对比", "比较"))
-            ):
-                intent = "nl_proposal"
-                comparison = None
-                field_spec = None
-            else:
-                intent = parsed_intent
-                field_spec = (
-                    parse_field_proposal_request(request.question) if intent in {"field_summary", "field_bar"} else None
-                )
-        elif request.proposal is not None:
-            # 协作编辑态：未命中固定句式时进入受控自然语言条件提案解析（经核准模型网关+批准代号协议，不再一刀切拒筛选）
-            intent = "nl_proposal"
-            field_spec = None
-        else:
-            assert legacy_intent_error is not None
-            raise legacy_intent_error
-
-        token = request.evidence if intent == "facts" else None
-
-        if intent in PROPOSAL_INTENTS:
+        if (
+            not skip_followup_for_anchored_fixed
+            and prior_context is not None
+            and ctx_row is not None
+            and is_followup_question(request.question, context=prior_context)
+        ):
             base = request.proposal
-            if not base:
-                raise AppError(ErrorCode.VALIDATION_FAILED, "请先选择提案数据集或已配置的本地文件节点")
+            if base is None:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "多轮追问或口径补全需要附带当前画布基线，请先选择数据源。")
             if await tenant.scalar(
                 select(AnalysisProposal.id).where(
-                    AnalysisProposal.conversation_id == deps.conversation_id, AnalysisProposal.turn_id == base.turn_id
+                    AnalysisProposal.conversation_id == deps.conversation_id,
+                    AnalysisProposal.turn_id == base.turn_id,
                 )
             ):
                 raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
             try:
                 catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, tenant, canvas_id, base)
+            except AppError as exc:
+                if exc.code in {ErrorCode.PERMISSION_DENIED, ErrorCode.NOT_FOUND}:
+                    await _invalidate_context_and_reject(
+                        tenant,
+                        row=ctx_row,
+                        run_id=deps.run_id,
+                        live_policy_version=fresh.grants.policy_version,
+                        now=now,
+                        error_code=ErrorCode.PERMISSION_DENIED,
+                        failure_code="context_dataset_revoked",
+                        message="上一轮分析依赖的数据集访问权限已撤销或不可用，历史对话上下文已自动作废，请重新发起分析。",
+                    )
+                if exc.code == ErrorCode.OBJECT_VERSION_CONFLICT:
+                    await _invalidate_context_and_reject(
+                        tenant,
+                        row=ctx_row,
+                        run_id=deps.run_id,
+                        live_policy_version=fresh.grants.policy_version,
+                        now=now,
+                        error_code=ErrorCode.OBJECT_VERSION_CONFLICT,
+                        failure_code="context_source_version_changed",
+                        message="上一轮分析依赖的数据集版本或字段策略已更新，历史对话上下文已自动作废，请重新打开画布后发起分析。",
+                    )
+                raise
             except KeyError, ValueError:
                 raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
-            if intent == "nl_proposal":
-                nl_resolution = analysis_service.analyze_nl_proposal_question(
-                    request.question,
-                    vocabulary=vocabulary,
-                    catalog=catalog,
-                )
-                if nl_resolution.clarification is not None:
-                    available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
-                    return _build_clarification_chat(
-                        nl_resolution.clarification,
-                        available_dims=available_dims,
-                        available_measures=available_measures,
-                        retry_limit=retry_limit,
-                    )
-                assert nl_resolution.hints is not None
-                nl_hints = nl_resolution.hints
-                value_literals = dict(nl_resolution.value_literals)
-            if intent in {"summary", "bar"} and not vocabulary.department_ref:
-                raise AppError(
-                    ErrorCode.VALIDATION_FAILED,
-                    "当前数据集没有可确认的部门维度，请改在画布中按实际业务维度手动添加分组汇总，或选择包含部门维度的数据集。",
-                )
-            if intent in {"field_summary", "field_bar"}:
-                if field_spec is None:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "未能解析业务字段绑定请求，请明确分组维度与统计方式")
-                group_ref, measure_ref, field_clarification = analysis_service.resolve_requested_field_bindings(
-                    vocabulary,
-                    group_field=field_spec.group_field,
-                    measure_field=field_spec.measure_field,
-                    operation=field_spec.operation,
-                )
-                if field_clarification is not None:
-                    available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
-                    return _build_clarification_chat(
-                        field_clarification,
-                        available_dims=available_dims,
-                        available_measures=available_measures,
-                        retry_limit=retry_limit,
-                    )
-                target_group_ref = group_ref
-                target_measure_ref = measure_ref
-                target_operation = field_spec.operation
-            if intent in {"join", "union", "lookup"}:
-                fixed_combine, combine_clarification = resolve_fixed_combine_plan(
-                    intent,  # type: ignore[arg-type]
-                    base=base,
-                    catalog=catalog,
-                    vocabulary=vocabulary,
-                )
-                if combine_clarification is not None:
-                    available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
-                    return _build_clarification_chat(
-                        combine_clarification,
-                        available_dims=available_dims,
-                        available_measures=available_measures,
-                        retry_limit=retry_limit,
-                    )
 
+            live_base_digest = context_base_digest(base)
+            live_catalog_digest = plan_catalog_digest(catalog, anchor, vocabulary)
+            accepted_candidate_digest = (
+                prior_context.last_proposal.candidate_digest if prior_context.last_proposal is not None else None
+            )
+            val_result = validate_context_consistency(
+                context=prior_context,
+                stored_canvas_id=ctx_row.canvas_id,
+                live_canvas_id=canvas_id,
+                stored_base_version=ctx_row.base_version,
+                live_base_version=base.draft.version,
+                stored_base_digest=ctx_row.base_digest,
+                live_base_digest=live_base_digest,
+                accepted_proposal_candidate_digest=accepted_candidate_digest,
+                live_draft_plan_digest=draft_candidate_digest(base),
+                stored_source_versions=ctx_row.source_versions,
+                live_source_versions=vocabulary.source_versions,
+                stored_policy_version=ctx_row.policy_version,
+                live_policy_version=fresh.grants.policy_version,
+                live_vocabulary=vocabulary,
+            )
+            if val_result.status == "revoked_field":
+                await _invalidate_context_and_reject(
+                    tenant,
+                    row=ctx_row,
+                    run_id=deps.run_id,
+                    live_policy_version=fresh.grants.policy_version,
+                    now=now,
+                    error_code=ErrorCode.PERMISSION_DENIED,
+                    failure_code="context_field_revoked",
+                    message="上一轮分析依赖的数据集或字段权限已变更或被隐藏，历史对话上下文已自动作废，请基于当前可见字段重新发起分析。",
+                )
+            if val_result.status == "baseline_drifted":
+                await _invalidate_context_and_reject(
+                    tenant,
+                    row=ctx_row,
+                    run_id=deps.run_id,
+                    live_policy_version=fresh.grants.policy_version,
+                    now=now,
+                    error_code=ErrorCode.OBJECT_VERSION_CONFLICT,
+                    failure_code="context_baseline_drifted",
+                    message=f"{val_result.detail}，历史对话上下文已自动作废，请基于当前画布重新发起分析。",
+                )
+
+            followup = resolve_multi_turn_followup(
+                request.question,
+                context=prior_context,
+                vocabulary=vocabulary,
+                catalog=catalog,
+            )
+            if followup.handled:
+                if followup.clarification is not None:
+                    available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
+                    next_pending: PendingClarificationState | None = (
+                        followup.updated_pending_clarification
+                        if followup.updated_pending_clarification is not None
+                        else prior_context.pending_clarification
+                    )
+                    next_payload = AnalysisConversationContextPayload(
+                        active_spec=prior_context.active_spec,
+                        pending_clarification=next_pending,
+                        last_plan=prior_context.last_plan,
+                        last_proposal=prior_context.last_proposal,
+                        bound_sources=dict(vocabulary.source_versions),
+                    )
+                    return _build_clarification_chat(
+                        followup.clarification,
+                        available_dims=available_dims,
+                        available_measures=available_measures,
+                        retry_limit=retry_limit,
+                        context_write=PendingContextWrite(
+                            payload=next_payload,
+                            canvas_id=canvas_id,
+                            base_version=base.draft.version,
+                            base_digest=live_base_digest,
+                            catalog_digest=live_catalog_digest,
+                            source_versions=dict(vocabulary.source_versions),
+                            policy_version=fresh.grants.policy_version,
+                            last_plan_id=ctx_row.last_plan_id,
+                            last_proposal_id=ctx_row.last_proposal_id,
+                            turn_count=prior_turn_count + 1,
+                            inherited=True,
+                        ),
+                        prior_turn_count=prior_turn_count,
+                        inherited_context=True,
+                        prior_context=prior_context,
+                    )
+                assert followup.hints is not None
+                intent = "nl_proposal"
+                field_spec = None
+                token = None
+                nl_hints = followup.hints
+                value_literals = dict(followup.value_literals)
+                inherited_context = True
+                followup_resolved = True
+
+        def _make_clarification_write(
+            prompt: ClarificationPrompt,
+            *,
+            clar_base: ProposalBase | None,
+            clar_catalog: Catalog | None,
+            clar_anchor: str | None,
+            clar_vocab: Vocabulary | None,
+        ) -> PendingContextWrite:
+            pending_state = build_pending_clarification_state(
+                question=request.question,
+                reason_code=prompt.reason_code,
+                missing_items=prompt.missing_items,
+                vocabulary=clar_vocab,
+            )
+            src_versions = dict(clar_vocab.source_versions) if clar_vocab is not None else {}
+            payload = AnalysisConversationContextPayload(
+                active_spec=None,
+                pending_clarification=pending_state,
+                last_plan=None,
+                last_proposal=None,
+                bound_sources=src_versions,
+            )
+            return PendingContextWrite(
+                payload=payload,
+                canvas_id=canvas_id,
+                base_version=clar_base.draft.version if clar_base is not None else None,
+                base_digest=context_base_digest(clar_base),
+                catalog_digest=(
+                    plan_catalog_digest(clar_catalog, clar_anchor, clar_vocab)
+                    if clar_catalog is not None and clar_vocab is not None
+                    else None
+                ),
+                source_versions=src_versions,
+                policy_version=fresh.grants.policy_version,
+                last_plan_id=None,
+                last_proposal_id=None,
+                turn_count=prior_turn_count + 1,
+                inherited=False,
+                invalidated_reason=invalidated_context_reason,
+            )
+
+        if not followup_resolved:
+            # 先识别缺失业务维度、分母（如门店覆盖率缺分母）、时间口径或跨表匹配关系的提问，零模型调用直接澄清。
+            if question_clarification := detect_question_clarification(request.question):
+                available_dims: list[AnalysisFieldBinding] = []
+                available_measures: list[AnalysisFieldBinding] = []
+                clar_catalog: Catalog | None = None
+                clar_anchor: str | None = None
+                clar_vocab = None
+                if request.proposal is not None:
+                    try:
+                        clar_catalog, clar_anchor, clar_vocab = await analysis_service.proposal_input(
+                            fresh, tenant, canvas_id, request.proposal
+                        )
+                    except KeyError, ValueError:
+                        raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+                    available_dims, available_measures = _candidate_bindings_from_vocabulary(clar_vocab.bindings)
+                else:
+                    # 确认用户至少具备访问当前分析会话的基础权限
+                    await analysis_service.analysis_snapshot(fresh, tenant, canvas_id)
+                return _build_clarification_chat(
+                    question_clarification,
+                    available_dims=available_dims,
+                    available_measures=available_measures,
+                    retry_limit=retry_limit,
+                    context_write=_make_clarification_write(
+                        question_clarification,
+                        clar_base=request.proposal,
+                        clar_catalog=clar_catalog,
+                        clar_anchor=clar_anchor,
+                        clar_vocab=clar_vocab,
+                    ),
+                    prior_turn_count=prior_turn_count,
+                    invalidated_context_reason=invalidated_context_reason,
+                    prior_context=prior_context,
+                )
+
+            legacy_intent_error: AppError | None = None
+            parsed_intent: Intent | None = None
+            try:
+                parsed_intent, comparison = parse_question(request.question)
+            except AppError as exc:
+                legacy_intent_error = exc
+
+            if parsed_intent is not None:
+                # 当用户未传汇总凭据且处于可编辑画布协作态发起「对比 A 和 B 的均价」类提问时，
+                # 不应被既有 facts 对比正则误吞而报缺凭据，应转入受控自然语言条件提案路径。
+                if (
+                    parsed_intent == "facts"
+                    and comparison is not None
+                    and request.evidence is None
+                    and request.proposal is not None
+                    and any(k in request.question for k in ("对比", "比较"))
+                ):
+                    intent = "nl_proposal"
+                    comparison = None
+                    field_spec = None
+                else:
+                    intent = parsed_intent
+                    field_spec = (
+                        parse_field_proposal_request(request.question)
+                        if intent in {"field_summary", "field_bar"}
+                        else None
+                    )
+            elif request.proposal is not None:
+                # 协作编辑态：未命中固定句式时进入受控自然语言条件提案解析（经核准模型网关与批准代号协议）
+                intent = "nl_proposal"
+                field_spec = None
+            else:
+                assert legacy_intent_error is not None
+                raise legacy_intent_error
+
+            token = request.evidence if intent == "facts" else None
+
+        if intent in PROPOSAL_INTENTS:
+            if not followup_resolved:
+                base = request.proposal
+                if not base:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先选择提案数据集或已配置的本地文件节点")
+                if await tenant.scalar(
+                    select(AnalysisProposal.id).where(
+                        AnalysisProposal.conversation_id == deps.conversation_id,
+                        AnalysisProposal.turn_id == base.turn_id,
+                    )
+                ):
+                    raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
+                try:
+                    catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, tenant, canvas_id, base)
+                except KeyError, ValueError:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+                if prior_context is not None and ctx_row is not None and invalidated_context_reason is None:
+                    standalone_check = validate_context_consistency(
+                        context=prior_context,
+                        stored_canvas_id=ctx_row.canvas_id,
+                        live_canvas_id=canvas_id,
+                        stored_base_version=ctx_row.base_version,
+                        live_base_version=base.draft.version,
+                        stored_base_digest=ctx_row.base_digest,
+                        live_base_digest=context_base_digest(base),
+                        accepted_proposal_candidate_digest=(
+                            prior_context.last_proposal.candidate_digest
+                            if prior_context.last_proposal is not None
+                            else None
+                        ),
+                        live_draft_plan_digest=draft_candidate_digest(base),
+                        stored_source_versions=ctx_row.source_versions,
+                        live_source_versions=vocabulary.source_versions,
+                        stored_policy_version=ctx_row.policy_version,
+                        live_policy_version=fresh.grants.policy_version,
+                        live_vocabulary=vocabulary,
+                    )
+                    if standalone_check.status != "valid":
+                        invalidated_context_reason = standalone_check.status
+                if intent == "nl_proposal":
+                    nl_resolution = analysis_service.analyze_nl_proposal_question(
+                        request.question,
+                        vocabulary=vocabulary,
+                        catalog=catalog,
+                    )
+                    if nl_resolution.clarification is not None:
+                        available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
+                        return _build_clarification_chat(
+                            nl_resolution.clarification,
+                            available_dims=available_dims,
+                            available_measures=available_measures,
+                            retry_limit=retry_limit,
+                            context_write=_make_clarification_write(
+                                nl_resolution.clarification,
+                                clar_base=base,
+                                clar_catalog=catalog,
+                                clar_anchor=anchor,
+                                clar_vocab=vocabulary,
+                            ),
+                            prior_turn_count=prior_turn_count,
+                            invalidated_context_reason=invalidated_context_reason,
+                            prior_context=prior_context,
+                        )
+                    assert nl_resolution.hints is not None
+                    nl_hints = nl_resolution.hints
+                    value_literals = dict(nl_resolution.value_literals)
+                if intent in {"summary", "bar"} and not vocabulary.department_ref:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "当前数据集没有可确认的部门维度，请改在画布中按实际业务维度手动添加分组汇总，或选择包含部门维度的数据集。",
+                    )
+                if intent in {"field_summary", "field_bar"}:
+                    if field_spec is None:
+                        raise AppError(
+                            ErrorCode.VALIDATION_FAILED, "未能解析业务字段绑定请求，请明确分组维度与统计方式"
+                        )
+                    group_ref, measure_ref, field_clarification = analysis_service.resolve_requested_field_bindings(
+                        vocabulary,
+                        group_field=field_spec.group_field,
+                        measure_field=field_spec.measure_field,
+                        operation=field_spec.operation,
+                    )
+                    if field_clarification is not None:
+                        available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
+                        return _build_clarification_chat(
+                            field_clarification,
+                            available_dims=available_dims,
+                            available_measures=available_measures,
+                            retry_limit=retry_limit,
+                            context_write=_make_clarification_write(
+                                field_clarification,
+                                clar_base=base,
+                                clar_catalog=catalog,
+                                clar_anchor=anchor,
+                                clar_vocab=vocabulary,
+                            ),
+                            prior_turn_count=prior_turn_count,
+                            invalidated_context_reason=invalidated_context_reason,
+                            prior_context=prior_context,
+                        )
+                    target_group_ref = group_ref
+                    target_measure_ref = measure_ref
+                    target_operation = field_spec.operation
+                if intent in {"join", "union", "lookup"}:
+                    fixed_combine, combine_clarification = resolve_fixed_combine_plan(
+                        intent,  # type: ignore[arg-type]
+                        base=base,
+                        catalog=catalog,
+                        vocabulary=vocabulary,
+                    )
+                    if combine_clarification is not None:
+                        available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
+                        return _build_clarification_chat(
+                            combine_clarification,
+                            available_dims=available_dims,
+                            available_measures=available_measures,
+                            retry_limit=retry_limit,
+                            context_write=_make_clarification_write(
+                                combine_clarification,
+                                clar_base=base,
+                                clar_catalog=catalog,
+                                clar_anchor=anchor,
+                                clar_vocab=vocabulary,
+                            ),
+                            prior_turn_count=prior_turn_count,
+                            invalidated_context_reason=invalidated_context_reason,
+                            prior_context=prior_context,
+                        )
+
+            assert base is not None
+            assert vocabulary is not None
             # Q18：复杂分析任务默认先返回结构化方案大纲，不调用模型、不写入可执行提案，待人工确认后再执行。
             complexity_reasons = assess_plan_complexity(
                 intent,
@@ -814,12 +1355,14 @@ async def prepare_analysis_chat(
                     target_measure_ref=target_measure_ref,
                     target_operation=target_operation,  # type: ignore[arg-type]
                 )
+                pending_base_digest = plan_base_digest(base)
+                pending_catalog_digest = plan_catalog_digest(catalog, anchor, vocabulary)
                 pending_plan = PendingAnalysisPlan(
                     plan_id=plan_id,
                     outline=outline,
                     base=base,
-                    base_digest=plan_base_digest(base),
-                    catalog_digest=plan_catalog_digest(catalog, anchor, vocabulary),
+                    base_digest=pending_base_digest,
+                    catalog_digest=pending_catalog_digest,
                     source_versions=dict(vocabulary.source_versions),
                     policy_version=fresh.grants.policy_version,
                     intent=intent,
@@ -833,6 +1376,33 @@ async def prepare_analysis_chat(
                     _noop_check,
                     retry_limit=retry_limit,
                 )
+                # 待确认方案阶段保留上轮已确认 active_spec 与待澄清缺口，仅记录最新 pending plan 引用
+                preserved_active = (
+                    prior_context.active_spec
+                    if (prior_context is not None and invalidated_context_reason is None)
+                    else None
+                )
+                preserved_clar = (
+                    prior_context.pending_clarification
+                    if (prior_context is not None and invalidated_context_reason is None)
+                    else None
+                )
+                preserved_prop = (
+                    prior_context.last_proposal
+                    if (prior_context is not None and invalidated_context_reason is None)
+                    else None
+                )
+                plan_ctx_payload = AnalysisConversationContextPayload(
+                    active_spec=preserved_active,
+                    pending_clarification=preserved_clar,
+                    last_plan=LastPlanSummary(
+                        plan_id=plan_id,
+                        state="pending",
+                        step_labels=tuple(step.action_label for step in outline.steps),
+                    ),
+                    last_proposal=preserved_prop,
+                    bound_sources=dict(vocabulary.source_versions),
+                )
                 return AnalysisChat(
                     turn=placeholder_turn,
                     base=None,
@@ -844,6 +1414,24 @@ async def prepare_analysis_chat(
                     confirmed_plan_id=None,
                     source_access_inputs=vocabulary.source_access_inputs,
                     purpose="structure_proposal",
+                    context_write=PendingContextWrite(
+                        payload=plan_ctx_payload,
+                        canvas_id=canvas_id,
+                        base_version=base.draft.version,
+                        base_digest=context_base_digest(base),
+                        catalog_digest=pending_catalog_digest,
+                        source_versions=dict(vocabulary.source_versions),
+                        policy_version=fresh.grants.policy_version,
+                        last_plan_id=plan_id,
+                        last_proposal_id=ctx_row.last_proposal_id if ctx_row is not None else None,
+                        turn_count=prior_turn_count + 1,
+                        inherited=inherited_context,
+                        invalidated_reason=invalidated_context_reason,
+                    ),
+                    prior_turn_count=prior_turn_count,
+                    inherited_context=inherited_context,
+                    invalidated_context_reason=invalidated_context_reason,
+                    prior_context=prior_context,
                 )
 
             source_access_inputs = vocabulary.source_access_inputs
@@ -959,4 +1547,8 @@ async def prepare_analysis_chat(
         confirmed_plan_id=confirmed_plan_id,
         source_access_inputs=source_access_inputs,
         purpose=purpose,
+        prior_turn_count=prior_turn_count,
+        inherited_context=inherited_context,
+        invalidated_context_reason=invalidated_context_reason,
+        prior_context=prior_context,
     )

@@ -102,6 +102,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_runs",
         "analysis_proposals",
         "analysis_plan_confirmations",
+        "analysis_conversation_contexts",
         "analysis_canvas_datasets",
         "analysis_node_comments",
         "analysis_canvas_versions",

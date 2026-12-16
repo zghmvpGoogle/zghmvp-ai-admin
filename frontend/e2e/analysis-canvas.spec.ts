@@ -1084,6 +1084,190 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await page.unroute(`**/api/v1/tenant/ai/analysis/conversations/${planConvId}/chat`)
     await page.unroute(`**/api/v1/tenant/analysis/proposals/${planConvId}`)
 
+    // 4c. Q2-07 多轮上下文状态条、口径澄清续接与亮暗双视口零横向溢出检查
+    const ctxConvId = randomUUID()
+    let ctxTurn = 0
+    await page.route('**/api/v1/tenant/ai/analysis/conversations', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 201,
+          json: { conversation_id: ctxConvId, created_at: '2026-12-16T12:05:00Z' },
+        })
+        return
+      }
+      await route.continue()
+    })
+    await page.route(`**/api/v1/tenant/ai/analysis/conversations/${ctxConvId}/chat`, async (route) => {
+      ctxTurn += 1
+      const body = route.request().postDataJSON() as {
+        question?: string
+        proposal?: { turn_id?: string; draft?: { dataset_versions?: Record<string, number> } }
+      }
+      if (ctxTurn === 1) {
+        const chunks = [
+          `data: ${JSON.stringify({ type: 'start', messageId: 'm-ctx-1' })}\n\n`,
+          `data: ${JSON.stringify({
+            type: 'data-analysis-clarification',
+            data: {
+              status: 'clarification_needed',
+              reason_code: 'missing_denominator',
+              missing_items: ['分组维度', '比率分母全集字段'],
+              clarification_questions: ['请明确分组维度与目标门店分母字段。'],
+              available_dimensions: [
+                {
+                  source_node_id: null,
+                  dataset_id: null,
+                  source_kind: 'external',
+                  port: 'output',
+                  field_id: 'city',
+                  column: 'city',
+                  label: '城市',
+                  role: 'dimension',
+                  usage: 'available_dimension',
+                },
+              ],
+              available_measures: [
+                {
+                  source_node_id: null,
+                  dataset_id: null,
+                  source_kind: 'external',
+                  port: 'output',
+                  field_id: 'target_stores',
+                  column: 'target_stores',
+                  label: '目标门店数',
+                  role: 'measure',
+                  usage: 'available_measure',
+                },
+              ],
+            },
+          })}\n\n`,
+          `data: ${JSON.stringify({
+            type: 'data-analysis-context',
+            data: {
+              turn_count: 1,
+              inherited_from_previous: false,
+              active_summary: ['待澄清口径：门店覆盖率', '待补充：分组维度、比率分母全集字段'],
+              pending_clarification_reason: 'missing_denominator',
+              context_invalidated_reason: null,
+            },
+          })}\n\n`,
+          `data: ${JSON.stringify({
+            type: 'data-analysis-answer',
+            data: {
+              run_id: randomUUID(),
+              text: '请先补充覆盖率的分组维度与分母字段。',
+              status: 'clarification_needed',
+            },
+          })}\n\n`,
+          `data: ${JSON.stringify({ type: 'finish' })}\n\n`,
+          'data: [DONE]\n\n',
+        ]
+        await route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' },
+          body: chunks.join(''),
+        })
+        return
+      }
+      expect(body.proposal?.turn_id).toBeTruthy()
+      const sourceVersions = Object.fromEntries(
+        Object.entries(body.proposal?.draft?.dataset_versions ?? {}).map(([k, v]) => [`dataset:${k}`, v]),
+      )
+      const chunks = [
+        `data: ${JSON.stringify({ type: 'start', messageId: 'm-ctx-2' })}\n\n`,
+        `data: ${JSON.stringify({
+          type: 'data-analysis-plan-outline',
+          data: {
+            plan_id: randomUUID(),
+            turn_id: body.proposal?.turn_id ?? 'turn-ctx-2',
+            status: 'pending',
+            expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+            base_version: 1,
+            plan_revision: null,
+            source_versions: sourceVersions,
+            complexity_reasons: ['包含比率后计算步骤，需先确认分子、分母口径及重复采集风险'],
+            steps: [
+              {
+                step_no: 1,
+                node_type: 'aggregate',
+                action_label: '分组汇总',
+                summary: '按城市统计记录数与目标门店数求和',
+              },
+              { step_no: 2, node_type: 'post_calc', action_label: '比率计算', summary: '计算分子与分母比值' },
+            ],
+            sources: [
+              { source_code: 'D1', label: '采价数据集', source_kind: 'external', protected: false, version: 1 },
+            ],
+            field_bindings: [],
+            methodology_notes: ['分子采用记录计数，分母采用目标门店数求和。'],
+            required_model_access_level: 'schema',
+            risk_warnings: ['若原始表含重复采集会导致分子虚高，请先确认是否按采集编号去重。'],
+          },
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          type: 'data-analysis-context',
+          data: {
+            turn_count: 2,
+            inherited_from_previous: true,
+            active_summary: ['分组：城市', '比值：记录计数 / 目标门店数'],
+            pending_clarification_reason: null,
+            context_invalidated_reason: null,
+          },
+        })}\n\n`,
+        `data: ${JSON.stringify({
+          type: 'data-analysis-answer',
+          data: {
+            run_id: randomUUID(),
+            text: '已承接上轮口径并生成覆盖率待确认方案。',
+            status: 'plan_confirmation_required',
+          },
+        })}\n\n`,
+        `data: ${JSON.stringify({ type: 'finish' })}\n\n`,
+        'data: [DONE]\n\n',
+      ]
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' },
+        body: chunks.join(''),
+      })
+    })
+
+    await chatToggle.click()
+    await expect(chatDrawer).toBeVisible({ timeout: 10000 })
+    await chatDrawer.getByRole('button', { name: '新对话', exact: true }).click()
+    await chatDrawer.getByTestId('ai-sender-input').fill('门店覆盖率')
+    await chatDrawer.getByTestId('ai-sender-input').press('Enter')
+
+    const clarCard = chatDrawer.getByRole('region', { name: '口径澄清' })
+    await expect(clarCard).toBeVisible({ timeout: 15000 })
+    const ctxBanner = chatDrawer.getByRole('region', { name: '多轮分析上下文' })
+    await expect(ctxBanner).toBeVisible({ timeout: 15000 })
+    await expect(ctxBanner).toContainText('待补充口径')
+
+    await clarCard.getByRole('button', { name: '城市' }).click()
+    await clarCard.getByRole('button', { name: '目标门店数' }).click()
+    await expect(chatDrawer.getByTestId('ai-sender-input')).toHaveValue('按 city 统计，分母用 target_stores')
+    await chatDrawer.getByTestId('ai-sender-input').press('Enter')
+
+    await expect(ctxBanner).toContainText('已承接上轮', { timeout: 15000 })
+    await expect(ctxBanner).toContainText('比值：记录计数 / 目标门店数')
+    await expect(chatDrawer.getByRole('region', { name: '分析方案确认卡片' })).toContainText('比率计算')
+
+    for (const width of [1440, 1080]) {
+      await page.setViewportSize({ width, height: 900 })
+      if (width === 1080) await page.getByRole('button', { name: '切换至暗色模式' }).click()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await shot(`q2-07-multi-turn-context-${String(width)}`)
+    }
+    await page.getByRole('button', { name: '切换至亮色模式' }).click()
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await chatDrawer.getByRole('button', { name: '新对话', exact: true }).click()
+    await expect(chatDrawer.getByRole('region', { name: '多轮分析上下文' })).toHaveCount(0)
+
+    await chatToggle.click()
+    await page.unroute('**/api/v1/tenant/ai/analysis/conversations')
+    await page.unroute(`**/api/v1/tenant/ai/analysis/conversations/${ctxConvId}/chat`)
+
     // 5. 画布库直接运行已有个人草稿：正式版运行 + 提示未恢复草稿 + 恢复后继续编辑无 409
     await button('新建').click()
     await dialog.getByRole('button', { name: '继续切换' }).click()

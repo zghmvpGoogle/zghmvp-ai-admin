@@ -174,6 +174,8 @@ def _referenced_source_codes(nl_hints: NlPlanHints) -> set[str]:
         refs.extend((nl_hints.join.left_key, nl_hints.join.right_key))
     if nl_hints.measure:
         refs.append(nl_hints.measure)
+    if nl_hints.second_measure:
+        refs.append(nl_hints.second_measure)
     if nl_hints.sort_column and not nl_hints.sort_column.startswith("M"):
         refs.append(nl_hints.sort_column)
     for ref in refs:
@@ -193,6 +195,7 @@ def _count_nl_stages(nl_hints: NlPlanHints) -> int:
         + (1 if nl_hints.wants_split and not nl_hints.filters else 0)
         + (1 if nl_hints.dedup_keys else 0)
         + (1 if nl_hints.agg_op is not None else 0)
+        + (1 if nl_hints.wants_ratio else 0)
         + (1 if nl_hints.sort_descending is not None else 0)
         + (1 if nl_hints.chart_type is not None else 0)
         + (1 if nl_hints.wants_output else 0)
@@ -226,6 +229,8 @@ def assess_plan_complexity(
         reasons.append("包含多分支对比或条件分流合并，需先确认分支条件与合并口径")
     if nl_hints.dedup_keys:
         reasons.append("包含去重清洗步骤，需先确认去重主键、保留排序依据及与筛选的执行顺序")
+    if nl_hints.wants_ratio:
+        reasons.append("包含覆盖率/比值衍生计算，需先确认分子分母聚合口径及重复采集风险，禁止未经确认直接生成提案")
     stage_count = _count_nl_stages(nl_hints)
     if stage_count >= 3:
         reasons.append(f"包含 {stage_count} 个连续分析步骤的多步流水线，需先确认步骤顺序与统计口径")
@@ -691,20 +696,55 @@ def build_plan_outline(
                 add_binding(g, "group_by")
             if nl_hints.measure:
                 add_binding(nl_hints.measure, "measure")
+            if nl_hints.second_measure:
+                add_binding(nl_hints.second_measure, "measure")
             group_text = "、".join(_display_field(g, vocabulary) for g in nl_hints.group_by) or "全表"
             agg_text = _AGG_LABELS.get(nl_hints.agg_op, nl_hints.agg_op)
             measure_text = _display_field(nl_hints.measure, vocabulary) if nl_hints.measure else "记录"
-            add_step("aggregate", "分组汇总", f"按 {group_text} 计算 {measure_text} 的{agg_text}")
-            if nl_hints.agg_op == "avg":
+            if nl_hints.second_agg_op is not None:
+                second_agg_text = _AGG_LABELS.get(nl_hints.second_agg_op, nl_hints.second_agg_op)
+                second_measure_text = (
+                    _display_field(nl_hints.second_measure, vocabulary) if nl_hints.second_measure else "记录"
+                )
+                add_step(
+                    "aggregate",
+                    "双指标分组汇总",
+                    (
+                        f"按 {group_text} 计算分子（{measure_text} 的{agg_text}）"
+                        f"与分母（{second_measure_text} 的{second_agg_text}）"
+                    ),
+                )
                 methodology_notes.append(
-                    f"汇总口径：按 {group_text} 对上游有效记录等权计算 {measure_text} 平均值"
-                    "（未隐式引入其他加权权重）。"
+                    f"汇总口径：按 {group_text} 分别计算分子（{measure_text}{agg_text}）"
+                    f"与分母（{second_measure_text}{second_agg_text}）。"
                 )
             else:
-                methodology_notes.append(f"汇总口径：按 {group_text} 计算 {measure_text} 的{agg_text}。")
+                add_step("aggregate", "分组汇总", f"按 {group_text} 计算 {measure_text} 的{agg_text}")
+                if nl_hints.agg_op == "avg":
+                    methodology_notes.append(
+                        f"汇总口径：按 {group_text} 对上游有效记录等权计算 {measure_text} 平均值"
+                        "（未隐式引入其他加权权重）。"
+                    )
+                else:
+                    methodology_notes.append(f"汇总口径：按 {group_text} 计算 {measure_text} 的{agg_text}。")
+
+        if nl_hints.wants_ratio:
+            add_step("post_calc", "计算比值/覆盖率", "基于分子汇总与分母汇总计算比值（M1 / M2）")
+            methodology_notes.append("比值口径：采用分子汇总除以分母汇总计算（分母为零时自动返回空值，禁止凭空补数）。")
+            if nl_hints.agg_op == "count" and nl_hints.measure is None:
+                risk_warnings.append(
+                    "分子当前按分组有效记录行数（count）统计，未隐式认定每行对应唯一门店；"
+                    "若存在重复采集记录，请先按门店编号去重或改指定明确的覆盖门店数列，以免覆盖率虚高。"
+                )
+            if nl_hints.second_agg_op == "sum" and nl_hints.second_measure is not None:
+                denom_name = _display_field(nl_hints.second_measure, vocabulary)
+                risk_warnings.append(
+                    f"分母当前按 {denom_name} 求和（sum）汇总；若 {denom_name} 为城市/区域级定额在多行重复出现，"
+                    "直接求和会导致分母放大并产出伪覆盖率，请确认该列可逐行加总或先修改方案明确口径。"
+                )
 
         if nl_hints.sort_descending is not None:
-            sort_target = nl_hints.sort_column or "M1"
+            sort_target = nl_hints.sort_column or ("M3" if nl_hints.wants_ratio else "M1")
             if not sort_target.startswith("M"):
                 add_binding(sort_target, "sort")
             dir_label = "从高到低降序" if nl_hints.sort_descending else "从低到高升序"

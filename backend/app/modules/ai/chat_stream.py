@@ -25,7 +25,13 @@ from starlette.responses import StreamingResponse
 from starlette.types import Receive, Scope, Send
 
 from app.ai.agent import AiRunDeps
-from app.ai.protocol import AiErrorPayload, AnalysisAnswer, AnalysisClarification, AnalysisProposal
+from app.ai.protocol import (
+    AiErrorPayload,
+    AnalysisAnswer,
+    AnalysisClarification,
+    AnalysisContextSummary,
+    AnalysisProposal,
+)
 from app.ai.tools.registry import verify_live_ai_session_state
 from app.auth.sessions import SESSION_CHANGED_CHANNEL
 from app.core.cancellation import await_completion
@@ -291,6 +297,11 @@ async def analysis_event_stream(stream: AsyncGenerator[BaseChunk], *, run_id: UU
             elif isinstance(event, DataChunk) and event.type == "data-analysis-proposal":
                 yield DataChunk(
                     type=event.type, data=AnalysisProposal.model_validate(event.data).model_dump(mode="json")
+                )
+            elif isinstance(event, DataChunk) and event.type == "data-analysis-context":
+                yield DataChunk(
+                    type=event.type,
+                    data=AnalysisContextSummary.model_validate(event.data).model_dump(mode="json"),
                 )
             elif isinstance(event, DataChunk) and event.type == "data-analysis-answer":
                 checked = AnalysisAnswer.model_validate(event.data)

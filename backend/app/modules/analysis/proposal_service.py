@@ -340,6 +340,8 @@ async def proposal_input(
         }
     )
     columns["M1"] = "total"
+    columns["M2"] = "denominator_total"
+    columns["M3"] = "ratio"
     parameters = {f"P{i}": p.name for i, p in enumerate(draft.parameters, 1)}
     return (
         catalog,

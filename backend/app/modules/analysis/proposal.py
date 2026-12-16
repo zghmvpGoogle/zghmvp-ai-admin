@@ -148,11 +148,29 @@ def _configure(
                 "on_conflict": on_conflict,
                 "output_prefix": "matched",
             }
-        case Summary(groups=groups, operation=operation, column=column, display=display):
+        case Summary(
+            groups=groups,
+            operation=operation,
+            column=column,
+            second_operation=second_operation,
+            second_column=second_column,
+            display=display,
+        ):
+            measures: list[dict[str, Any]] = [
+                {"op": operation, "column": columns[column] if column else None, "alias": "total"}
+            ]
+            if second_operation is not None:
+                measures.append(
+                    {
+                        "op": second_operation,
+                        "column": columns[second_column] if second_column else None,
+                        "alias": "denominator_total",
+                    }
+                )
             config = {
                 "groups": [columns[g] for g in groups],
                 "display": display,
-                "measures": [{"op": operation, "column": columns[column] if column else None, "alias": "total"}],
+                "measures": measures,
             }
         case Chart(chart_type=chart, axis=axis, measures=measures):
             config = {
@@ -237,6 +255,8 @@ def _check_department_proposal(
                 or op.config.groups[0] not in allowed_refs
                 or op.config.operation != expected_op
                 or op.config.column is not None
+                or op.config.second_operation is not None
+                or op.config.second_column is not None
             ):
                 raise ValueError("按部门汇总只能使用主来源已确认的部门维度与对应统计方式")
             aggregates.append(nid)
@@ -329,6 +349,8 @@ def _check_field_bound_proposal(
                 or op.config.groups[0] not in allowed_group_refs
                 or op.config.operation != target_operation
                 or op.config.column not in allowed_measure_refs
+                or op.config.second_operation is not None
+                or op.config.second_column is not None
             ):
                 raise ValueError("业务维度汇总必须严格绑定已确认的字段与统计方式，禁止猜测其他字段")
             aggregates.append(nid)
@@ -782,6 +804,7 @@ def _check_nl_proposal(
     added_dedups: list[tuple[str, Deduplicate]] = []
     added_org_matches: list[tuple[str, OrgMatch]] = []
     added_aggs: list[tuple[str, Summary]] = []
+    added_ratios: list[tuple[str, Ratio]] = []
     added_sorts: list[tuple[str, Sort]] = []
     added_charts: list[tuple[str, Chart]] = []
     added_outputs: list[tuple[str, Output]] = []
@@ -815,6 +838,8 @@ def _check_nl_proposal(
             added_org_matches.append((nid, cfg))
         elif isinstance(cfg, Summary):
             added_aggs.append((nid, cfg))
+        elif isinstance(cfg, Ratio):
+            added_ratios.append((nid, cfg))
         elif isinstance(cfg, Sort):
             added_sorts.append((nid, cfg))
         elif isinstance(cfg, Chart):
@@ -1053,11 +1078,15 @@ def _check_nl_proposal(
             tuple(_norm_primary_code(g) for g in nl_hints.group_by),
             nl_hints.agg_op,
             _norm_primary_code(nl_hints.measure),
+            nl_hints.second_agg_op,
+            _norm_primary_code(nl_hints.second_measure),
         )
         actual_agg = (
             tuple(_norm_primary_code(g) for g in agg_cfg.groups),
             agg_cfg.operation,
             _norm_primary_code(agg_cfg.column),
+            agg_cfg.second_operation,
+            _norm_primary_code(agg_cfg.second_column),
         )
         if actual_agg != expected_agg:
             raise ValueError("提案分组汇总必须严格绑定已确认的业务维度、度量与统计方式，禁止猜测其他字段")
@@ -1071,7 +1100,25 @@ def _check_nl_proposal(
     elif added_aggs:
         raise ValueError("未请求分组汇总时禁止擅自添加 aggregate 节点")
 
+    # 阶段 4.5：比值/覆盖率后置计算（post_calc）
+    if nl_hints.wants_ratio:
+        if len(added_ratios) != 1:
+            raise ValueError("比值/覆盖率提案必须恰好包含一个 post_calc 计算比值节点")
+        ratio_id, ratio_cfg = added_ratios[0]
+        if ratio_cfg.numerator != "M1" or ratio_cfg.denominator != "M2":
+            raise ValueError("计算比值节点必须严格使用分子 M1 与分母 M2")
+        _require_single_input(
+            ratio_id,
+            stage_heads,
+            err_msg="计算比值节点必须直接连接分组汇总节点输出",
+        )
+        verified_nodes.add(ratio_id)
+        stage_heads = {(ratio_id, "output")}
+    elif added_ratios:
+        raise ValueError("未请求比值计算时禁止擅自添加 post_calc 节点")
+
     # 阶段 5：排序（sort：同时严格核验排序字段、排序方向与入边来源）
+    default_metric_ref = "M3" if nl_hints.wants_ratio else "M1"
     if nl_hints.sort_descending is not None:
         if len(added_sorts) != 1:
             raise ValueError("提案必须恰好包含一个排序节点")
@@ -1079,7 +1126,7 @@ def _check_nl_proposal(
         expected_sort_col = (
             _norm_primary_code(nl_hints.sort_column)
             if nl_hints.sort_column is not None
-            else ("M1" if nl_hints.agg_op is not None else None)
+            else (default_metric_ref if nl_hints.agg_op is not None else None)
         )
         if sort_cfg.descending != nl_hints.sort_descending:
             raise ValueError("提案排序方向与用户要求不一致")
@@ -1099,8 +1146,8 @@ def _check_nl_proposal(
         allowed_axes = {_norm_primary_code(g) for g in nl_hints.group_by} if nl_hints.group_by else {None}
         if chart_cfg.chart_type != nl_hints.chart_type or _norm_primary_code(chart_cfg.axis) not in allowed_axes:
             raise ValueError("提案图表类型或横轴与已确认业务维度不一致")
-        if nl_hints.agg_op is not None and chart_cfg.measures != ["M1"]:
-            raise ValueError("提案图表度量必须引用本次汇总指标 M1")
+        if nl_hints.agg_op is not None and chart_cfg.measures != [default_metric_ref]:
+            raise ValueError(f"提案图表度量必须引用本次汇总指标 {default_metric_ref}")
         _require_single_input(chart_id, stage_heads, err_msg="图表节点必须承接上游汇总或排序节点输出")
         verified_nodes.add(chart_id)
         stage_heads = {(chart_id, "output")}
