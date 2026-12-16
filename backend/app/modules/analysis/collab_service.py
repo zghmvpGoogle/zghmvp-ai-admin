@@ -386,7 +386,6 @@ async def heartbeat_canvas_presence(
     clock: UtcClock = utc_now,
 ) -> dto.CanvasPresenceResponse:
     """上报画布协作心跳、申请/释放节点软锁或离开画布；同事务加咨询锁并先清理过期行，防止过期软锁占坑。"""
-    _require_collab_employee(ctx)
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
     account_id, employee_id = _require_collab_employee(ctx)
     context = await _load_presence_canvas_context(ctx, db, canvas_id)
@@ -1901,7 +1900,6 @@ async def create_deliverable_review(
     platform_engine: AsyncEngine | None = None,
 ) -> dto.DeliverableReviewItem:
     """提交分析成果（画布 / 报告 / 仪表盘）审核工单，防重复 pending、校验指定复核人并发送待审核通知与审计。"""
-    _require_collab_employee(ctx)
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
     account_id, employee_id = _require_collab_employee(ctx)
 
@@ -2183,7 +2181,6 @@ async def decide_deliverable_review(
     platform_engine: AsyncEngine | None = None,
 ) -> dto.DeliverableReviewItem:
     """对分析成果审核工单执行通过、退回修改或撤回：行锁核对乐观锁与状态、防自审 403、发通知并写审计。"""
-    _require_collab_employee(ctx)
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
     account_id, employee_id = _require_collab_employee(ctx)
 
