@@ -587,13 +587,13 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
       if (apiError.code === ErrorCode.SYSTEM_MAINTENANCE) {
         enterSystemMaintenance(apiError.message)
       }
-      if (!runtime || skipErrorHandling) {
+      if (!runtime || skipErrorHandling || isPublicNoAuth) {
         throw apiError
       }
 
       switch (apiError.code) {
         case ErrorCode.AUTH_TOKEN_EXPIRED: {
-          if (!hasRetried && !isPublicNoAuth) {
+          if (!hasRetried) {
             let refreshed: SessionTokenResponse
             try {
               refreshed = await runtime.refreshAccessToken({
@@ -832,13 +832,13 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
       if (apiError.code === ErrorCode.SYSTEM_MAINTENANCE) {
         enterSystemMaintenance(apiError.message)
       }
-      if (!runtime) {
+      if (!runtime || isPublicNoAuth) {
         throw apiError
       }
 
       switch (apiError.code) {
         case ErrorCode.AUTH_TOKEN_EXPIRED: {
-          if (!hasRetried && !isPublicNoAuth) {
+          if (!hasRetried) {
             let refreshed: SessionTokenResponse
             try {
               refreshed = await runtime.refreshAccessToken({

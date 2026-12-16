@@ -1206,4 +1206,49 @@ describe('P4-05 PublicShareViewerPage 公开只读静态报告、仪表盘与异
     expect(card429).toHaveTextContent('访问过于频繁')
     expect(within(card429).getByRole('button', { name: /重新加载/ })).toBeVisible()
   })
+
+  it('公开外链接口返回 401 AUTH_TOKEN_EXPIRED / AUTH_REQUIRED 时完全隔离会话运行时（零刷新、零 onAuthRequired）', async () => {
+    const { createApiFetch } = await import('@/lib/api-client')
+    const getAccessToken = vi.fn(() => 'should-never-be-read')
+    const refreshAccessToken = vi.fn()
+    const onAuthRequired = vi.fn()
+    const onSessionRevoked = vi.fn()
+    const onSessionStale = vi.fn()
+    const onPasswordChangeRequired = vi.fn()
+    const onTenantSelectionRequired = vi.fn()
+    const onPermissionDenied = vi.fn()
+    const abortController = new AbortController()
+
+    const isolatedFetch = createApiFetch([], {
+      getRuntime: () => ({
+        getAccessToken,
+        getSessionVersion: () => 1,
+        getSessionAbortSignal: () => abortController.signal,
+        refreshAccessToken,
+        onAuthRequired,
+        onSessionRevoked,
+        onSessionStale,
+        onPasswordChangeRequired,
+        onTenantSelectionRequired,
+        onPermissionDenied,
+      }),
+    })
+
+    for (const errCode of [ErrorCode.AUTH_TOKEN_EXPIRED, ErrorCode.AUTH_REQUIRED]) {
+      server.use(
+        http.get('*/api/v1/public/analysis-shares/alpha/shr_isolated_401_token', () =>
+          HttpResponse.json({ code: errCode, message: 'unauthorized' }, { status: 401 }),
+        ),
+      )
+      await expect(
+        isolatedFetch('/api/v1/public/analysis-shares/alpha/shr_isolated_401_token', { method: 'GET' }),
+      ).rejects.toMatchObject({ status: 401, code: errCode })
+    }
+
+    expect(getAccessToken).not.toHaveBeenCalled()
+    expect(refreshAccessToken).not.toHaveBeenCalled()
+    expect(onAuthRequired).not.toHaveBeenCalled()
+    expect(onSessionRevoked).not.toHaveBeenCalled()
+    expect(onSessionStale).not.toHaveBeenCalled()
+  })
 })

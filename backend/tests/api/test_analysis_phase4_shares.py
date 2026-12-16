@@ -44,6 +44,7 @@ from app.db.tenant.analysis import (
     AnalysisShareTargetKind,
 )
 from app.db.tenant.audit import TenantAuditEvent
+from app.db.tenant.rbac import EmployeeRoleAssignment, RolePermission
 from app.main import create_app
 from app.modules.analysis import phase4_shares_schemas as dto
 from app.modules.analysis import shares_service
@@ -660,7 +661,65 @@ def test_share_links_default_closed_report_snapshot_embed_kill_switch_and_lifecy
                 assert embed_ok.headers["cache-control"] == "no-store"
                 assert embed_ok.headers["referrer-policy"] == "no-referrer"
 
-                # 未在白名单内的嵌入来源直接拒绝并回落 frame-ancestors 'none'
+                # 回归（R1 阻塞 2）：查看器 SPA 发起同源 API GET 携带自身 /share/... Referer 时不得误判返回 403
+                embed_same_origin_ref = client.get(
+                    f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{embed_token}?embed=true",
+                    headers={"Referer": f"https://testserver/share/{tenant_a.code}/{embed_token}?embed=true"},
+                )
+                assert embed_same_origin_ref.status_code == 200, embed_same_origin_ref.text
+                assert (
+                    embed_same_origin_ref.headers["content-security-policy"]
+                    == "default-src 'none'; frame-ancestors https://portal.example.com https://bi.example.com:8443"
+                )
+                assert "x-frame-options" not in {k.lower() for k in embed_same_origin_ref.headers}
+                views_before_policy = int(embed_same_origin_ref.json()["view_count"])
+
+                # 回归（R1 阻塞 2）：auth_request 内部嵌入策略端点按链接实时返回动态白名单，且不递增 view_count
+                policy_allowed = client.get(
+                    f"{_PUBLIC_SHARE_PREFIX}/embed-policy",
+                    headers={
+                        "X-Share-Tenant": tenant_a.code,
+                        "X-Share-Token": embed_token,
+                        "X-Share-Embed": "true",
+                        "X-Share-Parent-Referer": "https://portal.example.com/dashboard",
+                    },
+                )
+                assert policy_allowed.status_code == 204
+                assert (
+                    policy_allowed.headers["x-share-frame-ancestors"]
+                    == "https://portal.example.com https://bi.example.com:8443"
+                )
+                assert policy_allowed.headers["x-share-frame-options"] == "ALLOW_CSP_ONLY"
+                assert policy_allowed.headers["cache-control"] == "no-store"
+                assert policy_allowed.headers["referrer-policy"] == "no-referrer"
+
+                # 非嵌入普通外链、缺 embed=true、非法父站 Referer、无效令牌均 fail-closed 返回 'none' + DENY
+                for bad_headers in (
+                    {"X-Share-Tenant": tenant_a.code, "X-Share-Token": embed_token, "X-Share-Embed": "false"},
+                    {"X-Share-Tenant": tenant_a.code, "X-Share-Token": share_token, "X-Share-Embed": "true"},
+                    {
+                        "X-Share-Tenant": tenant_a.code,
+                        "X-Share-Token": embed_token,
+                        "X-Share-Embed": "true",
+                        "X-Share-Parent-Referer": "https://evil.example.com/attack",
+                    },
+                    {
+                        "X-Share-Tenant": tenant_a.code,
+                        "X-Share-Token": "shr_invalid_token_xyz",
+                        "X-Share-Embed": "true",
+                    },
+                ):
+                    policy_denied = client.get(f"{_PUBLIC_SHARE_PREFIX}/embed-policy", headers=bad_headers)
+                    assert policy_denied.status_code == 204
+                    assert policy_denied.headers["x-share-frame-ancestors"] == "'none'"
+                    assert policy_denied.headers["x-share-frame-options"] == "DENY"
+
+                # 确认 embed-policy 调用从未递增 view_count
+                listed_after_policy = client.get(_SHARE_LINKS_URL, headers=admin_hdr).json()["items"]
+                embed_row = next(item for item in listed_after_policy if item["id"] == embed_link_id)
+                assert int(embed_row["view_count"]) == views_before_policy
+
+                # 未在白名单内的显式跨站 Origin 仍直接拒绝并回落 frame-ancestors 'none'
                 embed_bad_origin = client.get(
                     f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{embed_token}?embed=true",
                     headers={"Origin": "https://evil.example.com"},
@@ -1049,9 +1108,64 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                 ]
                 assert len([x for x in r_logs if x["outcome"] == "denied"]) >= 2
 
-                # 恢复全部权限，验证外链恢复；再停用创建者租户成员资格 -> 立刻 403
+                # 恢复全部权限，验证外链恢复；再单独撤销创建者 analysis:canvas:manage -> 两类外链均立即 403 且记拒绝台账
                 ds_ver = _replace_creator_ops(ds_id, ds_ver, ["read", "run", "export"])
                 assert client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{report_token}").status_code == 200
+                assert client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{dash_token}").status_code == 200
+
+                # 回归（R1 阻塞 3）：仅移除创建者角色的 analysis:canvas:manage，保留 read/execute/来源 read+run+export
+                t_eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                removed_manage_role_ids: list[UUID] = []
+                try:
+                    with t_eng.begin() as conn:
+                        assigned_role_ids = sa.select(EmployeeRoleAssignment.role_id).where(
+                            EmployeeRoleAssignment.employee_id == creator_emp
+                        )
+                        rows = conn.execute(
+                            sa.select(RolePermission.role_id).where(
+                                RolePermission.role_id.in_(assigned_role_ids),
+                                RolePermission.permission_code == ANALYSIS_CANVAS_MANAGE,
+                            )
+                        ).scalars()
+                        removed_manage_role_ids = list(rows)
+                        assert removed_manage_role_ids, "测试前置：创建者角色应持有 analysis:canvas:manage"
+                        conn.execute(
+                            sa.delete(RolePermission).where(
+                                RolePermission.role_id.in_(removed_manage_role_ids),
+                                RolePermission.permission_code == ANALYSIS_CANVAS_MANAGE,
+                            )
+                        )
+                        conn.execute(sa.text("UPDATE policy_version SET version = version + 1"))
+
+                    for tok_check, lid_check in ((report_token, report_link_id), (dash_token, dash_link_id)):
+                        revoked_manage = client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{tok_check}")
+                        assert revoked_manage.status_code == 403, revoked_manage.text
+                        assert "北京" not in revoked_manage.text
+                        assert "上海" not in revoked_manage.text
+                        assert "report_blocks" not in revoked_manage.json()
+                        assert "dashboard_widgets" not in revoked_manage.json()
+                        logs_after = client.get(
+                            f"{_SHARE_LINKS_URL}/{lid_check}/access-logs", headers=admin_hdr
+                        ).json()["items"]
+                        assert any(
+                            item["outcome"] == "denied" and item["denied_reason"] == "canvas_manage_revoked"
+                            for item in logs_after
+                        )
+                finally:
+                    with t_eng.begin() as conn:
+                        for role_id_val in removed_manage_role_ids:
+                            conn.execute(
+                                sa.insert(RolePermission).values(
+                                    role_id=role_id_val,
+                                    permission_code=ANALYSIS_CANVAS_MANAGE,
+                                )
+                            )
+                        conn.execute(sa.text("UPDATE policy_version SET version = version + 1"))
+                    t_eng.dispose()
+
+                # 恢复 analysis:canvas:manage 后两类外链恢复可用；再停用创建者租户成员资格 -> 立刻 403
+                assert client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{report_token}").status_code == 200
+                assert client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{dash_token}").status_code == 200
 
                 p_eng = create_engine(p_url, poolclass=NullPool)
                 try:

@@ -60,6 +60,7 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "acknowledgeMyAnnouncement",
         "dismissMyAnnouncementBanner",
         "getPublicAnalysisShare",
+        "getPublicAnalysisShareEmbedPolicy",
     }
 )
 

@@ -5497,6 +5497,7 @@ export const responseExamples = {
       "dashboard_widgets": []
     }
   },
+  "getPublicAnalysisShareEmbedPolicy": {},
   "getRole": {
     "200": {
       "role_id": "00000000-0000-4000-8000-000000000402",
@@ -17507,6 +17508,7 @@ export const handlers = [
   http.get("*/api/v1/platform/plans/permission-options", () => HttpResponse.json(responseExamples["listPlanPermissionOptions"]["200"], { status: 200 })),
   http.get("*/api/v1/platform/tenants/admin-candidates", () => HttpResponse.json(responseExamples["listTenantAdminCandidates"]["200"], { status: 200 })),
   http.post("*/api/v1/profile/sessions/revoke-others", () => HttpResponse.json(responseExamples["revokeMyOtherSessions"]["200"], { status: 200 })),
+  http.get("*/api/v1/public/analysis-shares/embed-policy", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["listAccessReviewCampaigns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["createAccessReviewCampaign"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["listAiConversations"]["200"], { status: 200 })),
