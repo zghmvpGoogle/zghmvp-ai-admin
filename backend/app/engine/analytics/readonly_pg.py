@@ -2,22 +2,31 @@
 
 from __future__ import annotations
 
+import contextlib
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Final
+from uuid import uuid4
 
 import polars as pl
 import psycopg
+from psycopg import pq as pg_pq
 from psycopg import sql as pg_sql
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 
-# 限制单张表读入内存的行数，供分析取数使用。
+# 限制单张表读入内存的行数，供既有内存分析取数使用。
 MAX_SOURCE_TABLE_ROWS: Final[int] = 500_000
+# 服务端游标分批流式落盘 Parquet 时允许的最大单表行数（受作业外存配额与上层限额共同约束）。
+MAX_STREAMED_SOURCE_TABLE_ROWS: Final[int] = 50_000_000
 _CONVERSION_BATCH_ROWS: Final[int] = 16_384
+DEFAULT_STREAM_BATCH_ROWS: Final[int] = 65_536
+_MAX_STREAM_BATCH_ROWS: Final[int] = 250_000
 
 IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(IDENTIFIER_PATTERN)
 _RESERVED_INTERNAL_DB_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^(?:tenant|zghmvp_restore)_[a-z0-9_]+$")
@@ -257,3 +266,215 @@ def extract_tables_from_readonly_pg(
             )
 
     return extracted
+
+
+@dataclass(frozen=True, slots=True)
+class StreamedPgTableResult:
+    """外部只读 PostgreSQL 服务端游标分批流式落盘 Parquet 的元信息摘要。"""
+
+    table_name: str
+    parquet_paths: tuple[Path, ...]
+    schema: dict[str, pl.DataType]
+    row_count: int
+    batch_count: int
+    total_bytes: int
+
+
+def _resolve_stream_column_dtypes(
+    description: Sequence[psycopg.Column],
+    cols: Sequence[str],
+    *,
+    schema_only: bool,
+) -> list[pl.DataType]:
+    dtypes: list[pl.DataType] = []
+    for idx in range(len(cols)):
+        oid = int(description[idx].type_code) if idx < len(description) else None
+        mapped = _PG_OID_TO_POLARS_DTYPE.get(oid) if oid is not None else None
+        if mapped is None:
+            if schema_only:
+                raise DuckDBSourceError("无法确定外表列类型，请检查列定义")
+            # 流式跨批落盘必须保持各分片 Parquet Schema 完全一致；未映射罕见 OID 统一按文本落盘。
+            mapped = pl.String()
+        dtypes.append(mapped)
+    return dtypes
+
+
+def _build_stream_batch_frame(
+    cols: Sequence[str],
+    dtypes: Sequence[pl.DataType],
+    raw_rows: Sequence[tuple[object, ...]],
+) -> pl.DataFrame:
+    series_list = [
+        pl.Series(
+            name=col,
+            values=[_normalize_pg_cell(row[idx], dtypes[idx]) for row in raw_rows],
+            dtype=dtypes[idx],
+        )
+        for idx, col in enumerate(cols)
+    ]
+    return pl.DataFrame(series_list)
+
+
+def extract_table_to_parquet_from_readonly_pg(
+    pg_conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    schema_name: str,
+    allowed_tables: Sequence[str],
+    spec: PgTableExtractSpec,
+    output_dir: Path,
+    max_rows: int = MAX_STREAMED_SOURCE_TABLE_ROWS,
+    batch_rows: int = DEFAULT_STREAM_BATCH_ROWS,
+    max_bytes: int | None = None,
+    schema_only: bool = False,
+    check_cancelled: Callable[[], None] | None = None,
+) -> StreamedPgTableResult:
+    """使用 PostgreSQL 服务端命名游标在只读事务中分批拉取白名单表，直接流式落盘 Parquet 避免整表常驻内存。
+
+    反例 1 守卫：无条件执行与原路径完全相同的只读事务与内部库/哨兵表自检，绝不绕过。
+    异常或超限时立即删除已写入的分片文件，保证零残留。
+    """
+    assert_readonly_external_pg_connection(pg_conn)
+
+    safe_schema = assert_safe_identifier(schema_name, label="Schema 名称")
+    allowset = {assert_safe_identifier(tbl, label="白名单表名") for tbl in allowed_tables}
+    if not allowset:
+        raise DuckDBSourceError("数据源未配置任何白名单表，已拒绝提取")
+
+    table_name = assert_safe_identifier(spec.table_name, label="提取表名")
+    if table_name not in allowset:
+        raise DuckDBSourceError(f"目标表「{table_name}」不在数据源允许的白名单内，已拒绝访问")
+    cols = [assert_safe_identifier(col, label="提取列名") for col in spec.columns]
+
+    if not 1 <= max_rows <= MAX_STREAMED_SOURCE_TABLE_ROWS:
+        raise DuckDBSourceError("外表流式读取行数上限无效")
+    if not 1 <= batch_rows <= _MAX_STREAM_BATCH_ROWS:
+        raise DuckDBSourceError("外表流式读取批次大小无效")
+    if max_bytes is not None and max_bytes <= 0:
+        raise DuckDBSourceError("外表流式读取字节上限无效")
+
+    if output_dir.is_symlink() or not output_dir.is_dir():
+        raise DuckDBSourceError("外存分片输出目录无效")
+    resolved_dir = output_dir.resolve(strict=True)
+    if resolved_dir.is_symlink() or not resolved_dir.is_dir():
+        raise DuckDBSourceError("外存分片输出目录无效")
+
+    query = pg_sql.SQL("SELECT {fields} FROM {schema}.{table} LIMIT {limit}").format(
+        fields=pg_sql.SQL(", ").join(pg_sql.Identifier(col) for col in cols),
+        schema=pg_sql.Identifier(safe_schema),
+        table=pg_sql.Identifier(table_name),
+        limit=pg_sql.Literal(0 if schema_only else max_rows + 1),
+    )
+
+    written_paths: list[Path] = []
+    total_rows = 0
+    total_bytes = 0
+    batch_count = 0
+    col_dtypes: list[pl.DataType] = []
+
+    cursor_name = f"zghmvp_ro_{uuid4().hex[:16]}"
+    needs_tx = pg_conn.info.transaction_status == pg_pq.TransactionStatus.IDLE
+
+    try:
+        tx_cm = pg_conn.transaction() if needs_tx else contextlib.nullcontext()
+        with tx_cm:
+            if needs_tx:
+                with pg_conn.cursor() as prep_cur:
+                    prep_cur.execute("SET TRANSACTION READ ONLY")
+            with pg_conn.cursor(name=cursor_name) as cur:
+                cur.itersize = batch_rows
+                cur.execute(query)
+                description = cur.description or ()
+                col_dtypes = _resolve_stream_column_dtypes(description, cols, schema_only=schema_only)
+
+                if schema_only:
+                    empty_frame = _build_stream_batch_frame(cols, col_dtypes, ())
+                    part_path = resolved_dir / "part_000000.parquet"
+                    empty_frame.write_parquet(part_path, compression="zstd")
+                    written_paths.append(part_path)
+                    total_bytes += part_path.stat().st_size
+                else:
+                    while True:
+                        if check_cancelled is not None:
+                            check_cancelled()
+                        raw_rows = cur.fetchmany(batch_rows)
+                        if not raw_rows:
+                            break
+                        total_rows += len(raw_rows)
+                        if total_rows > max_rows:
+                            raise DuckDBSourceError(
+                                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，"
+                                "请缩小业务表范围后再取数"
+                            )
+                        batch_frame = _build_stream_batch_frame(cols, col_dtypes, raw_rows)
+                        part_path = resolved_dir / f"part_{batch_count:06d}.parquet"
+                        batch_frame.write_parquet(part_path, compression="zstd")
+                        written_paths.append(part_path)
+                        batch_count += 1
+                        total_bytes += part_path.stat().st_size
+                        if max_bytes is not None and total_bytes > max_bytes:
+                            raise DuckDBSourceError("业务库分批落盘数据超过外存临时空间上限，请缩小数据范围")
+                        if len(raw_rows) < batch_rows:
+                            break
+
+                    if not written_paths:
+                        empty_frame = _build_stream_batch_frame(cols, col_dtypes, ())
+                        part_path = resolved_dir / "part_000000.parquet"
+                        empty_frame.write_parquet(part_path, compression="zstd")
+                        written_paths.append(part_path)
+                        total_bytes += part_path.stat().st_size
+    except BaseException:
+        for fp in written_paths:
+            with contextlib.suppress(OSError):
+                fp.unlink()
+        raise
+
+    return StreamedPgTableResult(
+        table_name=table_name,
+        parquet_paths=tuple(written_paths),
+        schema=dict(zip(cols, col_dtypes, strict=True)),
+        row_count=total_rows,
+        batch_count=batch_count,
+        total_bytes=total_bytes,
+    )
+
+
+def extract_tables_to_parquet_from_readonly_pg(
+    pg_conn: psycopg.Connection[tuple[object, ...]],
+    *,
+    schema_name: str,
+    allowed_tables: Sequence[str],
+    table_specs: Sequence[PgTableExtractSpec],
+    output_root: Path,
+    max_rows: int = MAX_STREAMED_SOURCE_TABLE_ROWS,
+    batch_rows: int = DEFAULT_STREAM_BATCH_ROWS,
+    max_bytes: int | None = None,
+    schema_only: bool = False,
+    check_cancelled: Callable[[], None] | None = None,
+) -> dict[str, StreamedPgTableResult]:
+    """批量从已验证只读 PostgreSQL 分批流式落盘多张白名单表。"""
+    if output_root.is_symlink() or not output_root.is_dir():
+        raise DuckDBSourceError("外存分片根目录无效")
+    resolved_root = output_root.resolve(strict=True)
+    results: dict[str, StreamedPgTableResult] = {}
+    remaining_bytes = max_bytes
+    for idx, spec in enumerate(table_specs):
+        sub_dir = (resolved_root / f"tbl_{idx:03d}_{spec.duckdb_table_name}").resolve()
+        if not sub_dir.is_relative_to(resolved_root):
+            raise DuckDBSourceError("外存分片子目录越界")
+        sub_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        res = extract_table_to_parquet_from_readonly_pg(
+            pg_conn,
+            schema_name=schema_name,
+            allowed_tables=allowed_tables,
+            spec=spec,
+            output_dir=sub_dir,
+            max_rows=max_rows,
+            batch_rows=batch_rows,
+            max_bytes=remaining_bytes,
+            schema_only=schema_only,
+            check_cancelled=check_cancelled,
+        )
+        results[spec.duckdb_table_name] = res
+        if remaining_bytes is not None:
+            remaining_bytes = max(1, remaining_bytes - res.total_bytes)
+    return results

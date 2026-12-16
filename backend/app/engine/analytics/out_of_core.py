@@ -1,0 +1,1615 @@
+"""受控外存计算引擎（DuckDB 2.x 外存溢盘 + Polars 流式引擎）。
+
+纯计算引擎层（遵循 R9/R10）：
+- 严禁导入 fastapi、app.modules、app.auth、app.tenancy、app.db、app.tasks、app.notifications；
+- 严禁调用 .map_elements()、.map_rows()、.iter_rows()；
+- 临时本地表格（ExcelNode / scope_kind='local_excel'）严禁进入外存暂存区或写盘，保持既有内存零落盘红线；
+- 涉人未聚合明细严禁绕过既有涉人保护汇总路径。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import math
+import os
+import re
+import shutil
+import tempfile
+from collections import defaultdict
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+from threading import Timer
+from time import monotonic
+from typing import Any, Final, Literal
+from uuid import UUID, uuid4
+
+import duckdb
+import polars as pl
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.engine.analytics.combine import CombinationError
+from app.engine.analytics.graph import Address, PlanGraph
+from app.engine.analytics.isolation import LimitExceeded
+from app.engine.analytics.nodes import (
+    AggregateNode,
+    ChartNode,
+    DatasetNode,
+    ExcelNode,
+    FilterNode,
+    JoinNode,
+    Node,
+    OutputNode,
+    RatioNode,
+    Scalar,
+    SelectNode,
+    SortNode,
+    SourceNode,
+    SplitNode,
+    UnionNode,
+)
+from app.engine.analytics.plan import Plan
+from app.engine.analytics.processing import (
+    DeduplicateNode,
+    MissingNode,
+    ProcessingError,
+    TrimNode,
+    UniqueNode,
+)
+from app.engine.analytics.sandbox import (
+    COMBINED_BUSINESS_SCOPE,
+    ROW_DEPARTMENT,
+    Limits,
+    ScopeKind,
+)
+
+_SAFE_IDENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_\u4e00-\u9fff][A-Za-z_0-9\u4e00-\u9fff]{0,62}$")
+_SAFE_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_PII_LITERAL_RE: Final[re.Pattern[str]] = re.compile(r"[0-9]{7,}|@")
+_ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+_SQL_CMP_OPS: Final[dict[str, str]] = {
+    "eq": "=",
+    "ne": "!=",
+    "gt": ">",
+    "ge": ">=",
+    "lt": "<",
+    "le": "<=",
+}
+
+_PREVIEW_SAMPLE_CAP: Final[int] = 50
+
+
+class OutOfCoreError(ValueError):
+    """受控外存计算引擎业务或安全约束异常。"""
+
+    def __init__(self, code: str, message: str, *, node_id: str | None = None) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.node_id = node_id
+
+
+class OutOfCoreConfig(BaseModel):
+    """单次外存作业的内存、线程、溢盘空间与超时硬预算。"""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    memory_mb: int = Field(default=256, ge=16, le=4096)
+    threads: int = Field(default=2, ge=1, le=8)
+    max_temp_mb: int = Field(default=1024, ge=16, le=32768)
+    timeout_seconds: float = Field(default=60.0, gt=0.0, le=3600.0)
+    max_source_rows: int = Field(default=10_000_000, ge=1, le=50_000_000)
+    max_output_rows: int = Field(default=10_000, ge=1, le=10_000_000)
+    preserve_insertion_order: bool = False
+
+    @property
+    def max_temp_bytes(self) -> int:
+        return self.max_temp_mb * 1024 * 1024
+
+    @property
+    def effective_duckdb_threads(self) -> int:
+        # 低内存限额（如 64MiB）下限制 DuckDB 并发线程数，避免每线程基线缓冲叠加触发误报 OOM。
+        return max(1, min(self.threads, max(1, self.memory_mb // 64)))
+
+
+def _quote_ident(name: str) -> str:
+    if _SAFE_IDENT_RE.fullmatch(name) is None:
+        raise OutOfCoreError("invalid_identifier", f"非法的分析列名或标识符：{name!r}")
+    return f'"{name}"'
+
+
+def _polars_dtype_to_duckdb_type(dtype: pl.DataType) -> str:
+    """将 Polars 列类型精确映射为 DuckDB SQL 类型，防止 CSV auto_detect 篡改前导零字符串等声明类型。"""
+    if dtype == pl.String:
+        return "VARCHAR"
+    if dtype == pl.Boolean:
+        return "BOOLEAN"
+    if dtype == pl.Int8:
+        return "TINYINT"
+    if dtype == pl.Int16:
+        return "SMALLINT"
+    if dtype == pl.Int32:
+        return "INTEGER"
+    if dtype == pl.Int64:
+        return "BIGINT"
+    if dtype == pl.UInt8:
+        return "UTINYINT"
+    if dtype == pl.UInt16:
+        return "USMALLINT"
+    if dtype == pl.UInt32:
+        return "UINTEGER"
+    if dtype == pl.UInt64:
+        return "UBIGINT"
+    if dtype == pl.Float32:
+        return "FLOAT"
+    if dtype == pl.Float64:
+        return "DOUBLE"
+    if dtype == pl.Date:
+        return "DATE"
+    if isinstance(dtype, pl.Datetime):
+        return "TIMESTAMPTZ" if dtype.time_zone is not None else "TIMESTAMP"
+    if isinstance(dtype, pl.Decimal):
+        precision = dtype.precision or 38
+        scale = dtype.scale or 0
+        return f"DECIMAL({precision}, {scale})"
+    raise OutOfCoreError("invalid_source", f"外存引擎不支持的列类型：{dtype}")
+
+
+def _sql_string_literal(value: str) -> str:
+    if "\x00" in value:
+        raise OutOfCoreError("invalid_literal", "筛选或路径字符串包含非法空字符")
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _validate_safe_file_path(path: Path) -> Path:
+    """校验路径存在、非符号链接且为普通文件，拒绝空字符与符号链接穿越。"""
+    raw = str(path)
+    if "\x00" in raw:
+        raise OutOfCoreError("invalid_source", "外存输入路径包含非法字符")
+    if path.is_symlink():
+        raise OutOfCoreError("sandbox_violation", "禁止外存引擎读取符号链接文件")
+    resolved = path.resolve(strict=True)
+    if resolved.is_symlink() or not resolved.is_file():
+        raise OutOfCoreError("invalid_source", "外存输入路径必须是普通文件")
+    return resolved
+
+
+def _dir_bytes(path: Path) -> int:
+    if not path.exists():
+        return 0
+    total = 0
+    for dirpath, _dirnames, filenames in os.walk(path, followlinks=False):
+        cur = Path(dirpath)
+        for fname in filenames:
+            fp = cur / fname
+            with contextlib.suppress(OSError):
+                if not fp.is_symlink():
+                    total += fp.stat().st_size
+    return total
+
+
+@dataclass(frozen=True)
+class StagedSource:
+    """经父进程授权、范围裁剪与完整性校验后交付给外存引擎的持久数据源。"""
+
+    source_id: UUID
+    name: str
+    format: Literal["parquet", "csv"]
+    paths: tuple[Path, ...]
+    schema: dict[str, pl.DataType]
+    measures: frozenset[str]
+    dimensions: tuple[str, ...]
+    scope_kind: ScopeKind
+    department_domain: UUID | None = None
+    department_identity: str | None = ROW_DEPARTMENT
+    authorized_departments: frozenset[str] | None = None
+    combine_allowed: bool = True
+    cross_source_combine: bool = False
+    code_allowed: bool = True
+    restricted: bool = False
+    person_key: str | None = None
+    row_count: int | None = None
+
+    def __post_init__(self) -> None:
+        if self.scope_kind == "local_excel":
+            raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁落盘或进入外存暂存区")
+        if self.person_key is not None:
+            raise OutOfCoreError("person_source_unsupported", "涉人数据必须走既有涉人保护汇总路径，禁止进入明文外存表")
+        if not self.paths:
+            raise OutOfCoreError("invalid_source", "外存数据源缺少可读输入文件")
+        resolved_paths = tuple(_validate_safe_file_path(p) for p in self.paths)
+        object.__setattr__(self, "paths", resolved_paths)
+        normalized_schema = dict(pl.Schema(self.schema))
+        object.__setattr__(self, "schema", normalized_schema)
+        for col in normalized_schema:
+            _quote_ident(col)
+
+
+class OutOfCoreWorkspace:
+    """单次作业独占的外存临时目录与受控 DuckDB/Polars 会话管理器，退出时确定性归零清理。"""
+
+    def __init__(
+        self,
+        config: OutOfCoreConfig,
+        *,
+        base_dir: Path | None = None,
+        job_id: str | None = None,
+    ) -> None:
+        self.config = config
+        self._base_dir = base_dir
+        raw_job = (job_id or uuid4().hex[:12]).strip()
+        self.job_id = raw_job if _SAFE_SEGMENT_RE.fullmatch(raw_job) else uuid4().hex[:12]
+        self._root: Path | None = None
+        self._closed = False
+        self.peak_disk_bytes = 0
+        self.peak_spill_bytes = 0
+
+    def __enter__(self) -> OutOfCoreWorkspace:
+        parent = str(self._base_dir.resolve()) if self._base_dir is not None else None
+        created = Path(tempfile.mkdtemp(prefix=f"zghmvp-ooc-{self.job_id}-", dir=parent)).resolve()
+        os.chmod(created, 0o700)
+        self._root = created
+        (created / "inputs").mkdir(mode=0o700, exist_ok=True)
+        (created / "spill").mkdir(mode=0o700, exist_ok=True)
+        (created / "outputs").mkdir(mode=0o700, exist_ok=True)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.cleanup()
+
+    @property
+    def root(self) -> Path:
+        if self._root is None or self._closed:
+            raise OutOfCoreError("workspace_closed", "外存工作空间尚未打开或已销毁")
+        return self._root
+
+    @property
+    def inputs_dir(self) -> Path:
+        return self.root / "inputs"
+
+    @property
+    def spill_dir(self) -> Path:
+        return self.root / "spill"
+
+    @property
+    def outputs_dir(self) -> Path:
+        return self.root / "outputs"
+
+    def reject_local_excel(self, *, scope_kind: str | None = None, node: Node | None = None) -> None:
+        """临时上传本地表格零落盘硬拦截。"""
+        if scope_kind == "local_excel" or isinstance(node, ExcelNode):
+            raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁落盘或进入外存暂存区")
+
+    def allocate_input_dir(self, source_key: str) -> Path:
+        if _SAFE_SEGMENT_RE.fullmatch(source_key) is None:
+            raise OutOfCoreError("invalid_source", f"非法的外存输入目录标识：{source_key!r}")
+        target = (self.inputs_dir / source_key).resolve()
+        if not target.is_relative_to(self.inputs_dir):
+            raise OutOfCoreError("sandbox_violation", "外存输入路径越出作业目录")
+        target.mkdir(mode=0o700, parents=True, exist_ok=True)
+        return target
+
+    def allocate_output_parquet(self, tag: str) -> Path:
+        safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", tag)[:48] or "step"
+        target = (self.outputs_dir / f"{safe_tag}_{uuid4().hex[:8]}.parquet").resolve()
+        if not target.is_relative_to(self.outputs_dir):
+            raise OutOfCoreError("sandbox_violation", "外存输出路径越出作业目录")
+        return target
+
+    def measure_spill_bytes(self) -> int:
+        if self._root is None or self._closed:
+            return 0
+        current = _dir_bytes(self._root / "spill")
+        if current > self.peak_spill_bytes:
+            self.peak_spill_bytes = current
+        return current
+
+    def measure_disk_bytes(self) -> int:
+        if self._root is None or self._closed:
+            return 0
+        current = _dir_bytes(self._root)
+        if current > self.peak_disk_bytes:
+            self.peak_disk_bytes = current
+        return current
+
+    def assert_disk_budget(self) -> int:
+        self.measure_spill_bytes()
+        used = self.measure_disk_bytes()
+        if used > self.config.max_temp_bytes:
+            raise LimitExceeded("分析外存临时目录超过容量上限")
+        return used
+
+    @contextmanager
+    def open_duckdb(
+        self,
+        *,
+        allowed_files: Sequence[Path] = (),
+    ) -> Generator[duckdb.DuckDBPyConnection]:
+        """打开并锁定受控 DuckDB 2.x 外存会话：仅开放作业目录与显式授权单文件，禁用外网、扩展与配置篡改。"""
+        root_str = self.root.as_posix()
+        spill_str = self.spill_dir.as_posix()
+        verified_files: list[str] = []
+        seen_files: set[str] = set()
+        for raw_file in allowed_files:
+            resolved = _validate_safe_file_path(raw_file)
+            posix = resolved.as_posix()
+            if posix not in seen_files:
+                seen_files.add(posix)
+                verified_files.append(posix)
+
+        eff_threads = self.config.effective_duckdb_threads
+        con = duckdb.connect(":memory:")
+        try:
+            con.execute(f"SET threads = {eff_threads}")
+            con.execute(f"SET async_threads = {eff_threads}")
+            con.execute(f"SET memory_limit = '{self.config.memory_mb}MiB'")
+            con.execute(f"SET temp_directory = {_sql_string_literal(spill_str)}")
+            con.execute(f"SET max_temp_directory_size = '{self.config.max_temp_mb}MiB'")
+            con.execute(f"SET preserve_insertion_order = {'true' if self.config.preserve_insertion_order else 'false'}")
+            con.execute("SET allow_community_extensions = false")
+            con.execute("SET autoinstall_known_extensions = false")
+            con.execute("SET autoload_known_extensions = false")
+            con.execute(f"SET allowed_directories = [{_sql_string_literal(root_str)}]")
+            if verified_files:
+                allowed_list = ", ".join(_sql_string_literal(p) for p in verified_files)
+                con.execute(f"SET allowed_paths = [{allowed_list}]")
+            con.execute("SET enable_external_access = false")
+            con.execute("SET lock_configuration = true")
+            yield con
+        finally:
+            with contextlib.suppress(Exception):
+                con.close()
+            self.measure_spill_bytes()
+            self.measure_disk_bytes()
+
+    @contextmanager
+    def polars_streaming_env(self) -> Generator[None]:
+        """在当前作用域配置 Polars 流式引擎外存预算与独占溢盘目录，退出时恢复原环境变量。"""
+        updates = {
+            "POLARS_OOC_MEMORY_BUDGET_MB": str(self.config.memory_mb),
+            "POLARS_OOC_SPILL_DIR": self.spill_dir.as_posix(),
+            "POLARS_OOC_DISK_BUDGET_MB": str(self.config.max_temp_mb),
+            "POLARS_MAX_THREADS": str(self.config.threads),
+        }
+        previous = {key: os.environ.get(key) for key in updates}
+        try:
+            os.environ.update(updates)
+            pl.Config.reload_env_vars()
+            yield
+        finally:
+            for key, old_val in previous.items():
+                if old_val is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old_val
+            pl.Config.reload_env_vars()
+            self.measure_spill_bytes()
+            self.measure_disk_bytes()
+
+    def cleanup(self) -> None:
+        root = self._root
+        self._closed = True
+        if root is None:
+            return
+        self._root = None
+        if root.exists():
+            shutil.rmtree(root, ignore_errors=False)
+
+
+def scan_staged_source_lazy(source: StagedSource) -> pl.LazyFrame:
+    """对已验证的持久数据源构建 Polars 惰性扫描计划（Parquet / CSV），避免读取阶段整表物化。"""
+    if source.scope_kind == "local_excel":
+        raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁进入外存惰性扫描路径")
+    cols = list(source.schema)
+    schema = pl.Schema(source.schema)
+    if source.format == "parquet":
+        scans = [pl.scan_parquet(p).select(cols).cast(schema) for p in source.paths]
+    else:
+        scans = [pl.scan_csv(p, schema_overrides=source.schema).select(cols).cast(schema) for p in source.paths]
+    return pl.concat(scans, how="vertical") if len(scans) > 1 else scans[0]
+
+
+@dataclass(frozen=True)
+class _PortMeta:
+    """外存执行期间各端口的逻辑视图与模式元信息（不持有全量数据行）。"""
+
+    view_name: str
+    schema: dict[str, pl.DataType]
+    measures: frozenset[str]
+    dimensions: tuple[str, ...]
+    grouped: bool
+    scope_kind: ScopeKind
+    department_domain: UUID | None
+    department_identity: str | None
+    authorized_departments: frozenset[str] | None
+    combine_allowed: bool
+    cross_source_combine: bool
+    code_allowed: bool
+    restricted: bool
+    parquet_path: Path | None = None
+
+    @property
+    def public_columns(self) -> list[str]:
+        return [c for c in self.schema if c != ROW_DEPARTMENT]
+
+
+@dataclass(frozen=True)
+class OutOfCorePortOutput:
+    """外存计算单个输出端口的结果快照（汇总端口全量返回，非受限明细按样本上限截取，受限明细仅返零行结构）。"""
+
+    frame: pl.DataFrame
+    grouped: bool
+    row_count: int
+    dimensions: tuple[str, ...]
+    measures: frozenset[str]
+    parquet_path: Path | None = None
+    restricted: bool = False
+    schema_only: bool = False
+
+
+@dataclass(frozen=True)
+class OutOfCorePlanResult:
+    """单次外存 DAG 执行结果及资源使用摘要。"""
+
+    outputs: dict[Address, OutOfCorePortOutput]
+    peak_spill_bytes: int
+    peak_disk_bytes: int
+
+
+def _is_float_dtype(dtype: pl.DataType) -> bool:
+    return dtype in (pl.Float32, pl.Float64)
+
+
+def _is_numeric_dtype(dtype: pl.DataType) -> bool:
+    return dtype.is_numeric()
+
+
+def _sql_filter_predicate(
+    column: str,
+    dtype: pl.DataType,
+    op: str,
+    value: Scalar,
+    *,
+    scope_kind: ScopeKind,
+    is_literal: bool,
+) -> str:
+    """构造与 plan.py 100% 语义等价（含类型边界、安全约束、NULL 与 NaN 处理）的 DuckDB WHERE 谓词。"""
+    if op not in _SQL_CMP_OPS:
+        raise ValueError("不支持的筛选运算符")
+    col_sql = _quote_ident(column)
+    sql_op = _SQL_CMP_OPS[op]
+
+    if isinstance(value, bool):
+        if dtype != pl.Boolean or op not in {"eq", "ne"}:
+            raise ValueError("筛选值与列类型不匹配")
+        rhs = "TRUE" if value else "FALSE"
+        return f"COALESCE(({col_sql} {sql_op} {rhs}), FALSE)"
+
+    if isinstance(value, int | float):
+        if not math.isfinite(float(value)):
+            raise ValueError("筛选值无效")
+        if is_literal and abs(value) >= 1_000_000_000:
+            raise ValueError("长数字条件须使用运行时参数")
+        if not _is_numeric_dtype(dtype):
+            raise ValueError("筛选值与列类型不匹配")
+        rhs = repr(float(value)) if isinstance(value, float) else str(value)
+        if _is_float_dtype(dtype):
+            # Polars 对 NaN 比较：eq/gt/ge/lt/le 为 False，ne 为 True；与 DuckDB 默认 NaN 序对齐。
+            if op == "ne":
+                return f"COALESCE((isnan({col_sql}) OR {col_sql} != {rhs}), FALSE)"
+            return f"COALESCE((NOT isnan({col_sql}) AND {col_sql} {sql_op} {rhs}), FALSE)"
+        return f"COALESCE(({col_sql} {sql_op} {rhs}), FALSE)"
+
+    if isinstance(value, str):
+        if is_literal:
+            if scope_kind == "department_domain":
+                raise ValueError("文本条件须使用运行时参数")
+            if not value or len(value) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+                raise ValueError("文本筛选值无效")
+            if _PII_LITERAL_RE.search(value):
+                raise ValueError("文本筛选值不得包含个人信息常量")
+        if dtype == pl.String:
+            return f"COALESCE(({col_sql} {sql_op} {_sql_string_literal(value)}), FALSE)"
+        if dtype == pl.Date or isinstance(dtype, pl.Datetime):
+            if _ISO_DATE_RE.fullmatch(value) is None:
+                raise ValueError("筛选值与列类型不匹配")
+            try:
+                date.fromisoformat(value)
+            except ValueError as exc:
+                raise ValueError("筛选值与列类型不匹配") from exc
+            lhs = f"CAST({col_sql} AS DATE)" if isinstance(dtype, pl.Datetime) else col_sql
+            return f"COALESCE(({lhs} {sql_op} DATE {_sql_string_literal(value)}), FALSE)"
+        raise ValueError("筛选值与列类型不匹配")
+
+    raise ValueError("筛选值类型不支持")
+
+
+def _parquet_row_group_size(ws: OutOfCoreWorkspace) -> int:
+    # 低内存预算下缩小 Parquet 行组缓冲，避免写出阶段额外占用过多工作内存。
+    return 16_384 if ws.config.memory_mb <= 128 else 65_536
+
+
+def _materialize_view_to_parquet(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    *,
+    sql: str,
+    view_name: str,
+    tag: str,
+) -> tuple[Path, dict[str, pl.DataType]]:
+    """将重算子或扇出中间结果物化至作业独占 outputs/ 目录 Parquet，并绑定只读视图供下游复用。"""
+    out_path = ws.allocate_output_parquet(tag)
+    rg_size = _parquet_row_group_size(ws)
+    con.execute(
+        f"COPY ({sql}) TO {_sql_string_literal(out_path.as_posix())} (FORMAT PARQUET, ROW_GROUP_SIZE {rg_size})"
+    )
+    ws.assert_disk_budget()
+    con.execute(
+        f"CREATE OR REPLACE TEMP VIEW {_quote_ident(view_name)} AS "
+        f"SELECT * FROM read_parquet({_sql_string_literal(out_path.as_posix())})"
+    )
+    schema = dict(pl.scan_parquet(out_path).collect_schema())
+    return out_path, schema
+
+
+def _create_temp_view(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    sql: str,
+    view_name: str,
+) -> dict[str, pl.DataType]:
+    con.execute(f"CREATE OR REPLACE TEMP VIEW {_quote_ident(view_name)} AS {sql}")
+    empty_df = pl.DataFrame(con.sql(f"SELECT * FROM {_quote_ident(view_name)} LIMIT 0"))
+    return dict(empty_df.schema)
+
+
+def _fetch_one(con: duckdb.DuckDBPyConnection, sql: str) -> tuple[Any, ...] | None:
+    """在 DuckDB 2.x 中一次性拉完单行查询结果以立即释放连接结果句柄，避免 ResourceInUseException。"""
+    rows = con.execute(sql).fetchall()
+    return rows[0] if rows else None
+
+
+def _check_missing_keys(
+    con: duckdb.DuckDBPyConnection,
+    view_name: str,
+    schema: Mapping[str, pl.DataType],
+    keys: Sequence[str],
+    *,
+    node_id: str,
+) -> None:
+    clauses: list[str] = []
+    for k in keys:
+        q = _quote_ident(k)
+        if _is_float_dtype(schema[k]):
+            clauses.append(f"({q} IS NULL OR isnan({q}))")
+        else:
+            clauses.append(f"({q} IS NULL)")
+    row = _fetch_one(con, f"SELECT 1 FROM {_quote_ident(view_name)} WHERE {' OR '.join(clauses)} LIMIT 1")
+    if row is not None:
+        raise ProcessingError("missing_key", "keys", node_id=node_id)
+
+
+def _join_right_names(left: _PortMeta, right: _PortMeta, rk: str, *, node_id: str) -> dict[str, str]:
+    extras = [c for c in right.schema if c != rk and (c in right.dimensions or c in right.measures)]
+    names = {c: f"right_{c}" if c in left.schema else c for c in extras}
+    if (
+        len(set(names.values())) != len(names)
+        or set(names.values()).intersection(left.schema)
+        or any(len(c) > 63 for c in names.values())
+        or len(left.dimensions) + len(left.measures) + len(names) > 64
+    ):
+        raise CombinationError("join_columns", node_id=node_id)
+    return names
+
+
+def _estimate_join_rows_duckdb(
+    con: duckdb.DuckDBPyConnection,
+    *,
+    left_view: str,
+    right_view: str,
+    left_keys: Sequence[str],
+    right_keys: Sequence[str],
+    how: Literal["inner", "left", "right", "full"],
+) -> int:
+    l_valid = " AND ".join(f"{_quote_ident(k)} IS NOT NULL" for k in left_keys)
+    r_valid = " AND ".join(f"{_quote_ident(k)} IS NOT NULL" for k in right_keys)
+    l_nulls_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(left_view)} WHERE NOT ({l_valid})")
+    r_nulls_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(right_view)} WHERE NOT ({r_valid})")
+    l_nulls = int(l_nulls_row[0]) if l_nulls_row is not None else 0
+    r_nulls = int(r_nulls_row[0]) if r_nulls_row is not None else 0
+
+    norm_cols = [f"__jk_{idx}__" for idx in range(len(left_keys))]
+    l_sel = ", ".join(f"{_quote_ident(k)} AS {_quote_ident(nk)}" for k, nk in zip(left_keys, norm_cols, strict=True))
+    r_sel = ", ".join(f"{_quote_ident(k)} AS {_quote_ident(nk)}" for k, nk in zip(right_keys, norm_cols, strict=True))
+    grp = ", ".join(_quote_ident(nk) for nk in norm_cols)
+    on_clause = " AND ".join(f"lc.{_quote_ident(nk)} = rc.{_quote_ident(nk)}" for nk in norm_cols)
+
+    stats = _fetch_one(
+        con,
+        f"""
+        WITH lc AS (
+            SELECT {l_sel}, count(*)::DOUBLE AS lcnt
+            FROM {_quote_ident(left_view)}
+            WHERE {l_valid}
+            GROUP BY {grp}
+        ),
+        rc AS (
+            SELECT {r_sel}, count(*)::DOUBLE AS rcnt
+            FROM {_quote_ident(right_view)}
+            WHERE {r_valid}
+            GROUP BY {grp}
+        )
+        SELECT
+            COALESCE(SUM(COALESCE(lc.lcnt, 0.0) * COALESCE(rc.rcnt, 0.0)), 0.0),
+            COALESCE(SUM(CASE WHEN rc.rcnt IS NULL THEN lc.lcnt ELSE 0.0 END), 0.0),
+            COALESCE(SUM(CASE WHEN lc.lcnt IS NULL THEN rc.rcnt ELSE 0.0 END), 0.0)
+        FROM lc FULL OUTER JOIN rc ON {on_clause}
+        """,
+    )
+    matched = float(stats[0]) if stats is not None else 0.0
+    unmatched_l = float(stats[1]) if stats is not None else 0.0
+    unmatched_r = float(stats[2]) if stats is not None else 0.0
+    if how == "inner":
+        return int(matched)
+    if how == "left":
+        return int(matched + unmatched_l) + l_nulls
+    if how == "right":
+        return int(matched + unmatched_r) + r_nulls
+    return int(matched + unmatched_l + unmatched_r) + l_nulls + r_nulls
+
+
+def _restrict_dept_view(
+    con: duckdb.DuckDBPyConnection,
+    meta: _PortMeta,
+    common: frozenset[str],
+    *,
+    tag: str,
+    node_id: str,
+) -> _PortMeta:
+    if meta.department_identity != ROW_DEPARTMENT or meta.schema.get(ROW_DEPARTMENT) != pl.String:
+        raise CombinationError("missing_department", node_id=node_id)
+    null_row = _fetch_one(
+        con,
+        f"SELECT 1 FROM {_quote_ident(meta.view_name)} WHERE {_quote_ident(ROW_DEPARTMENT)} IS NULL LIMIT 1",
+    )
+    if null_row is not None:
+        raise CombinationError("missing_department", node_id=node_id)
+    if not common:
+        where_sql = "FALSE"
+    else:
+        allowed_sql = ", ".join(_sql_string_literal(d) for d in sorted(common))
+        where_sql = f"{_quote_ident(ROW_DEPARTMENT)} IN ({allowed_sql})"
+    restricted_view = f"v_res_{tag}"
+    con.execute(
+        f"CREATE OR REPLACE TEMP VIEW {_quote_ident(restricted_view)} AS "
+        f"SELECT * FROM {_quote_ident(meta.view_name)} WHERE {where_sql}"
+    )
+    return replace(meta, view_name=restricted_view, authorized_departments=common)
+
+
+def _execute_combine_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: JoinNode | UnionNode,
+    inputs: list[_PortMeta],
+    *,
+    max_source_rows: int,
+    max_output_rows: int,
+    view_name: str,
+    materialize: bool,
+) -> _PortMeta:
+    all_dept = all(m.scope_kind == "department_domain" for m in inputs)
+    combine_allowed = all(m.combine_allowed for m in inputs)
+    cross_source_combine = all(m.cross_source_combine for m in inputs)
+    code_allowed = all(m.code_allowed for m in inputs)
+    restricted = any(m.restricted for m in inputs)
+
+    if isinstance(node, JoinNode) and node.config.allow_many_to_many and not combine_allowed:
+        raise CombinationError("combine_forbidden", node_id=node.id)
+
+    if all_dept:
+        scopes = [m.authorized_departments for m in inputs if m.authorized_departments is not None]
+        if (
+            not scopes
+            or len(scopes) != len(inputs)
+            or any(m.department_domain != inputs[0].department_domain for m in inputs)
+        ):
+            raise CombinationError("missing_department", node_id=node.id)
+        common = frozenset.intersection(*scopes)
+        if isinstance(node, JoinNode):
+            right_raw = inputs[1]
+            rk = node.config.right_key
+            if ROW_DEPARTMENT not in right_raw.schema:
+                raise CombinationError("missing_department", node_id=node.id)
+            if rk not in right_raw.dimensions and rk not in right_raw.measures:
+                raise CombinationError("join_key", "right_key", node_id=node.id)
+            if not node.config.allow_many_to_many:
+                null_rk = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(right_raw.view_name)} WHERE {_quote_ident(rk)} IS NULL LIMIT 1",
+                )
+                dup_rk = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(right_raw.view_name)} "
+                    f"GROUP BY {_quote_ident(ROW_DEPARTMENT)}, {_quote_ident(rk)} HAVING count(*) > 1 LIMIT 1",
+                )
+                if null_rk is not None or dup_rk is not None:
+                    raise CombinationError("duplicate_right_key", "right_key", node_id=node.id)
+        restricted_inputs = [
+            _restrict_dept_view(con, m, common, tag=f"{node.id}_{i}", node_id=node.id) for i, m in enumerate(inputs)
+        ]
+        left = restricted_inputs[0]
+        if isinstance(node, UnionNode):
+            return _execute_union_ooc(
+                con,
+                ws,
+                node,
+                restricted_inputs,
+                max_source_rows=max_source_rows,
+                view_name=view_name,
+                materialize=materialize,
+                business_combined=False,
+                target_domain=left.department_domain,
+                target_scope=common,
+                scope_kind="department_domain",
+                combine_allowed=combine_allowed,
+                cross_source_combine=cross_source_combine,
+                code_allowed=code_allowed,
+                restricted=restricted,
+            )
+        return _execute_join_ooc(
+            con,
+            ws,
+            node,
+            left,
+            restricted_inputs[1],
+            max_source_rows=max_source_rows,
+            max_output_rows=max_output_rows,
+            view_name=view_name,
+            materialize=True,
+            use_dept_key=True,
+            target_domain=left.department_domain,
+            target_scope=common,
+            scope_kind="department_domain",
+            combine_allowed=combine_allowed,
+            cross_source_combine=cross_source_combine,
+            code_allowed=code_allowed,
+            restricted=restricted,
+        )
+
+    # 业务范围 / 跨来源非涉人组合
+    if any(
+        m.department_identity != ROW_DEPARTMENT
+        or ROW_DEPARTMENT not in m.schema
+        or m.authorized_departments is None
+        or (m.scope_kind == "department_domain" and not m.cross_source_combine)
+        for m in inputs
+    ):
+        raise CombinationError("missing_department", node_id=node.id)
+    tenant_domains = {m.department_domain for m in inputs}
+    if None in tenant_domains or len(tenant_domains) > 1:
+        raise CombinationError("missing_department", node_id=node.id)
+    target_domain = next(iter(tenant_domains))
+    target_scope = frozenset({COMBINED_BUSINESS_SCOPE})
+
+    if isinstance(node, UnionNode):
+        return _execute_union_ooc(
+            con,
+            ws,
+            node,
+            inputs,
+            max_source_rows=max_source_rows,
+            view_name=view_name,
+            materialize=materialize,
+            business_combined=True,
+            target_domain=target_domain,
+            target_scope=target_scope,
+            scope_kind="business_scope",
+            combine_allowed=combine_allowed,
+            cross_source_combine=cross_source_combine,
+            code_allowed=code_allowed,
+            restricted=restricted,
+        )
+    return _execute_join_ooc(
+        con,
+        ws,
+        node,
+        inputs[0],
+        inputs[1],
+        max_source_rows=max_source_rows,
+        max_output_rows=max_output_rows,
+        view_name=view_name,
+        materialize=True,
+        use_dept_key=False,
+        target_domain=target_domain,
+        target_scope=target_scope,
+        scope_kind="business_scope",
+        combine_allowed=combine_allowed,
+        cross_source_combine=cross_source_combine,
+        code_allowed=code_allowed,
+        restricted=restricted,
+    )
+
+
+def _execute_union_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: UnionNode,
+    inputs: list[_PortMeta],
+    *,
+    max_source_rows: int,
+    view_name: str,
+    materialize: bool,
+    business_combined: bool,
+    target_domain: UUID | None,
+    target_scope: frozenset[str],
+    scope_kind: ScopeKind,
+    combine_allowed: bool,
+    cross_source_combine: bool,
+    code_allowed: bool,
+    restricted: bool,
+) -> _PortMeta:
+    left = inputs[0]
+    columns = left.public_columns
+    expected_types = {c: left.schema[c] for c in columns}
+    total_rows = 0
+    for inp in inputs:
+        if set(inp.public_columns) != set(columns):
+            raise CombinationError("union_schema", node_id=node.id)
+        if any(inp.schema[c] != expected_types[c] for c in columns):
+            raise CombinationError("union_schema", node_id=node.id)
+        cnt_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(inp.view_name)}")
+        total_rows += int(cnt_row[0]) if cnt_row is not None else 0
+        if total_rows > max_source_rows:
+            raise CombinationError("union_limit", node_id=node.id)
+
+    cols_sql = ", ".join(_quote_ident(c) for c in columns)
+    dept_expr = (
+        f"CAST({_sql_string_literal(COMBINED_BUSINESS_SCOPE)} AS VARCHAR) AS {_quote_ident(ROW_DEPARTMENT)}"
+        if business_combined
+        else _quote_ident(ROW_DEPARTMENT)
+    )
+    select_parts = [f"SELECT {cols_sql}, {dept_expr} FROM {_quote_ident(inp.view_name)}" for inp in inputs]
+    sql = " UNION ALL ".join(select_parts)
+
+    pq_path: Path | None = None
+    if materialize:
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+    else:
+        out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+
+    return _PortMeta(
+        view_name=view_name,
+        schema=out_schema,
+        measures=left.measures,
+        dimensions=left.dimensions,
+        grouped=False,
+        scope_kind=scope_kind,
+        department_domain=target_domain,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=target_scope,
+        combine_allowed=combine_allowed,
+        cross_source_combine=cross_source_combine,
+        code_allowed=code_allowed,
+        restricted=restricted,
+        parquet_path=pq_path,
+    )
+
+
+def _execute_join_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: JoinNode,
+    left: _PortMeta,
+    right: _PortMeta,
+    *,
+    max_source_rows: int,
+    max_output_rows: int,
+    view_name: str,
+    materialize: bool,
+    use_dept_key: bool,
+    target_domain: UUID | None,
+    target_scope: frozenset[str],
+    scope_kind: ScopeKind,
+    combine_allowed: bool,
+    cross_source_combine: bool,
+    code_allowed: bool,
+    restricted: bool,
+) -> _PortMeta:
+    lk, rk = node.config.left_key, node.config.right_key
+    if lk not in left.dimensions and lk not in left.measures:
+        raise CombinationError("join_key", "left_key", node_id=node.id)
+    if rk not in right.dimensions and rk not in right.measures:
+        raise CombinationError("join_key", "right_key", node_id=node.id)
+    if left.schema[lk] != right.schema[rk]:
+        raise CombinationError("join_type", "right_key", node_id=node.id)
+
+    how = node.config.how
+    many_to_many = node.config.allow_many_to_many
+    effective_m2m_limit = min(max_output_rows, node.config.max_output_rows or max_output_rows)
+
+    if many_to_many:
+        l_keys = [ROW_DEPARTMENT, lk] if use_dept_key else [lk]
+        r_keys = [ROW_DEPARTMENT, rk] if use_dept_key else [rk]
+        estimated = _estimate_join_rows_duckdb(
+            con,
+            left_view=left.view_name,
+            right_view=right.view_name,
+            left_keys=l_keys,
+            right_keys=r_keys,
+            how=how,
+        )
+        if estimated > effective_m2m_limit:
+            raise CombinationError("join_cardinality", node_id=node.id)
+    elif not use_dept_key:
+        # 业务范围关联默认严检右表键非空且唯一
+        null_rk = _fetch_one(
+            con,
+            f"SELECT 1 FROM {_quote_ident(right.view_name)} WHERE {_quote_ident(rk)} IS NULL LIMIT 1",
+        )
+        dup_rk = _fetch_one(
+            con,
+            f"SELECT 1 FROM {_quote_ident(right.view_name)} GROUP BY {_quote_ident(rk)} HAVING count(*) > 1 LIMIT 1",
+        )
+        if null_rk is not None or dup_rk is not None:
+            raise CombinationError("duplicate_right_key", "right_key", node_id=node.id)
+
+    names = _join_right_names(left, right, rk, node_id=node.id)
+    join_kw = {"inner": "INNER JOIN", "left": "LEFT JOIN", "right": "RIGHT JOIN", "full": "FULL OUTER JOIN"}[how]
+    on_parts = [f"l.{_quote_ident(lk)} = r.{_quote_ident(rk)}"]
+    if use_dept_key:
+        on_parts.insert(0, f"l.{_quote_ident(ROW_DEPARTMENT)} = r.{_quote_ident(ROW_DEPARTMENT)}")
+
+    # 按 combine.py 精确构造左列、合并键列、右附加列与部门标记列
+    select_exprs: list[str] = []
+    left_public = left.public_columns
+    for col in left_public:
+        if col == lk:
+            if how == "right":
+                select_exprs.append(f"r.{_quote_ident(rk)} AS {_quote_ident(lk)}")
+            elif how == "full":
+                select_exprs.append(f"COALESCE(l.{_quote_ident(lk)}, r.{_quote_ident(rk)}) AS {_quote_ident(lk)}")
+            else:
+                select_exprs.append(f"l.{_quote_ident(lk)} AS {_quote_ident(lk)}")
+        else:
+            select_exprs.append(f"l.{_quote_ident(col)} AS {_quote_ident(col)}")
+    for src_col, dst_col in names.items():
+        select_exprs.append(f"r.{_quote_ident(src_col)} AS {_quote_ident(dst_col)}")
+    if use_dept_key:
+        if how == "right":
+            select_exprs.append(f"r.{_quote_ident(ROW_DEPARTMENT)} AS {_quote_ident(ROW_DEPARTMENT)}")
+        elif how == "full":
+            select_exprs.append(
+                f"COALESCE(l.{_quote_ident(ROW_DEPARTMENT)}, r.{_quote_ident(ROW_DEPARTMENT)}) "
+                f"AS {_quote_ident(ROW_DEPARTMENT)}"
+            )
+        else:
+            select_exprs.append(f"l.{_quote_ident(ROW_DEPARTMENT)} AS {_quote_ident(ROW_DEPARTMENT)}")
+    else:
+        select_exprs.append(
+            f"CAST({_sql_string_literal(COMBINED_BUSINESS_SCOPE)} AS VARCHAR) AS {_quote_ident(ROW_DEPARTMENT)}"
+        )
+
+    sql = (
+        f"SELECT {', '.join(select_exprs)} "
+        f"FROM {_quote_ident(left.view_name)} l "
+        f"{join_kw} {_quote_ident(right.view_name)} r "
+        f"ON {' AND '.join(on_parts)}"
+    )
+    pq_path: Path | None = None
+    if materialize:
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+    else:
+        out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+
+    out_cnt_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(view_name)}")
+    out_rows = int(out_cnt_row[0]) if out_cnt_row is not None else 0
+    if many_to_many:
+        if out_rows > effective_m2m_limit:
+            raise CombinationError("join_cardinality", node_id=node.id)
+    elif how in ("inner", "left"):
+        l_cnt_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(left.view_name)}")
+        l_rows = int(l_cnt_row[0]) if l_cnt_row is not None else 0
+        if out_rows > l_rows or (how == "left" and out_rows != l_rows):
+            raise CombinationError("join_cardinality", node_id=node.id)
+        if node.config.max_output_rows is not None and out_rows > node.config.max_output_rows:
+            raise CombinationError("join_cardinality", node_id=node.id)
+    else:
+        row_cap = min(max_source_rows, node.config.max_output_rows or max_source_rows)
+        if out_rows > row_cap:
+            raise CombinationError("join_cardinality", node_id=node.id)
+
+    dimensions = left.dimensions + tuple(names[c] for c in right.dimensions if c in names)
+    measures = left.measures.union(names[c] for c in right.measures if c in names)
+    return _PortMeta(
+        view_name=view_name,
+        schema=out_schema,
+        measures=measures,
+        dimensions=dimensions,
+        grouped=False,
+        scope_kind=scope_kind,
+        department_domain=target_domain,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=target_scope,
+        combine_allowed=combine_allowed,
+        cross_source_combine=cross_source_combine,
+        code_allowed=code_allowed,
+        restricted=restricted,
+        parquet_path=pq_path,
+    )
+
+
+def _execute_single_node_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: Node,
+    upstream: _PortMeta,
+    params: Mapping[str, Scalar],
+    *,
+    max_output_rows: int,
+    port: str,
+    view_name: str,
+    materialize: bool,
+) -> _PortMeta:
+    if isinstance(node, OutputNode):
+        return upstream
+
+    if isinstance(node, ChartNode):
+        chart = node.config
+        if not upstream.grouped:
+            raise ValueError("图表只能展示汇总结果")
+        if len(set(chart.measures)) != len(chart.measures) or not set(chart.measures) <= upstream.measures:
+            raise ValueError("请选择互不重复的汇总度量")
+        return upstream
+
+    if isinstance(node, UniqueNode):
+        allowed = set(upstream.dimensions) | upstream.measures
+        keys = node.config.keys
+        if not set(keys) <= allowed or len(set(keys)) != len(keys):
+            raise ProcessingError("invalid_config", "keys", node_id=node.id)
+        _check_missing_keys(con, upstream.view_name, upstream.schema, keys, node_id=node.id)
+        subset = [ROW_DEPARTMENT, *keys] if ROW_DEPARTMENT in upstream.schema else list(keys)
+        grp_sql = ", ".join(_quote_ident(k) for k in subset)
+        dup = _fetch_one(
+            con,
+            f"SELECT 1 FROM {_quote_ident(upstream.view_name)} GROUP BY {grp_sql} HAVING count(*) > 1 LIMIT 1",
+        )
+        if dup is not None:
+            raise ProcessingError("duplicate_key", "keys", node_id=node.id)
+        return upstream
+
+    if isinstance(node, DeduplicateNode):
+        allowed = set(upstream.dimensions) | upstream.measures
+        keys = node.config.keys
+        order_col = node.config.order_by
+        if not set(keys) <= allowed or len(set(keys)) != len(keys):
+            raise ProcessingError("invalid_config", "keys", node_id=node.id)
+        if order_col not in allowed:
+            raise ProcessingError("invalid_config", "order_by", node_id=node.id)
+        _check_missing_keys(con, upstream.view_name, upstream.schema, keys, node_id=node.id)
+
+        subset = [ROW_DEPARTMENT, *keys] if ROW_DEPARTMENT in upstream.schema else list(keys)
+        all_cols = list(upstream.schema)
+        rest = sorted(set(all_cols) - {order_col})
+        order_dir = "DESC" if node.config.descending else "ASC"
+        order_items = [
+            f"{_quote_ident(order_col)} {order_dir} NULLS LAST",
+            *(f"{_quote_ident(c)} ASC NULLS LAST" for c in rest),
+        ]
+        pack_items = ", ".join(f"{_quote_ident(c)} := {_quote_ident(c)}" for c in all_cols)
+        grp_sql = ", ".join(_quote_ident(c) for c in subset)
+        # 两阶段解耦外存去重，避免单条 SQL 内哈希聚合与全量排序同时争抢内存预算：
+        # 阶段 1：分区哈希聚合 + first(struct_pack(...) ORDER BY ...) 落盘释放聚合缓冲；
+        # 阶段 2：按相同确定性排序键外存归并排序（与 processing.py maintain_order=True 一致），
+        # 完成后立即删除阶段 1 临时文件。
+        order_clause = ", ".join(order_items)
+        stage1_sql = (
+            f"SELECT __r.* FROM ("
+            f"SELECT first(struct_pack({pack_items}) ORDER BY {order_clause}) AS __r "
+            f"FROM {_quote_ident(upstream.view_name)} GROUP BY {grp_sql}"
+            f")"
+        )
+        stage1_path = ws.allocate_output_parquet(f"{node.id}_s1")
+        rg_size = _parquet_row_group_size(ws)
+        try:
+            con.execute(
+                f"COPY ({stage1_sql}) TO {_sql_string_literal(stage1_path.as_posix())} "
+                f"(FORMAT PARQUET, ROW_GROUP_SIZE {rg_size})"
+            )
+            ws.assert_disk_budget()
+            stage2_sql = (
+                f"SELECT * FROM read_parquet({_sql_string_literal(stage1_path.as_posix())}) ORDER BY {order_clause}"
+            )
+            pq_path, out_schema = _materialize_view_to_parquet(
+                con, ws, sql=stage2_sql, view_name=view_name, tag=node.id
+            )
+        finally:
+            with contextlib.suppress(OSError):
+                stage1_path.unlink()
+        return replace(upstream, view_name=view_name, schema=out_schema, parquet_path=pq_path)
+
+    if isinstance(node, TrimNode):
+        col = node.config.column
+        allowed = set(upstream.dimensions) | upstream.measures
+        if col not in allowed:
+            raise ProcessingError("invalid_config", "column", node_id=node.id)
+        if upstream.schema[col] != pl.String:
+            raise ProcessingError("text_required", "column", node_id=node.id)
+        fn = {"both": "trim", "start": "ltrim", "end": "rtrim"}[node.config.side]
+        exprs = [
+            f"{fn}({_quote_ident(c)}) AS {_quote_ident(c)}" if c == col else _quote_ident(c) for c in upstream.schema
+        ]
+        sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+        pq_path = None
+        if materialize:
+            pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+        else:
+            out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+        return replace(upstream, view_name=view_name, schema=out_schema, parquet_path=pq_path)
+
+    if isinstance(node, MissingNode):
+        col = node.config.column
+        allowed = set(upstream.dimensions) | upstream.measures
+        if col not in allowed:
+            raise ProcessingError("invalid_config", "column", node_id=node.id)
+        dtype = upstream.schema[col]
+        q = _quote_ident(col)
+        miss_cond = f"({q} IS NULL OR isnan({q}))" if _is_float_dtype(dtype) else f"({q} IS NULL)"
+        action = node.config.action
+        if action == "reject":
+            found = _fetch_one(
+                con,
+                f"SELECT 1 FROM {_quote_ident(upstream.view_name)} WHERE {miss_cond} LIMIT 1",
+            )
+            if found is not None:
+                raise ProcessingError("missing_value", "column", node_id=node.id)
+            return upstream
+        if action == "drop":
+            sql = f"SELECT * FROM {_quote_ident(upstream.view_name)} WHERE NOT {miss_cond}"
+        elif action == "zero":
+            if not _is_numeric_dtype(dtype):
+                raise ProcessingError("invalid_fill", "action", node_id=node.id)
+            zero_lit = "0.0" if _is_float_dtype(dtype) else "0"
+            exprs = [
+                f"CASE WHEN {miss_cond} THEN {zero_lit} ELSE {q} END AS {q}" if c == col else _quote_ident(c)
+                for c in upstream.schema
+            ]
+            sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+        else:
+            if dtype != pl.String:
+                raise ProcessingError("invalid_fill", "action", node_id=node.id)
+            exprs = [
+                f"CASE WHEN {miss_cond} THEN '' ELSE {q} END AS {q}" if c == col else _quote_ident(c)
+                for c in upstream.schema
+            ]
+            sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+        pq_path = None
+        if materialize:
+            pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+        else:
+            out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+        return replace(upstream, view_name=view_name, schema=out_schema, parquet_path=pq_path)
+
+    if isinstance(node, FilterNode | SplitNode):
+        cond = node.config
+        if (cond.parameter is None) == (cond.value is None) or cond.column not in upstream.schema:
+            raise ValueError("筛选列或参数无效")
+        dtype = upstream.schema[cond.column]
+        if cond.parameter is not None:
+            if cond.parameter not in params:
+                raise ValueError("缺少运行时参数")
+            value = params[cond.parameter]
+            pred = _sql_filter_predicate(
+                cond.column, dtype, cond.op, value, scope_kind=upstream.scope_kind, is_literal=False
+            )
+        else:
+            assert cond.value is not None
+            pred = _sql_filter_predicate(
+                cond.column, dtype, cond.op, cond.value, scope_kind=upstream.scope_kind, is_literal=True
+            )
+        where_expr = f"NOT ({pred})" if port == "unmatched" else pred
+        sql = f"SELECT * FROM {_quote_ident(upstream.view_name)} WHERE {where_expr}"
+        pq_path = None
+        if materialize:
+            pq_path, out_schema = _materialize_view_to_parquet(
+                con, ws, sql=sql, view_name=view_name, tag=f"{node.id}_{port}"
+            )
+        else:
+            out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+        return replace(upstream, view_name=view_name, schema=out_schema, parquet_path=pq_path)
+
+    if isinstance(node, AggregateNode):
+        cfg = node.config
+        groups = list(cfg.groups)
+        if len(groups) != len(set(groups)) or not set(groups) <= set(upstream.dimensions):
+            raise ValueError("分组维度无效")
+        names = set(groups)
+        select_items = [_quote_ident(g) for g in groups]
+        new_measures: set[str] = set()
+        for m in cfg.measures:
+            if m.alias in names or m.alias == "suppressed":
+                raise ValueError("输出列名冲突")
+            names.add(m.alias)
+            new_measures.add(m.alias)
+            if m.op == "distinct_person":
+                raise ValueError("去重人数需要涉人数据")
+            if m.op == "count" and not m.column:
+                expr = "count(*)"
+            elif m.column in upstream.measures:
+                if m.op in ("sum", "avg") and not _is_numeric_dtype(upstream.schema[m.column]):
+                    raise ValueError("汇总度量必须为数值列")
+                expr = f"{m.op}({_quote_ident(m.column)})"
+            else:
+                raise ValueError("请选择获批度量")
+            select_items.append(f"{expr} AS {_quote_ident(m.alias)}")
+
+        group_sql = f" GROUP BY {', '.join(_quote_ident(g) for g in groups)}" if groups else ""
+        sql = f"SELECT {', '.join(select_items)} FROM {_quote_ident(upstream.view_name)}{group_sql}"
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+        cnt_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(view_name)}")
+        if cnt_row is not None and int(cnt_row[0]) > max_output_rows:
+            raise LimitExceeded("分析结果超过行数上限")
+        return _PortMeta(
+            view_name=view_name,
+            schema=out_schema,
+            measures=frozenset(new_measures),
+            dimensions=tuple(groups),
+            grouped=True,
+            scope_kind=upstream.scope_kind,
+            department_domain=None,
+            department_identity=None,
+            authorized_departments=None,
+            combine_allowed=False,
+            cross_source_combine=False,
+            code_allowed=upstream.code_allowed,
+            restricted=upstream.restricted,
+            parquet_path=pq_path,
+        )
+
+    if isinstance(node, RatioNode):
+        ratio = node.config
+        if (
+            not upstream.grouped
+            or not {ratio.numerator, ratio.denominator} <= upstream.measures
+            or ratio.alias in upstream.schema
+        ):
+            raise ValueError("比值需要两个汇总数值列")
+        num_q = _quote_ident(ratio.numerator)
+        den_q = _quote_ident(ratio.denominator)
+        alias_q = _quote_ident(ratio.alias)
+        ratio_expr = (
+            f"CASE WHEN {den_q} IS NOT NULL AND {den_q} != 0 "
+            f"THEN CAST({num_q} AS DOUBLE) / CAST({den_q} AS DOUBLE) ELSE NULL END AS {alias_q}"
+        )
+        cols = [_quote_ident(c) for c in upstream.schema]
+        sql = f"SELECT {', '.join(cols)}, {ratio_expr} FROM {_quote_ident(upstream.view_name)}"
+        pq_path = None
+        if materialize:
+            pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+        else:
+            out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+        return replace(
+            upstream,
+            view_name=view_name,
+            schema=out_schema,
+            measures=upstream.measures | {ratio.alias},
+            parquet_path=pq_path,
+        )
+
+    if isinstance(node, SelectNode):
+        mapping = node.config.columns
+        if not mapping.keys() <= set(upstream.schema):
+            raise ValueError("选列不存在")
+        dims = tuple(mapping[g] for g in upstream.dimensions if g in mapping)
+        exprs = [f"{_quote_ident(src)} AS {_quote_ident(dst)}" for src, dst in mapping.items()]
+        if ROW_DEPARTMENT in upstream.schema:
+            exprs.append(_quote_ident(ROW_DEPARTMENT))
+        sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+        pq_path = None
+        if materialize:
+            pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+        else:
+            out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+        new_measures = frozenset(out_schema) - set(dims) - {ROW_DEPARTMENT}
+        if len(dims) + len(new_measures) > 64 or "suppressed" in out_schema:
+            raise ValueError("输出列无效")
+        return replace(
+            upstream,
+            view_name=view_name,
+            schema=out_schema,
+            dimensions=dims,
+            measures=new_measures,
+            parquet_path=pq_path,
+        )
+
+    if isinstance(node, SortNode):
+        col = node.config.column
+        if col not in upstream.schema:
+            raise ValueError("排序列不存在")
+        direction = "DESC" if node.config.descending else "ASC"
+        # Polars DataFrame.sort(col, descending=...) 默认 nulls_last=False（空值始终在前）。
+        sql = f"SELECT * FROM {_quote_ident(upstream.view_name)} ORDER BY {_quote_ident(col)} {direction} NULLS FIRST"
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+        return replace(upstream, view_name=view_name, schema=out_schema, parquet_path=pq_path)
+
+    raise OutOfCoreError("unsupported_node", f"外存引擎暂不支持节点类型：{node.type}", node_id=node.id)
+
+
+def _source_read_sql(source: StagedSource) -> str:
+    cols_sql = ", ".join(_quote_ident(c) for c in source.schema)
+    path_list = ", ".join(_sql_string_literal(p.as_posix()) for p in source.paths)
+    if source.format == "parquet":
+        return f"SELECT {cols_sql} FROM read_parquet([{path_list}])"
+    # 严禁依赖 CSV auto_detect 猜测类型（避免将声明为字符串的数字编码丢前导零或合并分组），
+    # 必须按 source.schema 为全部声明列显式锁定 DuckDB 类型。
+    types_entries = ", ".join(
+        f"{_sql_string_literal(col)}: {_sql_string_literal(_polars_dtype_to_duckdb_type(dtype))}"
+        for col, dtype in source.schema.items()
+    )
+    return f"SELECT {cols_sql} FROM read_csv([{path_list}], header=true, types={{{types_entries}}})"
+
+
+def _create_verified_source_view(
+    con: duckdb.DuckDBPyConnection,
+    src: StagedSource,
+    *,
+    view_name: str,
+    max_source_rows: int,
+    node_id: str,
+) -> dict[str, pl.DataType]:
+    """创建源视图并强制执行部门行范围过滤与源行数上限校验，不依赖调用方口头承诺已预裁。"""
+    raw_view = f"{view_name}_raw"
+    raw_schema = _create_temp_view(con, sql=_source_read_sql(src), view_name=raw_view)
+
+    # 校验底层文件列类型与声明 schema 一致（防 CSV/Parquet 类型漂移）
+    for col, expected_dtype in src.schema.items():
+        if raw_schema.get(col) != expected_dtype:
+            raise OutOfCoreError(
+                "invalid_source",
+                f"数据源列「{col}」实际类型与声明结构不一致",
+                node_id=node_id,
+            )
+
+    # 引擎内纵深防御：若源带有部门域或行级部门归属标识，强制在源入口校验非空并过滤授权部门集合。
+    enforce_dept = src.scope_kind == "department_domain" or src.department_identity == ROW_DEPARTMENT
+    if enforce_dept:
+        if (
+            src.department_identity != ROW_DEPARTMENT
+            or raw_schema.get(ROW_DEPARTMENT) != pl.String
+            or src.authorized_departments is None
+        ):
+            raise CombinationError("missing_department", node_id=node_id)
+        null_dept = _fetch_one(
+            con,
+            f"SELECT 1 FROM {_quote_ident(raw_view)} WHERE {_quote_ident(ROW_DEPARTMENT)} IS NULL LIMIT 1",
+        )
+        if null_dept is not None:
+            raise CombinationError("missing_department", node_id=node_id)
+        if src.authorized_departments:
+            allowed_sql = ", ".join(_sql_string_literal(d) for d in sorted(src.authorized_departments))
+            where_sql = f"{_quote_ident(ROW_DEPARTMENT)} IN ({allowed_sql})"
+        else:
+            where_sql = "FALSE"
+        out_schema = _create_temp_view(
+            con,
+            sql=f"SELECT * FROM {_quote_ident(raw_view)} WHERE {where_sql}",
+            view_name=view_name,
+        )
+    else:
+        out_schema = _create_temp_view(
+            con,
+            sql=f"SELECT * FROM {_quote_ident(raw_view)}",
+            view_name=view_name,
+        )
+
+    # 强制执行源行数上限（同时受 workspace.config.max_source_rows 与 limits.source_max_rows 约束）
+    cnt_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(view_name)}")
+    if cnt_row is not None and int(cnt_row[0]) > max_source_rows:
+        raise LimitExceeded("分析输入超过行数上限")
+    return out_schema
+
+
+def _needed_ports(node: Node, graph: PlanGraph, selected_port: str | None) -> list[str]:
+    out: list[str] = []
+    for port in node.info.outputs:
+        if not graph.target:
+            out.append(port.name)
+        elif node.id == graph.target:
+            if selected_port is None or port.name == selected_port:
+                out.append(port.name)
+        elif any(e.source == node.id and e.source_port == port.name for n in graph.order for e in graph.inputs[n.id]):
+            out.append(port.name)
+    return out
+
+
+def execute_out_of_core_plan(
+    plan: Plan,
+    sources: Mapping[UUID, StagedSource],
+    workspace: OutOfCoreWorkspace,
+    *,
+    limits: Limits,
+    params: Mapping[str, Scalar] | None = None,
+    target: str | None = None,
+    port: str | None = None,
+    full_target_rows: bool = False,
+    check_cancelled: Callable[[], None] | None = None,
+) -> OutOfCorePlanResult:
+    """在受控外存工作空间内按拓扑序执行分析计划（支持多分支共享外存中间结果与自动溢盘）。"""
+    # 1. 硬守护临时上传表格零落盘红线：任何 ExcelNode 或 local_excel 立即在写盘前拒绝
+    for node in plan.nodes:
+        workspace.reject_local_excel(node=node)
+    for src in sources.values():
+        workspace.reject_local_excel(scope_kind=src.scope_kind)
+
+    graph = PlanGraph(plan, target)
+    if graph.issues:
+        raise OutOfCoreError("invalid_plan", f"分析计划结构无效：{graph.issues[0].code}")
+
+    missing_sources = [sid for sid in graph.input_ids if sid not in sources]
+    if missing_sources:
+        raise OutOfCoreError("invalid_source", "缺少分析计划所需的已暂存持久数据源")
+
+    # 统计每个 (node_id, port) 的下游扇出数，>=2 时物化 Parquet 避免重复计算
+    fanout: dict[Address, int] = defaultdict(int)
+    for node in graph.order:
+        for edge in graph.inputs[node.id]:
+            fanout[(edge.source, edge.source_port)] += 1
+
+    allowed_files: list[Path] = []
+    for sid in sorted(graph.input_ids):
+        allowed_files.extend(sources[sid].paths)
+
+    effective_timeout = min(float(workspace.config.timeout_seconds), float(limits.timeout_seconds))
+    effective_max_source = min(workspace.config.max_source_rows, limits.source_max_rows)
+    effective_max_output = min(workspace.config.max_output_rows, limits.max_rows)
+    deadline = monotonic() + effective_timeout
+    resolved_params = dict(params or {})
+
+    outputs: dict[Address, OutOfCorePortOutput] = {}
+
+    with workspace.open_duckdb(allowed_files=allowed_files) as con:
+        timer = Timer(effective_timeout, con.interrupt)
+        timer.start()
+        try:
+            port_metas: dict[Address, _PortMeta] = {}
+            step_seq = 0
+            for node in graph.order:
+                if check_cancelled is not None:
+                    check_cancelled()
+                if monotonic() >= deadline:
+                    raise TimeoutError("分析外存计算超时")
+
+                for out_port in _needed_ports(node, graph, port):
+                    step_seq += 1
+                    vname = f"v_ooc_{step_seq}"
+                    should_materialize = fanout[(node.id, out_port)] >= 2
+
+                    if isinstance(node, DatasetNode):
+                        src = sources[node.source_id]
+                        out_schema = _create_verified_source_view(
+                            con,
+                            src,
+                            view_name=vname,
+                            max_source_rows=effective_max_source,
+                            node_id=node.id,
+                        )
+                        meta = _PortMeta(
+                            view_name=vname,
+                            schema=out_schema,
+                            measures=src.measures,
+                            dimensions=src.dimensions,
+                            grouped=False,
+                            scope_kind=src.scope_kind,
+                            department_domain=src.department_domain,
+                            department_identity=src.department_identity,
+                            authorized_departments=src.authorized_departments,
+                            combine_allowed=src.combine_allowed,
+                            cross_source_combine=src.cross_source_combine,
+                            code_allowed=src.code_allowed,
+                            restricted=src.restricted,
+                            parquet_path=src.paths[0] if len(src.paths) == 1 else None,
+                        )
+                    elif isinstance(node, SourceNode):
+                        workspace.reject_local_excel(node=node)
+                        raise OutOfCoreError("unsupported_node", f"不支持的来源节点：{node.type}", node_id=node.id)
+                    elif isinstance(node, JoinNode | UnionNode):
+                        in_metas = [port_metas[(e.source, e.source_port)] for e in graph.inputs[node.id]]
+                        meta = _execute_combine_ooc(
+                            con,
+                            workspace,
+                            node,
+                            in_metas,
+                            max_source_rows=effective_max_source,
+                            max_output_rows=effective_max_output,
+                            view_name=vname,
+                            materialize=should_materialize,
+                        )
+                    else:
+                        (edge,) = graph.inputs[node.id]
+                        upstream = port_metas[(edge.source, edge.source_port)]
+                        meta = _execute_single_node_ooc(
+                            con,
+                            workspace,
+                            node,
+                            upstream,
+                            resolved_params,
+                            max_output_rows=effective_max_output,
+                            port=out_port,
+                            view_name=vname,
+                            materialize=should_materialize,
+                        )
+
+                    port_metas[(node.id, out_port)] = meta
+                    workspace.assert_disk_budget()
+
+                    if monotonic() >= deadline:
+                        raise TimeoutError("分析外存计算超时")
+
+                    # 读取输出端口：
+                    # 1. 受限来源未汇总明细严禁外显任何行（仅返回零行结构，schema_only=True）；
+                    # 2. 汇总端口校验 <= effective_max_output 后全量返回；
+                    # 3. 非受限明细端口仅在显式 full_target_rows 目标下校验并全量返回，否则严格按样本上限（<=50）截取。
+                    pub_cols = meta.public_columns
+                    pub_sql = ", ".join(_quote_ident(c) for c in pub_cols)
+                    cnt_row = _fetch_one(con, f"SELECT count(*) FROM {_quote_ident(meta.view_name)}")
+                    total_rows = int(cnt_row[0]) if cnt_row is not None else 0
+
+                    is_selected_target = (
+                        full_target_rows
+                        and target is not None
+                        and node.id == target
+                        and (port is None or out_port == port)
+                    )
+                    suppress_restricted_detail = meta.restricted and not meta.grouped
+                    if suppress_restricted_detail:
+                        fetch_limit = 0
+                    elif meta.grouped or is_selected_target:
+                        if total_rows > effective_max_output:
+                            raise LimitExceeded("分析结果超过行数上限")
+                        fetch_limit = effective_max_output
+                    else:
+                        fetch_limit = min(_PREVIEW_SAMPLE_CAP, effective_max_output)
+
+                    frame = pl.DataFrame(
+                        con.sql(f"SELECT {pub_sql} FROM {_quote_ident(meta.view_name)} LIMIT {fetch_limit}")
+                    )
+                    outputs[(node.id, out_port)] = OutOfCorePortOutput(
+                        frame=frame,
+                        grouped=meta.grouped,
+                        row_count=total_rows,
+                        dimensions=meta.dimensions,
+                        measures=meta.measures,
+                        parquet_path=meta.parquet_path,
+                        restricted=meta.restricted,
+                        schema_only=suppress_restricted_detail,
+                    )
+        except duckdb.InterruptException:
+            raise TimeoutError("分析外存计算超时") from None
+        except duckdb.OutOfMemoryException:
+            raise LimitExceeded("分析外存计算超过内存或临时空间上限") from None
+        except duckdb.PermissionException as exc:
+            raise OutOfCoreError("sandbox_violation", f"外存引擎拒绝未授权文件或外部访问：{exc}") from None
+        finally:
+            timer.cancel()
+            timer.join()
+
+    return OutOfCorePlanResult(
+        outputs=outputs,
+        peak_spill_bytes=workspace.peak_spill_bytes,
+        peak_disk_bytes=workspace.peak_disk_bytes,
+    )
+
+
+__all__ = [
+    "OutOfCoreConfig",
+    "OutOfCoreError",
+    "OutOfCorePlanResult",
+    "OutOfCorePortOutput",
+    "OutOfCoreWorkspace",
+    "StagedSource",
+    "execute_out_of_core_plan",
+    "scan_staged_source_lazy",
+]

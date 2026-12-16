@@ -276,6 +276,7 @@ def open_verified_readonly_pg_connection(
     *,
     platform_database_name: str | None,
     statement_timeout_ms: int = 5000,
+    max_statement_timeout_ms: int = 60_000,
 ) -> Generator[tuple[psycopg.Connection[tuple[object, ...]], str]]:
     """建立外部业务库只读会话并立即执行反内部库/跨租户探针；命中禁区立即断连并抛 403。"""
     assert_safe_target_static(
@@ -284,7 +285,8 @@ def open_verified_readonly_pg_connection(
         platform_database_name=platform_database_name,
     )
     connect_host, verified_ip = _resolve_verified_hostaddr(target.host, target.port)
-    effective_timeout_ms = max(100, min(int(statement_timeout_ms), 60_000))
+    upper_ms = max(100, min(int(max_statement_timeout_ms), 600_000))
+    effective_timeout_ms = max(100, min(int(statement_timeout_ms), upper_ms))
     session_options = f"-c default_transaction_read_only=on -c statement_timeout={effective_timeout_ms}"
 
     conn = psycopg.connect(
