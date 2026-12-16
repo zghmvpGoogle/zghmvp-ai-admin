@@ -356,6 +356,8 @@ class PublicAnalysisShareResponse(Strict):
 
 
 __all__ = [
+    "AnalysisShareAccessOutcome",
+    "AnalysisShareTargetKind",
     "CreateShareLinkRequest",
     "CreateShareLinkResponse",
     "PublicAnalysisShareResponse",

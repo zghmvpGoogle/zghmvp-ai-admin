@@ -49,6 +49,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
 from app.auth.tenant_audit import (
+    TENANT_AUDIT_TABLE_NAME,
     TenantAuditAction,
     TenantAuditActorType,
     TenantAuditOutcome,
@@ -90,7 +91,7 @@ from app.db.tenant.departments import Department, DepartmentClosure
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.meta import TenantMeta
 from app.main import create_app
-from app.tenancy.naming import tenant_identity_marker
+from app.tenancy.naming import tenant_database_name, tenant_identity_marker
 from app.tenancy.schema_version import (
     DEFAULT_ALEMBIC_INI,
     PLATFORM_ALEMBIC_SECTION,
@@ -135,7 +136,7 @@ _TENANT_CORE_TABLES: Final[tuple[str, ...]] = (
     "analysis_deliverable_reviews",
     "analysis_share_links",
     "analysis_share_link_access_logs",
-    "tenant_audit_events",
+    TENANT_AUDIT_TABLE_NAME,
 )
 
 
@@ -1116,8 +1117,8 @@ def run_private_deploy_recovery_drill(admin_url: str) -> DrillReport:
     beta_sentinel = f"SENTINEL_BETA_{run_id}"
 
     source_platform_db = f"drill_platform_{run_id}"
-    source_alpha_db = f"tenant_{alpha_code}"
-    source_beta_db = f"tenant_{beta_code}"
+    source_alpha_db = tenant_database_name(alpha_code)
+    source_beta_db = tenant_database_name(beta_code)
 
     restored_platform_db = f"restored_platform_{run_id}"
     restored_alpha_db = f"restored_alpha_{run_id}"

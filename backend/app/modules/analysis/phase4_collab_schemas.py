@@ -252,6 +252,8 @@ class DeliverableReviewListResponse(Strict):
 
 
 __all__ = [
+    "AnalysisDeliverableKind",
+    "AnalysisDeliverableReviewStatus",
     "CanvasCollaboratorPresenceItem",
     "CanvasPresenceAction",
     "CanvasPresenceHeartbeatRequest",

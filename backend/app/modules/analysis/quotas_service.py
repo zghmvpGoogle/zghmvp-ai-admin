@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantContext
-from app.auth.authorization import align_read_grants_to_snapshot
+from app.auth.authorization import align_read_grants_to_snapshot, has_permission_anywhere
 from app.auth.guard import utc_now
 from app.auth.permissions import ANALYSIS_CANVAS_READ
 from app.core.config_registry import (
@@ -49,7 +49,6 @@ from app.modules.analysis.phase4_quotas_schemas import (
     AnalysisQuotaUsageItem,
     FairnessSchedulerSnapshot,
 )
-from app.modules.analysis.validation import require_permission
 
 DEFAULT_GLOBAL_MAX_CONCURRENT_RUNS: Final[int] = 16
 _LOCK_KEY_PROJECTS: Final[str] = "analysis_quota_projects"
@@ -533,7 +532,8 @@ async def get_analysis_quotas_summary(
     current_time = utc_now() if now is None else _as_utc(now)
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform, now=current_time)
-    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    if not has_permission_anywhere(ctx, ANALYSIS_CANVAS_READ):
+        raise AppError(ErrorCode.PERMISSION_DENIED, "缺少分析操作权限")
     await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=db, platform_session=platform)
 
     plan_limits = await load_tenant_plan_analysis_limits(platform, ctx.tenant_id)

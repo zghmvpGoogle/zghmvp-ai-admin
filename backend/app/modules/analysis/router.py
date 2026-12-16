@@ -24,12 +24,6 @@ from app.core.deps import PlatformEngineDep, PlatformSessionDep, SecretBoxDep, S
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
 from app.core.request_id import get_client_ip
-from app.db.tenant.analysis import (
-    AnalysisDeliverableKind,
-    AnalysisDeliverableReviewStatus,
-    AnalysisShareAccessOutcome,
-    AnalysisShareTargetKind,
-)
 from app.modules.analysis import schemas as dto
 from app.modules.analysis import service
 from app.modules.analysis.schemas import (
@@ -2721,12 +2715,12 @@ _SAMPLE_MERGE_APPLY = p4c.CanvasThreeWayMergeApplyResponse(
 _SAMPLE_REVIEW_ITEM = p4c.DeliverableReviewItem(
     id=UUID(int=30),
     project_id=None,
-    target_kind=AnalysisDeliverableKind.CANVAS,
+    target_kind=p4c.AnalysisDeliverableKind.CANVAS,
     target_id=UUID(int=10),
     target_version=2,
     title="华东价格分析",
     summary="请复核门店均价口径",
-    status=AnalysisDeliverableReviewStatus.PENDING,
+    status=p4c.AnalysisDeliverableReviewStatus.PENDING,
     requester_employee_id=UUID(int=20),
     requester_name="张明",
     reviewer_employee_id=UUID(int=21),
@@ -2744,7 +2738,7 @@ _SAMPLE_REVIEW_ITEM = p4c.DeliverableReviewItem(
 _SAMPLE_SHARE_ITEM = p4s.ShareLinkItem(
     id=UUID(int=40),
     project_id=None,
-    target_kind=AnalysisShareTargetKind.REPORT_SNAPSHOT,
+    target_kind=p4s.AnalysisShareTargetKind.REPORT_SNAPSHOT,
     target_id=UUID(int=50),
     target_version=1,
     title="Q4 市场价格静态月报",
@@ -2780,7 +2774,7 @@ _SAMPLE_SHARE_LOGS = p4s.ShareLinkAccessLogListResponse(
         p4s.ShareLinkAccessLogItem(
             id=UUID(int=41),
             share_link_id=UUID(int=40),
-            outcome=AnalysisShareAccessOutcome.ALLOWED,
+            outcome=p4s.AnalysisShareAccessOutcome.ALLOWED,
             denied_reason=None,
             is_embed=False,
             client_ip_hash="0" * 64,
@@ -2792,7 +2786,7 @@ _SAMPLE_SHARE_LOGS = p4s.ShareLinkAccessLogListResponse(
 _SAMPLE_PUBLIC_SHARE = p4s.PublicAnalysisShareResponse(
     share_link_id=UUID(int=40),
     tenant_code="demo",
-    target_kind=AnalysisShareTargetKind.REPORT_SNAPSHOT,
+    target_kind=p4s.AnalysisShareTargetKind.REPORT_SNAPSHOT,
     title="Q4 市场价格静态月报",
     target_version=1,
     allow_embed=False,
@@ -2939,10 +2933,10 @@ async def list_deliverable_reviews(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
-    target_kind: Annotated[AnalysisDeliverableKind | None, Query()] = None,
+    target_kind: Annotated[p4c.AnalysisDeliverableKind | None, Query()] = None,
     target_id: Annotated[UUID | None, Query()] = None,
     project_id: Annotated[UUID | None, Query()] = None,
-    status: Annotated[AnalysisDeliverableReviewStatus | None, Query()] = None,
+    status: Annotated[p4c.AnalysisDeliverableReviewStatus | None, Query()] = None,
 ) -> p4c.DeliverableReviewListResponse:
     return await service.list_deliverable_reviews(
         ctx,
@@ -3007,7 +3001,7 @@ async def list_share_links(
     db: TenantWriteSession,
     platform: PlatformSessionDep,
     clock: ClockDep,
-    target_kind: Annotated[AnalysisShareTargetKind | None, Query()] = None,
+    target_kind: Annotated[p4s.AnalysisShareTargetKind | None, Query()] = None,
     target_id: Annotated[UUID | None, Query()] = None,
     include_revoked: Annotated[bool, Query()] = True,
 ) -> p4s.ShareLinkListResponse:

@@ -1484,7 +1484,7 @@ def _verify_canvas(
     )
     accepted = client.post(confirm, headers=admin, json=stamp)
     assert accepted.status_code == 200, accepted.text
-    with patch("app.modules.analysis.service.lineage", side_effect=ValueError("无法核对代码输入")):
+    with patch("app.modules.analysis.validation.lineage", side_effect=ValueError("无法核对代码输入")):
         rejected = client.post(canvases, headers=admin, json={**body, "version": 4})
         assert rejected.status_code == 422, rejected.text
         assert rejected.json()["code"] == "VALIDATION_FAILED"

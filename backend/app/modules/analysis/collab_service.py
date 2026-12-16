@@ -22,7 +22,11 @@ from pydantic import JsonValue, TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
-from app.auth.analysis_access import evaluate_project_access, list_accessible_project_ids
+from app.auth.analysis_access import (
+    evaluate_project_access,
+    expand_department_member_employee_ids,
+    list_accessible_project_ids,
+)
 from app.auth.authorization import align_read_grants_to_snapshot, load_tenant_grants, scope_filter_all
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import (
@@ -51,8 +55,7 @@ from app.db.tenant.analysis import (
     AnalysisRuleSet,
     CanvasDataset,
 )
-from app.db.tenant.departments import DepartmentClosure
-from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
+from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrant, ObjectGrantGranteeType
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.nodes import PythonNode, SubflowNode
@@ -164,30 +167,11 @@ async def _expand_department_member_ids(
     direct_dept_ids: set[UUID],
     subtree_root_ids: set[UUID],
 ) -> set[UUID]:
-    expanded_depts: set[UUID] = set(direct_dept_ids)
-    if subtree_root_ids:
-        descendants = (
-            await db.scalars(
-                sa.select(DepartmentClosure.descendant_id).where(DepartmentClosure.ancestor_id.in_(subtree_root_ids))
-            )
-        ).all()
-        expanded_depts.update(descendants)
-    if not expanded_depts:
-        return set()
-    primary_emps = (
-        await db.scalars(
-            sa.select(Employee.id).where(
-                Employee.employee_type == EmployeeType.MEMBER.value,
-                Employee.primary_department_id.in_(expanded_depts),
-            )
-        )
-    ).all()
-    part_time_emps = (
-        await db.scalars(
-            sa.select(EmployeeDepartment.employee_id).where(EmployeeDepartment.department_id.in_(expanded_depts))
-        )
-    ).all()
-    return set(primary_emps) | set(part_time_emps)
+    return await expand_department_member_employee_ids(
+        db,
+        direct_dept_ids=direct_dept_ids,
+        subtree_root_ids=subtree_root_ids,
+    )
 
 
 async def _load_project_member_employee_ids(
@@ -433,7 +417,7 @@ async def heartbeat_canvas_presence(
 
     if payload.action == "leave":
         if own_row is not None:
-            await db.delete(own_row)
+            await db.execute(sa.delete(AnalysisCollabPresence).where(AnalysisCollabPresence.id == own_row.id))
             await db.flush()
     elif payload.action == "acquire_lock":
         if context.archived:
