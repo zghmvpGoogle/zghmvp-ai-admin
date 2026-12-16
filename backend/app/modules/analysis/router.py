@@ -2085,12 +2085,12 @@ _SAMPLE_AUTONOMOUS_TASK = p3a.AutonomousTaskItem(
     mode="autonomous",
     status="running",
     max_steps=6,
-    used_steps=0,
-    remaining_steps=6,
+    used_steps=1,
+    remaining_steps=5,
     token_budget=20000,
-    used_tokens=0,
-    remaining_tokens=20000,
-    estimated_cost_micro_usd=0,
+    used_tokens=680,
+    remaining_tokens=19320,
+    estimated_cost_micro_usd=2040,
     tokens_is_estimated=True,
     nodes_executed=False,
     model_access_level_ceiling=dto.DatasetModelAccessLevel.SUMMARY,
@@ -2099,8 +2099,38 @@ _SAMPLE_AUTONOMOUS_TASK = p3a.AutonomousTaskItem(
     findings=[],
     applied_to_draft=False,
     owner_employee_id=UUID(int=75),
-    version=1,
-    steps=[],
+    version=2,
+    steps=[
+        p3a.AutonomousStepItem(
+            id=UUID(int=79),
+            task_id=UUID(int=77),
+            step_no=1,
+            action_kind="add_summary",
+            status="completed",
+            summary="已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+            plan_before_json={"schema_version": 2, "nodes": [], "edges": []},
+            plan_after_json={"schema_version": 2, "nodes": [], "edges": []},
+            evidence_json={
+                "action_kind": "add_summary",
+                "decision_source": "model",
+                "model_id": str(UUID(int=80)),
+                "model_name": "deepseek-chat",
+                "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                "ai_run_id": str(UUID(int=81)),
+                "nodes_executed": False,
+                "tokens_accounting_mode": "estimated",
+            },
+            tokens_used=680,
+            tokens_is_estimated=True,
+            nodes_executed=False,
+            decision_source="model",
+            model_id=UUID(int=80),
+            model_name="deepseek-chat",
+            decision_rationale="核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+            ai_run_id=UUID(int=81),
+            created_at=_SAMPLE_P3_TS,
+        )
+    ],
     created_at=_SAMPLE_P3_TS,
     updated_at=_SAMPLE_P3_TS,
     finished_at=None,
@@ -2509,19 +2539,34 @@ async def get_autonomous_task(
 @router.post(
     "/autonomous/tasks/{task_id}/step",
     operation_id="stepAnalysisAutonomousTask",
-    summary="在有界步数与令牌预算内推进一步自主探索工作副本",
+    summary="经核准模型网关在有界步数与令牌预算内推进一步自主探索工作副本",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
     responses=contract_examples(_SAMPLE_AUTONOMOUS_TASK),
 )
 async def step_autonomous_task(
     task_id: UUID,
     payload: p3a.StepAutonomousTaskRequest,
+    request: Request,
+    settings: SettingsDep,
+    box: SecretBoxDep,
     clock: ClockDep,
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
 ) -> p3a.AutonomousTaskItem:
-    return await service.step_autonomous_task(ctx, db, platform, task_id, payload, clock)
+    return await service.step_autonomous_task(
+        ctx,
+        db,
+        platform,
+        task_id,
+        payload,
+        clock,
+        platform_session_factory=request.app.state.platform_session_factory,
+        settings=settings,
+        secret_box=box,
+        engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
+        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+    )
 
 
 @router.post(
@@ -2629,19 +2674,34 @@ async def get_proactive_insights(
 @router.post(
     "/canvases/{canvas_id}/proactive-insights",
     operation_id="generateAnalysisProactiveInsights",
-    summary="为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）",
+    summary="经核准模型网关为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
     responses=contract_examples(_SAMPLE_PROACTIVE_INSIGHTS),
 )
 async def generate_proactive_insights(
     canvas_id: UUID,
     payload: p3a.GenerateProactiveInsightsRequest,
+    request: Request,
+    settings: SettingsDep,
+    box: SecretBoxDep,
     clock: ClockDep,
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
 ) -> p3a.ProactiveInsightsResponse:
-    return await service.generate_proactive_insights(ctx, db, platform, canvas_id, payload, clock)
+    return await service.generate_proactive_insights(
+        ctx,
+        db,
+        platform,
+        canvas_id,
+        payload,
+        clock,
+        platform_session_factory=request.app.state.platform_session_factory,
+        settings=settings,
+        secret_box=box,
+        engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
+        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+    )
 
 
 @router.get(

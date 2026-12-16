@@ -35,11 +35,15 @@ import polars as pl
 import pytest
 import sqlalchemy as sa
 from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import NullPool
 
+from app.ai.gateway import InnerModelBuilder
+from app.ai.providers import build_provider_key_aad
 from app.auth import TenantContext
 from app.auth.guard import build_cli_tenant_context, utc_now
 from app.auth.permissions import (
@@ -70,7 +74,7 @@ from app.core.config_store import (
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.db.ai_enums import AiProviderCode, AiScene
-from app.db.platform.ai import AiModel, AiPlatformSceneRoute
+from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.analysis import (
     AnalysisAutonomousStatus,
@@ -699,6 +703,76 @@ def test_extended_connector_blocks_dns_rebinding_pins_ip_and_hides_port_scan_ora
 # ===========================================================================
 
 
+async def _ensure_deepseek_provider_enabled(ps: AsyncSession, secret_box: SecretBox) -> None:
+    provider = await ps.get(AiProvider, AiProviderCode.DEEPSEEK)
+    cipher = secret_box.encrypt(
+        "sk-test-autonomous-dummy",
+        aad=build_provider_key_aad(AiProviderCode.DEEPSEEK, tenant_id=None),
+    )
+    if provider is None:
+        ps.add(
+            AiProvider(
+                provider_code=AiProviderCode.DEEPSEEK,
+                enabled=True,
+                api_key_ciphertext=cipher,
+                key_last4="ummy",
+            )
+        )
+    else:
+        provider.enabled = True
+        provider.api_key_ciphertext = cipher
+        provider.key_last4 = "ummy"
+    await ps.flush()
+
+
+def _make_test_autonomous_model_builder() -> InnerModelBuilder:
+    def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raw_ctx: dict[str, object] = {}
+        for msg in reversed(messages):
+            for part in getattr(msg, "parts", ()):
+                content = getattr(part, "content", None)
+                if isinstance(content, str) and content.startswith('{"kind":"autonomous_decision"'):
+                    raw_ctx = json.loads(content)
+                    break
+        requested = raw_ctx.get("requested_action")
+        mode = raw_ctx.get("mode")
+        if mode == "proactive_insight":
+            payload: dict[str, object] = {
+                "action_kind": "profile_schema",
+                "rationale": "核准模型完成画布主动结构巡检并提出待验证假设。",
+                "proposed_findings": [
+                    {
+                        "category": "hypothesis",
+                        "title": "各业务维度之间可能存在显著指标分化",
+                        "detail": "基于当前可见结构提出假设，待运行节点核实。",
+                        "confidence": "medium",
+                    },
+                    {
+                        "category": "recommendation",
+                        "title": "建议在工作副本补充汇总与异常监测",
+                        "detail": "确认口径后再写入个人草稿运行。",
+                        "confidence": "high",
+                    },
+                ],
+            }
+        elif isinstance(requested, str) and requested:
+            payload = {
+                "action_kind": requested,
+                "rationale": f"核准模型确认执行「{requested}」步骤。",
+                "proposed_findings": [],
+            }
+        else:
+            payload = {
+                "action_kind": "profile_schema",
+                "rationale": "核准模型先盘点画布结构与可见列。",
+                "proposed_findings": [],
+            }
+        tool_name = info.output_tools[0].name if info.output_tools else "final_result"
+        return ModelResponse(parts=[ToolCallPart(tool_name=tool_name, args=payload)])
+
+    return lambda _target, _timeout: (FunctionModel(_respond), None)
+
+
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode("ascii")
 
@@ -786,7 +860,9 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
         tenant_a_db_url = (
             make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
         )
-        settings = _make_settings(platform_url, secrets.token_hex(32), generate_encryption_key())
+        enc_key = generate_encryption_key()
+        secret_box = SecretBox(enc_key)
+        settings = _make_settings(platform_url, secrets.token_hex(32), enc_key)
 
         alice = sample.accounts["赵磊"]
         alice_emp = alice.employee_ids_by_tenant["A"]
@@ -953,6 +1029,47 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                 emp_canvas_id = UUID(emp_canvas_resp.json()["id"])
 
                 config_store: ConfigStore = app.state.config_store
+                auto_model_builder = _make_test_autonomous_model_builder()
+
+                async def _step_auto(
+                    actor_ctx: TenantContext,
+                    ts_sess: AsyncSession,
+                    ps_sess: AsyncSession,
+                    tid: UUID,
+                    req: p3.StepAutonomousTaskRequest | None = None,
+                ) -> p3.AutonomousTaskItem:
+                    return await autonomous_service.step_autonomous_task(
+                        actor_ctx,
+                        ts_sess,
+                        ps_sess,
+                        tid,
+                        req,
+                        platform_session_factory=app.state.platform_session_factory,
+                        settings=settings,
+                        secret_box=secret_box,
+                        engine_pool=app.state.tenant_engine_pool,
+                        inner_model_builder=auto_model_builder,
+                    )
+
+                async def _proactive_auto(
+                    actor_ctx: TenantContext,
+                    ts_sess: AsyncSession,
+                    ps_sess: AsyncSession,
+                    cid: UUID,
+                    req: p3.GenerateProactiveInsightsRequest | None = None,
+                ) -> p3.ProactiveInsightsResponse:
+                    return await autonomous_service.generate_proactive_insights(
+                        actor_ctx,
+                        ts_sess,
+                        ps_sess,
+                        cid,
+                        req,
+                        platform_session_factory=app.state.platform_session_factory,
+                        settings=settings,
+                        secret_box=secret_box,
+                        engine_pool=app.state.tenant_engine_pool,
+                        inner_model_builder=auto_model_builder,
+                    )
 
                 async def _scenario() -> None:
                     async with _open_sessions(platform_url, tenant_a.tenant_id, config_store) as (ps, ts):
@@ -1017,6 +1134,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         await ts.rollback()
 
                         # A3. 配置真实 analysis_chat 平台路由：主模型未获授权时 Fail-Closed 403，授权该真实模型后放行。
+                        await _ensure_deepseek_provider_enabled(ps, secret_box)
                         route_model = AiModel(
                             id=uuid4(),
                             provider_code=AiProviderCode.DEEPSEEK,
@@ -1088,7 +1206,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         )
                         assert emp_task.model_access_level_ceiling is DatasetModelAccessLevel.SCHEMA
                         with pytest.raises(AppError) as emp_clarify_exc:
-                            await autonomous_service.step_autonomous_task(
+                            await _step_auto(
                                 alice_ctx,
                                 ts,
                                 ps,
@@ -1101,7 +1219,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         )
                         await ts.rollback()
 
-                        emp_step = await autonomous_service.step_autonomous_task(
+                        emp_step = await _step_auto(
                             alice_ctx,
                             ts,
                             ps,
@@ -1152,7 +1270,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         await ts.rollback()
 
                         with pytest.raises(AppError) as bob_step_exc:
-                            await autonomous_service.step_autonomous_task(bob_ctx, ts, ps, task.id)
+                            await _step_auto(bob_ctx, ts, ps, task.id)
                         assert bob_step_exc.value.code is ErrorCode.PERMISSION_DENIED
                         await ts.rollback()
 
@@ -1165,7 +1283,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                             ("add_forecast", "对 price_sum 按 month 和 city 预测未来 3 期"),
                             ("synthesize_findings", "综合归纳探索结论"),
                         ):
-                            task = await autonomous_service.step_autonomous_task(
+                            task = await _step_auto(
                                 alice_ctx,
                                 ts,
                                 ps,
@@ -1203,7 +1321,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         paused = await autonomous_service.pause_autonomous_task(alice_ctx, ts, ps, task.id)
                         assert paused.status == AnalysisAutonomousStatus.PAUSED.value
                         with pytest.raises(AppError) as paused_step_exc:
-                            await autonomous_service.step_autonomous_task(alice_ctx, ts, ps, task.id)
+                            await _step_auto(alice_ctx, ts, ps, task.id)
                         assert paused_step_exc.value.code is ErrorCode.OBJECT_VERSION_CONFLICT
                         await ts.rollback()
 
@@ -1261,12 +1379,10 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                                 canvas_id=canvas_id, goal="验证步数上限拦截", max_steps=1, token_budget=5000
                             ),
                         )
-                        step_cap_task = await autonomous_service.step_autonomous_task(
-                            alice_ctx, ts, ps, step_cap_task.id
-                        )
+                        step_cap_task = await _step_auto(alice_ctx, ts, ps, step_cap_task.id)
                         assert step_cap_task.used_steps == 1
                         with pytest.raises(AppError) as step_exhaust_exc:
-                            await autonomous_service.step_autonomous_task(alice_ctx, ts, ps, step_cap_task.id)
+                            await _step_auto(alice_ctx, ts, ps, step_cap_task.id)
                         assert step_exhaust_exc.value.code is ErrorCode.ANALYSIS_LIMIT
                         ts.expire_all()
                         db_step_cap = await ts.get(AnalysisAutonomousTask, step_cap_task.id)
@@ -1284,7 +1400,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                                 canvas_id=canvas_id, goal="验证令牌预算拦截", max_steps=4, token_budget=1000
                             ),
                         )
-                        token_cap_task = await autonomous_service.step_autonomous_task(
+                        token_cap_task = await _step_auto(
                             alice_ctx,
                             ts,
                             ps,
@@ -1293,7 +1409,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         )
                         assert token_cap_task.used_tokens < 1000
                         with pytest.raises(AppError) as tok_exhaust_exc:
-                            await autonomous_service.step_autonomous_task(
+                            await _step_auto(
                                 alice_ctx,
                                 ts,
                                 ps,
@@ -1313,9 +1429,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         await ps.rollback()
 
                         # F. 主动洞察默认开启时可生成与查询。
-                        proactive_ok = await autonomous_service.generate_proactive_insights(
-                            alice_ctx, ts, ps, canvas_id
-                        )
+                        proactive_ok = await _proactive_auto(alice_ctx, ts, ps, canvas_id)
                         assert proactive_ok.disabled is False
                         assert proactive_ok.task_id is not None
                         assert len(proactive_ok.findings) >= 2
@@ -1373,7 +1487,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         await ts.rollback()
                         await ps.rollback()
                         with pytest.raises(AppError) as disabled_exc:
-                            await autonomous_service.generate_proactive_insights(alice_ctx, ts, ps, canvas_id)
+                            await _proactive_auto(alice_ctx, ts, ps, canvas_id)
                         assert disabled_exc.value.code is ErrorCode.PERMISSION_DENIED
                         assert disabled_exc.value.detail == {"reason": "proactive_insights_disabled"}
                         await ts.rollback()
@@ -1417,7 +1531,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         assert summary.budget_exhausted_tasks == 2
                         assert summary.completed_tasks == 1
                         assert summary.total_used_steps == summary.personal_used_steps
-                        assert summary.total_used_steps == 9  # 5 + 1 + 1 + 2
+                        assert summary.total_used_steps == 8  # 5 + 1 + 1 + 1（主动洞察经 1 次真实核准模型决策）
                         assert summary.total_used_tokens > 0
                         assert summary.total_estimated_cost_micro_usd == summary.total_used_tokens * 3
                         await ts.rollback()
@@ -1480,7 +1594,9 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
         tenant_a_db_url = (
             make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
         )
-        settings = _make_settings(platform_url, secrets.token_hex(32), generate_encryption_key())
+        enc_key = generate_encryption_key()
+        secret_box = SecretBox(enc_key)
+        settings = _make_settings(platform_url, secrets.token_hex(32), enc_key)
 
         alice = sample.accounts["赵磊"]
         alice_emp = alice.employee_ids_by_tenant["A"]
@@ -1680,10 +1796,28 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                 )
 
                 config_store: ConfigStore = app.state.config_store
+                r1_model_builder = _make_test_autonomous_model_builder()
 
                 async def _run_r1_checks() -> None:
                     async with _open_sessions(platform_url, tenant_a.tenant_id, config_store) as (ps, ts):
                         alice_ctx = await _ctx_for(ps, ts, tenant_id=tenant_a.tenant_id, account_id=alice.account_id)
+
+                        async def _step(
+                            task_id: UUID,
+                            payload: p3.StepAutonomousTaskRequest | None = None,
+                        ) -> p3.AutonomousTaskItem:
+                            return await autonomous_service.step_autonomous_task(
+                                alice_ctx,
+                                ts,
+                                ps,
+                                task_id,
+                                payload,
+                                platform_session_factory=app.state.platform_session_factory,
+                                settings=settings,
+                                secret_box=secret_box,
+                                engine_pool=app.state.tenant_engine_pool,
+                                inner_model_builder=r1_model_builder,
+                            )
 
                         async def _set_grants(mapping: dict[UUID, str]) -> None:
                             await ts.rollback()
@@ -1722,6 +1856,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                         await ts.rollback()
                         await _set_grants({})
 
+                        await _ensure_deepseek_provider_enabled(ps, secret_box)
                         primary_model = AiModel(
                             id=uuid4(),
                             provider_code=AiProviderCode.DEEPSEEK,
@@ -1789,15 +1924,14 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主模型禁用切备选验证"),
                         )
                         assert t_backup.model_access_level_ceiling is DatasetModelAccessLevel.SUMMARY
-                        step_bk = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        step_bk = await _step(
                             t_backup.id,
                             p3.StepAutonomousTaskRequest(action_kind="profile_schema"),
                         )
-                        assert step_bk.steps[-1].evidence_json["used_model_id"] == str(backup_id)
-                        assert step_bk.steps[-1].evidence_json["used_model_name"] == "deepseek-backup-r1"
+                        assert step_bk.steps[-1].evidence_json["model_id"] == str(backup_id)
+                        assert step_bk.steps[-1].evidence_json["model_name"] == "deepseek-backup-r1"
+                        assert step_bk.steps[-1].model_id == backup_id
+                        assert step_bk.steps[-1].model_name == "deepseek-backup-r1"
 
                         # 场景 3b：主模型被停用（enabled=False）、备选模型可用且获 summary 授权
                         # -> 切至备选并记录 used_model_id
@@ -1813,14 +1947,12 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="主模型停用切备选验证"),
                         )
                         assert t_disabled_primary.model_access_level_ceiling is DatasetModelAccessLevel.SUMMARY
-                        step_dp = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        step_dp = await _step(
                             t_disabled_primary.id,
                             p3.StepAutonomousTaskRequest(action_kind="profile_schema"),
                         )
-                        assert step_dp.steps[-1].evidence_json["used_model_id"] == str(backup_id)
+                        assert step_dp.steps[-1].evidence_json["model_id"] == str(backup_id)
+                        assert step_dp.steps[-1].model_id == backup_id
                         primary_row = await ps.get(AiModel, primary_id)
                         assert primary_row is not None
                         primary_row.enabled = True
@@ -1849,10 +1981,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ps,
                                 p3.StartAutonomousTaskRequest(canvas_id=cid, goal="按指令精确字段绑定", max_steps=6),
                             )
-                            s1 = await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            s1 = await _step(
                                 tk.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_summary",
@@ -1866,10 +1995,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 {"op": "sum", "column": "revenue", "alias": "revenue_sum"}
                             ]
 
-                            s2 = await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            s2 = await _step(
                                 tk.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_summary",
@@ -1884,10 +2010,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
 
                             # 显式指定未在前置汇总中的数值列做异常检测：
                             # 直连 src 并绑定 revenue，绝不静默错用 ad_spend_avg
-                            s3 = await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            s3 = await _step(
                                 tk.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_anomaly_check",
@@ -1902,10 +2025,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             # 不存在字段（region / profit / 按部门统计）必须 422 autonomous_field_not_found
                             for bad_inst in ("按 region 求 profit 总和", "按部门统计"):
                                 with pytest.raises(AppError) as nf_exc:
-                                    await autonomous_service.step_autonomous_task(
-                                        alice_ctx,
-                                        ts,
-                                        ps,
+                                    await _step(
                                         tk.id,
                                         p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction=bad_inst),
                                     )
@@ -1936,10 +2056,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ("add_forecast", "广告花费接下来走势如何"),
                             ):
                                 with pytest.raises(AppError) as clarify_exc:
-                                    await autonomous_service.step_autonomous_task(
-                                        alice_ctx,
-                                        ts,
-                                        ps,
+                                    await _step(
                                         tk.id,
                                         p3.StepAutonomousTaskRequest(action_kind=cn_action, instruction=cn_inst),
                                     )
@@ -1966,10 +2083,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ),
                             )
                             with pytest.raises(AppError) as goal_cn_exc:
-                                await autonomous_service.step_autonomous_task(
-                                    alice_ctx,
-                                    ts,
-                                    ps,
+                                await _step(
                                     goal_cn_tk.id,
                                     p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction=None),
                                 )
@@ -1998,20 +2112,14 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                     p3.StartAutonomousTaskRequest(canvas_id=cid, goal=g_text, max_steps=4),
                                 )
                                 # 先制造一个上游 avg(revenue) 汇总节点，确保不会错绑 revenue_avg
-                                g_tk = await autonomous_service.step_autonomous_task(
-                                    alice_ctx,
-                                    ts,
-                                    ps,
+                                g_tk = await _step(
                                     g_tk.id,
                                     p3.StepAutonomousTaskRequest(
                                         action_kind="add_summary",
                                         instruction="按 month 求 revenue 平均",
                                     ),
                                 )
-                                g_step = await autonomous_service.step_autonomous_task(
-                                    alice_ctx,
-                                    ts,
-                                    ps,
+                                g_step = await _step(
                                     g_tk.id,
                                     p3.StepAutonomousTaskRequest(action_kind=g_action, instruction=g_inst),
                                 )
@@ -2036,10 +2144,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 p3.StartAutonomousTaskRequest(canvas_id=cid, goal="按 month 求平均", max_steps=4),
                             )
                             with pytest.raises(AppError) as g_mm_exc:
-                                await autonomous_service.step_autonomous_task(
-                                    alice_ctx,
-                                    ts,
-                                    ps,
+                                await _step(
                                     g_miss_measure_tk.id,
                                     p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction="做汇总"),
                                 )
@@ -2056,10 +2161,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ps,
                                 p3.StartAutonomousTaskRequest(canvas_id=cid, goal="检测广告花费异常", max_steps=4),
                             )
-                            g_cn_anom_tk = await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            g_cn_anom_tk = await _step(
                                 g_cn_anom_tk.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_summary",
@@ -2067,10 +2169,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ),
                             )
                             with pytest.raises(AppError) as g_cn_anom_exc:
-                                await autonomous_service.step_autonomous_task(
-                                    alice_ctx,
-                                    ts,
-                                    ps,
+                                await _step(
                                     g_cn_anom_tk.id,
                                     p3.StepAutonomousTaskRequest(
                                         action_kind="add_anomaly_check",
@@ -2088,10 +2187,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
 
                             # 对照正例：上游已有唯一汇总指标（ad_spend_avg）且含时间维度 month，
                             # 指定预测周期时产出真实 ts_forecast
-                            s_chain_ok = await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            s_chain_ok = await _step(
                                 tk.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_forecast",
@@ -2120,10 +2216,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ("add_forecast", None),
                             ):
                                 with pytest.raises(AppError) as omit_exc:
-                                    await autonomous_service.step_autonomous_task(
-                                        alice_ctx,
-                                        ts,
-                                        ps,
+                                    await _step(
                                         fresh_raw_tk.id,
                                         p3.StepAutonomousTaskRequest(action_kind=omit_action, instruction=omit_inst),
                                     )
@@ -2139,10 +2232,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 ("add_forecast", "对 revenue 和 ad_spend 做趋势预测"),
                             ):
                                 with pytest.raises(AppError) as amb_col_exc:
-                                    await autonomous_service.step_autonomous_task(
-                                        alice_ctx,
-                                        ts,
-                                        ps,
+                                    await _step(
                                         tk.id,
                                         p3.StepAutonomousTaskRequest(action_kind=amb_action, instruction=amb_inst),
                                     )
@@ -2159,10 +2249,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             p3.StartAutonomousTaskRequest(canvas_id=cn_synonym_canvas_id, goal="中文近义列测试"),
                         )
                         with pytest.raises(AppError) as cn_amb_exc:
-                            await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            await _step(
                                 tk_cn.id,
                                 p3.StepAutonomousTaskRequest(action_kind="add_summary", instruction="按渠道求收入总和"),
                             )
@@ -2171,10 +2258,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                         assert (cn_amb_exc.value.detail or {}).get("candidate_fields") == ["月度收入", "累计收入"]
                         await ts.rollback()
 
-                        s_cn_exact = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        s_cn_exact = await _step(
                             tk_cn.id,
                             p3.StepAutonomousTaskRequest(
                                 action_kind="add_summary",
@@ -2196,10 +2280,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             p3.StartAutonomousTaskRequest(canvas_id=multi_canvas_id, goal="多来源分析"),
                         )
                         with pytest.raises(AppError) as amb_src_exc:
-                            await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            await _step(
                                 tk_multi.id,
                                 p3.StepAutonomousTaskRequest(action_kind="add_summary"),
                             )
@@ -2207,10 +2288,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                         assert (amb_src_exc.value.detail or {}).get("reason") == "autonomous_source_ambiguous"
                         await ts.rollback()
 
-                        s_multi_ok = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        s_multi_ok = await _step(
                             tk_multi.id,
                             p3.StepAutonomousTaskRequest(
                                 action_kind="add_summary",
@@ -2230,10 +2308,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             p3.StartAutonomousTaskRequest(canvas_id=split_canvas_id, goal="分流分支分析"),
                         )
                         with pytest.raises(AppError) as amb_port_exc:
-                            await autonomous_service.step_autonomous_task(
-                                alice_ctx,
-                                ts,
-                                ps,
+                            await _step(
                                 tk_split.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_summary",
@@ -2244,10 +2319,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                         assert (amb_port_exc.value.detail or {}).get("reason") == "autonomous_port_ambiguous"
                         await ts.rollback()
 
-                        s_split_ok = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        s_split_ok = await _step(
                             tk_split.id,
                             p3.StepAutonomousTaskRequest(
                                 action_kind="add_summary",
@@ -2266,10 +2338,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             ps,
                             p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="基于 v1 的探索任务"),
                         )
-                        stale_task = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        stale_task = await _step(
                             stale_task.id,
                             p3.StepAutonomousTaskRequest(
                                 action_kind="add_summary", instruction="按 brand 求 revenue 总和"
@@ -2328,10 +2397,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             ps,
                             p3.StartAutonomousTaskRequest(canvas_id=canvas_a_id, goal="基于 v2 的最新探索"),
                         )
-                        fresh_task = await autonomous_service.step_autonomous_task(
-                            alice_ctx,
-                            ts,
-                            ps,
+                        fresh_task = await _step(
                             fresh_task.id,
                             p3.StepAutonomousTaskRequest(
                                 action_kind="add_summary", instruction="按 month 求 ad_spend 总和"

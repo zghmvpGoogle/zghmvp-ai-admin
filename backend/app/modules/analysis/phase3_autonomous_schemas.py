@@ -33,11 +33,15 @@ AutonomousTaskStatus = Literal[
 AutonomousStepStatus = Literal["completed", "undone", "blocked", "failed"]
 AutonomousActionKind = Literal[
     "profile_schema",
+    "add_filter",
+    "add_deduplicate",
     "add_summary",
     "add_anomaly_check",
     "add_forecast",
     "synthesize_findings",
+    "complete",
 ]
+AutonomousDecisionSource = Literal["model"]
 
 
 class _StrictAutonomousSchema(BaseModel):
@@ -125,7 +129,7 @@ class StepAutonomousTaskRequest(_StrictAutonomousSchema):
     )
     action_kind: AutonomousActionKind | None = Field(
         default=None,
-        description="可选显式指定探索动作类型；留空时按任务进度确定性选择下一步",
+        description="可选显式指定探索动作类型；留空时由核准模型自主决策下一步",
     )
     source_node_id: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
         default=None,
@@ -207,6 +211,14 @@ class AutonomousStepItem(_StrictAutonomousSchema):
         default=False,
         description="该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）",
     )
+    decision_source: AutonomousDecisionSource | None = Field(
+        default=None,
+        description="决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源",
+    )
+    model_id: UUID | None = Field(default=None, description="执行本次决策的核准模型编号")
+    model_name: str | None = Field(default=None, description="执行本次决策的核准模型名称")
+    decision_rationale: str | None = Field(default=None, description="模型给出的简体中文决策理由")
+    ai_run_id: UUID | None = Field(default=None, description="关联的 AI 网关运行编号")
     created_at: datetime
 
 
@@ -311,6 +323,7 @@ __all__ = [
     "ApplyAutonomousDraftResponse",
     "AutonomousActionKind",
     "AutonomousBudgetSummaryResponse",
+    "AutonomousDecisionSource",
     "AutonomousFindingItem",
     "AutonomousStepItem",
     "AutonomousStepStatus",

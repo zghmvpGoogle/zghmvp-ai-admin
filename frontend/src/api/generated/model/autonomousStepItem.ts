@@ -32,5 +32,15 @@ export interface AutonomousStepItem {
   tokens_is_estimated?: boolean;
   /** 该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行） */
   nodes_executed?: boolean;
+  /** 决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源 */
+  decision_source?: 'model' | null;
+  /** 执行本次决策的核准模型编号 */
+  model_id?: string | null;
+  /** 执行本次决策的核准模型名称 */
+  model_name?: string | null;
+  /** 模型给出的简体中文决策理由 */
+  decision_rationale?: string | null;
+  /** 关联的 AI 网关运行编号 */
+  ai_run_id?: string | null;
   created_at: string;
 }

@@ -11,7 +11,10 @@ from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
+from pydantic_ai.models.function import AgentInfo, FunctionModel
 
+from app.ai.gateway import InnerModelBuilder
 from app.core.errors import ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
@@ -44,6 +47,54 @@ def _login_tenant(client: TestClient, *, username: str, tenant_id: UUID) -> str:
     assert r2.status_code == 200, r2.text
     client.cookies.clear()
     return str(r2.json()["access_token"])
+
+
+def _build_phase3_autonomous_model_builder() -> InnerModelBuilder:
+    def _respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+        raw_ctx: dict[str, object] = {}
+        for msg in reversed(messages):
+            for part in getattr(msg, "parts", ()):
+                content = getattr(part, "content", None)
+                if isinstance(content, str) and content.startswith('{"kind":"autonomous_decision"'):
+                    raw_ctx = json.loads(content)
+                    break
+        requested = raw_ctx.get("requested_action")
+        mode = raw_ctx.get("mode")
+        if mode == "proactive_insight":
+            payload: dict[str, object] = {
+                "action_kind": "profile_schema",
+                "rationale": "核准模型完成三期市场序列画布主动巡检。",
+                "proposed_findings": [
+                    {
+                        "category": "hypothesis",
+                        "title": "各月度营收可能存在显著离群峰值",
+                        "detail": "建议在工作副本对 revenue 追加异常监测并执行验收。",
+                        "confidence": "medium",
+                    },
+                    {
+                        "category": "recommendation",
+                        "title": "建议结合预测与异常监测双分支核实趋势",
+                        "detail": "先在工作副本验证节点配置，再写入个人草稿执行。",
+                        "confidence": "high",
+                    },
+                ],
+            }
+        elif isinstance(requested, str) and requested:
+            payload = {
+                "action_kind": requested,
+                "rationale": f"核准模型确认执行「{requested}」步骤。",
+                "proposed_findings": [],
+            }
+        else:
+            payload = {
+                "action_kind": "profile_schema",
+                "rationale": "核准模型先盘点画布结构。",
+                "proposed_findings": [],
+            }
+        tool_name = info.output_tools[0].name if info.output_tools else "final_result"
+        return ModelResponse(parts=[ToolCallPart(tool_name=tool_name, args=payload)])
+
+    return lambda _target, _timeout: (FunctionModel(_respond), None)
 
 
 def _build_market_series_csv() -> str:
@@ -347,6 +398,7 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert (denied_start.json().get("detail") or {}).get("reason") == "model_not_authorized"
 
                 set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
+                app.state.ai_inner_model_builder = _build_phase3_autonomous_model_builder()
                 before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
                 t_start = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -377,6 +429,10 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert t_step.json()["used_steps"] == 1
                 assert t_step.json()["tokens_is_estimated"] is True
                 assert t_step.json()["nodes_executed"] is False
+                assert t_step.json()["steps"][-1]["decision_source"] == "model"
+                assert t_step.json()["steps"][-1]["model_id"] == str(real_model_id)
+                assert t_step.json()["steps"][-1]["decision_rationale"]
+                assert t_step.json()["steps"][-1]["ai_run_id"]
                 assert t_step.json()["working_plan_json"]["nodes"][-1]["config"]["value_column"] == "revenue"
                 assert len(t_step.json()["findings"]) >= 1
                 assert all(

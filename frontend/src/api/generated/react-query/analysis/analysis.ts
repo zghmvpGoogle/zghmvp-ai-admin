@@ -10103,7 +10103,7 @@ export const getStepAnalysisAutonomousTaskUrl = (taskId: string,) => {
 }
 
 /**
- * @summary 在有界步数与令牌预算内推进一步自主探索工作副本
+ * @summary 经核准模型网关在有界步数与令牌预算内推进一步自主探索工作副本
  */
 export const stepAnalysisAutonomousTask = async (taskId: string,
     stepAutonomousTaskRequest: StepAutonomousTaskRequest, options?: RequestInit): Promise<stepAnalysisAutonomousTaskResponse> => {
@@ -10155,7 +10155,7 @@ const {mutation: mutationOptions} = options ?
     export type StepAnalysisAutonomousTaskMutationError = ErrorResponse
     export type StepAnalysisAutonomousTaskMutationVariables = {taskId: string;data: StepAutonomousTaskRequest}
 
-    /** @summary 在有界步数与令牌预算内推进一步自主探索工作副本 */
+    /** @summary 经核准模型网关在有界步数与令牌预算内推进一步自主探索工作副本 */
 export const useStepAnalysisAutonomousTask = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof stepAnalysisAutonomousTask>>, TError,StepAnalysisAutonomousTaskMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<
@@ -10764,7 +10764,7 @@ export const getGenerateAnalysisProactiveInsightsUrl = (canvasId: string,) => {
 }
 
 /**
- * @summary 为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）
+ * @summary 经核准模型网关为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）
  */
 export const generateAnalysisProactiveInsights = async (canvasId: string,
     generateProactiveInsightsRequest: GenerateProactiveInsightsRequest, options?: RequestInit): Promise<generateAnalysisProactiveInsightsResponse> => {
@@ -10816,7 +10816,7 @@ const {mutation: mutationOptions} = options ?
     export type GenerateAnalysisProactiveInsightsMutationError = ErrorResponse
     export type GenerateAnalysisProactiveInsightsMutationVariables = {canvasId: string;data: GenerateProactiveInsightsRequest}
 
-    /** @summary 为指定画布生成分级主动分析洞察（租户关闭时强制返回 403） */
+    /** @summary 经核准模型网关为指定画布生成分级主动分析洞察（租户关闭时强制返回 403） */
 export const useGenerateAnalysisProactiveInsights = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof generateAnalysisProactiveInsights>>, TError,GenerateAnalysisProactiveInsightsMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<

@@ -38782,12 +38782,12 @@
                       "mode": "autonomous",
                       "status": "running",
                       "max_steps": 6,
-                      "used_steps": 0,
-                      "remaining_steps": 6,
+                      "used_steps": 1,
+                      "remaining_steps": 5,
                       "token_budget": 20000,
-                      "used_tokens": 0,
-                      "remaining_tokens": 20000,
-                      "estimated_cost_micro_usd": 0,
+                      "used_tokens": 680,
+                      "remaining_tokens": 19320,
+                      "estimated_cost_micro_usd": 2040,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
                       "model_access_level_ceiling": "summary",
@@ -38800,8 +38800,46 @@
                       "findings": [],
                       "applied_to_draft": false,
                       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                      "version": 1,
-                      "steps": [],
+                      "version": 2,
+                      "steps": [
+                        {
+                          "id": "00000000-0000-0000-0000-00000000004f",
+                          "task_id": "00000000-0000-0000-0000-00000000004d",
+                          "step_no": 1,
+                          "action_kind": "add_summary",
+                          "status": "completed",
+                          "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                          "plan_before_json": {
+                            "schema_version": 2,
+                            "nodes": [],
+                            "edges": []
+                          },
+                          "plan_after_json": {
+                            "schema_version": 2,
+                            "nodes": [],
+                            "edges": []
+                          },
+                          "evidence_json": {
+                            "action_kind": "add_summary",
+                            "decision_source": "model",
+                            "model_id": "00000000-0000-0000-0000-000000000050",
+                            "model_name": "deepseek-chat",
+                            "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                            "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                            "nodes_executed": false,
+                            "tokens_accounting_mode": "estimated"
+                          },
+                          "tokens_used": 680,
+                          "tokens_is_estimated": true,
+                          "nodes_executed": false,
+                          "decision_source": "model",
+                          "model_id": "00000000-0000-0000-0000-000000000050",
+                          "model_name": "deepseek-chat",
+                          "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                          "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                          "created_at": "2026-12-16T09:00:00Z"
+                        }
+                      ],
                       "created_at": "2026-12-16T09:00:00Z",
                       "updated_at": "2026-12-16T09:00:00Z",
                       "finished_at": null
@@ -38863,12 +38901,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -38881,8 +38919,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -38945,12 +39021,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -38963,8 +39039,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -38992,7 +39106,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "在有界步数与令牌预算内推进一步自主探索工作副本",
+        "summary": "经核准模型网关在有界步数与令牌预算内推进一步自主探索工作副本",
         "operationId": "stepAnalysisAutonomousTask",
         "security": [
           {
@@ -39037,12 +39151,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -39055,8 +39169,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -39119,12 +39271,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -39137,8 +39289,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -39201,12 +39391,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -39219,8 +39409,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -39283,12 +39511,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -39301,8 +39529,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -39365,12 +39631,12 @@
                   "mode": "autonomous",
                   "status": "running",
                   "max_steps": 6,
-                  "used_steps": 0,
-                  "remaining_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
                   "token_budget": 20000,
-                  "used_tokens": 0,
-                  "remaining_tokens": 20000,
-                  "estimated_cost_micro_usd": 0,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "estimated_cost_micro_usd": 2040,
                   "tokens_is_estimated": true,
                   "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
@@ -39383,8 +39649,46 @@
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                  "version": 1,
-                  "steps": [],
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
                   "created_at": "2026-12-16T09:00:00Z",
                   "updated_at": "2026-12-16T09:00:00Z",
                   "finished_at": null
@@ -39474,12 +39778,12 @@
                     "mode": "autonomous",
                     "status": "running",
                     "max_steps": 6,
-                    "used_steps": 0,
-                    "remaining_steps": 6,
+                    "used_steps": 1,
+                    "remaining_steps": 5,
                     "token_budget": 20000,
-                    "used_tokens": 0,
-                    "remaining_tokens": 20000,
-                    "estimated_cost_micro_usd": 0,
+                    "used_tokens": 680,
+                    "remaining_tokens": 19320,
+                    "estimated_cost_micro_usd": 2040,
                     "tokens_is_estimated": true,
                     "nodes_executed": false,
                     "model_access_level_ceiling": "summary",
@@ -39492,8 +39796,46 @@
                     "findings": [],
                     "applied_to_draft": false,
                     "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
-                    "version": 1,
-                    "steps": [],
+                    "version": 2,
+                    "steps": [
+                      {
+                        "id": "00000000-0000-0000-0000-00000000004f",
+                        "task_id": "00000000-0000-0000-0000-00000000004d",
+                        "step_no": 1,
+                        "action_kind": "add_summary",
+                        "status": "completed",
+                        "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                        "plan_before_json": {
+                          "schema_version": 2,
+                          "nodes": [],
+                          "edges": []
+                        },
+                        "plan_after_json": {
+                          "schema_version": 2,
+                          "nodes": [],
+                          "edges": []
+                        },
+                        "evidence_json": {
+                          "action_kind": "add_summary",
+                          "decision_source": "model",
+                          "model_id": "00000000-0000-0000-0000-000000000050",
+                          "model_name": "deepseek-chat",
+                          "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                          "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                          "nodes_executed": false,
+                          "tokens_accounting_mode": "estimated"
+                        },
+                        "tokens_used": 680,
+                        "tokens_is_estimated": true,
+                        "nodes_executed": false,
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "created_at": "2026-12-16T09:00:00Z"
+                      }
+                    ],
                     "created_at": "2026-12-16T09:00:00Z",
                     "updated_at": "2026-12-16T09:00:00Z",
                     "finished_at": null
@@ -39576,7 +39918,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）",
+        "summary": "经核准模型网关为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）",
         "operationId": "generateAnalysisProactiveInsights",
         "security": [
           {
@@ -50977,6 +51319,69 @@
             "title": "Nodes Executed",
             "description": "该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）",
             "default": false
+          },
+          "decision_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "model"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Source",
+            "description": "决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id",
+            "description": "执行本次决策的核准模型编号"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name",
+            "description": "执行本次决策的核准模型名称"
+          },
+          "decision_rationale": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Rationale",
+            "description": "模型给出的简体中文决策理由"
+          },
+          "ai_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Run Id",
+            "description": "关联的 AI 网关运行编号"
           },
           "created_at": {
             "type": "string",
@@ -75420,10 +75825,13 @@
                 "type": "string",
                 "enum": [
                   "profile_schema",
+                  "add_filter",
+                  "add_deduplicate",
                   "add_summary",
                   "add_anomaly_check",
                   "add_forecast",
-                  "synthesize_findings"
+                  "synthesize_findings",
+                  "complete"
                 ]
               },
               {
@@ -75431,7 +75839,7 @@
               }
             ],
             "title": "Action Kind",
-            "description": "可选显式指定探索动作类型；留空时按任务进度确定性选择下一步"
+            "description": "可选显式指定探索动作类型；留空时由核准模型自主决策下一步"
           },
           "source_node_id": {
             "anyOf": [
