@@ -1,8 +1,11 @@
 """数据集管理涉及授权及原始映射，不注册为 AI 工具。分析问答只可使用保护后的统计。"""
 
+import asyncio
+import hashlib
 from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
+from pathlib import Path
 from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
@@ -300,7 +303,6 @@ from app.modules.analysis.validation import (
     authorized_canvas_dependencies_batch,
     authorized_dependencies,
     authorized_dependency,
-    authorized_sources,
     canvas_access,
     canvases_access_batch,
     check_constants,
@@ -318,6 +320,7 @@ from app.modules.analysis.validation import (
     field_metadata_for_definition,
     has_permission,
     invalid_plan,
+    load_authorized_sources_auto,
     load_canvas,
     node_types,
     pending_sql_drafts,
@@ -2028,6 +2031,22 @@ async def run_status(ctx: TenantContext, db: AsyncSession, identifier: UUID, *, 
     return await runs.status(ctx, db, identifier, cancel=cancel)
 
 
+def _hash_staged_files_sync(paths: Sequence[Path]) -> str:
+    """流式分块计算外存暂存 Parquet 文件组的内容摘要，避免整表载入内存。"""
+    hasher = hashlib.sha256()
+    for p in paths:
+        hasher.update(p.name.encode("utf-8"))
+        hasher.update(b"\x00")
+        with p.open("rb") as handle:
+            while True:
+                chunk = handle.read(1024 * 1024)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+        hasher.update(b"\x00")
+    return hasher.hexdigest()
+
+
 async def _run(
     ctx: TenantContext,
     db: AsyncSession,
@@ -2097,7 +2116,8 @@ async def _run(
     dataset_ids = _audit_ids(plan.dataset_ids)
     if schema_only and request.excel_inputs:
         raise AppError(ErrorCode.VALIDATION_FAILED, "结构推导不接受文件")
-    views = await authorized_sources(
+    allow_ooc = not schema_only and sample_size is None and not request.excel_inputs and not any(dependencies.values())
+    views, staged_sources, ooc_workspace = await load_authorized_sources_auto(
         ctx,
         db,
         graph,
@@ -2106,402 +2126,421 @@ async def _run(
         request=None if schema_only else request,
         clock=clock,
         project_id=project_id,
+        tracker=tracker,
+        allow_out_of_core=allow_ooc,
     )
-    source_refs = await collect_source_refs(db, graph)
-    other_sources = {
-        k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
-    }
-    limits = analysis_limits(ctx)
-    org_exec_perms = (ANALYSIS_CANVAS_READ,) if schema_only else (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE)
-    org_lookups, _ = await load_org_match_lookups(
-        ctx,
-        db,
-        platform,
-        graph,
-        max_rows=limits.source_max_rows,
-        structure_only=schema_only,
-        execution_permissions=org_exec_perms,
-        raise_on_denied=True,
-    )
-    source_full_counts: dict[UUID, int] = {}
-    if sample_size is not None:
-        ((key, source),) = views.items()
-        if source.person_key is None:
-            source_full_counts[key] = source.frame.height
-        # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
-        views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
-    executed_rule_versions: dict[UUID, int] = {}
-    cache_rule_versions: dict[UUID, int] = {}
-    rule_ids: set[UUID] = set()
-    for node in graph.order:
-        if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
-            rid = node.config.rule_set_id
-            rule_ids.add(rid)
-            if node.config.rule_version is not None:
-                executed_rule_versions[rid] = int(node.config.rule_version)
-        elif isinstance(node, SubflowNode):
-            for sub_node in node.config.steps:
-                if isinstance(sub_node, dict) and sub_node.get("type") == "standardize":
-                    sub_cfg = sub_node.get("config")
-                    raw_rid = sub_cfg.get("rule_set_id") if isinstance(sub_cfg, dict) else None
-                    if isinstance(raw_rid, str) and raw_rid:
-                        try:
-                            rid = UUID(raw_rid)
-                        except ValueError:
-                            continue
-                        rule_ids.add(rid)
-                        raw_ver = sub_cfg.get("rule_version") if isinstance(sub_cfg, dict) else None
-                        if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
-                            executed_rule_versions[rid] = int(raw_ver)
-    if rule_ids:
-        rule_rows = (
-            await db.execute(
-                sa.select(AnalysisRuleSet.id, AnalysisRuleSet.latest_version).where(AnalysisRuleSet.id.in_(rule_ids))
-            )
-        ).all()
-        db_rule_vers = {rid: int(ver) for rid, ver in rule_rows}
-        for rid in rule_ids:
-            if rid in db_rule_vers:
-                cache_rule_versions[rid] = db_rule_vers[rid]
-            elif rid in executed_rule_versions:
-                cache_rule_versions[rid] = executed_rule_versions[rid]
-
-    plan_digest = compute_plan_digest(plan)
-    execution_mode: dto.ExecutionMode = "schema_only" if schema_only else "sample_preview" if candidate else "full"
-    evidence_context = EvidenceContext(
-        run_id=str(request.run_id),
-        execution_mode=execution_mode,
-        source_refs=source_refs,
-        sample_size=sample_size,
-        source_full_counts=source_full_counts,
-        canvas_version=request.version if not candidate else None,
-        plan_digest=plan_digest,
-        rule_versions=executed_rule_versions,
-    )
-    binding = None
-    execution = None
-    if not schema_only:
-        versions = live_dataset_versions
-        config = get_active_config_store()
-        execution = Execution(
-            tenant=ctx.tenant_id,
-            account=ctx.require_human_account_id(),
-            employee=ctx.employee_id,
-            policy=ctx.grants.policy_version,
-            config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
-            dataset_versions={k: (versions[d] if d is not None else 1) for k, d in plan.sources.items()},
-            other_sources=other_sources,
-            views=views,
-            values=request.parameters,
-            threshold=limits.threshold,
-            mode="candidate" if candidate else "preview" if request.node_id else "run",
-            org_lookups=org_lookups,
+    try:
+        source_refs = await collect_source_refs(db, graph)
+        other_sources = {
+            k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
+        }
+        limits = analysis_limits(ctx)
+        org_exec_perms = (ANALYSIS_CANVAS_READ,) if schema_only else (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE)
+        org_lookups, _ = await load_org_match_lookups(
+            ctx,
+            db,
+            platform,
+            graph,
+            max_rows=limits.source_max_rows,
+            structure_only=schema_only,
+            execution_permissions=org_exec_perms,
+            raise_on_denied=True,
         )
-        # Excel 仅供本次在线查看。草稿也可能沿用正式画布编号和版本，两者均不签发问答凭据。
-        ev_hidden_cols: frozenset[str] = frozenset()
-        ev_masked_cols: frozenset[str] = frozenset()
-        ev_person_nodes: frozenset[str] = frozenset()
-        ev_excel_nodes: frozenset[str] = frozenset()
-        if (
-            not request.excel_inputs
+        source_full_counts: dict[UUID, int] = {}
+        if sample_size is not None:
+            ((key, source),) = views.items()
+            if source.person_key is None:
+                source_full_counts[key] = source.frame.height
+            # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
+            views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
+        executed_rule_versions: dict[UUID, int] = {}
+        cache_rule_versions: dict[UUID, int] = {}
+        rule_ids: set[UUID] = set()
+        for node in graph.order:
+            if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
+                rid = node.config.rule_set_id
+                rule_ids.add(rid)
+                if node.config.rule_version is not None:
+                    executed_rule_versions[rid] = int(node.config.rule_version)
+            elif isinstance(node, SubflowNode):
+                for sub_node in node.config.steps:
+                    if isinstance(sub_node, dict) and sub_node.get("type") == "standardize":
+                        sub_cfg = sub_node.get("config")
+                        raw_rid = sub_cfg.get("rule_set_id") if isinstance(sub_cfg, dict) else None
+                        if isinstance(raw_rid, str) and raw_rid:
+                            try:
+                                rid = UUID(raw_rid)
+                            except ValueError:
+                                continue
+                            rule_ids.add(rid)
+                            raw_ver = sub_cfg.get("rule_version") if isinstance(sub_cfg, dict) else None
+                            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
+                                executed_rule_versions[rid] = int(raw_ver)
+        if rule_ids:
+            rule_rows = (
+                await db.execute(
+                    sa.select(AnalysisRuleSet.id, AnalysisRuleSet.latest_version).where(
+                        AnalysisRuleSet.id.in_(rule_ids)
+                    )
+                )
+            ).all()
+            db_rule_vers = {rid: int(ver) for rid, ver in rule_rows}
+            for rid in rule_ids:
+                if rid in db_rule_vers:
+                    cache_rule_versions[rid] = db_rule_vers[rid]
+                elif rid in executed_rule_versions:
+                    cache_rule_versions[rid] = executed_rule_versions[rid]
+
+        plan_digest = compute_plan_digest(plan)
+        execution_mode: dto.ExecutionMode = "schema_only" if schema_only else "sample_preview" if candidate else "full"
+        evidence_context = EvidenceContext(
+            run_id=str(request.run_id),
+            execution_mode=execution_mode,
+            source_refs=source_refs,
+            sample_size=sample_size,
+            source_full_counts=source_full_counts,
+            canvas_version=request.version if not candidate else None,
+            plan_digest=plan_digest,
+            rule_versions=executed_rule_versions,
+        )
+        binding = None
+        execution = None
+        if not schema_only:
+            versions = live_dataset_versions
+            config = get_active_config_store()
+            execution = Execution(
+                tenant=ctx.tenant_id,
+                account=ctx.require_human_account_id(),
+                employee=ctx.employee_id,
+                policy=ctx.grants.policy_version,
+                config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
+                dataset_versions={k: (versions[d] if d is not None else 1) for k, d in plan.sources.items()},
+                other_sources=other_sources,
+                views=views,
+                values=request.parameters,
+                threshold=limits.threshold,
+                mode="candidate" if candidate else "preview" if request.node_id else "run",
+                org_lookups=org_lookups,
+            )
+            # Excel 仅供本次在线查看。草稿也可能沿用正式画布编号和版本，两者均不签发问答凭据。
+            ev_hidden_cols: frozenset[str] = frozenset()
+            ev_masked_cols: frozenset[str] = frozenset()
+            ev_person_nodes: frozenset[str] = frozenset()
+            ev_excel_nodes: frozenset[str] = frozenset()
+            if (
+                not request.excel_inputs
+                and not candidate
+                and identifier is not None
+                and has_permission(ctx, AI_ASSISTANT_USE)
+                and not ctx.is_service_account
+            ):
+                (
+                    ev_policy_digest,
+                    ev_hidden_cols,
+                    ev_masked_cols,
+                    _,
+                    ev_person_ds_ids,
+                    ev_row_slice_denied_ds_ids,
+                ) = await _collect_evidence_policy_scope(
+                    ctx,
+                    db,
+                    dataset_ids=plan.dataset_ids,
+                    project_id=project_id,
+                )
+                ev_person_nodes, ev_excel_nodes, ev_row_slice_denied_nodes = _ancestor_flagged_nodes(
+                    plan,
+                    person_dataset_ids=ev_person_ds_ids,
+                    row_slice_denied_dataset_ids=ev_row_slice_denied_ds_ids,
+                )
+                binding = evidence.binding(
+                    ctx,
+                    identifier,
+                    request.version,
+                    versions,
+                    limits.threshold,
+                    policy_scope_digest=ev_policy_digest,
+                )
+        cache_eligible = (
+            request.use_cache
+            and not schema_only
             and not candidate
             and identifier is not None
-            and has_permission(ctx, AI_ASSISTANT_USE)
+            and platform is not None
+            and not request.excel_inputs
+            and not plan_has_temp_excel(plan)
+            and not ctx.is_support_session
             and not ctx.is_service_account
-        ):
-            (
-                ev_policy_digest,
-                ev_hidden_cols,
-                ev_masked_cols,
-                _,
-                ev_person_ds_ids,
-                ev_row_slice_denied_ds_ids,
-            ) = await _collect_evidence_policy_scope(
+        )
+        cache_scope_sig: str | None = None
+        live_subflow_versions: dict[UUID, int] = {}
+        if cache_eligible:
+            subflow_ids = {node.config.subflow_id for node in graph.order if isinstance(node, SubflowNode)}
+            if subflow_ids:
+                sf_rows = (
+                    await db.execute(
+                        sa.select(AnalysisSubflow.id, AnalysisSubflow.version).where(
+                            AnalysisSubflow.id.in_(subflow_ids)
+                        )
+                    )
+                ).all()
+                db_sf_vers = {sfid: int(ver) for sfid, ver in sf_rows}
+                for node in graph.order:
+                    if isinstance(node, SubflowNode):
+                        sfid = node.config.subflow_id
+                        live_subflow_versions[sfid] = db_sf_vers.get(sfid, int(node.config.subflow_version))
+
+            source_digests: dict[str, object] = {}
+            for view_key, src_view in sorted(views.items(), key=lambda pair: str(pair[0])):
+                if staged_sources is not None and view_key in staged_sources:
+                    staged_sha = await asyncio.to_thread(_hash_staged_files_sync, staged_sources[view_key].paths)
+                    source_digests[str(view_key)] = [
+                        staged_sha,
+                        src_view.person_key is not None,
+                        src_view.lookup is not None,
+                    ]
+                else:
+                    source_digests[str(view_key)] = [
+                        compute_frame_sha256(src_view.frame),
+                        src_view.person_key is not None,
+                        src_view.lookup is not None,
+                    ]
+            org_lookup_digests: dict[str, str] = {
+                f"{lookup_key[0]}:{lookup_key[1]}": compute_frame_sha256(lookup_frame)
+                for lookup_key, lookup_frame in sorted(org_lookups.items())
+            }
+            cache_policy_digest, _, _, _, _, _ = await _collect_evidence_policy_scope(
                 ctx,
                 db,
                 dataset_ids=plan.dataset_ids,
                 project_id=project_id,
             )
-            ev_person_nodes, ev_excel_nodes, ev_row_slice_denied_nodes = _ancestor_flagged_nodes(
-                plan,
-                person_dataset_ids=ev_person_ds_ids,
-                row_slice_denied_dataset_ids=ev_row_slice_denied_ds_ids,
+            cache_scope_sig = compute_scope_signature_sha256(
+                {
+                    "employee_id": str(ctx.employee_id),
+                    "auth_policy_revision": ctx.grants.policy_version,
+                    "policy_scope_digest": cache_policy_digest,
+                    "project_id": str(project_id) if project_id is not None else None,
+                    "dataset_versions": {str(k): v for k, v in sorted(live_dataset_versions.items())},
+                    "input_versions": {str(k): v for k, v in sorted(live_input_versions.items())},
+                    "source_digests": source_digests,
+                    "org_lookup_digests": org_lookup_digests,
+                }
             )
-            binding = evidence.binding(
-                ctx,
-                identifier,
-                request.version,
-                versions,
-                limits.threshold,
-                policy_scope_digest=ev_policy_digest,
+        await db.rollback()
+        if tracker:
+            tracker.prepare(graph, recipe)
+            preloaded_cache: dict[tuple[str, str], tuple[pl.DataFrame, dict[str, Any]]] = {}
+            if cache_eligible and staged_sources is None and cache_scope_sig is not None and identifier is not None:
+                cache_hit_recorded = False
+                for node in graph.order:
+                    if isinstance(node, DatasetNode | ExcelNode):
+                        continue
+                    ports_to_check = [
+                        p.name
+                        for p in node.info.outputs
+                        if not (graph.target == node.id and request.port is not None and p.name != request.port)
+                    ]
+                    for pname in ports_to_check:
+                        upstream_sha = node_upstream_plan_sha256(
+                            plan,
+                            parameters,
+                            node_id=node.id,
+                            port=pname,
+                            values=request.parameters,
+                        )
+                        cached = await lookup_node_cache(
+                            ctx,
+                            db,
+                            canvas_id=identifier,
+                            node_id=node.id,
+                            port=pname,
+                            scope_signature_sha256=cache_scope_sig,
+                            upstream_plan_sha256=upstream_sha,
+                            dataset_versions=live_dataset_versions,
+                            rule_versions=cache_rule_versions or None,
+                            subflow_versions=live_subflow_versions or None,
+                            min_group_size=limits.threshold,
+                            storage_root=settings.file_storage_root,
+                            plan=plan,
+                            has_temp_excel=False,
+                            clock=clock,
+                            record_hit=True,
+                        )
+                        if cached is not None and isinstance(cached.metadata.get("node_result_meta"), dict):
+                            preloaded_cache[(node.id, pname)] = (
+                                cached.frame,
+                                dict(cached.metadata["node_result_meta"]),
+                            )
+                            cache_hit_recorded = True
+                if cache_hit_recorded:
+                    await db.commit()
+                else:
+                    await db.rollback()
+            result = await evaluate(
+                graph,
+                parameters,
+                request,
+                views,
+                limits,
+                False,
+                [],
+                execution=execution,
+                tracker=tracker,
+                other_sources=other_sources,
+                org_lookups=org_lookups,
+                evidence_context=evidence_context,
+                preloaded_cache=preloaded_cache or None,
+                staged_sources=staged_sources,
+                workspace=ooc_workspace,
             )
-    cache_eligible = (
-        request.use_cache
-        and not schema_only
-        and not candidate
-        and identifier is not None
-        and platform is not None
-        and not request.excel_inputs
-        and not plan_has_temp_excel(plan)
-        and not ctx.is_support_session
-        and not ctx.is_service_account
-    )
-    cache_scope_sig: str | None = None
-    live_subflow_versions: dict[UUID, int] = {}
-    if cache_eligible:
-        subflow_ids = {node.config.subflow_id for node in graph.order if isinstance(node, SubflowNode)}
-        if subflow_ids:
-            sf_rows = (
-                await db.execute(
-                    sa.select(AnalysisSubflow.id, AnalysisSubflow.version).where(AnalysisSubflow.id.in_(subflow_ids))
-                )
-            ).all()
-            db_sf_vers = {sfid: int(ver) for sfid, ver in sf_rows}
-            for node in graph.order:
-                if isinstance(node, SubflowNode):
-                    sfid = node.config.subflow_id
-                    live_subflow_versions[sfid] = db_sf_vers.get(sfid, int(node.config.subflow_version))
-
-        source_digests: dict[str, object] = {
-            str(view_key): [
-                compute_frame_sha256(src_view.frame),
-                src_view.person_key is not None,
-                src_view.lookup is not None,
-            ]
-            for view_key, src_view in sorted(views.items(), key=lambda pair: str(pair[0]))
-        }
-        org_lookup_digests: dict[str, str] = {
-            f"{lookup_key[0]}:{lookup_key[1]}": compute_frame_sha256(lookup_frame)
-            for lookup_key, lookup_frame in sorted(org_lookups.items())
-        }
-        cache_policy_digest, _, _, _, _, _ = await _collect_evidence_policy_scope(
-            ctx,
-            db,
-            dataset_ids=plan.dataset_ids,
-            project_id=project_id,
-        )
-        cache_scope_sig = compute_scope_signature_sha256(
-            {
-                "employee_id": str(ctx.employee_id),
-                "auth_policy_revision": ctx.grants.policy_version,
-                "policy_scope_digest": cache_policy_digest,
-                "project_id": str(project_id) if project_id is not None else None,
-                "dataset_versions": {str(k): v for k, v in sorted(live_dataset_versions.items())},
-                "input_versions": {str(k): v for k, v in sorted(live_input_versions.items())},
-                "source_digests": source_digests,
-                "org_lookup_digests": org_lookup_digests,
-            }
-        )
-    await db.rollback()
-    if tracker:
-        tracker.prepare(graph, recipe)
-        preloaded_cache: dict[tuple[str, str], tuple[pl.DataFrame, dict[str, Any]]] = {}
-        if cache_eligible and cache_scope_sig is not None and identifier is not None:
-            cache_hit_recorded = False
-            for node in graph.order:
-                if isinstance(node, DatasetNode | ExcelNode):
-                    continue
-                ports_to_check = [
-                    p.name
-                    for p in node.info.outputs
-                    if not (graph.target == node.id and request.port is not None and p.name != request.port)
-                ]
-                for pname in ports_to_check:
-                    upstream_sha = node_upstream_plan_sha256(
-                        plan,
-                        parameters,
-                        node_id=node.id,
-                        port=pname,
-                        values=request.parameters,
-                    )
-                    cached = await lookup_node_cache(
+            if cache_eligible and cache_scope_sig is not None and identifier is not None and platform is not None:
+                stored_any = False
+                states_map = result._states or {}
+                nodes_by_id = {n.id: n for n in graph.order}
+                for nr in result.nodes:
+                    if nr.cache_hit:
+                        continue
+                    node_obj = nodes_by_id.get(nr.node_id)
+                    if isinstance(node_obj, DatasetNode | ExcelNode):
+                        continue
+                    st = states_map.get((nr.node_id, nr.port))
+                    if (
+                        st is None
+                        or nr.schema_only
+                        or st.view.person_key is not None
+                        or st.view.lookup is not None
+                        or st.hidden
+                        or plan_has_temp_excel(plan, nr.node_id)
+                    ):
+                        continue
+                    await store_node_cache(
                         ctx,
                         db,
+                        platform,
                         canvas_id=identifier,
-                        node_id=node.id,
-                        port=pname,
+                        node_id=nr.node_id,
+                        port=nr.port,
                         scope_signature_sha256=cache_scope_sig,
-                        upstream_plan_sha256=upstream_sha,
+                        upstream_plan_sha256=node_upstream_plan_sha256(
+                            plan,
+                            parameters,
+                            node_id=nr.node_id,
+                            port=nr.port,
+                            values=request.parameters,
+                        ),
                         dataset_versions=live_dataset_versions,
                         rule_versions=cache_rule_versions or None,
                         subflow_versions=live_subflow_versions or None,
                         min_group_size=limits.threshold,
                         storage_root=settings.file_storage_root,
+                        state=st,
                         plan=plan,
                         has_temp_excel=False,
+                        metadata={
+                            "node_result_meta": {
+                                "row_count": nr.row_count,
+                                "truncated": nr.truncated,
+                                "complete_frame": not bool(nr.truncated),
+                                "small_groups": nr.small_groups,
+                                "dimensions": nr.dimensions,
+                                "notes": list(st.notes),
+                                "evaluation": nr.evaluation,
+                                "node_evidence": nr.node_evidence.model_dump(mode="json") if nr.node_evidence else None,
+                            }
+                        },
                         clock=clock,
-                        record_hit=True,
+                        commit=False,
                     )
-                    if cached is not None and isinstance(cached.metadata.get("node_result_meta"), dict):
-                        preloaded_cache[(node.id, pname)] = (
-                            cached.frame,
-                            dict(cached.metadata["node_result_meta"]),
-                        )
-                        cache_hit_recorded = True
-            if cache_hit_recorded:
-                await db.commit()
-            else:
-                await db.rollback()
-        result = await evaluate(
-            graph,
-            parameters,
-            request,
-            views,
-            limits,
-            False,
-            [],
-            execution=execution,
-            tracker=tracker,
-            other_sources=other_sources,
-            org_lookups=org_lookups,
-            evidence_context=evidence_context,
-            preloaded_cache=preloaded_cache or None,
-        )
-        if cache_eligible and cache_scope_sig is not None and identifier is not None and platform is not None:
-            stored_any = False
-            states_map = result._states or {}
-            nodes_by_id = {n.id: n for n in graph.order}
-            for nr in result.nodes:
-                if nr.cache_hit:
-                    continue
-                node_obj = nodes_by_id.get(nr.node_id)
-                if isinstance(node_obj, DatasetNode | ExcelNode):
-                    continue
-                st = states_map.get((nr.node_id, nr.port))
-                if (
-                    st is None
-                    or nr.schema_only
-                    or st.view.person_key is not None
-                    or st.view.lookup is not None
-                    or st.hidden
-                    or plan_has_temp_excel(plan, nr.node_id)
-                ):
-                    continue
-                await store_node_cache(
-                    ctx,
-                    db,
-                    platform,
-                    canvas_id=identifier,
-                    node_id=nr.node_id,
-                    port=nr.port,
-                    scope_signature_sha256=cache_scope_sig,
-                    upstream_plan_sha256=node_upstream_plan_sha256(
-                        plan,
-                        parameters,
-                        node_id=nr.node_id,
-                        port=nr.port,
-                        values=request.parameters,
-                    ),
-                    dataset_versions=live_dataset_versions,
-                    rule_versions=cache_rule_versions or None,
-                    subflow_versions=live_subflow_versions or None,
-                    min_group_size=limits.threshold,
-                    storage_root=settings.file_storage_root,
-                    state=st,
-                    plan=plan,
-                    has_temp_excel=False,
-                    metadata={
-                        "node_result_meta": {
-                            "row_count": nr.row_count,
-                            "truncated": nr.truncated,
-                            "complete_frame": not bool(nr.truncated),
-                            "small_groups": nr.small_groups,
-                            "dimensions": nr.dimensions,
-                            "notes": list(st.notes),
-                            "evaluation": nr.evaluation,
-                            "node_evidence": nr.node_evidence.model_dump(mode="json") if nr.node_evidence else None,
-                        }
-                    },
-                    clock=clock,
-                    commit=False,
+                    stored_any = True
+                if stored_any:
+                    await db.commit()
+            if binding is not None:
+                evidence.attach_evidence(
+                    result,
+                    plan,
+                    box,
+                    binding,
+                    clock,
+                    person_related_nodes=ev_person_nodes,
+                    excel_ancestor_nodes=ev_excel_nodes,
+                    row_slice_denied_nodes=ev_row_slice_denied_nodes,
+                    hidden_columns=ev_hidden_cols,
+                    masked_columns=ev_masked_cols,
+                    run_id=request.run_id,
+                    canvas_version=request.version,
+                    source_refs=source_refs,
+                    live_rule_versions=executed_rule_versions,
                 )
-                stored_any = True
-            if stored_any:
-                await db.commit()
-        if binding is not None:
-            evidence.attach_evidence(
-                result,
-                plan,
-                box,
-                binding,
-                clock,
-                person_related_nodes=ev_person_nodes,
-                excel_ancestor_nodes=ev_excel_nodes,
-                row_slice_denied_nodes=ev_row_slice_denied_nodes,
-                hidden_columns=ev_hidden_cols,
-                masked_columns=ev_masked_cols,
-                run_id=request.run_id,
-                canvas_version=request.version,
-                source_refs=source_refs,
-                live_rule_versions=executed_rule_versions,
+            if tracker.stream:
+                tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)
+            else:
+                status = tracker.status.model_copy(update={"state": "succeeded"})
+                response = (
+                    dto.DraftResult(nodes=result.nodes, status=status)
+                    if candidate
+                    else dto.AnalysisResult(nodes=result.nodes, status=status)
+                )
+                if len(response.model_dump_json().encode()) > limits.output_bytes:
+                    raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析响应超过字节上限，请缩小范围")
+            return result
+        logs: list[NodeLog] = []
+        start = monotonic()
+        success = False
+        try:
+            result = await evaluate(
+                graph,
+                parameters,
+                request,
+                views,
+                limits,
+                True,
+                logs,
+                other_sources=other_sources,
+                org_lookups=org_lookups,
+                evidence_context=evidence_context,
             )
-        if tracker.stream:
-            tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)
-        else:
-            status = tracker.status.model_copy(update={"state": "succeeded"})
-            response = (
-                dto.DraftResult(nodes=result.nodes, status=status)
-                if candidate
-                else dto.AnalysisResult(nodes=result.nodes, status=status)
+            success = True
+            return result
+        finally:
+
+            async def audit(
+                action: TenantAuditAction, ok: bool, elapsed: int, count: int, hidden: bool, n: Node | None = None
+            ) -> None:
+                await write_tenant_audit(
+                    db,
+                    action=action,
+                    actor_type=TenantAuditActorType.ACCOUNT,
+                    actor_account_id=ctx.require_human_account_id("画布仅供员工使用"),
+                    actor_employee_id=ctx.employee_id,
+                    outcome=TenantAuditOutcome.ALLOWED if ok else TenantAuditOutcome.DENIED,
+                    denied_reason=None if ok else "分析执行失败",
+                    target_type="analysis_draft" if candidate else "analysis_canvas",
+                    target_id=identifier,
+                    detail={
+                        "dataset_ids": dataset_ids,
+                        "node_id": n.id if n else "",
+                        "node_type": "schema",
+                        "sha256": digest(n.config.code)
+                        if isinstance(n, PythonNode)
+                        else digest(n.config.sql)
+                        if isinstance(n, SqlNode)
+                        else "",
+                        "duration_ms": elapsed,
+                        "row_count": count,
+                        "suppressed": hidden,
+                    },
+                )
+
+            for n, elapsed, count, hidden, ok in logs:
+                await audit(TenantAuditAction.ANALYSIS_NODE_EXECUTE, ok, elapsed, count, hidden, n)
+            await audit(
+                TenantAuditAction.ANALYSIS_RECIPE_EXECUTE if recipe else TenantAuditAction.ANALYSIS_CANVAS_EXECUTE,
+                success,
+                int((monotonic() - start) * 1000),
+                sum(log[2] for log in logs),
+                any(log[3] for log in logs),
             )
-            if len(response.model_dump_json().encode()) > limits.output_bytes:
-                raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析响应超过字节上限，请缩小范围")
-        return result
-    logs: list[NodeLog] = []
-    start = monotonic()
-    success = False
-    try:
-        result = await evaluate(
-            graph,
-            parameters,
-            request,
-            views,
-            limits,
-            True,
-            logs,
-            other_sources=other_sources,
-            org_lookups=org_lookups,
-            evidence_context=evidence_context,
-        )
-        success = True
-        return result
+            await db.commit()
     finally:
-
-        async def audit(
-            action: TenantAuditAction, ok: bool, elapsed: int, count: int, hidden: bool, n: Node | None = None
-        ) -> None:
-            await write_tenant_audit(
-                db,
-                action=action,
-                actor_type=TenantAuditActorType.ACCOUNT,
-                actor_account_id=ctx.require_human_account_id("画布仅供员工使用"),
-                actor_employee_id=ctx.employee_id,
-                outcome=TenantAuditOutcome.ALLOWED if ok else TenantAuditOutcome.DENIED,
-                denied_reason=None if ok else "分析执行失败",
-                target_type="analysis_draft" if candidate else "analysis_canvas",
-                target_id=identifier,
-                detail={
-                    "dataset_ids": dataset_ids,
-                    "node_id": n.id if n else "",
-                    "node_type": "schema",
-                    "sha256": digest(n.config.code)
-                    if isinstance(n, PythonNode)
-                    else digest(n.config.sql)
-                    if isinstance(n, SqlNode)
-                    else "",
-                    "duration_ms": elapsed,
-                    "row_count": count,
-                    "suppressed": hidden,
-                },
-            )
-
-        for n, elapsed, count, hidden, ok in logs:
-            await audit(TenantAuditAction.ANALYSIS_NODE_EXECUTE, ok, elapsed, count, hidden, n)
-        await audit(
-            TenantAuditAction.ANALYSIS_RECIPE_EXECUTE if recipe else TenantAuditAction.ANALYSIS_CANVAS_EXECUTE,
-            success,
-            int((monotonic() - start) * 1000),
-            sum(log[2] for log in logs),
-            any(log[3] for log in logs),
-        )
-        await db.commit()
+        if ooc_workspace is not None:
+            ooc_workspace.cleanup()

@@ -9,7 +9,7 @@ import signal
 import struct
 import subprocess
 import sys
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, suppress
 from enum import IntEnum
 from functools import cache
@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.engine.analytics.ipc import InvalidStream, check_stream
 
 if TYPE_CHECKING:
+    from app.engine.analytics.out_of_core import OutOfCoreWorkspace
     from app.engine.analytics.sandbox import Limits
 
 
@@ -56,11 +57,13 @@ _EXIT_WAIT_SECONDS = 0.2
 
 class Budget(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    cpu: int = Field(ge=1, le=60)
+    cpu: int = Field(ge=1, le=300)
     memory: int = Field(gt=0, le=1024**3)
     threads: int = Field(ge=1, le=8)
     input_bytes: int = Field(gt=0, le=1024**3)
     output_bytes: int = Field(gt=0, le=1024**3)
+    workspace_root: str | None = None
+    spill_bytes: int = Field(default=0, ge=0, le=16 * 1024**3)
 
 
 class Pipe:
@@ -70,6 +73,7 @@ class Pipe:
         self.reader, self.writer = reader, writer
         self.incoming, self.outgoing = incoming, outgoing
         self.memory: int | None = None
+        self.workspace_root: Path | None = None
 
     def send(self, data: bytes) -> None:
         if self.memory is not None:
@@ -121,15 +125,35 @@ class Pipe:
 
 
 class Job:
-    def __init__(self, limits: Limits, *, deadline: float | None = None) -> None:
+    def __init__(
+        self,
+        limits: Limits,
+        *,
+        deadline: float | None = None,
+        workspace: OutOfCoreWorkspace | None = None,
+    ) -> None:
+        if workspace is not None and (
+            workspace.config.max_temp_mb > limits.spill_max_mb
+            or workspace.config.memory_mb > limits.memory_mb
+            or workspace.config.threads > limits.threads
+        ):
+            raise IsolationError("外存工作空间预算超过作业资源上限")
         self.limits = limits
         self.deadline = deadline if deadline is not None else monotonic() + limits.timeout_seconds
+        self._workspace = workspace
+        self._spill_limit_bytes = (
+            min(workspace.config.max_temp_bytes, limits.spill_max_mb * 1024**2) if workspace is not None else 0
+        )
         self._lock = Lock()
         self._groups: dict[subprocess.Popen[bytes], int | None] = {}
         self.cancelled = False
         self._failure: IsolationError | LimitExceeded | None = None
         self._closed = Event()
         self._watchdog = Thread(target=self._watch, daemon=True)
+
+    @property
+    def workspace(self) -> OutOfCoreWorkspace | None:
+        return self._workspace
 
     def __enter__(self) -> Job:
         self._watchdog.start()
@@ -138,6 +162,16 @@ class Job:
     def __exit__(self, *_: object) -> None:
         self._closed.set()
         self._watchdog.join()
+        # 先彻底终止并回收全部进程组，再清理独占外存目录，避免进程退出途中残留写入竞态。
+        with self._lock:
+            remaining = tuple(self._groups)
+            for proc in remaining:
+                self._kill(proc)
+        for proc in remaining:
+            with suppress(OSError):
+                proc.wait(timeout=1.0)
+        if self._workspace is not None:
+            self._workspace.cleanup()
 
     def _stop_watched_group(self, proc: subprocess.Popen[bytes]) -> bool:
         # 看门狗在后台线程执行。把失败交给作业检查点，同时继续清理其他进程组。
@@ -149,7 +183,9 @@ class Job:
         return True
 
     def _watch(self) -> None:
+        tick = 0
         while not self._closed.wait(0.01):
+            tick += 1
             with self._lock:
                 for proc, cap in tuple(self._groups.items()):
                     if cap is None:
@@ -181,6 +217,14 @@ class Job:
                             pass
                         self._failure = exc
                         break
+                if (
+                    self._failure is None
+                    and tick % 2 == 0
+                    and self._workspace is not None
+                    and not self._workspace.is_closed
+                    and self._workspace.measure_disk_bytes() > self._spill_limit_bytes
+                ):
+                    self._failure = LimitExceeded("分析外存临时目录超过容量上限")
                 if self._failure or monotonic() >= self.deadline:
                     for proc in tuple(self._groups):
                         self._stop_watched_group(proc)
@@ -224,33 +268,60 @@ class Job:
         self._stop()
 
     @contextmanager
-    def process(self, kind: Literal["plan", "python", "excel"]) -> Generator[Pipe]:
+    def process(
+        self,
+        kind: Literal["plan", "python", "excel", "plan_ooc"],
+        *,
+        workspace: OutOfCoreWorkspace | None = None,
+    ) -> Generator[Pipe]:
         self.check()
         limits = self.limits
         threads = 1 if kind == "python" else limits.threads
-        budget = Budget(
-            cpu=max(1, math.ceil(self.deadline - monotonic())),
-            memory=limits.memory_mb * 1024**2,
-            threads=threads,
-            input_bytes=limits.input_bytes,
-            output_bytes=limits.output_bytes,
-        )
+        active_workspace: OutOfCoreWorkspace | None = None
+        if kind == "plan_ooc":
+            if self._workspace is None or self._workspace.is_closed:
+                raise IsolationError("外存隔离进程缺少作业绑定的独占工作空间")
+            if workspace is not None and workspace is not self._workspace:
+                raise IsolationError("外存隔离进程必须使用作业绑定的同一个独占工作空间")
+            active_workspace = self._workspace
+            budget = Budget(
+                cpu=max(1, math.ceil(self.deadline - monotonic())),
+                memory=limits.memory_mb * 1024**2,
+                threads=threads,
+                input_bytes=limits.input_bytes,
+                output_bytes=limits.output_bytes,
+                workspace_root=active_workspace.root.as_posix(),
+                spill_bytes=self._spill_limit_bytes,
+            )
+        else:
+            if workspace is not None:
+                raise IsolationError("仅外存隔离进程允许挂载独占工作空间")
+            budget = Budget(
+                cpu=max(1, math.ceil(self.deadline - monotonic())),
+                memory=limits.memory_mb * 1024**2,
+                threads=threads,
+                input_bytes=limits.input_bytes,
+                output_bytes=limits.output_bytes,
+            )
         if sys.platform not in {"darwin", "linux"}:
             raise IsolationError("当前系统无法隔离分析进程")
+        proc_env = {
+            "POLARS_MAX_THREADS": str(threads),
+            "OMP_NUM_THREADS": "1",
+            "OPENBLAS_NUM_THREADS": "1",
+            "MALLOC_ARENA_MAX": "1",
+            # 约束 Polars 内置 jemalloc 为单 arena 且关闭后台线程，防止 Linux RLIMIT_AS 误杀正常节点。
+            "_RJEM_MALLOC_CONF": "narenas:1,background_thread:false",
+        }
+        if active_workspace is not None:
+            proc_env["POLARS_TEMP_DIR"] = active_workspace.spill_dir.as_posix()
         try:
             proc = subprocess.Popen(
                 [sys.executable, "-I", "-B", str(Path(__file__).with_name("worker.py").resolve()), kind],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.DEVNULL,
-                env={
-                    "POLARS_MAX_THREADS": str(threads),
-                    "OMP_NUM_THREADS": "1",
-                    "OPENBLAS_NUM_THREADS": "1",
-                    "MALLOC_ARENA_MAX": "1",
-                    # 约束 Polars 内置 jemalloc 为单 arena 且关闭后台线程，防止 Linux RLIMIT_AS 误杀正常节点。
-                    "_RJEM_MALLOC_CONF": "narenas:1,background_thread:false",
-                },
+                env=proc_env,
                 cwd="/",
                 start_new_session=True,
                 close_fds=True,
@@ -350,6 +421,106 @@ def _restrict_io(event: str, _args: tuple[object, ...]) -> None:
         raise PermissionError("分析进程禁止访问外部资源")
 
 
+_OOC_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
+_OOC_READONLY_OS_EVENTS = frozenset({"os.walk", "os.scandir", "os.listdir"})
+_OOC_MUTATE_OS_EVENTS = frozenset({"os.remove", "os.rmdir", "os.mkdir", "os.chmod"})
+_OOC_PASSTHROUGH_OS_EVENTS = frozenset({"os.urandom"})
+_OOC_BLOCKED_PREFIXES = (
+    "socket.",
+    "subprocess.",
+    "ctypes.",
+    "urllib.",
+    "http.",
+    "ftplib.",
+    "webbrowser.",
+    "winreg.",
+    "shutil.",
+)
+
+
+def _resolve_audit_path(raw: object) -> str:
+    if isinstance(raw, int) or raw is None:
+        raise PermissionError("分析进程禁止使用文件描述符访问外部路径")
+    if not isinstance(raw, (str, bytes, os.PathLike)):
+        raise PermissionError("分析进程路径参数无效")
+    decoded = os.fsdecode(raw)
+    if not decoded or "\x00" in decoded:
+        raise PermissionError("分析进程路径包含非法字符")
+    return os.path.realpath(decoded)
+
+
+def _is_within_dir(real_path: str, base_dir: str, base_prefix: str) -> bool:
+    return real_path == base_dir or real_path.startswith(base_prefix)
+
+
+def _make_ooc_restrict_io(resolved_root: Path) -> Callable[[str, tuple[object, ...]], None]:
+    """外存隔离进程专用审计钩子：严禁网络/子进程/动态导入，文件访问严格锁定独占作业目录且 inputs/ 只读。"""
+    root_str = os.path.realpath(str(resolved_root))
+    root_prefix = root_str + os.sep
+    spill_str = os.path.realpath(str(resolved_root / "spill"))
+    spill_prefix = spill_str + os.sep
+    outputs_str = os.path.realpath(str(resolved_root / "outputs"))
+    outputs_prefix = outputs_str + os.sep
+
+    def _is_writable_target(real_path: str) -> bool:
+        return _is_within_dir(real_path, spill_str, spill_prefix) or _is_within_dir(
+            real_path, outputs_str, outputs_prefix
+        )
+
+    def _hook(event: str, args: tuple[object, ...]) -> None:
+        if event == "import" or event.startswith(_OOC_BLOCKED_PREFIXES):
+            raise PermissionError("分析进程禁止访问外部资源")
+        if event == "open":
+            if not args:
+                raise PermissionError("分析进程禁止无路径打开文件")
+            real = _resolve_audit_path(args[0])
+            if not _is_within_dir(real, root_str, root_prefix):
+                raise PermissionError("分析进程禁止访问作业目录外的文件")
+            mode = args[1] if len(args) > 1 else None
+            flags = args[2] if len(args) > 2 else 0
+            is_write = (isinstance(mode, str) and any(ch in mode for ch in ("w", "a", "x", "+"))) or (
+                isinstance(flags, int) and bool(flags & _OOC_WRITE_FLAGS)
+            )
+            if is_write and not _is_writable_target(real):
+                raise PermissionError("分析进程禁止写入只读输入目录或作业根目录")
+            return
+        if event.startswith("os."):
+            if event in _OOC_PASSTHROUGH_OS_EVENTS:
+                return
+            if event in _OOC_READONLY_OS_EVENTS:
+                if not args:
+                    raise PermissionError("分析进程禁止无路径目录访问")
+                if event == "os.walk" and len(args) >= 4 and bool(args[3]):
+                    raise PermissionError("分析进程禁止沿符号链接遍历目录")
+                real = _resolve_audit_path(args[0])
+                if not _is_within_dir(real, root_str, root_prefix):
+                    raise PermissionError("分析进程禁止遍历作业目录外的路径")
+                return
+            if event in _OOC_MUTATE_OS_EVENTS:
+                if not args:
+                    raise PermissionError("分析进程禁止无路径目录修改")
+                fd_idx = 2 if event in {"os.mkdir", "os.chmod"} else 1
+                if len(args) > fd_idx and args[fd_idx] not in (None, -1):
+                    raise PermissionError("分析进程禁止通过目录描述符修改路径")
+                real = _resolve_audit_path(args[0])
+                if not _is_writable_target(real):
+                    raise PermissionError("分析进程禁止修改只读输入目录或作业根目录")
+                return
+            if event == "os.rename":
+                if len(args) < 2:
+                    raise PermissionError("分析进程重命名参数无效")
+                if (len(args) > 2 and args[2] not in (None, -1)) or (len(args) > 3 and args[3] not in (None, -1)):
+                    raise PermissionError("分析进程禁止通过目录描述符重命名")
+                src_real = _resolve_audit_path(args[0])
+                dst_real = _resolve_audit_path(args[1])
+                if not (_is_writable_target(src_real) and _is_writable_target(dst_real)):
+                    raise PermissionError("分析进程禁止在可写外存子目录之外重命名文件")
+                return
+            raise PermissionError("分析进程禁止该系统调用")
+
+    return _hook
+
+
 def _reserve_thread_stack() -> int:
     inherited, hard = resource.getrlimit(resource.RLIMIT_STACK)
     size = 8 * 1024**2
@@ -362,25 +533,52 @@ def _reserve_thread_stack() -> int:
 
 
 def restrict() -> Pipe:
-    pipe = Pipe(sys.stdin.buffer, sys.stdout.buffer, 1024, 0)
+    pipe = Pipe(sys.stdin.buffer, sys.stdout.buffer, 4096, 0)
     budget = Budget.model_validate_json(pipe.receive())
     if os.getpgrp() != os.getpid() or pl.thread_pool_size() != budget.threads:
         raise IsolationError("分析进程组或线程数无效")
+    resolved_ws: Path | None = None
+    if budget.workspace_root is not None:
+        if len(sys.argv) < 2 or sys.argv[1] != "plan_ooc":
+            raise IsolationError("非外存工作进程禁止挂载独占目录")
+        raw_ws = Path(budget.workspace_root)
+        if raw_ws.is_symlink():
+            raise IsolationError("外存工作目录禁止为符号链接")
+        try:
+            resolved_ws = raw_ws.resolve(strict=True)
+        except OSError as exc:
+            raise IsolationError("外存工作目录不存在") from exc
+        if resolved_ws.is_symlink() or not resolved_ws.is_dir():
+            raise IsolationError("外存工作目录无效")
+        for sub_name in ("inputs", "spill", "outputs"):
+            sub = resolved_ws / sub_name
+            if sub.is_symlink() or not sub.is_dir():
+                raise IsolationError("外存工作子目录无效")
+        # 预热 DuckDB（在加 import 拦截与采集基线内存前完成动态加载，防止误判工作内存）
+        import duckdb
+
+        with duckdb.connect(":memory:") as warm_con:
+            warm_con.execute("SELECT 1").fetchall()
     # 在设定 RLIMIT_AS 与采集内存基线前预热 Polars 惰性引擎线程池，避免首次执行把固定线程栈误算进工作内存。
     pl.DataFrame({"_": [0]}).lazy().group_by("_").len().collect()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (budget.cpu, budget.cpu))
     stack_size(1024**2)
     if sys.platform == "linux":
-        virtual = int(Path("/proc/self/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
-        # Polars 线程池已就绪。为 DuckDB 查询池、异步池各预留受限栈，计时线程 1 MiB。
-        stacks = 2 * budget.threads * _reserve_thread_stack() + 1024**2
-        cap = virtual + budget.memory + stacks
-        resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
+        if resolved_ws is None:
+            virtual = int(Path("/proc/self/statm").read_text().split()[0]) * os.sysconf("SC_PAGE_SIZE")
+            # Polars 线程池已就绪。为 DuckDB 查询池、异步池各预留受限栈，计时线程 1 MiB。
+            stacks = 2 * budget.threads * _reserve_thread_stack() + 1024**2
+            cap = virtual + budget.memory + stacks
+            resource.setrlimit(resource.RLIMIT_AS, (cap, cap))
     elif sys.platform != "darwin":
         raise IsolationError("不支持当前系统")
-    sys.addaudithook(_restrict_io)
-    pipe.incoming += budget.input_bytes - 1024
+    if resolved_ws is not None:
+        sys.addaudithook(_make_ooc_restrict_io(resolved_ws))
+        pipe.workspace_root = resolved_ws
+    else:
+        sys.addaudithook(_restrict_io)
+    pipe.incoming += budget.input_bytes - 4096
     pipe.outgoing = budget.output_bytes
     pipe.memory = _peak() + budget.memory
     pipe.send(b"ready")

@@ -159,13 +159,13 @@ from app.modules.analysis.validation import (
     all_columns_for_definition,
     analysis_limits,
     authorized_dependencies,
-    authorized_sources,
     canvas_access,
     collect_source_refs,
     dataset_versions,
     draft_owner,
     evaluate,
     has_permission,
+    load_authorized_sources_auto,
     require_permission,
     stored_plan,
     verify_standardize_rule_bindings,
@@ -6552,7 +6552,7 @@ async def _execute_working_plan_node_isolated(
                 parameters=run_parameter_values,
                 use_cache=False,
             )
-            views = await authorized_sources(
+            views, staged_sources, ooc_workspace = await load_authorized_sources_auto(
                 snap_ctx,
                 db,
                 graph,
@@ -6561,71 +6561,79 @@ async def _execute_working_plan_node_isolated(
                 request=run_req,
                 clock=clock,
                 project_id=project_id,
-            )
-            source_refs = await collect_source_refs(db, graph)
-            other_sources = {
-                k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
-            }
-            org_lookups, _ = await load_org_match_lookups(
-                snap_ctx,
-                db,
-                platform,
-                graph,
-                max_rows=limits.source_max_rows,
-                structure_only=False,
-                execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
-                raise_on_denied=True,
-            )
-            config = get_active_config_store()
-            execution = Execution(
-                tenant=snap_ctx.tenant_id,
-                account=snap_ctx.require_human_account_id(),
-                employee=snap_ctx.employee_id,
-                policy=snap_ctx.grants.policy_version,
-                config=(config.platform_version, config.tenant_version(snap_ctx.tenant_id)),
-                dataset_versions={
-                    k: (live_dataset_versions[d] if d is not None else 1) for k, d in plan.sources.items()
-                },
-                other_sources=other_sources,
-                views=views,
-                values=run_req.parameters,
-                threshold=limits.threshold,
-                mode="candidate",
-                org_lookups=org_lookups,
-            )
-            evidence_context = EvidenceContext(
-                run_id=str(run_id),
-                execution_mode="full",
-                source_refs=source_refs,
-                canvas_version=canvas_version,
-                plan_digest=working_plan_digest,
-                rule_versions=executed_rule_versions,
-            )
-            exec_auth_scope_sha256, exec_freshness_sha256, _ = await _compute_autonomous_evidence_freshness(
-                snap_ctx,
-                db,
-                canvas_id=canvas_id,
-                canvas_version=canvas_version,
-                project_id=project_id,
-                plan=plan,
-                limits=limits,
-            )
-            await db.rollback()
-            tracker.prepare(graph, recipe=False)
-            result = await evaluate(
-                graph,
-                declared_parameters,
-                run_req,
-                views,
-                limits,
-                False,
-                [],
-                execution=execution,
                 tracker=tracker,
-                other_sources=other_sources,
-                org_lookups=org_lookups,
-                evidence_context=evidence_context,
+                allow_out_of_core=not any(dependencies.values()),
             )
+            try:
+                source_refs = await collect_source_refs(db, graph)
+                other_sources = {
+                    k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
+                }
+                org_lookups, _ = await load_org_match_lookups(
+                    snap_ctx,
+                    db,
+                    platform,
+                    graph,
+                    max_rows=limits.source_max_rows,
+                    structure_only=False,
+                    execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+                    raise_on_denied=True,
+                )
+                config = get_active_config_store()
+                execution = Execution(
+                    tenant=snap_ctx.tenant_id,
+                    account=snap_ctx.require_human_account_id(),
+                    employee=snap_ctx.employee_id,
+                    policy=snap_ctx.grants.policy_version,
+                    config=(config.platform_version, config.tenant_version(snap_ctx.tenant_id)),
+                    dataset_versions={
+                        k: (live_dataset_versions[d] if d is not None else 1) for k, d in plan.sources.items()
+                    },
+                    other_sources=other_sources,
+                    views=views,
+                    values=run_req.parameters,
+                    threshold=limits.threshold,
+                    mode="candidate",
+                    org_lookups=org_lookups,
+                )
+                evidence_context = EvidenceContext(
+                    run_id=str(run_id),
+                    execution_mode="full",
+                    source_refs=source_refs,
+                    canvas_version=canvas_version,
+                    plan_digest=working_plan_digest,
+                    rule_versions=executed_rule_versions,
+                )
+                exec_auth_scope_sha256, exec_freshness_sha256, _ = await _compute_autonomous_evidence_freshness(
+                    snap_ctx,
+                    db,
+                    canvas_id=canvas_id,
+                    canvas_version=canvas_version,
+                    project_id=project_id,
+                    plan=plan,
+                    limits=limits,
+                )
+                await db.rollback()
+                tracker.prepare(graph, recipe=False)
+                result = await evaluate(
+                    graph,
+                    declared_parameters,
+                    run_req,
+                    views,
+                    limits,
+                    False,
+                    [],
+                    execution=execution,
+                    tracker=tracker,
+                    other_sources=other_sources,
+                    org_lookups=org_lookups,
+                    evidence_context=evidence_context,
+                    staged_sources=staged_sources,
+                    workspace=ooc_workspace,
+                )
+            finally:
+                if ooc_workspace is not None:
+                    ooc_workspace.cleanup()
     except AppError as exc:
         await db.rollback()
         await platform.rollback()

@@ -1,9 +1,11 @@
 """受检计划的一次性执行。协议顺序由父进程的拓扑图决定，子进程不能指定代码或改变保护口径。"""
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import replace
-from typing import Any
+from pathlib import Path
+from typing import Any, Literal
 from uuid import UUID
 
 import polars as pl
@@ -12,9 +14,10 @@ from pydantic import Field
 from app.engine.analytics.combine import CombinationError, combine, lookup_table
 from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
-from app.engine.analytics.isolation import Job, LimitExceeded, Pipe
+from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, Pipe
 from app.engine.analytics.ml_ops import MlNode
 from app.engine.analytics.nodes import (
+    ExcelNode,
     FilterNode,
     JoinNode,
     LookupNode,
@@ -30,6 +33,14 @@ from app.engine.analytics.nodes import (
     WindowStatsNode,
 )
 from app.engine.analytics.org_match import ORG_MATCH_ERRORS, OrgMatchError, apply_org_match
+from app.engine.analytics.out_of_core import (
+    OutOfCoreConfig,
+    OutOfCoreError,
+    OutOfCorePortOutput,
+    OutOfCoreWorkspace,
+    StagedSource,
+    execute_out_of_core_plan,
+)
 from app.engine.analytics.plan import SUBFLOW_ERRORS, Parameter, Plan, State, SubflowError, step
 from app.engine.analytics.processing import DATA_ERRORS, ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import compute
@@ -60,6 +71,71 @@ class Source(Strict):
     restricted: bool = False
 
 
+_SIMPLE_WIRE_DTYPES: dict[str, pl.DataType] = {
+    "String": pl.String(),
+    "Boolean": pl.Boolean(),
+    "Int8": pl.Int8(),
+    "Int16": pl.Int16(),
+    "Int32": pl.Int32(),
+    "Int64": pl.Int64(),
+    "UInt8": pl.UInt8(),
+    "UInt16": pl.UInt16(),
+    "UInt32": pl.UInt32(),
+    "UInt64": pl.UInt64(),
+    "Float32": pl.Float32(),
+    "Float64": pl.Float64(),
+    "Date": pl.Date(),
+}
+_DECIMAL_WIRE_RE = re.compile(r"^Decimal\((\d{1,2}),(\d{1,2})\)$")
+_DATETIME_WIRE_RE = re.compile(r"^Datetime\((ns|us|ms)(?:,([A-Za-z0-9_/+:-]{1,64}))?\)$")
+
+
+def _dtype_to_wire(dtype: pl.DataType) -> str:
+    for name, candidate in _SIMPLE_WIRE_DTYPES.items():
+        if dtype == candidate:
+            return name
+    if isinstance(dtype, pl.Decimal):
+        return f"Decimal({dtype.precision or 38},{dtype.scale or 0})"
+    if isinstance(dtype, pl.Datetime):
+        unit = dtype.time_unit or "us"
+        return f"Datetime({unit},{dtype.time_zone})" if dtype.time_zone else f"Datetime({unit})"
+    raise OutOfCoreError("invalid_source", f"外存协议不支持的列类型：{dtype}")
+
+
+def _wire_to_dtype(raw: str) -> pl.DataType:
+    simple = _SIMPLE_WIRE_DTYPES.get(raw)
+    if simple is not None:
+        return simple
+    if m := _DECIMAL_WIRE_RE.fullmatch(raw):
+        return pl.Decimal(precision=int(m.group(1)), scale=int(m.group(2)))
+    if m := _DATETIME_WIRE_RE.fullmatch(raw):
+        raw_unit = m.group(1)
+        tz = m.group(2)
+        if raw_unit == "ns":
+            return pl.Datetime(time_unit="ns", time_zone=tz)
+        if raw_unit == "ms":
+            return pl.Datetime(time_unit="ms", time_zone=tz)
+        return pl.Datetime(time_unit="us", time_zone=tz)
+    raise OutOfCoreError("invalid_source", f"外存协议列类型标记无效：{raw!r}")
+
+
+class StagedSourceWire(Strict):
+    name: str
+    format: Literal["parquet", "csv"]
+    paths: list[str]
+    schema_dtypes: dict[str, str]
+    measures: frozenset[str]
+    dimensions: tuple[str, ...]
+    scope_kind: ScopeKind = "business_scope"
+    department_domain: UUID | None = None
+    department_identity: str | None = ROW_DEPARTMENT
+    authorized_departments: frozenset[str] | None = None
+    combine_allowed: bool = True
+    cross_source_combine: bool = False
+    code_allowed: bool = True
+    restricted: bool = False
+
+
 class Checked(Strict):
     plan: Plan
     target: str | None
@@ -74,6 +150,8 @@ class Checked(Strict):
     full_target_rows: bool = False
     cached_ports: list[tuple[str, str]] = Field(default_factory=list)
     cached_port_meta: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    staged_sources: dict[UUID, StagedSourceWire] = Field(default_factory=dict)
+    ooc_max_temp_mb: int = Field(default=2048, ge=16, le=32768)
 
 
 def _ports(node: Node, graph: PlanGraph, selected: str | None) -> Iterator[str]:
@@ -277,6 +355,167 @@ def worker(pipe: Pipe) -> None:
                 pipe.write_frame(graph.states[node.id, port.name].shape.visible(True), 0)
         return
     execute(request, views, pipe, PortCache(request.scope), lookups, preloaded_states=preloaded_states)
+
+
+def worker_ooc(pipe: Pipe) -> None:
+    """外存隔离工作进程入口：仅消费独占 inputs/ 下的受控持久 Parquet，零整表 IPC，逐节点流式回传受限结果。"""
+    workspace_root = pipe.workspace_root
+    if workspace_root is None:
+        raise IsolationError("外存隔离进程缺少已锁定的工作空间")
+    inputs_dir = (workspace_root / "inputs").resolve(strict=True)
+    request = Checked.model_validate_json(pipe.receive())
+    if (
+        request.structure_parameters is not None
+        or request.verify_right
+        or request.org_lookups
+        or request.cached_ports
+        or not request.staged_sources
+    ):
+        raise OutOfCoreError("invalid_plan", "外存隔离请求参数无效")
+    if any(isinstance(n, ExcelNode) for n in request.plan.nodes):
+        raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁进入外存隔离进程")
+    if request.plan.sources.keys() != request.staged_sources.keys():
+        raise OutOfCoreError("invalid_source", "外存数据源与计划输入不一致")
+
+    reconstructed: dict[UUID, StagedSource] = {}
+    for source_id, wire in request.staged_sources.items():
+        if wire.scope_kind == "local_excel":
+            raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁进入外存隔离进程")
+        if not wire.paths:
+            raise OutOfCoreError("invalid_source", "外存数据源缺少输入文件")
+        verified_paths: list[Path] = []
+        for raw_path in wire.paths:
+            candidate = Path(raw_path)
+            if candidate.is_symlink():
+                raise OutOfCoreError("sandbox_violation", "禁止外存引擎读取符号链接文件")
+            resolved = candidate.resolve(strict=True)
+            if resolved.is_symlink() or not resolved.is_file() or not resolved.is_relative_to(inputs_dir):
+                raise OutOfCoreError("sandbox_violation", "外存输入路径越出只读输入目录")
+            verified_paths.append(resolved)
+        schema = {col: _wire_to_dtype(dt) for col, dt in wire.schema_dtypes.items()}
+        reconstructed[source_id] = StagedSource(
+            source_id=source_id,
+            name=wire.name,
+            format=wire.format,
+            paths=tuple(verified_paths),
+            schema=schema,
+            measures=wire.measures,
+            dimensions=wire.dimensions,
+            scope_kind=wire.scope_kind,
+            department_domain=wire.department_domain,
+            department_identity=wire.department_identity,
+            authorized_departments=wire.authorized_departments,
+            combine_allowed=wire.combine_allowed,
+            cross_source_combine=wire.cross_source_combine,
+            code_allowed=wire.code_allowed,
+            restricted=wire.restricted,
+        )
+
+    ooc_cfg = OutOfCoreConfig(
+        memory_mb=request.limits.memory_mb,
+        threads=request.limits.threads,
+        max_temp_mb=min(request.ooc_max_temp_mb, request.limits.spill_max_mb),
+        timeout_seconds=float(request.limits.timeout_seconds),
+        max_source_rows=request.limits.source_max_rows,
+        max_output_rows=request.limits.max_rows,
+    )
+    ws = OutOfCoreWorkspace.attach(workspace_root, ooc_cfg)
+
+    def _on_node_start(node: Node) -> None:
+        pipe.send(node.id.encode())
+
+    def _on_port_output(node: Node, out_port: str, out: OutOfCorePortOutput) -> None:
+        pipe.send((0).to_bytes(4))
+        if not out.grouped:
+            pipe.send(out.row_count.to_bytes(4))
+            if out.schema_only:
+                pipe.write_frame(out.frame.clear(), 0)
+            elif (
+                request.full_target_rows
+                and node.id == request.target
+                and (request.port is None or out_port == request.port)
+            ):
+                pipe.write_frame(out.frame, request.limits.max_rows)
+            else:
+                size = _sample_limit(request.limits)
+                pipe.write_frame(out.frame.head(size), size)
+        else:
+            pipe.write_frame(out.frame, request.limits.max_rows)
+
+    try:
+        execute_out_of_core_plan(
+            request.plan,
+            reconstructed,
+            ws,
+            limits=request.limits,
+            params=request.params,
+            target=request.target,
+            port=request.port,
+            full_target_rows=request.full_target_rows,
+            on_node_start=_on_node_start,
+            on_port_output=_on_port_output,
+        )
+    except CombinationError as exc:
+        code = exc.code.encode()
+        if code in _COMBINATION_ERRORS:
+            pipe.send(code)
+        raise
+    except ProcessingError as exc:
+        code = exc.code.encode()
+        if code in DATA_ERRORS:
+            pipe.send(code)
+        raise
+
+
+def _send_ooc_plan(
+    pipe: Pipe,
+    graph: PlanGraph,
+    views: dict[UUID, View],
+    staged_sources: dict[UUID, StagedSource],
+    workspace: OutOfCoreWorkspace,
+    limits: Limits,
+    scope: str,
+    port: str | None,
+    *,
+    full_target_rows: bool = False,
+) -> None:
+    """向外存隔离进程发送受检计划与只读输入路径清单，零整表 IPC 数据传输。"""
+    staged_wire: dict[UUID, StagedSourceWire] = {}
+    for key in sorted(graph.input_ids):
+        src = staged_sources[key]
+        staged_wire[key] = StagedSourceWire(
+            name=src.name,
+            format=src.format,
+            paths=[p.as_posix() for p in src.paths],
+            schema_dtypes={col: _dtype_to_wire(dt) for col, dt in src.schema.items()},
+            measures=src.measures,
+            dimensions=src.dimensions,
+            scope_kind=src.scope_kind,
+            department_domain=src.department_domain,
+            department_identity=src.department_identity,
+            authorized_departments=src.authorized_departments,
+            combine_allowed=src.combine_allowed,
+            cross_source_combine=src.cross_source_combine,
+            code_allowed=src.code_allowed,
+            restricted=src.restricted,
+        )
+    request = Checked(
+        plan=Plan(
+            schema_version=graph.plan.schema_version,
+            nodes=graph.order,
+            edges=[e for n in graph.order for e in graph.inputs[n.id]],
+        ),
+        target=graph.target,
+        port=port,
+        params=graph.params,
+        limits=limits,
+        scope=scope,
+        sources={key: Source.model_validate(views[key], from_attributes=True) for key in sorted(graph.input_ids)},
+        full_target_rows=full_target_rows,
+        staged_sources=staged_wire,
+        ooc_max_temp_mb=min(workspace.config.max_temp_mb, limits.spill_max_mb),
+    )
+    pipe.send(request.model_dump_json().encode())
 
 
 def _send_plan(
@@ -484,6 +723,8 @@ def run(
     org_lookups: dict[str, pl.DataFrame] | None = None,
     full_target_rows: bool = False,
     cached_states: dict[Address, State] | None = None,
+    staged_sources: dict[UUID, StagedSource] | None = None,
+    workspace: OutOfCoreWorkspace | None = None,
 ) -> dict[Address, State]:
     # 主计算与派生维表复核共用同一名额、取消信号和截止时间。只发布父进程已核准的端口。
     with job:
@@ -499,7 +740,52 @@ def run(
             org_lookups,
             full_target_rows,
             cached_states,
+            staged_sources,
+            workspace,
         )
+
+
+def _validate_ooc_entry(
+    graph: PlanGraph,
+    views: dict[UUID, View],
+    staged_sources: dict[UUID, StagedSource],
+    workspace: OutOfCoreWorkspace | None,
+    *,
+    structure_only: bool,
+) -> OutOfCoreWorkspace:
+    if structure_only:
+        raise OutOfCoreError("invalid_plan", "提案结构推导不允许走外存通道")
+    if any(isinstance(node, ExcelNode) for node in graph.order):
+        raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁落盘或进入外存隔离通道")
+    for key in graph.input_ids:
+        v = views.get(key)
+        if v is None:
+            raise OutOfCoreError("invalid_source", "缺少授权视图")
+        if v.scope_kind == "local_excel":
+            raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁落盘或进入外存隔离通道")
+        if v.person_key is not None:
+            raise OutOfCoreError(
+                "person_source_unsupported",
+                "涉人数据必须走既有涉人保护汇总路径，禁止进入外存隔离通道",
+            )
+    if workspace is None or workspace.is_closed:
+        raise OutOfCoreError("workspace_closed", "外存隔离执行缺少独占工作空间")
+    if set(graph.input_ids) != set(staged_sources):
+        raise OutOfCoreError("invalid_source", "外存数据源与执行图输入不一致")
+    inputs_dir = workspace.inputs_dir.resolve(strict=True)
+    for key in graph.input_ids:
+        src = staged_sources[key]
+        if src.scope_kind == "local_excel":
+            raise OutOfCoreError("local_excel_forbidden", "临时上传本地表格严禁落盘或进入外存隔离通道")
+        if src.person_key is not None:
+            raise OutOfCoreError(
+                "person_source_unsupported",
+                "涉人数据必须走既有涉人保护汇总路径，禁止进入外存隔离通道",
+            )
+        for path in src.paths:
+            if path.is_symlink() or not path.resolve(strict=True).is_relative_to(inputs_dir):
+                raise OutOfCoreError("sandbox_violation", "外存输入路径必须位于作业独占只读输入目录内")
+    return workspace
 
 
 def _run(
@@ -514,28 +800,61 @@ def _run(
     org_lookups: dict[str, pl.DataFrame] | None = None,
     full_target_rows: bool = False,
     cached_states: dict[Address, State] | None = None,
+    staged_sources: dict[UUID, StagedSource] | None = None,
+    workspace: OutOfCoreWorkspace | None = None,
 ) -> dict[Address, State]:
     limits = job.limits
     structure_only = structure_parameters is not None
     if structure_only and (graph.target or selected or graph.params or any(v.frame.height for v in views.values())):
         raise ValueError("提案结构推导只允许完整计划、参数声明和零行输入")
+    is_ooc = staged_sources is not None
+    active_ws: OutOfCoreWorkspace | None = None
+    if is_ooc:
+        assert staged_sources is not None
+        if workspace is not None and job.workspace is not None and workspace is not job.workspace:
+            raise IsolationError("外存隔离执行必须使用作业绑定的同一个独占工作空间")
+        if job.workspace is None:
+            raise IsolationError("外存隔离执行要求作业已绑定独占工作空间")
+        active_ws = _validate_ooc_entry(
+            graph,
+            views,
+            staged_sources,
+            job.workspace,
+            structure_only=structure_only,
+        )
     checks: dict[UUID, Release] = {}
     pending: dict[str, list[tuple[Release, State, pl.DataFrame]]] = {}
     deferred: list[tuple[Node, int, bool]] = []
     outputs: dict[Address, State] = {}
-    with job.process("plan") as pipe:
-        _send_plan(
-            pipe,
-            graph,
-            views,
-            limits,
-            scope,
-            selected,
-            parameters=structure_parameters,
-            org_lookups=org_lookups,
-            full_target_rows=full_target_rows,
-            cached_states=cached_states,
-        )
+    proc_cm = job.process("plan_ooc", workspace=active_ws) if is_ooc else job.process("plan")
+    with proc_cm as pipe:
+        if is_ooc:
+            assert staged_sources is not None
+            assert active_ws is not None
+            _send_ooc_plan(
+                pipe,
+                graph,
+                views,
+                staged_sources,
+                active_ws,
+                limits,
+                scope,
+                selected,
+                full_target_rows=full_target_rows,
+            )
+        else:
+            _send_plan(
+                pipe,
+                graph,
+                views,
+                limits,
+                scope,
+                selected,
+                parameters=structure_parameters,
+                org_lookups=org_lookups,
+                full_target_rows=full_target_rows,
+                cached_states=cached_states,
+            )
         for node in graph.order:
             if pipe.receive() != node.id.encode():
                 raise ValueError("分析节点顺序无效")
@@ -589,7 +908,11 @@ def _run(
                     raw_count = pipe.receive()
                     if len(raw_count) != 4 or (row_count := int.from_bytes(raw_count)) > limits.source_max_rows:
                         raise ValueError("明细行数无效")
-                    if full_target_rows and node.id == graph.target and (selected is None or port == selected):
+                    if is_ooc and shape.view.restricted:
+                        frame = pipe.read_frame(0)
+                        if frame.height != 0:
+                            raise ValueError("受限明细端口不允许返回数据行")
+                    elif full_target_rows and node.id == graph.target and (selected is None or port == selected):
                         if row_count > limits.max_rows:
                             raise LimitExceeded("导出结果超过行数上限")
                         frame = pipe.read_frame(limits.max_rows)

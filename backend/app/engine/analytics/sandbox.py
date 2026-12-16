@@ -136,6 +136,8 @@ class Limits:
     source_max_rows: int = 100000
     per_user: int = 2
     per_tenant: int = 6
+    spill_max_mb: int = 2048
+    out_of_core_threshold_rows: int = 50_000
 
     @property
     def input_bytes(self) -> int:
@@ -246,7 +248,7 @@ def _partition_counts(con: duckdb.DuckDBPyConnection, view: View, threshold: int
 def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.DataFrame, int]:
     """任一固定分区不足阈值时隐藏全部组，仅附带低于阈值的分区总数。"""
     _require(0 < len(sql) <= 8192 and 1 <= limits.max_rows <= 10000 and 1 <= limits.threads <= 8)
-    _require(64 <= limits.memory_mb <= 1024 and 0 < limits.timeout_seconds <= 60 and limits.threshold >= 5)
+    _require(64 <= limits.memory_mb <= 1024 and 0 < limits.timeout_seconds <= 300 and limits.threshold >= 5)
     _quote(view.name)
     names = view.frame.columns
     _require(len({n.lower() for n in names}) == len(names))

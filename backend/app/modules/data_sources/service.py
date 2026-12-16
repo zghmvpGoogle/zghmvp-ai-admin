@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -46,9 +46,11 @@ from app.db.tenant.data_sources import (
 from app.engine.analytics.identifiers import IDENTIFIER_PATTERN
 from app.engine.analytics.readonly_pg import (
     DEFAULT_STREAM_BATCH_ROWS,
+    AdaptivePgTableResult,
     DuckDBSourceError,
     PgTableExtractSpec,
     StreamedPgTableResult,
+    extract_table_adaptive_from_readonly_pg,
     extract_table_to_parquet_from_readonly_pg,
     extract_tables_from_readonly_pg,
 )
@@ -1277,3 +1279,104 @@ async def extract_analysis_columns_to_parquet(
         ),
     )
     return await await_completion(fetch)
+
+
+async def extract_analysis_columns_adaptive(
+    session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    source_id: UUID,
+    secret_box: SecretBox,
+    settings: Settings,
+    table: str,
+    columns: list[str],
+    timeout: int,
+    max_rows: int,
+    spill_threshold_rows: int,
+    output_dir_factory: Callable[[], Path],
+    batch_rows: int = DEFAULT_STREAM_BATCH_ROWS,
+    max_bytes: int | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+    run_sync: Callable[[Callable[[], Any]], Awaitable[Any]] | None = None,
+) -> AdaptivePgTableResult:
+    """仅供分析外存引擎单趟自适应加载外部只读表：小表零落盘、超阈值分批流式落盘且支持实时取消。"""
+    ctx = await _prepare_readonly_fetch_context(
+        session,
+        tenant_id=tenant_id,
+        data_source_id=source_id,
+        secret_box=secret_box,
+        settings=settings,
+    )
+
+    def _run_extract() -> AdaptivePgTableResult:
+        if isinstance(ctx.extended_target, ExtendedConnectorTarget):
+            frame = extract_extended_table_sync(
+                ctx.extended_target,
+                table_name=table,
+                columns=columns,
+                max_rows=max_rows,
+                schema_only=False,
+            )
+            if frame.height <= spill_threshold_rows:
+                return AdaptivePgTableResult(
+                    table_name=table,
+                    schema=dict(frame.schema),
+                    row_count=frame.height,
+                    frame=frame,
+                    streamed=None,
+                )
+            out_dir = output_dir_factory().resolve(strict=True)
+            part_path = out_dir / "part_000000.parquet"
+            frame.write_parquet(part_path, compression="zstd")
+            size_bytes = part_path.stat().st_size
+            if max_bytes is not None and size_bytes > max_bytes:
+                with contextlib.suppress(OSError):
+                    part_path.unlink()
+                raise AppError(ErrorCode.ANALYSIS_LIMIT, "数据源落盘超过外存临时空间上限")
+            return AdaptivePgTableResult(
+                table_name=table,
+                schema=dict(frame.schema),
+                row_count=frame.height,
+                frame=None,
+                streamed=StreamedPgTableResult(
+                    table_name=table,
+                    parquet_paths=(part_path,),
+                    schema=dict(frame.schema),
+                    row_count=frame.height,
+                    batch_count=1,
+                    total_bytes=size_bytes,
+                ),
+            )
+
+        pg_target = ctx.target
+        assert pg_target is not None
+        spec = PgTableExtractSpec(table_name=table, columns=columns)
+        max_timeout_ms = max(60_000, min(int(timeout) * 1000, 600_000))
+        try:
+            return _execute_readonly_fetch_sync(
+                ctx,
+                timeout_seconds=timeout,
+                max_statement_timeout_ms=max_timeout_ms,
+                runner=lambda conn: extract_table_adaptive_from_readonly_pg(
+                    conn,
+                    schema_name=pg_target.schema_name,
+                    allowed_tables=ctx.allowed_tables,
+                    spec=spec,
+                    spill_threshold_rows=spill_threshold_rows,
+                    output_dir_factory=output_dir_factory,
+                    max_rows=max_rows,
+                    batch_rows=batch_rows,
+                    max_bytes=max_bytes,
+                    check_cancelled=check_cancelled,
+                ),
+            )
+        except AppError as exc:
+            if exc.code is ErrorCode.VALIDATION_FAILED and (
+                "超过单表读取上限" in exc.message or "超过外存临时空间上限" in exc.message
+            ):
+                raise AppError(ErrorCode.ANALYSIS_LIMIT, exc.message, detail=exc.detail) from None
+            raise
+
+    if run_sync is not None:
+        return await run_sync(_run_extract)
+    return await await_completion(asyncio.to_thread(_run_extract))

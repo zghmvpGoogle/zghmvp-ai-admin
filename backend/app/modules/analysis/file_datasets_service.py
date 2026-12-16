@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import hashlib
@@ -15,7 +16,7 @@ import io
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -792,6 +793,8 @@ async def resolve_file_dataset_parquet_sources(
     binding: dto.FileBinding,
     settings: Settings,
     max_rows: int,
+    check_cancelled: Callable[[], None] | None = None,
+    run_sync: Callable[[Callable[[], Any]], Awaitable[Any]] | None = None,
 ) -> tuple[tuple[Path, ...], pl.Schema, int]:
     """流式校验活跃批次 Parquet 文件的绑定关系与 SHA-256，核验列结构与总行数上限后返回受控只读路径。"""
     schema = pl.Schema({k: pl.Float64 if v == "measure" else pl.String for k, v in binding.columns.items()})
@@ -813,6 +816,8 @@ async def resolve_file_dataset_parquet_sources(
     total_rows = 0
 
     for batch in batches:
+        if check_cancelled is not None:
+            check_cancelled()
         verified = await files_service.verify_and_resolve_bound_file_path(
             db,
             tenant_id=ctx.tenant_id,
@@ -820,13 +825,21 @@ async def resolve_file_dataset_parquet_sources(
             object_type="analysis_file_batch",
             object_id=str(batch.id),
             storage_root=settings.file_storage_root,
+            check_cancelled=check_cancelled,
+            run_sync=run_sync,
         )
-        try:
-            lf = pl.scan_parquet(verified.path)
+
+        def _inspect_parquet(target_path: Path = verified.path) -> int:
+            lf = pl.scan_parquet(target_path)
             part_schema = lf.collect_schema()
             if any(col not in part_schema for col in canonical_cols):
                 raise AppError(ErrorCode.INTERNAL_ERROR, "文件数据集批次列结构与定义不一致")
-            part_rows = int(lf.select(pl.len()).collect().item())
+            return int(lf.select(pl.len()).collect().item())
+
+        try:
+            part_rows = await (
+                run_sync(_inspect_parquet) if run_sync is not None else asyncio.to_thread(_inspect_parquet)
+            )
         except AppError:
             raise
         except pl.exceptions.PolarsError as exc:

@@ -2,9 +2,14 @@
 
 import asyncio
 import contextlib
+import os
 import re
-from collections.abc import Mapping, Sequence
+import shutil
+import tempfile
+import threading
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace as _dc_replace
+from pathlib import Path
 from time import monotonic
 from typing import Any, Literal
 from uuid import UUID, uuid4
@@ -20,6 +25,7 @@ from app.auth.analysis_access import (
     ProjectAccessResult,
     access_covers_baseline,
     apply_dataset_row_and_field_policy,
+    apply_dataset_row_and_field_policy_lazy,
     evaluate_dataset_access,
     evaluate_policies_in_memory,
     evaluate_project_access,
@@ -51,6 +57,7 @@ from app.core.config_registry import (
     ANALYSIS_PER_TENANT_KEY,
     ANALYSIS_PER_USER_KEY,
     ANALYSIS_SOURCE_MAX_ROWS_KEY,
+    ANALYSIS_SPILL_MAX_MB_KEY,
     ANALYSIS_THREADS_KEY,
     ANALYSIS_TIMEOUT_SECONDS_KEY,
 )
@@ -76,16 +83,24 @@ from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.graph import Address as _Address
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.isolated_plan import Progress, run
-from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
+from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.nodes import (
     LOCAL_EXCEL_DEPARTMENT,
     LOCAL_EXCEL_DOMAIN,
+    AggregateNode,
+    ChartNode,
     DatasetNode,
     ExcelNode,
+    FilterNode,
     JoinNode,
     Node,
+    OutputNode,
     PythonNode,
+    RatioNode,
+    SelectNode,
+    SortNode,
     SourceNode,
+    SplitNode,
     SqlNode,
     StandardizeNode,
     SubflowNode,
@@ -93,9 +108,22 @@ from app.engine.analytics.nodes import (
     registry,
 )
 from app.engine.analytics.org_match import OrgMatchError
+from app.engine.analytics.out_of_core import (
+    OutOfCoreConfig,
+    OutOfCoreError,
+    OutOfCoreWorkspace,
+    StagedSource,
+)
 from app.engine.analytics.plan import Parameter, Plan, State, digest
-from app.engine.analytics.processing import ProcessingError
+from app.engine.analytics.processing import (
+    DeduplicateNode,
+    MissingNode,
+    ProcessingError,
+    TrimNode,
+    UniqueNode,
+)
 from app.engine.analytics.python_sandbox import PersonReductionError
+from app.engine.analytics.readonly_pg import MAX_SOURCE_TABLE_ROWS
 from app.engine.analytics.rules import StandardizationRuleItem
 from app.engine.analytics.sandbox import (
     DEPARTMENT_KEY,
@@ -141,8 +169,14 @@ from app.modules.analysis.dataset_meta import (
 from app.modules.analysis.dataset_meta import (
     visible_fields_for_definition as visible_fields_for_definition,
 )
-from app.modules.analysis.derived_storage import load_derived_dataset_frame
-from app.modules.analysis.file_datasets_service import load_file_dataset_frame
+from app.modules.analysis.derived_storage import (
+    load_derived_dataset_frame,
+    resolve_derived_dataset_parquet_source,
+)
+from app.modules.analysis.file_datasets_service import (
+    load_file_dataset_frame,
+    resolve_file_dataset_parquet_sources,
+)
 from app.modules.analysis.node_evidence import (
     EvidenceContext,
     build_source_version_ref,
@@ -155,7 +189,10 @@ from app.modules.analysis.schemas import (
     DatasetDefinition,
     ExternalBinding,
 )
-from app.modules.data_sources.service import extract_analysis_columns
+from app.modules.data_sources.service import (
+    extract_analysis_columns,
+    extract_analysis_columns_adaptive,
+)
 
 
 def _apply_policy_or_error(
@@ -179,6 +216,59 @@ def _apply_policy_or_error(
         if not access.allowed:
             raise AppError(ErrorCode.PERMISSION_DENIED, str(exc)) from exc
         raise AppError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
+
+
+def _apply_policy_lazy_or_error(
+    lazy: pl.LazyFrame,
+    access: EffectiveDatasetAccess,
+    *,
+    allowed_department_ids: frozenset[str] | None = None,
+    department_id_column: str | None = None,
+    preserve_internal_columns: tuple[str, ...] = (),
+) -> pl.LazyFrame:
+    """在 LazyFrame 上构建五级策略裁剪并将策略异常统一转为稳定业务错误码。"""
+    try:
+        return apply_dataset_row_and_field_policy_lazy(
+            lazy,
+            access,
+            allowed_department_ids=allowed_department_ids,
+            department_id_column=department_id_column,
+            preserve_internal_columns=preserve_internal_columns,
+        )
+    except ValueError as exc:
+        if not access.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, str(exc)) from exc
+        raise AppError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
+
+
+_OOC_SUPPORTED_NODE_TYPES = (
+    DatasetNode,
+    FilterNode,
+    SplitNode,
+    JoinNode,
+    UnionNode,
+    AggregateNode,
+    RatioNode,
+    SelectNode,
+    SortNode,
+    OutputNode,
+    ChartNode,
+    DeduplicateNode,
+    TrimNode,
+    MissingNode,
+    UniqueNode,
+)
+
+
+def plan_supports_out_of_core(graph: PlanGraph) -> bool:
+    """判断分析执行图是否全部由受控外存算子组成（严格排除临时 Excel 及不支持外存的算子）。"""
+    has_dataset = False
+    for node in graph.order:
+        if isinstance(node, ExcelNode) or not isinstance(node, _OOC_SUPPORTED_NODE_TYPES):
+            return False
+        if isinstance(node, DatasetNode):
+            has_dataset = True
+    return has_dataset
 
 
 def dimensions(fields: dict[str, Classification]) -> list[str]:
@@ -211,6 +301,7 @@ def analysis_limits(ctx: TenantContext) -> Limits:
         source_max_rows=integer(ANALYSIS_SOURCE_MAX_ROWS_KEY),
         per_user=integer(ANALYSIS_PER_USER_KEY),
         per_tenant=integer(ANALYSIS_PER_TENANT_KEY),
+        spill_max_mb=integer(ANALYSIS_SPILL_MAX_MB_KEY),
     )
 
 
@@ -298,7 +389,7 @@ async def external_view(
         table=binding.table,
         columns=[*binding.columns, *(k for k in (dept, emp) if k), *extra_scope_cols],
         timeout=timeout,
-        max_rows=_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY),
+        max_rows=min(_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY), MAX_SOURCE_TABLE_ROWS),
         schema_only=structure_only,
     )
     for col, kind in binding.columns.items():
@@ -489,20 +580,18 @@ def _input(
         raise AppError(ErrorCode.VALIDATION_FAILED, "数据集列结构或类型无效") from exc
 
 
-async def _load(
+async def _authorize_dataset(
     ctx: TenantContext,
     db: AsyncSession,
     dataset_id: UUID,
-    box: SecretBox,
-    settings: Settings,
-    execution_permissions: tuple[str, ...],
     *,
     structure_only: bool = False,
     project_id: UUID | None = None,
     policy_override: EffectiveDatasetAccess | None = None,
     require_code_operation: bool = False,
     require_combine_operation: bool = False,
-) -> tuple[View, Limits]:
+) -> tuple[AnalysisDataset, DatasetDefinition, EffectiveDatasetAccess, bool, bool, bool]:
+    """统一核验数据集读取、五级策略与 code/combine 操作授权（供内存路径与外存通道共用）。"""
     row = await db.get(AnalysisDataset, dataset_id)
     if row is None or not has_permission(ctx, ANALYSIS_DATASET_READ):
         raise AppError(ErrorCode.NOT_FOUND, "数据集不可用")
@@ -571,6 +660,34 @@ async def _load(
             can_combine_op = combine_access.allowed and access_covers_baseline(combine_access, policy_access)
         if require_combine_operation and not can_combine_op and not structure_only and not is_person_source:
             raise AppError(ErrorCode.PERMISSION_DENIED, "所选数据源缺少跨来源组合授权（combine），无法关联或追加合并")
+    return row, definition, policy_access, can_code, can_combine_op, is_person_source
+
+
+async def _load(
+    ctx: TenantContext,
+    db: AsyncSession,
+    dataset_id: UUID,
+    box: SecretBox,
+    settings: Settings,
+    execution_permissions: tuple[str, ...],
+    *,
+    structure_only: bool = False,
+    project_id: UUID | None = None,
+    policy_override: EffectiveDatasetAccess | None = None,
+    require_code_operation: bool = False,
+    require_combine_operation: bool = False,
+) -> tuple[View, Limits]:
+    row, definition, policy_access, can_code, can_combine_op, _is_person_source = await _authorize_dataset(
+        ctx,
+        db,
+        dataset_id,
+        structure_only=structure_only,
+        project_id=project_id,
+        policy_override=policy_override,
+        require_code_operation=require_code_operation,
+        require_combine_operation=require_combine_operation,
+    )
+    kind = definition.kind
     if binding := definition.external:
         frame, allowed = await external_view(
             ctx,
@@ -1168,6 +1285,713 @@ async def authorized_sources(
     return views
 
 
+async def _run_cancel_aware[T](
+    tracker: runs.RunTracker | None,
+    fn: Callable[[], T],
+    *,
+    cancel_event: threading.Event,
+) -> T:
+    """将父进程阻塞磁盘/游标准备步骤放入工作线程，并每 80ms 探测实时取消标记或协程取消。"""
+    if cancel_event.is_set():
+        raise Cancelled
+    if tracker is None:
+        return await asyncio.to_thread(fn)
+    if await tracker.is_cancel_requested_live():
+        cancel_event.set()
+        raise Cancelled
+    task = asyncio.create_task(asyncio.to_thread(fn))
+    try:
+        while not task.done():
+            await asyncio.wait([task], timeout=0.08)
+            if not task.done() and await tracker.is_cancel_requested_live():
+                cancel_event.set()
+                raise Cancelled
+        return task.result()
+    finally:
+        if not task.done():
+            cancel_event.set()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+_STAGING_BATCH_ROWS = 65_536
+
+
+def _destroy_raw_stage_dir_strict(raw_stage_dir: Path) -> None:
+    """严格物理销毁未裁剪外部原始分片目录；删除失败或仍有残留时立刻阻断交接，禁止继续启动子进程。"""
+    try:
+        if raw_stage_dir.exists():
+            shutil.rmtree(raw_stage_dir, ignore_errors=False)
+        if raw_stage_dir.exists():
+            raise OSError("未裁剪外部原始分片目录删除后仍存在")
+    except OSError as exc:
+        raise AppError(
+            ErrorCode.INTERNAL_ERROR,
+            "无法清理外部数据源未裁剪原始分片，已阻断分析执行",
+        ) from exc
+
+
+def _view_to_staged_source(
+    source_id: UUID,
+    view: View,
+    *,
+    staged_paths: tuple[Path, ...],
+    schema: dict[str, pl.DataType],
+    row_count: int | None = None,
+) -> StagedSource:
+    return StagedSource(
+        source_id=source_id,
+        name=view.name,
+        format="parquet",
+        paths=staged_paths,
+        schema=schema,
+        measures=view.measures,
+        dimensions=view.dimensions,
+        scope_kind=view.scope_kind,
+        department_domain=view.department_domain,
+        department_identity=view.department_identity,
+        authorized_departments=view.authorized_departments,
+        combine_allowed=view.combine_allowed,
+        cross_source_combine=view.cross_source_combine,
+        code_allowed=view.code_allowed,
+        restricted=view.restricted,
+        person_key=None,
+        row_count=row_count,
+    )
+
+
+async def load_authorized_sources_auto(
+    ctx: TenantContext,
+    db: AsyncSession,
+    graph: PlanGraph,
+    box: SecretBox,
+    settings: Settings,
+    *,
+    request: dto.Run | None = None,
+    clock: UtcClock = utc_now,
+    project_id: UUID | None = None,
+    policy_overrides: Mapping[UUID, EffectiveDatasetAccess] | None = None,
+    tracker: runs.RunTracker | None = None,
+    allow_out_of_core: bool = True,
+) -> tuple[dict[UUID, View], dict[UUID, StagedSource] | None, OutOfCoreWorkspace | None]:
+    """按图拓扑与数据规模单趟自适应加载授权输入：
+
+    - 涉人数据、临时 Excel、结构推导或含不支持外存节点时，严禁落盘，直接走既有内存通道；
+    - 全部为受控外存算子且任一持久化来源超过 out_of_core_threshold_rows 时，父进程流式授权裁剪后写入
+      独占 OutOfCoreWorkspace.inputs/ 交由 plan_ooc 隔离进程执行，外部只读 PG 原始未裁剪分片在裁剪后立即物理销毁；
+    - 全过程支持实时取消探测、溢盘容量控制与异常归零清理。
+    """
+    if request is None or not allow_out_of_core or not plan_supports_out_of_core(graph):
+        views = await authorized_sources(
+            ctx,
+            db,
+            graph,
+            box,
+            settings,
+            request=request,
+            clock=clock,
+            project_id=project_id,
+            policy_overrides=policy_overrides,
+        )
+        return views, None, None
+
+    if request.excel_inputs:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请仅为本次运行所需的 Excel 节点选择文件")
+
+    permissions = (ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE)
+    limits = analysis_limits(ctx)
+    threshold = limits.out_of_core_threshold_rows
+    max_source_rows = limits.source_max_rows
+    ooc_max_temp_bytes = limits.spill_max_mb * 1024 * 1024
+    code_sources = code_contributing_sources(graph)
+    combine_sources = combine_contributing_sources(graph)
+
+    cancel_event = threading.Event()
+
+    def _check_cancelled() -> None:
+        if cancel_event.is_set():
+            raise Cancelled
+
+    async def _run_sync[T](fn: Callable[[], T]) -> T:
+        return await _run_cancel_aware(tracker, fn, cancel_event=cancel_event)
+
+    views: dict[UUID, View] = {}
+    staged_sources: dict[UUID, StagedSource] = {}
+    workspace: OutOfCoreWorkspace | None = None
+    raw_temp_dirs: list[Path] = []
+
+    async def _stage_memory_view(ws: OutOfCoreWorkspace, source_id: UUID, mem_view: View) -> None:
+        if mem_view.person_key is not None or mem_view.scope_kind == "local_excel":
+            raise OutOfCoreError("invalid_source", "涉人或临时本地表格禁止进入外存工作空间")
+        staged_path = ws.allocate_input_dir(f"ds_{source_id.hex}") / "data.parquet"
+
+        def _write() -> dict[str, pl.DataType]:
+            _check_cancelled()
+            mem_view.frame.write_parquet(staged_path, compression="zstd")
+            return dict(mem_view.frame.schema)
+
+        schema = await _run_sync(_write)
+        ws.assert_disk_budget()
+        staged_sources[source_id] = _view_to_staged_source(
+            source_id,
+            mem_view,
+            staged_paths=(staged_path,),
+            schema=schema,
+            row_count=mem_view.frame.height,
+        )
+        views[source_id] = _dc_replace(mem_view, frame=mem_view.frame.clear())
+
+    async def _ensure_workspace() -> OutOfCoreWorkspace:
+        nonlocal workspace
+        if workspace is not None:
+            return workspace
+        cfg = OutOfCoreConfig(
+            memory_mb=limits.memory_mb,
+            threads=limits.threads,
+            max_temp_mb=limits.spill_max_mb,
+            timeout_seconds=float(limits.timeout_seconds),
+            max_source_rows=limits.source_max_rows,
+            max_output_rows=limits.max_rows,
+        )
+        ws = OutOfCoreWorkspace(cfg, job_id=request.run_id.hex[:12])
+        ws.__enter__()
+        workspace = ws
+        # 若同画布内已有小表先读入内存，晋升写入独占 inputs/，统一走 plan_ooc 隔离进程
+        for prev_id, prev_view in list(views.items()):
+            if prev_id not in staged_sources:
+                await _stage_memory_view(ws, prev_id, prev_view)
+        return ws
+
+    async def _sink_lazy_to_workspace(
+        ws: OutOfCoreWorkspace,
+        source_id: UUID,
+        lazy: pl.LazyFrame,
+        *,
+        fields: dict[str, Classification],
+        allowed: frozenset[str],
+        scope_kind: ScopeKind,
+        combine_allowed: bool,
+        cross_source_combine: bool,
+        code_allowed: bool,
+        restricted: bool,
+        raw_parts_to_unlink: Sequence[Path] = (),
+        raw_part_transform: Callable[[pl.LazyFrame], pl.LazyFrame] | None = None,
+    ) -> None:
+        """可中止分批写出裁剪后 Parquet 分片，并在每一批执行过程容量上限检查与实时取消检查。"""
+        input_dir = ws.allocate_input_dir(f"ds_{source_id.hex}")
+
+        def _sink_batched() -> tuple[tuple[Path, ...], dict[str, pl.DataType], int]:
+            written: list[Path] = []
+            part_idx = 0
+            total_written = 0
+            resolved_schema = dict(lazy.collect_schema())
+
+            def _emit_batch(batch_df: pl.DataFrame) -> None:
+                nonlocal part_idx, total_written
+                _check_cancelled()
+                if batch_df.is_empty():
+                    return
+                part_path = input_dir / f"part_{part_idx:06d}.parquet"
+                batch_df.write_parquet(part_path, compression="zstd")
+                written.append(part_path)
+                part_idx += 1
+                total_written += batch_df.height
+                ws.assert_disk_budget()
+                _check_cancelled()
+
+            if raw_parts_to_unlink and raw_part_transform is not None:
+                for raw_part in raw_parts_to_unlink:
+                    _check_cancelled()
+                    part_lf = raw_part_transform(pl.scan_parquet(raw_part))
+                    for batch_df in part_lf.collect_batches(chunk_size=_STAGING_BATCH_ROWS, engine="streaming"):
+                        _emit_batch(batch_df)
+                    # 逐片裁剪落盘后立即物理删除已消费原始分片（不吞错，失败立刻阻断交接）
+                    try:
+                        raw_part.unlink()
+                    except OSError as exc:
+                        raise AppError(
+                            ErrorCode.INTERNAL_ERROR,
+                            "无法清理外部数据源未裁剪原始分片，已阻断分析执行",
+                        ) from exc
+            else:
+                for batch_df in lazy.collect_batches(chunk_size=_STAGING_BATCH_ROWS, engine="streaming"):
+                    _emit_batch(batch_df)
+
+            if not written:
+                _check_cancelled()
+                empty_path = input_dir / "part_000000.parquet"
+                pl.DataFrame(schema=resolved_schema).write_parquet(empty_path, compression="zstd")
+                written.append(empty_path)
+                ws.assert_disk_budget()
+
+            final_schema = dict(pl.scan_parquet(written[0]).collect_schema())
+            return tuple(written), final_schema, total_written
+
+        staged_paths, staged_schema, staged_rows = await _run_sync(_sink_batched)
+        ws.assert_disk_budget()
+        empty_frame = pl.DataFrame(schema=staged_schema)
+        empty_view, _ = _input(
+            ctx,
+            empty_frame,
+            fields,
+            None,
+            allowed,
+            scope_kind=scope_kind,
+            combine_allowed=combine_allowed,
+            cross_source_combine=cross_source_combine,
+            code_allowed=code_allowed,
+            restricted=restricted,
+        )
+        views[source_id] = empty_view
+        staged_sources[source_id] = _view_to_staged_source(
+            source_id,
+            empty_view,
+            staged_paths=staged_paths,
+            schema=staged_schema,
+            row_count=staged_rows,
+        )
+
+    try:
+        for node in graph.order:
+            if not isinstance(node, DatasetNode) or node.source_id in views:
+                continue
+            if tracker is not None and await tracker.is_cancel_requested_live():
+                cancel_event.set()
+                raise Cancelled
+
+            row, definition, policy_access, can_code, can_combine_op, is_person_source = await _authorize_dataset(
+                ctx,
+                db,
+                node.source_id,
+                structure_only=False,
+                project_id=project_id,
+                policy_override=(policy_overrides or {}).get(node.source_id),
+                require_code_operation=node.source_id in code_sources,
+                require_combine_operation=node.source_id in combine_sources,
+            )
+            if is_person_source:
+                # 纵深防御：涉人数据严禁落盘，回退既有内存通道
+                if workspace is not None:
+                    workspace.cleanup()
+                    workspace = None
+                fallback_views = await authorized_sources(
+                    ctx,
+                    db,
+                    graph,
+                    box,
+                    settings,
+                    request=request,
+                    clock=clock,
+                    project_id=project_id,
+                    policy_overrides=policy_overrides,
+                )
+                return fallback_views, None, None
+
+            if file_binding := definition.file:
+                if policy_access.uses_legacy_object_grants or policy_access.requires_department_domain:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "文件数据集须通过显式整表或业务键策略授权")
+                file_fields = file_fields_for_binding(file_binding, policy_access=policy_access)
+                if not file_fields:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该数据集上没有可见字段")
+                paths, canonical_schema, total_rows = await resolve_file_dataset_parquet_sources(
+                    ctx,
+                    db,
+                    dataset_id=row.id,
+                    binding=file_binding,
+                    settings=settings,
+                    max_rows=max_source_rows,
+                    check_cancelled=_check_cancelled,
+                    run_sync=_run_sync,
+                )
+                canonical_cols = list(file_binding.columns)
+                scans = [pl.scan_parquet(p).select(canonical_cols).cast(canonical_schema) for p in paths]
+                lf = pl.concat(scans, how="vertical") if len(scans) > 1 else scans[0]
+                scope_tag = f"scope:{row.id}"
+                lf = lf.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+                lf = _apply_policy_lazy_or_error(
+                    lf,
+                    policy_access,
+                    preserve_internal_columns=(ROW_DEPARTMENT,),
+                ).select([*file_fields, ROW_DEPARTMENT])
+
+                if workspace is not None or total_rows > threshold:
+                    ws = await _ensure_workspace()
+                    await _sink_lazy_to_workspace(
+                        ws,
+                        row.id,
+                        lf,
+                        fields=file_fields,
+                        allowed=frozenset({scope_tag}),
+                        scope_kind="business_scope",
+                        combine_allowed=can_combine_op,
+                        cross_source_combine=can_combine_op,
+                        code_allowed=can_code,
+                        restricted=_policy_restricted(policy_access),
+                    )
+                else:
+                    frame = await _run_sync(lambda target_lf=lf: target_lf.collect(engine="streaming"))
+                    views[row.id], _ = _input(
+                        ctx,
+                        frame,
+                        file_fields,
+                        None,
+                        frozenset({scope_tag}),
+                        scope_kind="business_scope",
+                        combine_allowed=can_combine_op,
+                        cross_source_combine=can_combine_op,
+                        code_allowed=can_code,
+                        restricted=_policy_restricted(policy_access),
+                    )
+                continue
+
+            if derived_binding := definition.derived:
+                if policy_access.uses_legacy_object_grants or policy_access.requires_department_domain:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "派生数据集须通过显式整表或业务键策略授权")
+                derived_fields = file_fields_for_binding(derived_binding, policy_access=policy_access)
+                if not derived_fields:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该派生数据集上没有可见字段")
+                d_path, selected_schema, total_rows = await resolve_derived_dataset_parquet_source(
+                    ctx,
+                    db,
+                    dataset=row,
+                    settings=settings,
+                    max_rows=max_source_rows,
+                    check_cancelled=_check_cancelled,
+                    run_sync=_run_sync,
+                )
+                lf = pl.scan_parquet(d_path).select(list(selected_schema.names()))
+                scope_tag = f"scope:{row.id}"
+                lf = lf.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+                lf = _apply_policy_lazy_or_error(
+                    lf,
+                    policy_access,
+                    preserve_internal_columns=(ROW_DEPARTMENT,),
+                ).select([*derived_fields, ROW_DEPARTMENT])
+
+                if workspace is not None or total_rows > threshold:
+                    ws = await _ensure_workspace()
+                    await _sink_lazy_to_workspace(
+                        ws,
+                        row.id,
+                        lf,
+                        fields=derived_fields,
+                        allowed=frozenset({scope_tag}),
+                        scope_kind="business_scope",
+                        combine_allowed=can_combine_op,
+                        cross_source_combine=can_combine_op,
+                        code_allowed=can_code,
+                        restricted=_policy_restricted(policy_access),
+                    )
+                else:
+                    frame = await _run_sync(lambda target_lf=lf: target_lf.collect(engine="streaming"))
+                    views[row.id], _ = _input(
+                        ctx,
+                        frame,
+                        derived_fields,
+                        None,
+                        frozenset({scope_tag}),
+                        scope_kind="business_scope",
+                        combine_allowed=can_combine_op,
+                        cross_source_combine=can_combine_op,
+                        code_allowed=can_code,
+                        restricted=_policy_restricted(policy_access),
+                    )
+                continue
+
+            if binding := definition.external:
+                external_fields = external_fields_for_binding(binding, policy_access=policy_access)
+                if not external_fields:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号在该数据集上没有可见字段")
+                dept = binding.department_id_column
+                extra_scope_cols: list[str] = []
+                if not policy_access.uses_legacy_object_grants:
+                    grant_groups = tuple(
+                        g.row_scope_group for g in policy_access.policy_grants if g.row_scope_group is not None
+                    )
+                    for grp in (*policy_access.allowed_row_groups, *policy_access.denied_row_groups, *grant_groups):
+                        for flt in grp.filters:
+                            if (
+                                flt.column not in binding.columns
+                                and flt.column != dept
+                                and flt.column not in extra_scope_cols
+                            ):
+                                extra_scope_cols.append(flt.column)
+
+                raw_stage_dir: Path | None = None
+
+                def _create_raw_stage_dir() -> Path:
+                    nonlocal raw_stage_dir
+                    created = Path(tempfile.mkdtemp(prefix=f"zghmvp-pgraw-{request.run_id.hex[:8]}-")).resolve()
+                    os.chmod(created, 0o700)
+                    raw_stage_dir = created
+                    raw_temp_dirs.append(created)
+                    return created
+
+                try:
+                    adaptive = await extract_analysis_columns_adaptive(
+                        db,
+                        tenant_id=ctx.tenant_id,
+                        source_id=binding.source_id,
+                        secret_box=box,
+                        settings=settings,
+                        table=binding.table,
+                        columns=[*binding.columns, *(k for k in (dept,) if k), *extra_scope_cols],
+                        timeout=int(limits.timeout_seconds),
+                        max_rows=max_source_rows,
+                        spill_threshold_rows=0 if workspace is not None else threshold,
+                        output_dir_factory=_create_raw_stage_dir,
+                        max_bytes=ooc_max_temp_bytes,
+                        check_cancelled=_check_cancelled,
+                        run_sync=_run_sync,
+                    )
+                    for col, col_kind in binding.columns.items():
+                        if col_kind == "measure" and not adaptive.schema[col].is_numeric():
+                            raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
+
+                    is_business_scope = (
+                        not policy_access.uses_legacy_object_grants
+                        and policy_access.row_scope_mode
+                        in {DatasetRowScopeMode.ALL_ROWS, DatasetRowScopeMode.BUSINESS_KEY}
+                    )
+                    if not is_business_scope and not dept:
+                        raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射或显式业务范围策略")
+
+                    if adaptive.streamed is None:
+                        assert adaptive.frame is not None
+                        mem_frame = adaptive.frame
+                        if is_business_scope:
+                            filtered = _apply_policy_or_error(
+                                mem_frame,
+                                policy_access,
+                                department_id_column=dept,
+                                preserve_internal_columns=(ROW_DEPARTMENT,),
+                            )
+                            scope_tag = f"scope:{row.id}"
+                            tagged = filtered.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+                            views[row.id], _ = _input(
+                                ctx,
+                                tagged.select([*external_fields, ROW_DEPARTMENT]),
+                                external_fields,
+                                None,
+                                frozenset({scope_tag}),
+                                scope_kind="business_scope",
+                                combine_allowed=can_combine_op,
+                                cross_source_combine=can_combine_op,
+                                code_allowed=can_code,
+                                restricted=_policy_restricted(policy_access),
+                            )
+                        else:
+                            assert dept is not None
+                            departments_q = sa.select(sa.cast(Department.id, sa.String))
+                            _validate_keys(mem_frame, dept, [str(n) for n in await db.scalars(departments_q)])
+                            visible_q = departments_q.where(
+                                scope_filter_all(
+                                    ctx,
+                                    (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *permissions),
+                                    domain_column=Department.id,
+                                    owner_column=sa.null(),
+                                )
+                            )
+                            allowed = frozenset(str(key) for key in await db.scalars(visible_q))
+                            if not policy_access.uses_legacy_object_grants:
+                                if policy_access.allowed_department_ids is not None:
+                                    allowed = allowed & policy_access.allowed_department_ids
+                                if policy_access.denied_department_ids:
+                                    allowed = allowed - policy_access.denied_department_ids
+                                filtered = _apply_policy_or_error(
+                                    mem_frame,
+                                    policy_access,
+                                    allowed_department_ids=allowed,
+                                    department_id_column=dept,
+                                    preserve_internal_columns=(dept,),
+                                )
+                                dept_expr = pl.col(dept).cast(pl.String)
+                                tagged = filtered.with_columns(dept_expr.alias(ROW_DEPARTMENT))
+                            else:
+                                dept_expr = pl.col(dept).cast(pl.String)
+                                tagged = (
+                                    mem_frame.lazy()
+                                    .filter(dept_expr.is_in(list(allowed)))
+                                    .with_columns(dept_expr.alias(ROW_DEPARTMENT))
+                                    .collect()
+                                )
+                            can_combine = True if policy_access.uses_legacy_object_grants else can_combine_op
+                            can_cross = False if policy_access.uses_legacy_object_grants else can_combine_op
+                            views[row.id], _ = _input(
+                                ctx,
+                                tagged.select([*external_fields, ROW_DEPARTMENT]),
+                                external_fields,
+                                None,
+                                allowed,
+                                scope_kind="department_domain",
+                                combine_allowed=can_combine,
+                                cross_source_combine=can_cross,
+                                code_allowed=can_code,
+                                restricted=_policy_restricted(policy_access),
+                            )
+                    else:
+                        # 超过外存阈值：父进程分批扫描私有原始分片 -> 校验与策略裁剪 -> 落盘至独占 workspace/inputs/
+                        ws = await _ensure_workspace()
+                        raw_parts = adaptive.streamed.parquet_paths
+                        raw_lf = pl.scan_parquet(list(raw_parts))
+                        if is_business_scope:
+                            scope_tag = f"scope:{row.id}"
+
+                            def _transform_biz(
+                                part_lf: pl.LazyFrame,
+                                *,
+                                pa: EffectiveDatasetAccess = policy_access,
+                                d_col: str | None = dept,
+                                tag: str = scope_tag,
+                                cols: tuple[str, ...] = (*external_fields, ROW_DEPARTMENT),
+                            ) -> pl.LazyFrame:
+                                return (
+                                    _apply_policy_lazy_or_error(
+                                        part_lf,
+                                        pa,
+                                        department_id_column=d_col,
+                                        preserve_internal_columns=(ROW_DEPARTMENT,),
+                                    )
+                                    .with_columns(pl.lit(tag, dtype=pl.String).alias(ROW_DEPARTMENT))
+                                    .select(list(cols))
+                                )
+
+                            cropped_lf = _transform_biz(raw_lf)
+                            await _sink_lazy_to_workspace(
+                                ws,
+                                row.id,
+                                cropped_lf,
+                                fields=external_fields,
+                                allowed=frozenset({scope_tag}),
+                                scope_kind="business_scope",
+                                combine_allowed=can_combine_op,
+                                cross_source_combine=can_combine_op,
+                                code_allowed=can_code,
+                                restricted=_policy_restricted(policy_access),
+                                raw_parts_to_unlink=raw_parts,
+                                raw_part_transform=_transform_biz,
+                            )
+                        else:
+                            assert dept is not None
+                            departments_q = sa.select(sa.cast(Department.id, sa.String))
+                            all_dept_ids = [str(n) for n in await db.scalars(departments_q)]
+                            unique_depts = await _run_sync(
+                                lambda target_lf=raw_lf, col_name=dept: (
+                                    target_lf.select(pl.col(col_name).cast(pl.String).alias("_dept"))
+                                    .unique()
+                                    .collect(engine="streaming")
+                                )
+                            )
+                            dept_series = unique_depts["_dept"]
+                            if (
+                                dept_series.null_count()
+                                or dept_series.str.strip_chars().eq("").any()
+                                or not dept_series.is_in(all_dept_ids).all()
+                            ):
+                                raise AppError(ErrorCode.VALIDATION_FAILED, "存在无法映射的部门或工号，请核对整张表")
+                            visible_q = departments_q.where(
+                                scope_filter_all(
+                                    ctx,
+                                    (ANALYSIS_DATASET_READ, ORG_DEPARTMENT_READ, *permissions),
+                                    domain_column=Department.id,
+                                    owner_column=sa.null(),
+                                )
+                            )
+                            allowed = frozenset(str(key) for key in await db.scalars(visible_q))
+                            if not policy_access.uses_legacy_object_grants:
+                                if policy_access.allowed_department_ids is not None:
+                                    allowed = allowed & policy_access.allowed_department_ids
+                                if policy_access.denied_department_ids:
+                                    allowed = allowed - policy_access.denied_department_ids
+
+                            def _transform_dept(
+                                part_lf: pl.LazyFrame,
+                                *,
+                                pa: EffectiveDatasetAccess = policy_access,
+                                d_col: str = dept,
+                                allowed_set: frozenset[str] = allowed,
+                                cols: tuple[str, ...] = (*external_fields, ROW_DEPARTMENT),
+                            ) -> pl.LazyFrame:
+                                d_expr = pl.col(d_col).cast(pl.String)
+                                if not pa.uses_legacy_object_grants:
+                                    return (
+                                        _apply_policy_lazy_or_error(
+                                            part_lf,
+                                            pa,
+                                            allowed_department_ids=allowed_set,
+                                            department_id_column=d_col,
+                                            preserve_internal_columns=(d_col,),
+                                        )
+                                        .with_columns(d_expr.alias(ROW_DEPARTMENT))
+                                        .select(list(cols))
+                                    )
+                                return (
+                                    part_lf.filter(d_expr.is_in(list(allowed_set)))
+                                    .with_columns(d_expr.alias(ROW_DEPARTMENT))
+                                    .select(list(cols))
+                                )
+
+                            cropped_lf = _transform_dept(raw_lf)
+                            can_combine = True if policy_access.uses_legacy_object_grants else can_combine_op
+                            can_cross = False if policy_access.uses_legacy_object_grants else can_combine_op
+                            await _sink_lazy_to_workspace(
+                                ws,
+                                row.id,
+                                cropped_lf,
+                                fields=external_fields,
+                                allowed=allowed,
+                                scope_kind="department_domain",
+                                combine_allowed=can_combine,
+                                cross_source_combine=can_cross,
+                                code_allowed=can_code,
+                                restricted=_policy_restricted(policy_access),
+                                raw_parts_to_unlink=raw_parts,
+                                raw_part_transform=_transform_dept,
+                            )
+                    # 交接给子进程前严格物理销毁未裁剪原始分片目录，失败即阻断交接（绝不静默放行）
+                    if raw_stage_dir is not None:
+                        _destroy_raw_stage_dir_strict(raw_stage_dir)
+                        raw_stage_dir = None
+                finally:
+                    # 异常/取消回滚路径兜底清理，不覆盖原始异常
+                    if raw_stage_dir is not None and raw_stage_dir.exists():
+                        shutil.rmtree(raw_stage_dir, ignore_errors=True)
+                continue
+
+            # 内置非涉人数据集（如 departments）：直接走既有受控加载，必要时晋升至外存输入目录
+            loaded_view, _ = await _load(
+                ctx,
+                db,
+                node.source_id,
+                box,
+                settings,
+                permissions,
+                structure_only=False,
+                project_id=project_id,
+                policy_override=(policy_overrides or {}).get(node.source_id),
+                require_code_operation=node.source_id in code_sources,
+                require_combine_operation=node.source_id in combine_sources,
+            )
+            views[row.id] = loaded_view
+            if workspace is not None:
+                await _stage_memory_view(workspace, row.id, loaded_view)
+    except LimitExceeded as exc:
+        if workspace is not None:
+            workspace.cleanup()
+        for d in raw_temp_dirs:
+            if d.exists():
+                shutil.rmtree(d, ignore_errors=True)
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, str(exc) or "分析超过外存容量上限，请缩小范围") from exc
+    except BaseException:
+        if workspace is not None:
+            workspace.cleanup()
+        for d in raw_temp_dirs:
+            if d.exists():
+                shutil.rmtree(d, ignore_errors=True)
+        raise
+
+    return views, (staged_sources if workspace is not None else None), workspace
+
+
 async def authorized_dependency(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1740,6 +2564,8 @@ async def evaluate(
     org_lookups: dict[str, pl.DataFrame] | None = None,
     evidence_context: EvidenceContext | None = None,
     preloaded_cache: dict[_Address, tuple[pl.DataFrame, dict[str, Any]]] | None = None,
+    staged_sources: dict[UUID, StagedSource] | None = None,
+    workspace: OutOfCoreWorkspace | None = None,
 ) -> dto.AnalysisResult:
     target = request.node_id if request else None
     try:
@@ -1841,10 +2667,22 @@ async def evaluate(
         elif not schema_only:
             if execution is None or request is None:
                 raise RuntimeError("运行缺少授权输入")
-            job = Job(limits, deadline=deadline)
+            job = Job(limits, deadline=deadline, workspace=workspace)
 
             def work(progress: Progress) -> None:
-                if org_lookups and reconstructed_cache:
+                if staged_sources is not None:
+                    run(
+                        job,
+                        graph,
+                        views,
+                        execution.scope,
+                        request.port,
+                        progress,
+                        on_port=results.capture,
+                        staged_sources=staged_sources,
+                        workspace=workspace,
+                    )
+                elif org_lookups and reconstructed_cache:
                     run(
                         job,
                         graph,
@@ -1921,6 +2759,10 @@ async def evaluate(
         raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
     except WorkerCrashed as exc:
         raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
+    except OutOfCoreError as exc:
+        if exc.code == "sandbox_violation":
+            raise AppError(ErrorCode.ANALYSIS_ISOLATION, "分析外存沙箱拦截了未授权路径访问") from exc
+        raise AppError(ErrorCode.VALIDATION_FAILED, exc.message) from exc
     except IsolationError as exc:
         raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
     except LimitExceeded as exc:
