@@ -115,9 +115,11 @@ async def proposal_input(
     columns: dict[str, str] = {}
     bindings: dict[str, proposal.ColumnBinding] = {}
     source_versions: dict[str, int] = {}
+    source_labels: dict[str, str] = {}
     source_access_inputs: list[SourceAccessInput] = []
     datasets: list[Dataset] = []
     graph = draft.definition
+    draft_labels = {n.id: (n.label or "").strip() for n in graph.nodes}
     refs = {n.id: f"N{i}" for i, n in enumerate(graph.nodes, 1)}
     if base.anchor and base.anchor not in refs:
         raise _conflict()
@@ -161,6 +163,7 @@ async def proposal_input(
             if not fields:
                 raise _conflict()
             code = f"D{index}"
+            source_labels[code] = draft_labels.get(node.id) or node.id
             names = {f"F{i}": name for i, name in enumerate(fields, 1)}
             columns.update({f"{code}.{ref}": name for ref, name in names.items()})
             if index == 1:
@@ -226,6 +229,7 @@ async def proposal_input(
                 raise _conflict()
             field_meta = validation.field_metadata_for_definition(definition, fields)
             code = f"D{index}"
+            source_labels[code] = row.name
             names = {f"F{i}": name for i, name in enumerate(fields, 1)}
             columns.update({f"{code}.{ref}": name for ref, name in names.items()})
             node_id_for_ds = root_node_ids[key][0] if root_node_ids[key] else None
@@ -287,6 +291,7 @@ async def proposal_input(
             if not fields:
                 continue
             code = f"D{next_index}"
+            source_labels[code] = draft_labels.get(node.id) or node.id
             next_index += 1
             names = {f"F{i}": name for i, name in enumerate(fields, 1)}
             columns.update({f"{code}.{ref}": name for ref, name in names.items()})
@@ -349,6 +354,7 @@ async def proposal_input(
             primary_source_nodes=primary_source_nodes,
             source_versions=source_versions,
             source_access_inputs=tuple(source_access_inputs),
+            source_labels=source_labels,
         ),
     )
 
@@ -525,6 +531,8 @@ async def prepare_proposal(
             target_group_ref=turn.target_group_ref,
             target_measure_ref=turn.target_measure_ref,
             target_operation=turn.target_operation,
+            nl_hints=turn.nl_hints,
+            value_literals=turn.value_literals,
         )
     else:
         raise _conflict()

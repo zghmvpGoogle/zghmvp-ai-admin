@@ -215,6 +215,8 @@ class AnalysisFieldBinding(BaseModel):
         "axis",
         "join_key",
         "filter",
+        "deduplicate",
+        "org_match",
         "sort",
         "select",
         "code_input",

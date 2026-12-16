@@ -1,10 +1,13 @@
 """端口图的协议与受检原语。受保护状态独立于可改名的列。"""
 
 import hashlib
+import math
 import operator
+import re
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -945,20 +948,63 @@ def step(
             raise ValueError("筛选列或参数无效")
         if v.person_key or state.person_aggregate:
             raise ValueError("涉人数据不允许筛选")
-        if schema_only and condition.parameter:
-            kind = (declarations or {}).get(condition.parameter)
-            dtype = frame.schema[condition.column]
-            if not (
-                dtype.is_numeric() if kind == "number" else kind in {"department", "dimension"} and dtype == pl.String
-            ):
-                raise ValueError("参数声明与筛选列类型不匹配")
+        dtype = frame.schema[condition.column]
+        if condition.parameter is not None:
+            if schema_only:
+                kind = (declarations or {}).get(condition.parameter)
+                if not (
+                    dtype.is_numeric()
+                    if kind == "number"
+                    else kind in {"department", "dimension"} and dtype == pl.String
+                ):
+                    raise ValueError("参数声明与筛选列类型不匹配")
+                return state
+            value = params[condition.parameter]
+            predicate = _OPS[condition.op](pl.col(condition.column), pl.lit(value)).fill_null(False)
+            filtered = frame.lazy().filter(~predicate if port == "unmatched" else predicate).collect()
+            return replace(state, view=replace(v, frame=filtered))
+
+        # 字面值条件在结构推导（schema_only）与正式执行阶段共用同一套安全与类型边界校验。
+        literal = condition.value
+        assert literal is not None
+        lit_expr_col = pl.col(condition.column)
+        lit_value: object = literal
+        if isinstance(literal, bool):
+            if dtype != pl.Boolean or condition.op not in {"eq", "ne"}:
+                raise ValueError("筛选值与列类型不匹配")
+        elif isinstance(literal, int | float):
+            if not math.isfinite(float(literal)):
+                raise ValueError("筛选值无效")
+            if abs(literal) >= 1_000_000_000:
+                raise ValueError("长数字条件须使用运行时参数")
+            if not dtype.is_numeric():
+                raise ValueError("筛选值与列类型不匹配")
+        elif isinstance(literal, str):
+            # 内部部门域表（含内置部门与旧部门域映射表）继续禁止字面值文本常量，防止跨范围泄露部门名称。
+            if v.scope_kind == "department_domain":
+                raise ValueError("文本条件须使用运行时参数")
+            if not literal or len(literal) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in literal):
+                raise ValueError("文本筛选值无效")
+            if re.search(r"[0-9]{7,}|@", literal):
+                raise ValueError("文本筛选值不得包含个人信息常量")
+            if dtype == pl.String:
+                lit_value = literal
+            elif dtype == pl.Date or isinstance(dtype, pl.Datetime):
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", literal):
+                    raise ValueError("筛选值与列类型不匹配")
+                try:
+                    lit_value = date.fromisoformat(literal)
+                except ValueError as exc:
+                    raise ValueError("筛选值与列类型不匹配") from exc
+                if isinstance(dtype, pl.Datetime):
+                    lit_expr_col = lit_expr_col.dt.date()
+            else:
+                raise ValueError("筛选值与列类型不匹配")
+        else:
+            raise ValueError("筛选值类型不支持")
+        if schema_only:
             return state
-        value = params[condition.parameter] if condition.parameter else condition.value
-        if not condition.parameter and isinstance(value, int | float) and abs(value) >= 1000000000:
-            raise ValueError("长数字条件须使用运行时参数")
-        if isinstance(value, str) and not condition.parameter:
-            raise ValueError("文本条件须使用运行时参数")
-        predicate = _OPS[condition.op](pl.col(condition.column), pl.lit(value)).fill_null(False)
+        predicate = _OPS[condition.op](lit_expr_col, pl.lit(lit_value)).fill_null(False)
         filtered = frame.lazy().filter(~predicate if port == "unmatched" else predicate).collect()
         return replace(state, view=replace(v, frame=filtered))
     if isinstance(node, SqlNode | PythonNode | AggregateNode):

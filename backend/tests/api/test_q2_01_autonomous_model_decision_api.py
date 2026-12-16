@@ -25,7 +25,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 from sqlalchemy.engine import make_url
 
-from app.ai.prompts import get_prompt_version
+from app.ai.prompts import get_default_prompt_version, get_prompt_version
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.ai_enums import AiModelCallOutcome, AiScene
@@ -317,11 +317,14 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 canvas_id = canvas_resp.json()["id"]
                 before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
 
-                # 配置真实 analysis_chat 路由（默认 v4）并授权该模型访问 summary 档位
+                # 配置真实 analysis_chat 路由（默认最新版本）并授权该模型访问 summary 档位
                 real_model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
                 set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
 
-                v4_instructions = get_prompt_version(AiScene.ANALYSIS_CHAT, "v4").instructions
+                default_instructions = get_prompt_version(
+                    AiScene.ANALYSIS_CHAT,
+                    get_default_prompt_version(AiScene.ANALYSIS_CHAT),
+                ).instructions
                 forbidden_wire_tokens = (
                     secret_dataset_name,
                     secret_node_alias,
@@ -350,7 +353,7 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
 
                 def _assert_clean_egress(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
                     sys_text, user_text = _extract_system_and_user_texts(messages)
-                    assert sys_text == v4_instructions
+                    assert sys_text == default_instructions
                     wire_dump = repr((sys_text, user_text, info.function_tools, info.output_tools, info.model_settings))
                     for forbidden in forbidden_wire_tokens:
                         assert forbidden not in wire_dump, f"外发负载泄露敏感词: {forbidden}"

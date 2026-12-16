@@ -18,6 +18,7 @@ import {
   isClarificationCandidateQuestion,
   isDepartmentProposalQuestion,
   isFieldProposalQuestion,
+  isNaturalLanguageProposalQuestion,
   modelAccessLevelLabel,
   type AssistantContext,
 } from '@/features/canvas/assistant'
@@ -100,7 +101,11 @@ export function isProposalQuestion(question: string): boolean {
     .replace(/[?。!.！?？]+$/u, '')
     .replace(/^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?/, '')
     .replace(/^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?/, '')
-  return PROPOSAL_PATTERNS.some((pattern) => pattern.test(normalized)) || isFieldProposalQuestion(question)
+  return (
+    PROPOSAL_PATTERNS.some((pattern) => pattern.test(normalized)) ||
+    isFieldProposalQuestion(question) ||
+    isNaturalLanguageProposalQuestion(question)
+  )
 }
 
 function failureMessage(error: Error | undefined) {
@@ -112,7 +117,7 @@ function failureMessage(error: Error | undefined) {
     if (error.status === 422)
       return (
         serverMessage ||
-        '可询问画布结构、字段、节点类型或汇总结果。暂不支持筛选条件。改图前请选择数据集，询问汇总前请运行并选中节点。'
+        '可询问画布结构、字段、节点类型、汇总结果，或直接用自然语言提出带筛选、去重、分组、排序与图表的业务问题。改图前请选择数据源或本地文件。'
       )
     if (error.status === 403 || error.status === 404)
       return serverMessage || '无法访问这段对话，请检查画布、数据集权限或模型访问授权档位。'

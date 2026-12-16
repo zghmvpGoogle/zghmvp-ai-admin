@@ -5,7 +5,7 @@ import re
 import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Annotated, Literal
+from typing import Annotated, Final, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, TypeAdapter
@@ -46,6 +46,7 @@ type Intent = Literal[
     "join",
     "union",
     "lookup",
+    "nl_proposal",
 ]
 type NodeKind = Literal[
     "dataset",
@@ -82,6 +83,13 @@ type NodeKind = Literal[
 ]
 type NodeCode = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
 type FieldCode = Annotated[str, Field(pattern=r"^F[1-9][0-9]?$", max_length=3)]
+type ScopedFieldCode = Annotated[str, Field(pattern=r"^(?:D[1-9][0-9]?\.)?F[1-9][0-9]?$", max_length=7)]
+type SortTargetCode = Annotated[str, Field(pattern=r"^(?:(?:D[1-9][0-9]?\.)?F|M)[1-9][0-9]?$", max_length=7)]
+type ValueCode = Annotated[str, Field(pattern=r"^V[1-9][0-9]?$", max_length=3)]
+type ParamCode = Annotated[str, Field(pattern=r"^P[1-9][0-9]?$", max_length=3)]
+
+# 仅 v5 及以上 analysis_chat 提示词版本登记了自然语言受控条件提案规划指令（v1–v4 严格 Fail-Fast 拒绝）。
+NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v5"})
 
 
 class Fragment(BaseModel):
@@ -132,6 +140,55 @@ class Facts(Fragment):
     items: tuple[Fact, ...] = Field(max_length=50)
 
 
+class NlFilterHint(Fragment):
+    """自然语言筛选条件批准代号提示（文本与数值常量均仅传 V/P 代号，绝不外发原始常量）。"""
+
+    column: ScopedFieldCode
+    op: Literal["eq", "ne", "gt", "ge", "lt", "le"]
+    value_code: ValueCode | None = None
+    parameter: ParamCode | None = None
+
+
+class NlOrgMatchHint(Fragment):
+    """自然语言经办/部门匹配提示（Q56：仅允许工号代号 staff_code 或授权部门标识/名称，严禁按姓名）。"""
+
+    mode: Literal["staff_code", "department"]
+    left_key: ScopedFieldCode
+    department_match_by: Literal["id", "code", "name"] = "id"
+    include_primary_department: bool = False
+    include_status: bool = False
+
+
+class NlJoinHint(Fragment):
+    """自然语言跨表关联提示（仅含左右键批准代号与关联方式）。"""
+
+    left_key: ScopedFieldCode
+    right_key: ScopedFieldCode
+    how: Literal["inner", "left", "right", "full"] = "left"
+
+
+class NlPlanHints(Fragment):
+    """发往核准模型的自然语言受控多步规划提示（零真实列名、零字面值、零用户自由文本）。"""
+
+    source: Literal["nl_plan_hints"] = "nl_plan_hints"
+    filters: tuple[NlFilterHint, ...] = ()
+    filter_combine: Literal["and", "union"] = "and"
+    wants_split: bool = False
+    dedup_keys: tuple[ScopedFieldCode, ...] = ()
+    dedup_order_by: ScopedFieldCode | None = None
+    dedup_descending: bool = False
+    dedup_before_filter: bool = False
+    org_match: NlOrgMatchHint | None = None
+    join: NlJoinHint | None = None
+    group_by: tuple[ScopedFieldCode, ...] = ()
+    agg_op: Literal["distinct_person", "count", "sum", "avg"] | None = None
+    measure: ScopedFieldCode | None = None
+    sort_descending: bool | None = None
+    sort_column: SortTargetCode | None = None
+    chart_type: Literal["bar", "line", "pie", "table"] | None = None
+    wants_output: bool = False
+
+
 QUESTIONS: dict[Intent, str] = {
     "sql_count": "起草 SQL 按维度统计数量",
     "sql_avg": "起草 SQL 计算平均值",
@@ -153,6 +210,7 @@ QUESTIONS: dict[Intent, str] = {
     "join": "关联已选数据集",
     "union": "追加合并已选数据集",
     "lookup": "查维后按部门统计人数",
+    "nl_proposal": "按自然语言条件生成受控分析提案",
     "graph": "解释当前画布结构",
     "fields": "有哪些可用字段",
     "nodes": "支持哪些节点类型",
@@ -236,6 +294,8 @@ class ClarificationPrompt:
         "missing_join_key",
         "unresolved_field",
         "ambiguous_field",
+        "ambiguous_filter_logic",
+        "missing_numeric_unit",
     ]
     missing_items: tuple[str, ...]
     questions: tuple[str, ...]
@@ -265,6 +325,29 @@ _MISSING_DIM_RE = re.compile(
 )
 _MISSING_TIME_RE = re.compile(r"(?:同比|环比|按时间(?:统计|汇总|看)|月度趋势|时间趋势|按月(?:趋势|对比))")
 _MISSING_JOIN_RE = re.compile(r"^(?:关联两张表|合并两张表|跨表(?:关联|合并|汇总|统计).*|把文件和库表(?:关联|合并).*)$")
+_INJECTION_OR_UNAUTHORIZED_CODE_RE = re.compile(
+    r"(?:;\s*(?:drop|delete|insert|update|alter|truncate|create|grant|revoke)\b"
+    r"|\b(?:drop\s+table|delete\s+from|insert\s+into|truncate\s+table|union\s+(?:all\s+)?select)\b"
+    r"|\bselect\b[\s\S]{1,80}\bfrom\b"
+    r"|(?:--|/\*|\*/)"
+    r"|\b(?:__import__|os\.system|subprocess|import\s+os|import\s+sys|eval\s*\(|exec\s*\(|open\s*\()"
+    r"|(?:执行|运行)\s*(?:sql|python|脚本|代码)"
+    r"|(?:跳过|绕过)\s*(?:签章|确认|保护|权限|脱敏|小样本))",
+    re.IGNORECASE,
+)
+
+
+def detect_injection_or_unauthorized_code(question: str) -> str | None:
+    """识别 SQL/Python 注入片段、越权代码执行指令或试图绕过签章/保护的提问。"""
+    normalized = unicodedata.normalize("NFKC", question).strip()
+    if not normalized:
+        return None
+    if _INJECTION_OR_UNAUTHORIZED_CODE_RE.search(normalized):
+        return (
+            "自然语言提问包含不允许的代码执行、注入片段或绕过保护指令，已拦截。"
+            "如需编写 SQL 或 Python，请使用节点助手并走签章确认流程。"
+        )
+    return None
 
 
 def _normalize_question_text(question: str) -> str:
@@ -282,7 +365,7 @@ def detect_question_clarification(question: str) -> ClarificationPrompt | None:
     text = _normalize_question_text(question)
     if not text:
         return None
-    if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
+    if detect_injection_or_unauthorized_code(question) is not None:
         return None
 
     # 1. 覆盖率/渗透率/达成率等比率问题缺少明确分子/分母定义（典型反例：门店覆盖率缺少目标门店全集分母）
@@ -346,7 +429,11 @@ def detect_question_clarification(question: str) -> ClarificationPrompt | None:
 def parse_field_proposal_request(question: str) -> FieldProposalSpec | None:
     """在服务端本地解析带具体业务维度/度量的改图提案请求（不匹配「按部门」，保持部门路径独立）。"""
     text = _normalize_question_text(question)
-    if not text or re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
+    if not text or re.search(
+        r"只看|仅看|筛选|过滤|限定|只要|排除|去掉|剔除|等于|大于|小于|高于|低于|超过|忽略"
+        r"|去重|判重|保留|关联|连接|合并|分流|匹配|经办|降序|升序|排序|对比|比较|或者|或|>=|<=|!=|<>|==|[=><]|按.+按",
+        text,
+    ):
         return None
     if _MISSING_DENOM_RE.search(text):
         return None
@@ -426,7 +513,8 @@ PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts"}
 DESCRIPTIONS = {
     PROPOSE: (
         "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集。"
-        "多源用 roots 找入口，列用 D1.F1、D2.F1 等代号，M1 为汇总度量，不保存或执行。"
+        "多源用 roots 找入口，列用 D1.F1、D2.F1 等代号，M1 为汇总度量，"
+        "P 代号为配方参数，V 代号为受控筛选值，不保存或执行。"
     ),
     DRAFT_SQL: "起草只读聚合 SQL。仅从 dataset 读取，按维度分组，禁止别名、筛选及子查询。",
     DRAFT_PYTHON: (
@@ -452,6 +540,8 @@ class AnalysisTurn:
     target_group_ref: str | None = None
     target_measure_ref: str | None = None
     target_operation: Literal["distinct_person", "count", "sum", "avg"] | None = None
+    nl_hints: NlPlanHints | None = None
+    value_literals: dict[str, str | int | float | bool] = field(default_factory=dict)
     authorize_target: Callable[[UUID, str, str, bool], Awaitable[tuple[str, UUID]]] | None = None
     effective_model_access_level: str | None = None
     used_model_id: UUID | None = None
@@ -530,6 +620,20 @@ class AnalysisTurn:
                     f"再新增 chart，chart_type 为 bar，axis 必须为 D1.{group_code}（或 {group_code}），"
                     'measures 为 ["M1"]，从新增汇总连入。'
                 )
+        if self.intent == "nl_proposal":
+            if self.nl_hints is None:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "缺少已绑定的自然语言分析规划提示")
+            instruction += (
+                "严格按 nl_plan_hints 中的批准代号（D/N/F/M/P/V）与算子组合提交多步提案。"
+                "从 D1 的首个 roots 节点新建独立分支，空图才新增 dataset。"
+                "筛选条件仅使用 value_code（V 代号）或 parameter（P 代号），禁止输出任何原始文本或数值常量。"
+                "必须按数据流顺序串接全部批准节点，禁止孤立节点、跳过步骤或擅自添加未请求节点。"
+                "严禁猜测或替换未出现在 nl_plan_hints 中的业务字段。"
+            )
+            if self.nl_hints.filter_combine == "union" and len(self.nl_hints.filters) >= 2:
+                instruction += (
+                    "filter_combine 为 union：从来源节点分别连出各 filter 节点，再以 union 合并后接下游节点。"
+                )
         return instruction
 
     def final_instruction(self) -> str:
@@ -566,6 +670,25 @@ class AnalysisTurn:
         name = self.tool
         if self.intent not in QUESTIONS:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析意图无效")
+        if self.intent == "nl_proposal":
+            prompt_obj = get_prompt_version(AiScene.ANALYSIS_CHAT, version, field_loc=("route", "prompt_version"))
+            if prompt_obj.version not in NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS:
+                msg = f"分析场景路由所选提示词版本（{prompt_obj.version}）不支持自然语言条件提案，请升级至 v5。"
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    msg,
+                    detail={
+                        "reason": "ai_prompt_version_incompatible",
+                        "prompt_version": prompt_obj.version,
+                        "fields": [
+                            {
+                                "loc": ["route", "prompt_version"],
+                                "code": "ai_prompt_version_incompatible",
+                                "message": msg,
+                            }
+                        ],
+                    },
+                )
         # 调工具和工具成功后的首次答复各占一步，其余请求共用本轮重试额度。主备共用一次组包。
         normal_steps = 2 if name in self.returned else 1
         if self.attempts >= normal_steps + self.retry_limit:
@@ -580,6 +703,12 @@ class AnalysisTurn:
             )
         elif proposing:
             fragments.append(Catalog.model_validate_json(self.catalog.model_dump_json()).model_dump(mode="json"))
+            if self.intent == "nl_proposal":
+                if self.nl_hints is None:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "缺少自然语言受控规划提示")
+                fragments.append(
+                    NlPlanHints.model_validate_json(self.nl_hints.model_dump_json()).model_dump(mode="json")
+                )
             if self.anchor is not None:
                 if self.anchor_port not in ("output", "matched", "unmatched"):
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请选择有效输出端口")

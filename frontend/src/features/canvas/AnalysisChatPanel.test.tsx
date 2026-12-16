@@ -533,4 +533,65 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     expect(meta).toHaveTextContent('本次模型数据访问档位：汇总')
     expect(meta).toHaveTextContent('品牌 A · price：128元（分子：1280 / 分母：10）')
   })
+
+  it('Q2-05：带筛选条件、去重与排序的自然语言问题自动携带提案基线并在纯文件画布不误选后台数据集', async () => {
+    const user = userEvent.setup()
+    const marketPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: marketDataset.id } }],
+      edges: [],
+    }
+    mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: marketPlan,
+      selected: 'root',
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '只看华东区按采集编号去重后统计各品牌平均价格并降序')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+    const firstSent = chatHooks.sendMessage.mock.calls[0]?.[1] as {
+      body: { proposal?: { dataset_id?: string | null; turn_id?: string } }
+    }
+    expect(firstSent.body.proposal?.dataset_id).toBe(marketDataset.id)
+    expect(firstSent.body.proposal?.turn_id).toBeTruthy()
+
+    // 切换为纯文件画布：带条件提问同样附带纯文件 proposal，绝不挂靠后台数据集
+    cleanup()
+    chatHooks.sendMessage.mockReset()
+    const excelPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [
+        {
+          id: 'file1',
+          type: 'excel',
+          config_version: 1,
+          config: { columns: { region: 'dimension', brand: 'dimension', price: 'measure' } },
+        },
+      ],
+      edges: [],
+    }
+    mountPanel(false, {
+      dataset: undefined,
+      datasets: [dataset],
+      plan: excelPlan,
+      selected: 'file1',
+      canvasId: undefined,
+    })
+    const excelInput = screen.getByRole('textbox')
+    await user.type(excelInput, '排除价格大于 500 的记录后按品牌画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+    const excelSent = chatHooks.sendMessage.mock.calls[0]?.[1] as {
+      body: { proposal?: { dataset_id?: string | null; source_node_id?: string | null } }
+    }
+    expect(excelSent.body.proposal?.dataset_id).toBeNull()
+    expect(excelSent.body.proposal?.source_node_id).toBe('file1')
+  })
 })

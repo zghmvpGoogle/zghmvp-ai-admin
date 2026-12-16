@@ -338,16 +338,17 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
 
 async function checkAnalysisPromptOptions(page: Page, workspace: 'platform' | 'tenant'): Promise<void> {
   const trigger = page.getByTestId(`${workspace}-route-prompt-analysis_chat`)
-  await expect(trigger).toContainText('v4')
+  await expect(trigger).toContainText('v5')
   await trigger.click()
   for (const version of ['v1', 'v2']) {
     await expect(page.getByRole('option', { name: `${version} · 不支持代码起草与自主规划` })).toBeDisabled()
   }
   await expect(page.getByRole('option', { name: 'v3 · 不支持自主规划' })).toBeDisabled()
-  await expect(page.getByRole('option', { name: /^v4/ })).toBeEnabled()
+  await expect(page.getByRole('option', { name: 'v4 · 不支持自然语言条件提案' })).toBeDisabled()
+  await expect(page.getByRole('option', { name: /^v5/ })).toBeEnabled()
   await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `${workspace}-analysis-prompt.png`) })
   await page.keyboard.press('Escape')
-  await expect(trigger).toContainText('v4')
+  await expect(trigger).toContainText('v5')
 }
 
 async function openAiSidebarIfClosed(page: Page): Promise<void> {
@@ -651,6 +652,30 @@ test.describe
       await expect(page.getByTestId('tenant-header-name')).toContainText(seed.alphaName)
       adminAlphaToken = tokenTracker.getToken()
       expect(adminAlphaToken).toBeTruthy()
+      // 按 ADR 0024 Q16：分析对话外发前需先为本租户持久化授予主备模型的逐模型数据访问档位（默认 NONE）
+      const alphaSettingsResp = await page.request.get(`${fullstack.backendURL}/api/v1/tenant/settings`, {
+        headers: { Authorization: `Bearer ${adminAlphaToken}` },
+      })
+      expect(alphaSettingsResp.status()).toBe(200)
+      const alphaSettingsJson = (await alphaSettingsResp.json()) as { config_version: number }
+      const alphaGrantResp = await page.request.put(`${fullstack.backendURL}/api/v1/tenant/settings`, {
+        headers: {
+          Authorization: `Bearer ${adminAlphaToken}`,
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        data: {
+          expected_version: alphaSettingsJson.config_version,
+          changes: [
+            {
+              key: 'analysis.model_tier_grants',
+              action: 'set',
+              value: JSON.stringify({ [primaryModelId]: 'summary', [backupModelId]: 'summary' }),
+            },
+          ],
+        },
+      })
+      expect(alphaGrantResp.status(), await alphaGrantResp.text()).toBe(200)
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '分析画布')
       await page.getByRole('button', { name: '新建画布', exact: true }).click()
       const panel = page.getByRole('region', { name: '分析对话' })
@@ -739,7 +764,7 @@ test.describe
       await card.getByRole('button', { name: '暂存此方案' }).click()
       await expect(graph).toContainText('暂存方案对比')
       await card.getByRole('button', { name: '应用到草稿' }).click()
-      await expect(panel).toContainText('已应用到草稿')
+      await expect(panel).toContainText('已应用到工作副本（未覆盖正式版）')
       await page.getByRole('button', { name: '撤销', exact: true }).click()
       await expect(graph).toContainText('从一个数据集开始分析')
       await graph.getByRole('button', { name: '对比暂存方案' }).click()
@@ -751,8 +776,8 @@ test.describe
       const library = page.getByRole('complementary', { name: '节点库' })
       await selectProOptionByText(page, library.getByRole('button', { name: /读取数据集/ }), '员工提案样例')
       await expect(page.getByRole('dialog')).toHaveCount(0)
-      await expect(panel).toContainText('旧提案无法应用')
-      await expect(panel.getByRole('button', { name: '应用到草稿' })).toHaveCount(0)
+      await expect(panel).toContainText('上游已变更，提案已过期，请重新生成')
+      await expect(panel.getByRole('button', { name: '应用到草稿' })).toBeDisabled()
       await expect(graph.locator('.react-flow__node')).toHaveCount(1)
 
       // 回到空图再生成一次。核对浏览器往返后的候选摘要，之前撤销的提案不能关联这次保存。

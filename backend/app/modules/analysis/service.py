@@ -152,6 +152,7 @@ from app.modules.analysis.model_access import (
     resolve_effective_model_access,
     select_qualified_model_candidate,
 )
+from app.modules.analysis.nl_planner import analyze_nl_proposal_question
 from app.modules.analysis.node_evidence import EvidenceContext
 from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.projects_service import (
@@ -303,6 +304,7 @@ __all__ = [
     "access_public_share_link",
     "analysis_snapshot",
     "analysis_snapshot_with_access",
+    "analyze_nl_proposal_question",
     "append_dataset_batch",
     "apply_canvas_three_way_merge",
     "apply_task_to_draft",
