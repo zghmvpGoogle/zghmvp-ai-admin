@@ -113,6 +113,7 @@ def _parse(job: Job, payload: ExcelInspection) -> tuple[Layout, pl.DataFrame]:
 async def inspect(
     ctx: TenantContext,
     db: AsyncSession,
+    platform: AsyncSession,
     limits: Limits,
     payload: ExcelInspection,
     disconnected: Callable[[], Awaitable[bool]],
@@ -121,7 +122,7 @@ async def inspect(
     job = Job(
         replace(limits, timeout_seconds=min(8, limits.timeout_seconds), memory_mb=min(128, limits.memory_mb), threads=1)
     )
-    async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True) as tracker:
+    async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True, platform=platform) as tracker:
         work = asyncio.create_task(tracker.supervise(job, lambda _: _parse(job, payload)))
         try:
             while not work.done():

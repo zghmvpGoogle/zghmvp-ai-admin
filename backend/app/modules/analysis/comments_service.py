@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_project_access
@@ -23,6 +23,7 @@ from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisNodeComment
 from app.db.tenant.employees import Employee
+from app.modules.analysis import collab_service
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.validation import (
     authorized_dependencies,
@@ -223,6 +224,8 @@ async def create_node_comment(
     canvas_id: UUID,
     payload: dto.AnalysisNodeCommentCreate,
     clock: UtcClock,
+    *,
+    platform_engine: AsyncEngine | None = None,
 ) -> dto.AnalysisNodeCommentItem:
     """在指定画布节点发表评论，校验画布读/协作权、节点存在性并写入租户审计日志。"""
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
@@ -263,6 +266,17 @@ async def create_node_comment(
             "node_id": comment.node_id,
             "comment_id": str(comment.id),
         },
+    )
+    await collab_service.notify_comment_mentions(
+        ctx,
+        db,
+        canvas=context.canvas,
+        node_id=comment.node_id,
+        comment_id=comment.id,
+        body=comment.body,
+        platform=platform,
+        platform_engine=platform_engine,
+        now=now,
     )
     names = await _resolve_employee_names(ctx, db, [employee_id])
     item = _to_comment_item(

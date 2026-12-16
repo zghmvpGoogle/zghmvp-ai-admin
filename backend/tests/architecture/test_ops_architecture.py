@@ -186,7 +186,8 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
         "RATE_LIMITED",
         "INTERNAL_ERROR",
         "/etc/nginx/runtime/maintenance.on",
-        '"uri":"$uri"',
+        '"uri":"$logged_uri"',
+        "map $uri $logged_uri {",
         '"~^[A-Za-z0-9._:-]{1,128}$"',
     ):
         assert required in combined, f"Nginx 配置缺失必选项：{required}"
@@ -205,10 +206,10 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
     # 同源部署：禁止在生效配置中输出任何 Access-Control-Allow-* 跨域头（跳过注释行）
     active_lines = "\n".join(line for line in combined.splitlines() if not line.lstrip().startswith("#"))
     assert "Access-Control-Allow-" not in active_lines
-    # 访问日志不得使用含查询串的 $request_uri
+    # 访问日志不得使用含查询串的 $request_uri，且必须使用经外链令牌脱敏后的 $logged_uri
     log_block = nginx_conf.split("log_format json_access", 1)[1].split(";", 1)[0]
     assert "$request_uri" not in log_block
-    assert "$uri" in log_block
+    assert "$logged_uri" in log_block
 
     # 防止 Nginx error_page 继承覆盖陷阱：
     # 凡是局部声明 error_page 503 的 API location 必须显式保留 429/502/504 JSON 处理器

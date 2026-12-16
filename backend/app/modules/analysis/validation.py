@@ -23,7 +23,7 @@ from app.auth.analysis_access import (
     evaluate_project_access,
 )
 from app.auth.authorization import scope_filter_all
-from app.auth.guard import UtcClock, utc_now
+from app.auth.guard import UtcClock, read_clock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
     check_object_access,
@@ -64,7 +64,7 @@ from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.combine import CombinationError
-from app.engine.analytics.execution import Execution
+from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.graph import Address as _Address
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.isolated_plan import Progress, run
@@ -1634,3 +1634,150 @@ async def validate_candidate(
     validation = dto.DraftValidation(nodes=result.nodes, issues=issues, sql_pending=[])
     validation._ports = graph.states
     return row, plan, validation
+
+
+def compute_python_lineage(plan: Plan, parameters: list[Parameter], node_id: str) -> str:
+    """计算 Python/SQL 节点的上游血缘签名；定义无效时抛出标准校验错误。"""
+    try:
+        return lineage(plan, parameters, node_id)
+    except ValueError as exc:
+        raise invalid_plan([Issue(code="invalid_definition", node_id=node_id)]) from exc
+
+
+def stamp_python_confirmation(
+    ctx: TenantContext,
+    node: PythonNode,
+    version: int,
+    clock: UtcClock,
+) -> dict[str, object]:
+    """为当前操作人生成指定版本 Python 节点代码的正式确认签章。"""
+    require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+    return dto.Stamp(
+        version=version,
+        confirmed_code_sha256=digest(node.config.code),
+        confirmed_by=ctx.employee_id,
+        confirmed_at=read_clock(clock),
+    ).model_dump(mode="json")
+
+
+def pending_sql_drafts(plan: Plan, original: Plan | None, known: set[str]) -> list[str]:
+    """识别相对旧版发生变动且涉及 AI 起草来源的 SQL 节点，要求逐项核对确认摘要。"""
+    previous = {n.id: n for n in original.nodes if isinstance(n, SqlNode)} if original else {}
+    pending: list[str] = []
+    for node in plan.nodes:
+        if not isinstance(node, SqlNode):
+            continue
+        before = previous.get(node.id)
+        if before != node and (
+            node.id in known
+            or node.config.code_source == "ai_draft"
+            or (before and before.config.code_source == "ai_draft")
+        ):
+            pending.append(node.id)
+    return pending
+
+
+def resolve_canvas_code_governance(
+    ctx: TenantContext,
+    *,
+    plan: Plan,
+    parameters: list[Parameter],
+    original: Plan | None,
+    existing_parameters: list[Parameter],
+    existing_confirmations: Mapping[str, Any],
+    existing_provenance: Mapping[str, Any],
+    new_version: int,
+    known: set[str],
+    sql_confirmations: Mapping[str, str],
+    clock: UtcClock,
+    auto_stamp_new_user_python: bool,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """统一执行画布保存与三方合并共用的代码节点治理规则。
+
+    覆盖：子流程禁嵌 Python、AI 起草 SQL 人工摘要确认与来源保持、Python 编写权限、
+    AI Python 草稿来源不可篡改、同代码未确认草稿不可改标为用户编写、血缘一致才保留旧确认签章。
+    """
+    old = {n.id: n for n in original.nodes if isinstance(n, PythonNode)} if original else {}
+    confirmations: dict[str, Any] = {}
+    provenance: dict[str, Any] = {}
+    pending_sql = pending_sql_drafts(plan, original, known)
+    if old:
+        require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+    drafts = {
+        digest(n.config.code)
+        for n in old.values()
+        if n.config.code_source == "ai_draft" and n.id not in existing_confirmations
+    }
+    drafts.update(
+        digest(n.config.code)
+        for n in plan.nodes
+        if isinstance(n, PythonNode) and n.config.code_source == "ai_draft" and old.get(n.id) != n
+    )
+    for node in plan.nodes:
+        if isinstance(node, SubflowNode) and subflow_contains_python(node):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "子流程暂不支持内嵌 Python 节点，请在主画布使用顶层 Python 节点并逐项确认",
+            )
+        if isinstance(node, SqlNode) and node.id in pending_sql:
+            if sql_confirmations.get(node.id) != digest(node.config.sql):
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请先核对并确认 SQL 草稿")
+            node.config.code_source = "ai_draft"
+        if isinstance(node, PythonNode):
+            require_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
+            previous = old.get(node.id)
+            if previous != node and node.id in known and node.config.code_source != "ai_draft":
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请保留 AI 起草的 Python 来源并另行确认")
+            provenance[node.id] = (
+                existing_provenance[node.id]
+                if previous == node
+                else dto.PythonProvenance(
+                    version=new_version,
+                    author_account_id=ctx.require_human_account_id(),
+                    code_sha256=digest(node.config.code),
+                    origin=node.config.code_source,
+                ).model_dump(mode="json")
+            )
+            if previous and previous.config.code_source == "ai_draft" and node.config.code_source != "ai_draft":
+                raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
+            if node.config.code_source == "user" and previous is None:
+                if digest(node.config.code) in drafts:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先显式确认相同代码的 Python 草稿")
+                if auto_stamp_new_user_python:
+                    confirmations[node.id] = stamp_python_confirmation(ctx, node, new_version, clock)
+            elif (
+                previous == node
+                and node.id in existing_confirmations
+                and original is not None
+                and compute_python_lineage(original, existing_parameters, node.id)
+                == compute_python_lineage(plan, parameters, node.id)
+            ):
+                confirmations[node.id] = existing_confirmations[node.id]
+    return confirmations, provenance
+
+
+async def validate_canvas_semantics_for_write(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    graph: PlanGraph,
+    parameters: list[Parameter],
+    project_id: UUID | None,
+    box: SecretBox,
+    settings: Settings,
+) -> None:
+    """统一执行画布保存与三方合并的语义、数据源授权、组织匹配权限与结构推演校验。"""
+    views = await authorized_sources(ctx, db, graph, box, settings, project_id=project_id)
+    limits = analysis_limits(ctx)
+    org_lookups, _ = await load_org_match_lookups(
+        ctx,
+        db,
+        platform,
+        graph,
+        max_rows=limits.source_max_rows,
+        structure_only=True,
+        execution_permissions=(ANALYSIS_CANVAS_READ,),
+        raise_on_denied=True,
+    )
+    await evaluate(graph, parameters, None, views, limits, True, [], org_lookups=org_lookups)

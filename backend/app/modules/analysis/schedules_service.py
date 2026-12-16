@@ -86,6 +86,7 @@ from app.engine.analytics.plan import Parameter, Plan, digest
 from app.modules.analysis import (
     derived_service,
     export_service,
+    quotas_service,
     reports_service,
     scope_verify,
 )
@@ -866,6 +867,7 @@ async def create_schedule(
     require_permission(ctx, ANALYSIS_CANVAS_READ)
     require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
     require_permission(ctx, ANALYSIS_DATASET_READ)
+    await quotas_service.enforce_analysis_schedule_quota(db, platform, ctx.tenant_id)
 
     resolved_project_id = await _validate_schedule_target_on_write(
         ctx,
@@ -1146,6 +1148,8 @@ async def resume_schedule(
             detail={"reason": revoke_reason or "owner_permission_revoked"},
         )
 
+    if row.status != AnalysisScheduleStatus.ACTIVE.value:
+        await quotas_service.enforce_analysis_schedule_quota(db, platform, ctx.tenant_id)
     row.status = AnalysisScheduleStatus.ACTIVE.value
     if row.trigger_kind == AnalysisScheduleTriggerKind.CRON.value and row.cron_expr:
         try:

@@ -17,6 +17,11 @@ export interface PlanQuotasFormValues {
   max_concurrent_tasks: string
   ai_monthly_token_quota: string
   ai_requests_per_user_per_minute: string
+  max_analysis_projects: string
+  max_analysis_concurrent_runs: string
+  max_analysis_schedules: string
+  max_analysis_share_links: string
+  analysis_history_retention_days: string
 }
 
 export interface PlanFormValues {
@@ -53,6 +58,11 @@ export function buildDefaultPlanFormValues(): PlanFormValues {
       max_concurrent_tasks: String(PLAN_QUOTA_SPEC_MAP.max_concurrent_tasks.defaultValue),
       ai_monthly_token_quota: String(PLAN_QUOTA_SPEC_MAP.ai_monthly_token_quota.defaultValue),
       ai_requests_per_user_per_minute: String(PLAN_QUOTA_SPEC_MAP.ai_requests_per_user_per_minute.defaultValue),
+      max_analysis_projects: String(PLAN_QUOTA_SPEC_MAP.max_analysis_projects.defaultValue),
+      max_analysis_concurrent_runs: String(PLAN_QUOTA_SPEC_MAP.max_analysis_concurrent_runs.defaultValue),
+      max_analysis_schedules: String(PLAN_QUOTA_SPEC_MAP.max_analysis_schedules.defaultValue),
+      max_analysis_share_links: String(PLAN_QUOTA_SPEC_MAP.max_analysis_share_links.defaultValue),
+      analysis_history_retention_days: String(PLAN_QUOTA_SPEC_MAP.analysis_history_retention_days.defaultValue),
     },
   }
 }
@@ -68,6 +78,11 @@ export function buildPlanFormValuesFromDetail(detail: PlanDetailResponse): PlanF
       max_concurrent_tasks: String(detail.quotas.max_concurrent_tasks),
       ai_monthly_token_quota: String(detail.quotas.ai_monthly_token_quota),
       ai_requests_per_user_per_minute: String(detail.quotas.ai_requests_per_user_per_minute),
+      max_analysis_projects: String(detail.quotas.max_analysis_projects),
+      max_analysis_concurrent_runs: String(detail.quotas.max_analysis_concurrent_runs),
+      max_analysis_schedules: String(detail.quotas.max_analysis_schedules),
+      max_analysis_share_links: String(detail.quotas.max_analysis_share_links),
+      analysis_history_retention_days: String(detail.quotas.analysis_history_retention_days),
     },
   }
 }
@@ -129,6 +144,17 @@ export function createPlanFormResolver(mode: PlanFormMode): Resolver<PlanFormVal
       ai_requests_per_user_per_minute:
         parsedQuotas.ai_requests_per_user_per_minute ??
         PLAN_QUOTA_SPEC_MAP.ai_requests_per_user_per_minute.defaultValue,
+      max_analysis_projects:
+        parsedQuotas.max_analysis_projects ?? PLAN_QUOTA_SPEC_MAP.max_analysis_projects.defaultValue,
+      max_analysis_concurrent_runs:
+        parsedQuotas.max_analysis_concurrent_runs ?? PLAN_QUOTA_SPEC_MAP.max_analysis_concurrent_runs.defaultValue,
+      max_analysis_schedules:
+        parsedQuotas.max_analysis_schedules ?? PLAN_QUOTA_SPEC_MAP.max_analysis_schedules.defaultValue,
+      max_analysis_share_links:
+        parsedQuotas.max_analysis_share_links ?? PLAN_QUOTA_SPEC_MAP.max_analysis_share_links.defaultValue,
+      analysis_history_retention_days:
+        parsedQuotas.analysis_history_retention_days ??
+        PLAN_QUOTA_SPEC_MAP.analysis_history_retention_days.defaultValue,
     }
 
     const zodResult =
@@ -220,6 +246,11 @@ export function buildCreatePlanPayload(values: PlanFormValues): CreatePlanReques
       max_concurrent_tasks: Number(values.quotas.max_concurrent_tasks.trim()),
       ai_monthly_token_quota: Number(values.quotas.ai_monthly_token_quota.trim()),
       ai_requests_per_user_per_minute: Number(values.quotas.ai_requests_per_user_per_minute.trim()),
+      max_analysis_projects: Number(values.quotas.max_analysis_projects.trim()),
+      max_analysis_concurrent_runs: Number(values.quotas.max_analysis_concurrent_runs.trim()),
+      max_analysis_schedules: Number(values.quotas.max_analysis_schedules.trim()),
+      max_analysis_share_links: Number(values.quotas.max_analysis_share_links.trim()),
+      analysis_history_retention_days: Number(values.quotas.analysis_history_retention_days.trim()),
     },
   }
 }
@@ -234,6 +265,11 @@ export function buildUpdatePlanPayload(values: PlanFormValues, version: number):
       max_concurrent_tasks: Number(values.quotas.max_concurrent_tasks.trim()),
       ai_monthly_token_quota: Number(values.quotas.ai_monthly_token_quota.trim()),
       ai_requests_per_user_per_minute: Number(values.quotas.ai_requests_per_user_per_minute.trim()),
+      max_analysis_projects: Number(values.quotas.max_analysis_projects.trim()),
+      max_analysis_concurrent_runs: Number(values.quotas.max_analysis_concurrent_runs.trim()),
+      max_analysis_schedules: Number(values.quotas.max_analysis_schedules.trim()),
+      max_analysis_share_links: Number(values.quotas.max_analysis_share_links.trim()),
+      analysis_history_retention_days: Number(values.quotas.analysis_history_retention_days.trim()),
     },
     version,
   }

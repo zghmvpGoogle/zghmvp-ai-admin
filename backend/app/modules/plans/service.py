@@ -44,6 +44,11 @@ def _to_plan_quotas(plan: Plan) -> PlanQuotas:
         max_concurrent_tasks=plan.max_concurrent_tasks,
         ai_monthly_token_quota=plan.ai_monthly_token_quota,
         ai_requests_per_user_per_minute=plan.ai_requests_per_user_per_minute,
+        max_analysis_projects=plan.max_analysis_projects,
+        max_analysis_concurrent_runs=plan.max_analysis_concurrent_runs,
+        max_analysis_schedules=plan.max_analysis_schedules,
+        max_analysis_share_links=plan.max_analysis_share_links,
+        analysis_history_retention_days=plan.analysis_history_retention_days,
     )
 
 
@@ -270,6 +275,11 @@ async def create_plan(
         max_concurrent_tasks=payload.quotas.max_concurrent_tasks,
         ai_monthly_token_quota=payload.quotas.ai_monthly_token_quota,
         ai_requests_per_user_per_minute=payload.quotas.ai_requests_per_user_per_minute,
+        max_analysis_projects=payload.quotas.max_analysis_projects,
+        max_analysis_concurrent_runs=payload.quotas.max_analysis_concurrent_runs,
+        max_analysis_schedules=payload.quotas.max_analysis_schedules,
+        max_analysis_share_links=payload.quotas.max_analysis_share_links,
+        analysis_history_retention_days=payload.quotas.analysis_history_retention_days,
         version=1,
         created_at=now,
         updated_at=now,
@@ -303,6 +313,11 @@ async def create_plan(
             "max_concurrent_tasks": plan.max_concurrent_tasks,
             "ai_monthly_token_quota": plan.ai_monthly_token_quota,
             "ai_requests_per_user_per_minute": plan.ai_requests_per_user_per_minute,
+            "max_analysis_projects": plan.max_analysis_projects,
+            "max_analysis_concurrent_runs": plan.max_analysis_concurrent_runs,
+            "max_analysis_schedules": plan.max_analysis_schedules,
+            "max_analysis_share_links": plan.max_analysis_share_links,
+            "analysis_history_retention_days": plan.analysis_history_retention_days,
         },
     )
     result = _to_plan_detail(plan, tenant_count=0)
@@ -348,6 +363,11 @@ async def update_plan(
     plan.max_concurrent_tasks = payload.quotas.max_concurrent_tasks
     plan.ai_monthly_token_quota = payload.quotas.ai_monthly_token_quota
     plan.ai_requests_per_user_per_minute = payload.quotas.ai_requests_per_user_per_minute
+    plan.max_analysis_projects = payload.quotas.max_analysis_projects
+    plan.max_analysis_concurrent_runs = payload.quotas.max_analysis_concurrent_runs
+    plan.max_analysis_schedules = payload.quotas.max_analysis_schedules
+    plan.max_analysis_share_links = payload.quotas.max_analysis_share_links
+    plan.analysis_history_retention_days = payload.quotas.analysis_history_retention_days
     plan.version = previous_version + 1
     plan.updated_at = read_clock(clock)
     flag_modified(plan, "updated_at")
@@ -375,6 +395,11 @@ async def update_plan(
             "max_concurrent_tasks": plan.max_concurrent_tasks,
             "ai_monthly_token_quota": plan.ai_monthly_token_quota,
             "ai_requests_per_user_per_minute": plan.ai_requests_per_user_per_minute,
+            "max_analysis_projects": plan.max_analysis_projects,
+            "max_analysis_concurrent_runs": plan.max_analysis_concurrent_runs,
+            "max_analysis_schedules": plan.max_analysis_schedules,
+            "max_analysis_share_links": plan.max_analysis_share_links,
+            "analysis_history_retention_days": plan.analysis_history_retention_days,
         },
     )
     result = _to_plan_detail(plan, tenant_count=tenant_count)

@@ -15,6 +15,7 @@ import json
 import logging
 import re
 import secrets
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -42,8 +43,10 @@ from tests.fixtures.permission_matrix_sample import (
 OPENAPI_PATH = BACKEND_DIR / "openapi.json"
 _PATH_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
-# v1 签定公开路由精确白名单（#132 明确锁定，不得放宽）
-SIGNED_PUBLIC_OPERATIONS = frozenset({"login", "refreshSession", "getHealth", "getHealthReady"})
+# v1/v3 签定公开路由精确白名单（#132 + Q47 签定公开外链路由锁定，不得放宽）
+SIGNED_PUBLIC_OPERATIONS = frozenset(
+    {"login", "refreshSession", "getHealth", "getHealthReady", "getPublicAnalysisShare"}
+)
 
 # 租户配置类固定键参数（按租户会话隔离而非对象 UUID）
 _TENANT_SCOPED_KEY_PARAMS = frozenset({"provider_code", "scene"})
@@ -80,6 +83,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "publish_version",
         "report_id",
         "result_id",
+        "review_id",
         "role_id",
         "rule_id",
         "rule_set_id",
@@ -87,6 +91,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "schedule_id",
         "service_account_id",
         "session_id",
+        "share_link_id",
         "source_id",
         "source_type",
         "subflow_id",
@@ -225,6 +230,56 @@ def _build_minimal_payload(
         "executeAnalysisCanvas": {"version": 1},
         "createAnalysisExport": {"version": 1, "node_id": "root", "port": "output", "export_format": "xlsx"},
         "verifyAnalysisExport": {},
+        "heartbeatCanvasPresence": {"base_version": 1, "action": "heartbeat", "focused_node_id": "root"},
+        "previewCanvasThreeWayMerge": {
+            "base_version": 1,
+            "local_definition": {
+                "schema_version": 2,
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "dataset",
+                        "config_version": 1,
+                        "config": {"dataset_id": tenant_b_ids["dataset_id"]},
+                    }
+                ],
+                "edges": [],
+            },
+        },
+        "applyCanvasThreeWayMerge": {
+            "base_version": 1,
+            "expected_server_version": 1,
+            "local_definition": {
+                "schema_version": 2,
+                "nodes": [
+                    {
+                        "id": "root",
+                        "type": "dataset",
+                        "config_version": 1,
+                        "config": {"dataset_id": tenant_b_ids["dataset_id"]},
+                    }
+                ],
+                "edges": [],
+            },
+            "resolutions": {},
+        },
+        "createAnalysisDeliverableReview": {
+            "target_kind": "canvas",
+            "target_id": tenant_b_ids["canvas_id"],
+            "summary": "跨租户探测审核",
+        },
+        "decideAnalysisDeliverableReview": {
+            "decision": "approved",
+            "decision_note": "跨租户探测",
+            "expected_version": 1,
+        },
+        "createAnalysisShareLink": {
+            "target_kind": "report_snapshot",
+            "target_id": tenant_b_ids["report_id"],
+            "target_version": 1,
+            "expires_at": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
+        },
+        "revokeAnalysisShareLink": {"reason": "跨租户探测撤销"},
         "rollbackCanvasVersion": {"expected_version": 1, "target_version": 1},
         "createAnalysisRuleSet": {
             "name": "跨租户探测规则集",
@@ -867,6 +922,54 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert auto_resp.status_code == 200, auto_resp.text
                 tb_task_id = auto_resp.json()["id"]
 
+                canary_deliv_review = f"CANARY_TB_DELIV_REV_{uuid4().hex[:8]}"
+                deliv_rev_resp = client.post(
+                    "/api/v1/tenant/analysis/reviews",
+                    headers=tb_headers,
+                    json={
+                        "target_kind": "canvas",
+                        "target_id": tb_file_canvas_id,
+                        "summary": canary_deliv_review,
+                    },
+                )
+                assert deliv_rev_resp.status_code == 200, deliv_rev_resp.text
+                tb_review_id = deliv_rev_resp.json()["id"]
+
+                tb_cfg_resp = client.get("/api/v1/tenant/settings", headers=tb_headers)
+                assert tb_cfg_resp.status_code == 200, tb_cfg_resp.text
+                tb_cfg_ver = tb_cfg_resp.json()["config_version"]
+                tb_enable_share = client.put(
+                    "/api/v1/tenant/settings",
+                    headers=tb_headers,
+                    json={
+                        "expected_version": tb_cfg_ver,
+                        "changes": [
+                            {
+                                "key": "analysis.external_sharing_modes",
+                                "action": "set",
+                                "value": "link",
+                            }
+                        ],
+                    },
+                )
+                assert tb_enable_share.status_code == 200, tb_enable_share.text
+
+                canary_share_title = f"CANARY_TB_SHARE_{uuid4().hex[:8]}"
+                share_resp = client.post(
+                    "/api/v1/tenant/analysis/share-links",
+                    headers=tb_headers,
+                    json={
+                        "target_kind": "report_snapshot",
+                        "target_id": tb_report_id,
+                        "target_version": 1,
+                        "title": canary_share_title,
+                        "expires_at": (datetime.now(UTC) + timedelta(days=7)).isoformat(),
+                    },
+                )
+                assert share_resp.status_code == 200, share_resp.text
+                tb_share_link_id = share_resp.json()["item"]["id"]
+                tb_share_token = share_resp.json()["share_token"]
+
                 tenant_b_ids: dict[str, str] = {
                     "canvas_id": tb_canvas_id,
                     "comment_id": tb_comment_id,
@@ -897,6 +1000,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "publish_version": "1",
                     "report_id": tb_report_id,
                     "result_id": str(uuid4()),
+                    "review_id": tb_review_id,
                     "role_id": tb_role_id,
                     "rule_id": str(uuid4()),
                     "rule_set_id": tb_rule_set_id,
@@ -904,6 +1008,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "schedule_id": tb_schedule_id,
                     "service_account_id": tb_sa_id,
                     "session_id": tb_session_id,
+                    "share_link_id": tb_share_link_id,
                     "source_id": str(uuid4()),
                     "source_type": "direct_grant",
                     "subflow_id": tb_subflow_id,
@@ -947,6 +1052,11 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_schedule,
                     tb_task_id,
                     canary_auto_goal,
+                    tb_review_id,
+                    canary_deliv_review,
+                    tb_share_link_id,
+                    canary_share_title,
+                    tb_share_token,
                     "乙方专属画布",
                     "乙方导出画布",
                     tb_dataset_id,

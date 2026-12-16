@@ -43,6 +43,11 @@ from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, Pla
 from app.db.platform.plans import (
     DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
     DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
+    DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
+    DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+    DEFAULT_MAX_ANALYSIS_PROJECTS,
+    DEFAULT_MAX_ANALYSIS_SCHEDULES,
+    DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
     DEFAULT_MAX_CONCURRENT_TASKS,
     DEFAULT_MAX_USERS,
     DEFAULT_STORAGE_QUOTA_GB,
@@ -221,6 +226,11 @@ def test_create_plan_defaults_custom_quotas_and_audit(
         "max_concurrent_tasks": DEFAULT_MAX_CONCURRENT_TASKS,
         "ai_monthly_token_quota": DEFAULT_AI_MONTHLY_TOKEN_QUOTA,
         "ai_requests_per_user_per_minute": DEFAULT_AI_REQUESTS_PER_USER_PER_MINUTE,
+        "max_analysis_projects": DEFAULT_MAX_ANALYSIS_PROJECTS,
+        "max_analysis_concurrent_runs": DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+        "max_analysis_schedules": DEFAULT_MAX_ANALYSIS_SCHEDULES,
+        "max_analysis_share_links": DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
+        "analysis_history_retention_days": DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
     }
     plan_id = UUID(data["plan_id"])
 
@@ -253,6 +263,11 @@ def test_create_plan_defaults_custom_quotas_and_audit(
         "max_concurrent_tasks": 5,
         "ai_monthly_token_quota": 5_000_000,
         "ai_requests_per_user_per_minute": 10,
+        "max_analysis_projects": DEFAULT_MAX_ANALYSIS_PROJECTS,
+        "max_analysis_concurrent_runs": DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+        "max_analysis_schedules": DEFAULT_MAX_ANALYSIS_SCHEDULES,
+        "max_analysis_share_links": DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
+        "analysis_history_retention_days": DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
     }
 
     # 2) 仅传部分 quotas 字段 -> 未传项自动填默认值
@@ -269,6 +284,11 @@ def test_create_plan_defaults_custom_quotas_and_audit(
         "max_concurrent_tasks": 5,
         "ai_monthly_token_quota": 5_000_000,
         "ai_requests_per_user_per_minute": 10,
+        "max_analysis_projects": DEFAULT_MAX_ANALYSIS_PROJECTS,
+        "max_analysis_concurrent_runs": DEFAULT_MAX_ANALYSIS_CONCURRENT_RUNS,
+        "max_analysis_schedules": DEFAULT_MAX_ANALYSIS_SCHEDULES,
+        "max_analysis_share_links": DEFAULT_MAX_ANALYSIS_SHARE_LINKS,
+        "analysis_history_retention_days": DEFAULT_ANALYSIS_HISTORY_RETENTION_DAYS,
     }
 
     # 3) 下界与上界合法边界值

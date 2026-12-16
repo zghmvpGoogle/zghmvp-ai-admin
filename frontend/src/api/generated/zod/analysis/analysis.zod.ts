@@ -10902,3 +10902,724 @@ export const GetAnalysisAutonomousBudgetDefaultResponse = zod.object({
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
 })
 
+/**
+ * @summary 查看画布当前在线协作者状态与节点软锁
+ */
+export const GetCanvasPresenceParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const getCanvasPresence200ResponseServerVersionMin = 1;
+
+export const getCanvasPresence200ResponseTtlSecondsMin = 1;
+
+export const getCanvasPresence200ResponseItemsItemBaseVersionMin = 1;
+
+
+
+export const GetCanvasPresence200Response = zod.object({
+  "canvas_id": zod.uuid().describe('画布编号'),
+  "server_version": zod.int().min(getCanvasPresence200ResponseServerVersionMin).describe('服务端画布当前最新版本号'),
+  "ttl_seconds": zod.int().min(getCanvasPresence200ResponseTtlSecondsMin).describe('在线状态与节点软锁自动过期时间（秒）'),
+  "items": zod.array(zod.object({
+  "employee_id": zod.uuid().describe('在线协作者员工编号'),
+  "display_name": zod.string().describe('协作者展示姓名（超出员工通讯录范围时脱敏显示为「协作者」）'),
+  "is_self": zod.boolean().describe('是否为当前登录员工本人'),
+  "focused_node_id": zod.union([zod.string(),zod.null()]).optional().describe('协作者当前聚焦的节点标识'),
+  "locked_node_id": zod.union([zod.string(),zod.null()]).optional().describe('协作者当前持有软锁的节点标识'),
+  "lock_acquired_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('当前节点软锁获取时间'),
+  "base_version": zod.int().min(getCanvasPresence200ResponseItemsItemBaseVersionMin).describe('协作者本地工作副本所基于的画布版本号'),
+  "last_seen_at": zod.iso.datetime({"offset":true}).describe('协作者最近一次心跳时间'),
+  "expires_at": zod.iso.datetime({"offset":true}).describe('在线状态与软锁自动过期时间')
+}).describe('单个在线协作者的实时状态与节点软锁信息。')).describe('当前有效在线协作者列表')
+}).describe('画布当前在线协作者状态与节点软锁总览响应。')
+
+export const GetCanvasPresenceDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 续期画布在线协作者心跳或申请/释放互斥节点软锁
+ */
+export const HeartbeatCanvasPresenceParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const heartbeatCanvasPresenceBodyBaseVersionDefault = 1;
+export const heartbeatCanvasPresenceBodyBaseVersionMin = 1;
+
+export const heartbeatCanvasPresenceBodyFocusedNodeIdOneMax = 64;
+
+export const heartbeatCanvasPresenceBodyActionDefault = `heartbeat`;
+export const heartbeatCanvasPresenceBodyLockNodeIdOneMax = 64;
+
+
+
+export const HeartbeatCanvasPresenceBody = zod.object({
+  "base_version": zod.int().min(heartbeatCanvasPresenceBodyBaseVersionMin).default(heartbeatCanvasPresenceBodyBaseVersionDefault).describe('客户端当前编辑所基于的画布版本号'),
+  "focused_node_id": zod.union([zod.string().max(heartbeatCanvasPresenceBodyFocusedNodeIdOneMax),zod.null()]).optional().describe('当前选中或聚焦的画布节点标识'),
+  "action": zod.enum(['heartbeat', 'acquire_lock', 'release_lock', 'leave']).default(heartbeatCanvasPresenceBodyActionDefault).describe('协同动作：heartbeat 续期心跳 / acquire_lock 申请节点软锁 / release_lock 释放软锁 / leave 离开画布'),
+  "lock_node_id": zod.union([zod.string().max(heartbeatCanvasPresenceBodyLockNodeIdOneMax),zod.null()]).optional().describe('申请或释放软锁的目标节点标识')
+}).describe('画布实时协同心跳与节点软锁操作请求。')
+
+export const heartbeatCanvasPresence200ResponseServerVersionMin = 1;
+
+export const heartbeatCanvasPresence200ResponseTtlSecondsMin = 1;
+
+export const heartbeatCanvasPresence200ResponseItemsItemBaseVersionMin = 1;
+
+
+
+export const HeartbeatCanvasPresence200Response = zod.object({
+  "canvas_id": zod.uuid().describe('画布编号'),
+  "server_version": zod.int().min(heartbeatCanvasPresence200ResponseServerVersionMin).describe('服务端画布当前最新版本号'),
+  "ttl_seconds": zod.int().min(heartbeatCanvasPresence200ResponseTtlSecondsMin).describe('在线状态与节点软锁自动过期时间（秒）'),
+  "items": zod.array(zod.object({
+  "employee_id": zod.uuid().describe('在线协作者员工编号'),
+  "display_name": zod.string().describe('协作者展示姓名（超出员工通讯录范围时脱敏显示为「协作者」）'),
+  "is_self": zod.boolean().describe('是否为当前登录员工本人'),
+  "focused_node_id": zod.union([zod.string(),zod.null()]).optional().describe('协作者当前聚焦的节点标识'),
+  "locked_node_id": zod.union([zod.string(),zod.null()]).optional().describe('协作者当前持有软锁的节点标识'),
+  "lock_acquired_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('当前节点软锁获取时间'),
+  "base_version": zod.int().min(heartbeatCanvasPresence200ResponseItemsItemBaseVersionMin).describe('协作者本地工作副本所基于的画布版本号'),
+  "last_seen_at": zod.iso.datetime({"offset":true}).describe('协作者最近一次心跳时间'),
+  "expires_at": zod.iso.datetime({"offset":true}).describe('在线状态与软锁自动过期时间')
+}).describe('单个在线协作者的实时状态与节点软锁信息。')).describe('当前有效在线协作者列表')
+}).describe('画布当前在线协作者状态与节点软锁总览响应。')
+
+export const HeartbeatCanvasPresenceDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 基于历史基线版本预览画布三方差异与冲突项
+ */
+export const PreviewCanvasThreeWayMergeParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const previewCanvasThreeWayMergeBodyBaseVersionMin = 1;
+
+export const previewCanvasThreeWayMergeBodyLocalNameOneMax = 80;
+
+
+
+export const PreviewCanvasThreeWayMergeBody = zod.object({
+  "base_version": zod.int().min(previewCanvasThreeWayMergeBodyBaseVersionMin).describe('本地编辑所基于的画布历史基线版本号'),
+  "local_definition": zod.record(zod.string(), zod.unknown()).describe('本地待合并的画布定义 JSON'),
+  "local_name": zod.union([zod.string().max(previewCanvasThreeWayMergeBodyLocalNameOneMax),zod.null()]).optional().describe('可选：本地修改后的画布名称'),
+  "local_parameters": zod.union([zod.array(zod.record(zod.string(), zod.unknown())),zod.null()]).optional().describe('可选：本地修改后的配方参数列表')
+}).describe('画布三方冲突合并预览请求。')
+
+export const previewCanvasThreeWayMerge200ResponseBaseVersionMin = 1;
+
+export const previewCanvasThreeWayMerge200ResponseServerVersionMin = 1;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryAddedNodesMin = 0;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryUpdatedNodesMin = 0;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryRemovedNodesMin = 0;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryAddedEdgesMin = 0;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryUpdatedEdgesMin = 0;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryRemovedEdgesMin = 0;
+
+export const previewCanvasThreeWayMerge200ResponseSummaryConflictCountMin = 0;
+
+
+
+export const PreviewCanvasThreeWayMerge200Response = zod.object({
+  "canvas_id": zod.uuid().describe('画布编号'),
+  "base_version": zod.int().min(previewCanvasThreeWayMerge200ResponseBaseVersionMin).describe('共同历史基线版本号'),
+  "server_version": zod.int().min(previewCanvasThreeWayMerge200ResponseServerVersionMin).describe('服务端当前最新版本号'),
+  "can_auto_merge": zod.boolean().describe('是否零冲突且可直接自动合并'),
+  "conflicts": zod.array(zod.object({
+  "conflict_key": zod.string().describe('确定性冲突唯一键（用于提交合并决议映射）'),
+  "entity_kind": zod.enum(['node', 'edge', 'parameter', 'canvas_meta']).describe('冲突实体类别：node / edge / parameter / canvas_meta'),
+  "entity_id": zod.string().describe('冲突实体标识（节点 ID、连线 ID、参数名或画布属性名）'),
+  "conflict_kind": zod.enum(['node_both_modified', 'node_delete_modify', 'edge_both_modified', 'edge_delete_modify', 'parameter_both_modified', 'parameter_delete_modify', 'name_both_modified']).describe('冲突类型'),
+  "summary": zod.string().describe('面向用户的冲突中文说明'),
+  "base_value": zod.unknown().describe('共同历史基线版本中的值'),
+  "server_value": zod.unknown().describe('服务端最新版本中的值'),
+  "local_value": zod.unknown().describe('本地待合并版本中的值')
+}).describe('单条画布三方合并冲突明细（需要人工选择保留服务端或本地版本）。')).describe('检测到的冲突列表'),
+  "merged_name": zod.string().describe('合并预览后的画布名称'),
+  "merged_definition": zod.record(zod.string(), zod.unknown()).describe('合并预览后的画布定义'),
+  "merged_parameters": zod.array(zod.record(zod.string(), zod.unknown())).describe('合并预览后的配方参数列表'),
+  "summary": zod.object({
+  "added_nodes": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryAddedNodesMin).describe('相对基线新增的节点数量'),
+  "updated_nodes": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryUpdatedNodesMin).describe('相对基线修改的节点数量'),
+  "removed_nodes": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryRemovedNodesMin).describe('相对基线删除的节点数量'),
+  "added_edges": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryAddedEdgesMin).describe('相对基线新增的连线数量'),
+  "updated_edges": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryUpdatedEdgesMin).describe('相对基线修改的连线数量'),
+  "removed_edges": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryRemovedEdgesMin).describe('相对基线删除的连线数量'),
+  "conflict_count": zod.int().min(previewCanvasThreeWayMerge200ResponseSummaryConflictCountMin).describe('检测到的未解决冲突总数')
+}).describe('结构变更与冲突统计摘要')
+}).describe('画布三方冲突合并预览结果。')
+
+export const PreviewCanvasThreeWayMergeDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 按逐项人工冲突决议正式落盘画布三方合并并递增版本
+ */
+export const ApplyCanvasThreeWayMergeParams = zod.object({
+  "canvas_id": zod.uuid()
+})
+
+export const applyCanvasThreeWayMergeBodyBaseVersionMin = 1;
+
+export const applyCanvasThreeWayMergeBodyLocalNameOneMax = 80;
+
+export const applyCanvasThreeWayMergeBodyExpectedServerVersionMin = 1;
+
+
+
+export const ApplyCanvasThreeWayMergeBody = zod.object({
+  "base_version": zod.int().min(applyCanvasThreeWayMergeBodyBaseVersionMin).describe('本地编辑所基于的画布历史基线版本号'),
+  "local_definition": zod.record(zod.string(), zod.unknown()).describe('本地待合并的画布定义 JSON'),
+  "local_name": zod.union([zod.string().max(applyCanvasThreeWayMergeBodyLocalNameOneMax),zod.null()]).optional().describe('可选：本地修改后的画布名称'),
+  "local_parameters": zod.union([zod.array(zod.record(zod.string(), zod.unknown())),zod.null()]).optional().describe('可选：本地修改后的配方参数列表'),
+  "expected_server_version": zod.int().min(applyCanvasThreeWayMergeBodyExpectedServerVersionMin).describe('期望的服务端当前版本号（乐观锁校验）'),
+  "resolutions": zod.record(zod.string(), zod.enum(['use_server', 'use_local'])).optional().describe('逐项冲突的人工裁决映射（conflict_key -> use_server / use_local）'),
+  "sql_confirmations": zod.record(zod.string(), zod.string()).optional().describe('AI 起草 SQL 节点的人工核对确认摘要映射（node_id -> sql_sha256）')
+}).describe('画布三方冲突合并正式落盘请求（带服务端版本乐观锁与逐项冲突裁决）。')
+
+export const applyCanvasThreeWayMerge200ResponseBaseVersionMin = 1;
+
+export const applyCanvasThreeWayMerge200ResponsePreviousServerVersionMin = 1;
+
+export const applyCanvasThreeWayMerge200ResponseMergedVersionMin = 1;
+
+export const applyCanvasThreeWayMerge200ResponseResolvedConflictCountMin = 0;
+
+
+
+export const ApplyCanvasThreeWayMerge200Response = zod.object({
+  "canvas_id": zod.uuid().describe('画布编号'),
+  "base_version": zod.int().min(applyCanvasThreeWayMerge200ResponseBaseVersionMin).describe('共同历史基线版本号'),
+  "previous_server_version": zod.int().min(applyCanvasThreeWayMerge200ResponsePreviousServerVersionMin).describe('合并前的服务端版本号'),
+  "merged_version": zod.int().min(applyCanvasThreeWayMerge200ResponseMergedVersionMin).describe('合并落盘后递增的新版本号'),
+  "resolved_conflict_count": zod.int().min(applyCanvasThreeWayMerge200ResponseResolvedConflictCountMin).describe('本次经人工裁决解决的冲突项数'),
+  "python_confirmations_cleared": zod.boolean().describe('是否因 Python 节点代码或血缘变更清空了旧确认签章'),
+  "merged_name": zod.string().describe('合并落盘后的画布名称'),
+  "merged_definition": zod.record(zod.string(), zod.unknown()).describe('合并落盘后的画布定义'),
+  "merged_parameters": zod.array(zod.record(zod.string(), zod.unknown())).describe('合并落盘后的配方参数列表')
+}).describe('画布三方冲突合并正式落盘结果。')
+
+export const ApplyCanvasThreeWayMergeDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 提交画布/报告/仪表盘成果审核申请（双人防自审并经由 notify 发送通知）
+ */
+export const createAnalysisDeliverableReviewBodySummaryOneMax = 1000;
+
+
+
+export const CreateAnalysisDeliverableReviewBody = zod.object({
+  "target_kind": zod.enum(['canvas', 'report', 'dashboard']).describe('待审核成果类型：canvas 画布 / report 报告 / dashboard 仪表盘'),
+  "target_id": zod.uuid().describe('待审核成果对象编号'),
+  "summary": zod.union([zod.string().max(createAnalysisDeliverableReviewBodySummaryOneMax),zod.null()]).optional().describe('可选：提审说明与重点核查事项'),
+  "reviewer_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('可选：指定复核人本租户员工编号（不得为本人）')
+}).describe('提交分析成果（画布 / 报告 / 仪表盘）审核申请请求。')
+
+export const createAnalysisDeliverableReview200ResponseTargetVersionMin = 1;
+
+export const createAnalysisDeliverableReview200ResponseVersionMin = 1;
+
+
+
+export const CreateAnalysisDeliverableReview200Response = zod.object({
+  "id": zod.uuid().describe('审核工单编号'),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional().describe('所属分析项目编号（独立成果为 null）'),
+  "target_kind": zod.enum(['canvas', 'report', 'dashboard']).describe('成果类型：canvas / report / dashboard'),
+  "target_id": zod.uuid().describe('成果对象编号'),
+  "target_version": zod.int().min(createAnalysisDeliverableReview200ResponseTargetVersionMin).describe('提审时锁定的成果版本号'),
+  "title": zod.string().describe('提审时的成果标题'),
+  "summary": zod.union([zod.string(),zod.null()]).optional().describe('提审说明'),
+  "status": zod.enum(['pending', 'approved', 'changes_requested', 'cancelled']).describe('审核工单状态'),
+  "requester_employee_id": zod.uuid().describe('提交审核人本租户员工编号'),
+  "requester_name": zod.string().describe('提交审核人展示姓名'),
+  "reviewer_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('指定复核人本租户员工编号'),
+  "reviewer_name": zod.union([zod.string(),zod.null()]).optional().describe('指定复核人展示姓名'),
+  "decision_note": zod.union([zod.string(),zod.null()]).optional().describe('审核批注或退回原因'),
+  "decided_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('实际裁决或撤回操作人本租户员工编号'),
+  "decided_by_name": zod.union([zod.string(),zod.null()]).optional().describe('实际裁决或撤回操作人展示姓名'),
+  "decided_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('裁决或撤回时间'),
+  "version": zod.int().min(createAnalysisDeliverableReview200ResponseVersionMin).describe('工单乐观锁版本号'),
+  "can_decide": zod.boolean().describe('当前登录员工是否有权对该工单执行通过/退回裁决'),
+  "can_cancel": zod.boolean().describe('当前登录员工是否有权撤回该工单'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('工单创建时间'),
+  "updated_at": zod.iso.datetime({"offset":true}).describe('工单最近更新时间')
+}).describe('单条分析成果审核工单详情。')
+
+export const CreateAnalysisDeliverableReviewDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看当前用户有权访问的分析成果审核工单列表
+ */
+export const ListAnalysisDeliverableReviewsQueryParams = zod.object({
+  "target_kind": zod.union([zod.enum(['canvas', 'report', 'dashboard']).describe('第四阶段成果审核目标类型枚举（Q52）。'),zod.null()]).optional(),
+  "target_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "status": zod.union([zod.enum(['pending', 'approved', 'changes_requested', 'cancelled']).describe('第四阶段成果审核工单状态枚举（Q52）。'),zod.null()]).optional()
+})
+
+export const listAnalysisDeliverableReviews200ResponseItemsItemTargetVersionMin = 1;
+
+export const listAnalysisDeliverableReviews200ResponseItemsItemVersionMin = 1;
+
+
+
+export const ListAnalysisDeliverableReviews200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid().describe('审核工单编号'),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional().describe('所属分析项目编号（独立成果为 null）'),
+  "target_kind": zod.enum(['canvas', 'report', 'dashboard']).describe('成果类型：canvas / report / dashboard'),
+  "target_id": zod.uuid().describe('成果对象编号'),
+  "target_version": zod.int().min(listAnalysisDeliverableReviews200ResponseItemsItemTargetVersionMin).describe('提审时锁定的成果版本号'),
+  "title": zod.string().describe('提审时的成果标题'),
+  "summary": zod.union([zod.string(),zod.null()]).optional().describe('提审说明'),
+  "status": zod.enum(['pending', 'approved', 'changes_requested', 'cancelled']).describe('审核工单状态'),
+  "requester_employee_id": zod.uuid().describe('提交审核人本租户员工编号'),
+  "requester_name": zod.string().describe('提交审核人展示姓名'),
+  "reviewer_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('指定复核人本租户员工编号'),
+  "reviewer_name": zod.union([zod.string(),zod.null()]).optional().describe('指定复核人展示姓名'),
+  "decision_note": zod.union([zod.string(),zod.null()]).optional().describe('审核批注或退回原因'),
+  "decided_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('实际裁决或撤回操作人本租户员工编号'),
+  "decided_by_name": zod.union([zod.string(),zod.null()]).optional().describe('实际裁决或撤回操作人展示姓名'),
+  "decided_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('裁决或撤回时间'),
+  "version": zod.int().min(listAnalysisDeliverableReviews200ResponseItemsItemVersionMin).describe('工单乐观锁版本号'),
+  "can_decide": zod.boolean().describe('当前登录员工是否有权对该工单执行通过/退回裁决'),
+  "can_cancel": zod.boolean().describe('当前登录员工是否有权撤回该工单'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('工单创建时间'),
+  "updated_at": zod.iso.datetime({"offset":true}).describe('工单最近更新时间')
+}).describe('单条分析成果审核工单详情。')).describe('当前用户有权查看的成果审核工单列表')
+}).describe('分析成果审核工单列表响应。')
+
+export const ListAnalysisDeliverableReviewsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 对分析成果审核工单作出批准、退回修改或撤回裁决
+ */
+export const DecideAnalysisDeliverableReviewParams = zod.object({
+  "review_id": zod.uuid()
+})
+
+export const decideAnalysisDeliverableReviewBodyDecisionNoteOneMax = 1000;
+
+export const decideAnalysisDeliverableReviewBodyExpectedVersionMin = 1;
+
+
+
+export const DecideAnalysisDeliverableReviewBody = zod.object({
+  "decision": zod.enum(['approved', 'changes_requested', 'cancelled']).describe('审核决定：approved 审核通过 / changes_requested 退回修改 / cancelled 撤回申请'),
+  "decision_note": zod.union([zod.string().max(decideAnalysisDeliverableReviewBodyDecisionNoteOneMax),zod.null()]).optional().describe('可选：审核批注或退回原因'),
+  "expected_version": zod.int().min(decideAnalysisDeliverableReviewBodyExpectedVersionMin).describe('工单乐观锁版本号')
+}).describe('对分析成果审核工单作出裁决或撤回请求。')
+
+export const decideAnalysisDeliverableReview200ResponseTargetVersionMin = 1;
+
+export const decideAnalysisDeliverableReview200ResponseVersionMin = 1;
+
+
+
+export const DecideAnalysisDeliverableReview200Response = zod.object({
+  "id": zod.uuid().describe('审核工单编号'),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional().describe('所属分析项目编号（独立成果为 null）'),
+  "target_kind": zod.enum(['canvas', 'report', 'dashboard']).describe('成果类型：canvas / report / dashboard'),
+  "target_id": zod.uuid().describe('成果对象编号'),
+  "target_version": zod.int().min(decideAnalysisDeliverableReview200ResponseTargetVersionMin).describe('提审时锁定的成果版本号'),
+  "title": zod.string().describe('提审时的成果标题'),
+  "summary": zod.union([zod.string(),zod.null()]).optional().describe('提审说明'),
+  "status": zod.enum(['pending', 'approved', 'changes_requested', 'cancelled']).describe('审核工单状态'),
+  "requester_employee_id": zod.uuid().describe('提交审核人本租户员工编号'),
+  "requester_name": zod.string().describe('提交审核人展示姓名'),
+  "reviewer_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('指定复核人本租户员工编号'),
+  "reviewer_name": zod.union([zod.string(),zod.null()]).optional().describe('指定复核人展示姓名'),
+  "decision_note": zod.union([zod.string(),zod.null()]).optional().describe('审核批注或退回原因'),
+  "decided_by_employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('实际裁决或撤回操作人本租户员工编号'),
+  "decided_by_name": zod.union([zod.string(),zod.null()]).optional().describe('实际裁决或撤回操作人展示姓名'),
+  "decided_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('裁决或撤回时间'),
+  "version": zod.int().min(decideAnalysisDeliverableReview200ResponseVersionMin).describe('工单乐观锁版本号'),
+  "can_decide": zod.boolean().describe('当前登录员工是否有权对该工单执行通过/退回裁决'),
+  "can_cancel": zod.boolean().describe('当前登录员工是否有权撤回该工单'),
+  "created_at": zod.iso.datetime({"offset":true}).describe('工单创建时间'),
+  "updated_at": zod.iso.datetime({"offset":true}).describe('工单最近更新时间')
+}).describe('单条分析成果审核工单详情。')
+
+export const DecideAnalysisDeliverableReviewDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 创建默认关闭的外部只读分享链接或受控 iframe 嵌入凭证（明文令牌仅返回一次）
+ */
+export const createAnalysisShareLinkBodyTargetVersionOneMin = 1;
+
+export const createAnalysisShareLinkBodyTitleOneMax = 120;
+
+export const createAnalysisShareLinkBodyMaxViewsOneMin = 1;
+export const createAnalysisShareLinkBodyMaxViewsOneMax = 1000000;
+
+export const createAnalysisShareLinkBodyAllowEmbedDefault = false;
+export const createAnalysisShareLinkBodyFrameAncestorsMax = 10;
+
+
+
+export const CreateAnalysisShareLinkBody = zod.object({
+  "target_kind": zod.enum(['report_snapshot', 'dashboard']).describe('分享目标类型：仅允许 report_snapshot（静态报告快照）或 dashboard（仪表盘）'),
+  "target_id": zod.uuid().describe('目标分析报告编号或仪表盘编号'),
+  "target_version": zod.union([zod.int().min(createAnalysisShareLinkBodyTargetVersionOneMin),zod.null()]).optional().describe('目标版本号：静态报告快照可选指定发布版本（留空默认最新已发布版本）；仪表盘自动绑定当前版本'),
+  "title": zod.union([zod.string().max(createAnalysisShareLinkBodyTitleOneMax),zod.null()]).optional().describe('可选外链展示标题（留空默认采用目标报告快照或仪表盘标题）'),
+  "expires_at": zod.iso.datetime({"offset":true}).describe('外链强制过期时间（必须带时区且晚于当前时间，不得超过租户最长有效天数上限）'),
+  "max_views": zod.union([zod.int().min(createAnalysisShareLinkBodyMaxViewsOneMin).max(createAnalysisShareLinkBodyMaxViewsOneMax),zod.null()]).optional().describe('可选最大访问次数上限（留空表示不限次数，仅受有效期与撤销控制）'),
+  "allow_embed": zod.boolean().default(createAnalysisShareLinkBodyAllowEmbedDefault).describe('是否允许受控 iframe 嵌入（须租户显式开启 embed 且配置 HTTPS frame_ancestors 白名单）'),
+  "frame_ancestors": zod.array(zod.string()).max(createAnalysisShareLinkBodyFrameAncestorsMax).optional().describe('受控 iframe 嵌入允许的 HTTPS 来源域名白名单（allow_embed=true 时必填 1–10 条）')
+}).describe('创建外部只读分享链接或受控 iframe 嵌入凭证请求。')
+
+export const createAnalysisShareLink200ResponseItemTargetVersionMin = 1;
+
+export const createAnalysisShareLink200ResponseItemViewCountMin = 0;
+
+
+
+export const CreateAnalysisShareLink200Response = zod.object({
+  "item": zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "target_kind": zod.enum(['report_snapshot', 'dashboard']).describe('第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。'),
+  "target_id": zod.uuid(),
+  "target_version": zod.int().min(createAnalysisShareLink200ResponseItemTargetVersionMin),
+  "title": zod.string(),
+  "token_prefix": zod.string(),
+  "allow_embed": zod.boolean(),
+  "frame_ancestors": zod.array(zod.string()).optional(),
+  "max_views": zod.union([zod.int(),zod.null()]).optional(),
+  "view_count": zod.int().min(createAnalysisShareLink200ResponseItemViewCountMin),
+  "expires_at": zod.iso.datetime({"offset":true}),
+  "revoked_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "revoke_reason": zod.union([zod.string(),zod.null()]).optional(),
+  "is_active": zod.boolean(),
+  "status": zod.enum(['active', 'expired', 'revoked', 'exhausted']),
+  "creator_employee_id": zod.uuid(),
+  "last_accessed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('外部分享链接管理条目（严禁包含明文令牌或 token_hash）。'),
+  "share_token": zod.string(),
+  "public_path": zod.string(),
+  "api_path": zod.string()
+}).describe('创建外部分享链接响应：明文 share_token 仅在创建当下返回一次，后续列表永不回显。')
+
+export const CreateAnalysisShareLinkDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看当前用户有权管理的外部只读分享链接清单（不含明文令牌与哈希）
+ */
+export const listAnalysisShareLinksQueryIncludeRevokedDefault = true;
+
+export const ListAnalysisShareLinksQueryParams = zod.object({
+  "target_kind": zod.union([zod.enum(['report_snapshot', 'dashboard']).describe('第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。'),zod.null()]).optional(),
+  "target_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "include_revoked": zod.boolean().default(listAnalysisShareLinksQueryIncludeRevokedDefault)
+})
+
+export const listAnalysisShareLinks200ResponseItemsItemTargetVersionMin = 1;
+
+export const listAnalysisShareLinks200ResponseItemsItemViewCountMin = 0;
+
+export const listAnalysisShareLinks200ResponseMaxTtlDaysMin = 1;
+
+
+
+export const ListAnalysisShareLinks200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "target_kind": zod.enum(['report_snapshot', 'dashboard']).describe('第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。'),
+  "target_id": zod.uuid(),
+  "target_version": zod.int().min(listAnalysisShareLinks200ResponseItemsItemTargetVersionMin),
+  "title": zod.string(),
+  "token_prefix": zod.string(),
+  "allow_embed": zod.boolean(),
+  "frame_ancestors": zod.array(zod.string()).optional(),
+  "max_views": zod.union([zod.int(),zod.null()]).optional(),
+  "view_count": zod.int().min(listAnalysisShareLinks200ResponseItemsItemViewCountMin),
+  "expires_at": zod.iso.datetime({"offset":true}),
+  "revoked_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "revoke_reason": zod.union([zod.string(),zod.null()]).optional(),
+  "is_active": zod.boolean(),
+  "status": zod.enum(['active', 'expired', 'revoked', 'exhausted']),
+  "creator_employee_id": zod.uuid(),
+  "last_accessed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('外部分享链接管理条目（严禁包含明文令牌或 token_hash）。')),
+  "sharing_enabled": zod.boolean(),
+  "embed_enabled": zod.boolean(),
+  "max_ttl_days": zod.int().min(listAnalysisShareLinks200ResponseMaxTtlDaysMin)
+}).describe('外部分享链接管理列表与当前租户分享策略生效状态。')
+
+export const ListAnalysisShareLinksDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 即时撤销外部只读分享链接（软撤销并保留访问审计台账）
+ */
+export const RevokeAnalysisShareLinkParams = zod.object({
+  "share_link_id": zod.uuid()
+})
+
+export const revokeAnalysisShareLinkBodyOneReasonOneMax = 200;
+
+
+
+export const RevokeAnalysisShareLinkBody = zod.union([zod.object({
+  "reason": zod.union([zod.string().max(revokeAnalysisShareLinkBodyOneReasonOneMax),zod.null()]).optional().describe('可选撤销原因说明（写入审计与外链状态）')
+}).describe('即时撤销外部只读分享链接请求（只撤销不物理删除，保留访问日志）。'),zod.null()])
+
+export const revokeAnalysisShareLink200ResponseTargetVersionMin = 1;
+
+export const revokeAnalysisShareLink200ResponseViewCountMin = 0;
+
+
+
+export const RevokeAnalysisShareLink200Response = zod.object({
+  "id": zod.uuid(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "target_kind": zod.enum(['report_snapshot', 'dashboard']).describe('第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。'),
+  "target_id": zod.uuid(),
+  "target_version": zod.int().min(revokeAnalysisShareLink200ResponseTargetVersionMin),
+  "title": zod.string(),
+  "token_prefix": zod.string(),
+  "allow_embed": zod.boolean(),
+  "frame_ancestors": zod.array(zod.string()).optional(),
+  "max_views": zod.union([zod.int(),zod.null()]).optional(),
+  "view_count": zod.int().min(revokeAnalysisShareLink200ResponseViewCountMin),
+  "expires_at": zod.iso.datetime({"offset":true}),
+  "revoked_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "revoke_reason": zod.union([zod.string(),zod.null()]).optional(),
+  "is_active": zod.boolean(),
+  "status": zod.enum(['active', 'expired', 'revoked', 'exhausted']),
+  "creator_employee_id": zod.uuid(),
+  "last_accessed_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true}),
+  "updated_at": zod.iso.datetime({"offset":true})
+}).describe('外部分享链接管理条目（严禁包含明文令牌或 token_hash）。')
+
+export const RevokeAnalysisShareLinkDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看指定外链最近访问与拒绝台账（零明文令牌、零明文 IP、零业务行）
+ */
+export const ListAnalysisShareLinkAccessLogsParams = zod.object({
+  "share_link_id": zod.uuid()
+})
+
+export const ListAnalysisShareLinkAccessLogs200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.uuid(),
+  "share_link_id": zod.uuid(),
+  "outcome": zod.enum(['allowed', 'denied']).describe('第四阶段外链访问台账结果枚举（Q47）。'),
+  "denied_reason": zod.union([zod.string(),zod.null()]).optional(),
+  "is_embed": zod.boolean(),
+  "client_ip_hash": zod.union([zod.string(),zod.null()]).optional(),
+  "referer_origin": zod.union([zod.string(),zod.null()]).optional(),
+  "accessed_at": zod.iso.datetime({"offset":true})
+}).describe('单条外链公开访问或拒绝台账（零明文令牌、零明文 IP、零业务行）。'))
+}).describe('指定外链最近访问台账响应（按时间倒序最多 200 条）。')
+
+export const ListAnalysisShareLinkAccessLogsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 查看当前租户商业套餐分析配额、实时用量与多租户公平调度器快照
+ */
+export const getAnalysisQuotas200ResponseMaxAnalysisProjectsMin = 1;
+
+export const getAnalysisQuotas200ResponseMaxAnalysisConcurrentRunsMin = 1;
+
+export const getAnalysisQuotas200ResponseEffectiveConcurrentRunsLimitMin = 1;
+
+export const getAnalysisQuotas200ResponseMaxAnalysisSchedulesMin = 0;
+
+export const getAnalysisQuotas200ResponseMaxAnalysisShareLinksMin = 0;
+
+export const getAnalysisQuotas200ResponseAnalysisHistoryRetentionDaysMin = 7;
+
+export const getAnalysisQuotas200ResponseItemsItemUsedMin = 0;
+
+export const getAnalysisQuotas200ResponseItemsItemLimitMin = 0;
+
+export const getAnalysisQuotas200ResponseItemsItemRemainingMin = 0;
+
+export const getAnalysisQuotas200ResponseFairnessGlobalMaxConcurrentMin = 1;
+
+export const getAnalysisQuotas200ResponseFairnessActiveTotalMin = 0;
+
+export const getAnalysisQuotas200ResponseFairnessQueuedTotalMin = 0;
+
+export const getAnalysisQuotas200ResponseFairnessTenantActiveMin = 0;
+
+export const getAnalysisQuotas200ResponseFairnessTenantQueuedMin = 0;
+
+export const getAnalysisQuotas200ResponseFairnessEffectiveTenantLimitMin = 1;
+
+
+
+export const GetAnalysisQuotas200Response = zod.object({
+  "plan_code": zod.string().describe('租户当前绑定功能套餐编码'),
+  "plan_name": zod.string().describe('租户当前绑定功能套餐名称'),
+  "max_analysis_projects": zod.int().min(getAnalysisQuotas200ResponseMaxAnalysisProjectsMin).describe('套餐允许的活跃分析项目上限'),
+  "max_analysis_concurrent_runs": zod.int().min(getAnalysisQuotas200ResponseMaxAnalysisConcurrentRunsMin).describe('套餐允许的单租户最大并发分析运行数'),
+  "effective_concurrent_runs_limit": zod.int().min(getAnalysisQuotas200ResponseEffectiveConcurrentRunsLimitMin).describe('单租户实际生效并发分析运行上限（取套餐上限与 analysis.concurrent_per_tenant 配置的较小值）'),
+  "max_analysis_schedules": zod.int().min(getAnalysisQuotas200ResponseMaxAnalysisSchedulesMin).describe('套餐允许的启用中后台调度上限'),
+  "max_analysis_share_links": zod.int().min(getAnalysisQuotas200ResponseMaxAnalysisShareLinksMin).describe('套餐允许的有效外部只读分享链接上限'),
+  "analysis_history_retention_days": zod.int().min(getAnalysisQuotas200ResponseAnalysisHistoryRetentionDaysMin).describe('套餐配置的分析历史版本留存天数'),
+  "external_sharing_enabled": zod.boolean().describe('当前租户是否已开启外部只读分享链接能力'),
+  "external_embed_enabled": zod.boolean().describe('当前租户是否已开启受控 iframe 嵌入能力'),
+  "items": zod.array(zod.object({
+  "key": zod.string().describe('配额项稳定键名（analysis_projects / analysis_concurrent_runs / analysis_schedules / analysis_share_links）'),
+  "label": zod.string().describe('配额项中文展示名称'),
+  "used": zod.int().min(getAnalysisQuotas200ResponseItemsItemUsedMin).describe('当前已占用数量'),
+  "limit": zod.int().min(getAnalysisQuotas200ResponseItemsItemLimitMin).describe('当前生效额度上限'),
+  "remaining": zod.int().min(getAnalysisQuotas200ResponseItemsItemRemainingMin).describe('当前剩余可用额度'),
+  "unit": zod.string().describe('计量单位（个 / 条）'),
+  "exceeded": zod.boolean().describe('当前用量是否已达到或超出上限（含上限为 0 的禁用项）')
+}).describe('单项可计数分析资源配额的实时使用情况。')).describe('4 项可计数配额实时用量明细（分析项目、并发运行、后台调度、有效外链）'),
+  "fairness": zod.object({
+  "global_max_concurrent": zod.int().min(getAnalysisQuotas200ResponseFairnessGlobalMaxConcurrentMin).describe('全局并发运行槽位上限'),
+  "active_total": zod.int().min(getAnalysisQuotas200ResponseFairnessActiveTotalMin).describe('进程内全局当前活跃运行数'),
+  "queued_total": zod.int().min(getAnalysisQuotas200ResponseFairnessQueuedTotalMin).describe('进程内全局当前排队等待数'),
+  "tenant_active": zod.int().min(getAnalysisQuotas200ResponseFairnessTenantActiveMin).describe('当前租户进程内活跃运行数'),
+  "tenant_queued": zod.int().min(getAnalysisQuotas200ResponseFairnessTenantQueuedMin).describe('当前租户进程内排队等待数'),
+  "effective_tenant_limit": zod.int().min(getAnalysisQuotas200ResponseFairnessEffectiveTenantLimitMin).describe('当前租户实际生效的并发运行上限')
+}).describe('多租户公平并发调度器当前实时快照')
+}).describe('租户当前商业套餐分析配额、实时用量、外链开关与公平调度器快照汇总（Q54 / Q55）。')
+
+export const GetAnalysisQuotasDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 经由有效限时外链公开只读查看已授权静态报告快照或仪表盘（Q47 默认关闭）
+ */
+export const GetPublicAnalysisShareParams = zod.object({
+  "tenant_code": zod.string(),
+  "token": zod.string()
+})
+
+export const getPublicAnalysisShareQueryEmbedDefault = false;
+
+export const GetPublicAnalysisShareQueryParams = zod.object({
+  "embed": zod.boolean().default(getPublicAnalysisShareQueryEmbedDefault)
+})
+
+export const getPublicAnalysisShare200ResponseTargetVersionMin = 1;
+
+export const getPublicAnalysisShare200ResponseViewCountMin = 1;
+
+export const getPublicAnalysisShare200ResponseReportBlocksItemRowCountDefault = 0;
+export const getPublicAnalysisShare200ResponseReportBlocksItemRowCountMin = 0;
+
+export const getPublicAnalysisShare200ResponseReportBlocksItemSuppressedDefault = false;
+export const getPublicAnalysisShare200ResponseDashboardWidgetsItemRowCountDefault = 0;
+export const getPublicAnalysisShare200ResponseDashboardWidgetsItemRowCountMin = 0;
+
+export const getPublicAnalysisShare200ResponseDashboardWidgetsItemTruncatedDefault = false;
+export const getPublicAnalysisShare200ResponseDashboardWidgetsItemSuppressedDefault = false;
+
+export const GetPublicAnalysisShare200Response = zod.object({
+  "share_link_id": zod.uuid(),
+  "tenant_code": zod.string(),
+  "target_kind": zod.enum(['report_snapshot', 'dashboard']).describe('第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。'),
+  "title": zod.string(),
+  "target_version": zod.int().min(getPublicAnalysisShare200ResponseTargetVersionMin),
+  "allow_embed": zod.boolean(),
+  "expires_at": zod.iso.datetime({"offset":true}),
+  "view_count": zod.int().min(getPublicAnalysisShare200ResponseViewCountMin),
+  "max_views": zod.union([zod.int(),zod.null()]).optional(),
+  "generated_at": zod.iso.datetime({"offset":true}),
+  "provenance_summary": zod.record(zod.string(), zod.unknown()).optional(),
+  "report_content_json": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional(),
+  "report_blocks": zod.array(zod.object({
+  "block_id": zod.string(),
+  "block_type": zod.string(),
+  "title": zod.union([zod.string(),zod.null()]).optional(),
+  "status": zod.enum(['ok', 'suppressed']),
+  "content": zod.union([zod.string(),zod.null()]).optional(),
+  "conclusion_category": zod.union([zod.string(),zod.null()]).optional(),
+  "evidence_note": zod.union([zod.string(),zod.null()]).optional(),
+  "columns": zod.record(zod.string(), zod.string()).optional(),
+  "rows": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "row_count": zod.int().min(getPublicAnalysisShare200ResponseReportBlocksItemRowCountMin).default(getPublicAnalysisShare200ResponseReportBlocksItemRowCountDefault),
+  "suppressed": zod.boolean().default(getPublicAnalysisShare200ResponseReportBlocksItemSuppressedDefault),
+  "metric_definition": zod.record(zod.string(), zod.unknown()).optional(),
+  "chart_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "message": zod.union([zod.string(),zod.null()]).optional()
+}).describe('公开只读静态报告块（剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息）。')).optional(),
+  "dashboard_widgets": zod.array(zod.object({
+  "widget_id": zod.string(),
+  "title": zod.string(),
+  "widget_type": zod.string(),
+  "status": zod.enum(['ok', 'suppressed']),
+  "columns": zod.record(zod.string(), zod.string()).optional(),
+  "rows": zod.array(zod.record(zod.string(), zod.unknown())).optional(),
+  "row_count": zod.int().min(getPublicAnalysisShare200ResponseDashboardWidgetsItemRowCountMin).default(getPublicAnalysisShare200ResponseDashboardWidgetsItemRowCountDefault),
+  "truncated": zod.boolean().default(getPublicAnalysisShare200ResponseDashboardWidgetsItemTruncatedDefault),
+  "suppressed": zod.boolean().default(getPublicAnalysisShare200ResponseDashboardWidgetsItemSuppressedDefault),
+  "metric_summary": zod.record(zod.string(), zod.record(zod.string(), zod.union([zod.string(),zod.int()]))).optional(),
+  "text_content": zod.union([zod.string(),zod.null()]).optional(),
+  "chart_config": zod.record(zod.string(), zod.unknown()).optional(),
+  "position": zod.record(zod.string(), zod.int()).optional(),
+  "message": zod.union([zod.string(),zod.null()]).optional()
+}).describe('公开只读仪表盘组件（剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息）。')).optional()
+}).describe('公开只读分析成果响应：仅返回已授权脱敏/保护后的静态报告快照或仪表盘只读视图。')
+
+export const GetPublicAnalysisShareDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+

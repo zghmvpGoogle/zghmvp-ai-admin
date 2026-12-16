@@ -41,6 +41,21 @@ export const listPlans200ResponseItemsItemQuotasAiMonthlyTokenQuotaMax = 1000000
 export const listPlans200ResponseItemsItemQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const listPlans200ResponseItemsItemQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisProjectsMin = 1;
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisProjectsMax = 10000;
+
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisSchedulesMin = 0;
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisShareLinksMin = 0;
+export const listPlans200ResponseItemsItemQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const listPlans200ResponseItemsItemQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const listPlans200ResponseItemsItemQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 export const listPlans200ResponseItemsItemTenantCountMin = 0;
 
 export const listPlans200ResponseTotalMin = 0;
@@ -63,7 +78,12 @@ export const ListPlans200Response = zod.object({
   "storage_quota_gb": zod.int().min(listPlans200ResponseItemsItemQuotasStorageQuotaGbMin).max(listPlans200ResponseItemsItemQuotasStorageQuotaGbMax).describe('存储空间配额（GB）'),
   "max_concurrent_tasks": zod.int().min(listPlans200ResponseItemsItemQuotasMaxConcurrentTasksMin).max(listPlans200ResponseItemsItemQuotasMaxConcurrentTasksMax).describe('最大并发任务数'),
   "ai_monthly_token_quota": zod.int().min(listPlans200ResponseItemsItemQuotasAiMonthlyTokenQuotaMin).max(listPlans200ResponseItemsItemQuotasAiMonthlyTokenQuotaMax).describe('AI 月度 Token 配额'),
-  "ai_requests_per_user_per_minute": zod.int().min(listPlans200ResponseItemsItemQuotasAiRequestsPerUserPerMinuteMin).max(listPlans200ResponseItemsItemQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限')
+  "ai_requests_per_user_per_minute": zod.int().min(listPlans200ResponseItemsItemQuotasAiRequestsPerUserPerMinuteMin).max(listPlans200ResponseItemsItemQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限'),
+  "max_analysis_projects": zod.int().min(listPlans200ResponseItemsItemQuotasMaxAnalysisProjectsMin).max(listPlans200ResponseItemsItemQuotasMaxAnalysisProjectsMax).describe('最大活跃分析项目数上限'),
+  "max_analysis_concurrent_runs": zod.int().min(listPlans200ResponseItemsItemQuotasMaxAnalysisConcurrentRunsMin).max(listPlans200ResponseItemsItemQuotasMaxAnalysisConcurrentRunsMax).describe('租户最大分析并发运行上限'),
+  "max_analysis_schedules": zod.int().min(listPlans200ResponseItemsItemQuotasMaxAnalysisSchedulesMin).max(listPlans200ResponseItemsItemQuotasMaxAnalysisSchedulesMax).describe('最大启用后台分析调度数上限'),
+  "max_analysis_share_links": zod.int().min(listPlans200ResponseItemsItemQuotasMaxAnalysisShareLinksMin).max(listPlans200ResponseItemsItemQuotasMaxAnalysisShareLinksMax).describe('最大有效外部分享链接数上限'),
+  "analysis_history_retention_days": zod.int().min(listPlans200ResponseItemsItemQuotasAnalysisHistoryRetentionDaysMin).max(listPlans200ResponseItemsItemQuotasAnalysisHistoryRetentionDaysMax).describe('分析画布历史版本留存天数')
 }).describe('套餐 5 项资源配额'),
   "tenant_count": zod.int().min(listPlans200ResponseItemsItemTenantCountMin).describe('已绑定该套餐的租户数量'),
   "updated_at": zod.iso.datetime({"offset":true}).describe('最后更新时间（UTC）')
@@ -122,6 +142,26 @@ export const createPlanBodyQuotasAiRequestsPerUserPerMinuteDefault = 10;
 export const createPlanBodyQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const createPlanBodyQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const createPlanBodyQuotasMaxAnalysisProjectsDefault = 50;
+export const createPlanBodyQuotasMaxAnalysisProjectsMin = 1;
+export const createPlanBodyQuotasMaxAnalysisProjectsMax = 10000;
+
+export const createPlanBodyQuotasMaxAnalysisConcurrentRunsDefault = 6;
+export const createPlanBodyQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const createPlanBodyQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const createPlanBodyQuotasMaxAnalysisSchedulesDefault = 20;
+export const createPlanBodyQuotasMaxAnalysisSchedulesMin = 0;
+export const createPlanBodyQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const createPlanBodyQuotasMaxAnalysisShareLinksDefault = 20;
+export const createPlanBodyQuotasMaxAnalysisShareLinksMin = 0;
+export const createPlanBodyQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const createPlanBodyQuotasAnalysisHistoryRetentionDaysDefault = 90;
+export const createPlanBodyQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const createPlanBodyQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 
 
 export const CreatePlanBody = zod.object({
@@ -133,7 +173,12 @@ export const CreatePlanBody = zod.object({
   "storage_quota_gb": zod.int().min(createPlanBodyQuotasStorageQuotaGbMin).max(createPlanBodyQuotasStorageQuotaGbMax).default(createPlanBodyQuotasStorageQuotaGbDefault).describe('存储空间配额（GB，1–10240，默认 10）'),
   "max_concurrent_tasks": zod.int().min(createPlanBodyQuotasMaxConcurrentTasksMin).max(createPlanBodyQuotasMaxConcurrentTasksMax).default(createPlanBodyQuotasMaxConcurrentTasksDefault).describe('最大并发任务数（1–50，默认 5）'),
   "ai_monthly_token_quota": zod.int().min(createPlanBodyQuotasAiMonthlyTokenQuotaMin).max(createPlanBodyQuotasAiMonthlyTokenQuotaMax).default(createPlanBodyQuotasAiMonthlyTokenQuotaDefault).describe('AI 月度 Token 配额（0–10000000000，默认 5000000）'),
-  "ai_requests_per_user_per_minute": zod.int().min(createPlanBodyQuotasAiRequestsPerUserPerMinuteMin).max(createPlanBodyQuotasAiRequestsPerUserPerMinuteMax).default(createPlanBodyQuotasAiRequestsPerUserPerMinuteDefault).describe('单用户每分钟 AI 请求上限（1–600，默认 10）')
+  "ai_requests_per_user_per_minute": zod.int().min(createPlanBodyQuotasAiRequestsPerUserPerMinuteMin).max(createPlanBodyQuotasAiRequestsPerUserPerMinuteMax).default(createPlanBodyQuotasAiRequestsPerUserPerMinuteDefault).describe('单用户每分钟 AI 请求上限（1–600，默认 10）'),
+  "max_analysis_projects": zod.int().min(createPlanBodyQuotasMaxAnalysisProjectsMin).max(createPlanBodyQuotasMaxAnalysisProjectsMax).default(createPlanBodyQuotasMaxAnalysisProjectsDefault).describe('最大活跃分析项目数上限（1–10000，默认 50）'),
+  "max_analysis_concurrent_runs": zod.int().min(createPlanBodyQuotasMaxAnalysisConcurrentRunsMin).max(createPlanBodyQuotasMaxAnalysisConcurrentRunsMax).default(createPlanBodyQuotasMaxAnalysisConcurrentRunsDefault).describe('租户最大分析并发运行上限（1–100，默认 6）'),
+  "max_analysis_schedules": zod.int().min(createPlanBodyQuotasMaxAnalysisSchedulesMin).max(createPlanBodyQuotasMaxAnalysisSchedulesMax).default(createPlanBodyQuotasMaxAnalysisSchedulesDefault).describe('最大启用后台分析调度数上限（0–1000，默认 20）'),
+  "max_analysis_share_links": zod.int().min(createPlanBodyQuotasMaxAnalysisShareLinksMin).max(createPlanBodyQuotasMaxAnalysisShareLinksMax).default(createPlanBodyQuotasMaxAnalysisShareLinksDefault).describe('最大有效外部只读分享链接数上限（0–1000，默认 20）'),
+  "analysis_history_retention_days": zod.int().min(createPlanBodyQuotasAnalysisHistoryRetentionDaysMin).max(createPlanBodyQuotasAnalysisHistoryRetentionDaysMax).default(createPlanBodyQuotasAnalysisHistoryRetentionDaysDefault).describe('分析画布历史版本留存天数（7–3650，默认 90）')
 }).optional().describe('套餐资源配额（不传或省略部分字段时按默认值预填）')
 }).describe('新建功能套餐请求体。')
 
@@ -154,6 +199,21 @@ export const createPlan201ResponseQuotasAiMonthlyTokenQuotaMax = 10000000000;
 export const createPlan201ResponseQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const createPlan201ResponseQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const createPlan201ResponseQuotasMaxAnalysisProjectsMin = 1;
+export const createPlan201ResponseQuotasMaxAnalysisProjectsMax = 10000;
+
+export const createPlan201ResponseQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const createPlan201ResponseQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const createPlan201ResponseQuotasMaxAnalysisSchedulesMin = 0;
+export const createPlan201ResponseQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const createPlan201ResponseQuotasMaxAnalysisShareLinksMin = 0;
+export const createPlan201ResponseQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const createPlan201ResponseQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const createPlan201ResponseQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 export const createPlan201ResponseTenantCountMin = 0;
 
 export const createPlan201ResponseVersionMin = 1;
@@ -171,7 +231,12 @@ export const CreatePlan201Response = zod.object({
   "storage_quota_gb": zod.int().min(createPlan201ResponseQuotasStorageQuotaGbMin).max(createPlan201ResponseQuotasStorageQuotaGbMax).describe('存储空间配额（GB）'),
   "max_concurrent_tasks": zod.int().min(createPlan201ResponseQuotasMaxConcurrentTasksMin).max(createPlan201ResponseQuotasMaxConcurrentTasksMax).describe('最大并发任务数'),
   "ai_monthly_token_quota": zod.int().min(createPlan201ResponseQuotasAiMonthlyTokenQuotaMin).max(createPlan201ResponseQuotasAiMonthlyTokenQuotaMax).describe('AI 月度 Token 配额'),
-  "ai_requests_per_user_per_minute": zod.int().min(createPlan201ResponseQuotasAiRequestsPerUserPerMinuteMin).max(createPlan201ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限')
+  "ai_requests_per_user_per_minute": zod.int().min(createPlan201ResponseQuotasAiRequestsPerUserPerMinuteMin).max(createPlan201ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限'),
+  "max_analysis_projects": zod.int().min(createPlan201ResponseQuotasMaxAnalysisProjectsMin).max(createPlan201ResponseQuotasMaxAnalysisProjectsMax).describe('最大活跃分析项目数上限'),
+  "max_analysis_concurrent_runs": zod.int().min(createPlan201ResponseQuotasMaxAnalysisConcurrentRunsMin).max(createPlan201ResponseQuotasMaxAnalysisConcurrentRunsMax).describe('租户最大分析并发运行上限'),
+  "max_analysis_schedules": zod.int().min(createPlan201ResponseQuotasMaxAnalysisSchedulesMin).max(createPlan201ResponseQuotasMaxAnalysisSchedulesMax).describe('最大启用后台分析调度数上限'),
+  "max_analysis_share_links": zod.int().min(createPlan201ResponseQuotasMaxAnalysisShareLinksMin).max(createPlan201ResponseQuotasMaxAnalysisShareLinksMax).describe('最大有效外部分享链接数上限'),
+  "analysis_history_retention_days": zod.int().min(createPlan201ResponseQuotasAnalysisHistoryRetentionDaysMin).max(createPlan201ResponseQuotasAnalysisHistoryRetentionDaysMax).describe('分析画布历史版本留存天数')
 }).describe('套餐 5 项资源配额'),
   "tenant_count": zod.int().min(createPlan201ResponseTenantCountMin).describe('已绑定该套餐的租户数量'),
   "updated_at": zod.iso.datetime({"offset":true}).describe('最后更新时间（UTC）'),
@@ -258,6 +323,21 @@ export const getPlan200ResponseQuotasAiMonthlyTokenQuotaMax = 10000000000;
 export const getPlan200ResponseQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const getPlan200ResponseQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const getPlan200ResponseQuotasMaxAnalysisProjectsMin = 1;
+export const getPlan200ResponseQuotasMaxAnalysisProjectsMax = 10000;
+
+export const getPlan200ResponseQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const getPlan200ResponseQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const getPlan200ResponseQuotasMaxAnalysisSchedulesMin = 0;
+export const getPlan200ResponseQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const getPlan200ResponseQuotasMaxAnalysisShareLinksMin = 0;
+export const getPlan200ResponseQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const getPlan200ResponseQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const getPlan200ResponseQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 export const getPlan200ResponseTenantCountMin = 0;
 
 export const getPlan200ResponseVersionMin = 1;
@@ -275,7 +355,12 @@ export const GetPlan200Response = zod.object({
   "storage_quota_gb": zod.int().min(getPlan200ResponseQuotasStorageQuotaGbMin).max(getPlan200ResponseQuotasStorageQuotaGbMax).describe('存储空间配额（GB）'),
   "max_concurrent_tasks": zod.int().min(getPlan200ResponseQuotasMaxConcurrentTasksMin).max(getPlan200ResponseQuotasMaxConcurrentTasksMax).describe('最大并发任务数'),
   "ai_monthly_token_quota": zod.int().min(getPlan200ResponseQuotasAiMonthlyTokenQuotaMin).max(getPlan200ResponseQuotasAiMonthlyTokenQuotaMax).describe('AI 月度 Token 配额'),
-  "ai_requests_per_user_per_minute": zod.int().min(getPlan200ResponseQuotasAiRequestsPerUserPerMinuteMin).max(getPlan200ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限')
+  "ai_requests_per_user_per_minute": zod.int().min(getPlan200ResponseQuotasAiRequestsPerUserPerMinuteMin).max(getPlan200ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限'),
+  "max_analysis_projects": zod.int().min(getPlan200ResponseQuotasMaxAnalysisProjectsMin).max(getPlan200ResponseQuotasMaxAnalysisProjectsMax).describe('最大活跃分析项目数上限'),
+  "max_analysis_concurrent_runs": zod.int().min(getPlan200ResponseQuotasMaxAnalysisConcurrentRunsMin).max(getPlan200ResponseQuotasMaxAnalysisConcurrentRunsMax).describe('租户最大分析并发运行上限'),
+  "max_analysis_schedules": zod.int().min(getPlan200ResponseQuotasMaxAnalysisSchedulesMin).max(getPlan200ResponseQuotasMaxAnalysisSchedulesMax).describe('最大启用后台分析调度数上限'),
+  "max_analysis_share_links": zod.int().min(getPlan200ResponseQuotasMaxAnalysisShareLinksMin).max(getPlan200ResponseQuotasMaxAnalysisShareLinksMax).describe('最大有效外部分享链接数上限'),
+  "analysis_history_retention_days": zod.int().min(getPlan200ResponseQuotasAnalysisHistoryRetentionDaysMin).max(getPlan200ResponseQuotasAnalysisHistoryRetentionDaysMax).describe('分析画布历史版本留存天数')
 }).describe('套餐 5 项资源配额'),
   "tenant_count": zod.int().min(getPlan200ResponseTenantCountMin).describe('已绑定该套餐的租户数量'),
   "updated_at": zod.iso.datetime({"offset":true}).describe('最后更新时间（UTC）'),
@@ -337,6 +422,26 @@ export const updatePlanBodyQuotasAiRequestsPerUserPerMinuteDefault = 10;
 export const updatePlanBodyQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const updatePlanBodyQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const updatePlanBodyQuotasMaxAnalysisProjectsDefault = 50;
+export const updatePlanBodyQuotasMaxAnalysisProjectsMin = 1;
+export const updatePlanBodyQuotasMaxAnalysisProjectsMax = 10000;
+
+export const updatePlanBodyQuotasMaxAnalysisConcurrentRunsDefault = 6;
+export const updatePlanBodyQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const updatePlanBodyQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const updatePlanBodyQuotasMaxAnalysisSchedulesDefault = 20;
+export const updatePlanBodyQuotasMaxAnalysisSchedulesMin = 0;
+export const updatePlanBodyQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const updatePlanBodyQuotasMaxAnalysisShareLinksDefault = 20;
+export const updatePlanBodyQuotasMaxAnalysisShareLinksMin = 0;
+export const updatePlanBodyQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const updatePlanBodyQuotasAnalysisHistoryRetentionDaysDefault = 90;
+export const updatePlanBodyQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const updatePlanBodyQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 export const updatePlanBodyVersionMin = 1;
 
 
@@ -349,7 +454,12 @@ export const UpdatePlanBody = zod.object({
   "storage_quota_gb": zod.int().min(updatePlanBodyQuotasStorageQuotaGbMin).max(updatePlanBodyQuotasStorageQuotaGbMax).default(updatePlanBodyQuotasStorageQuotaGbDefault).describe('存储空间配额（GB，1–10240，默认 10）'),
   "max_concurrent_tasks": zod.int().min(updatePlanBodyQuotasMaxConcurrentTasksMin).max(updatePlanBodyQuotasMaxConcurrentTasksMax).default(updatePlanBodyQuotasMaxConcurrentTasksDefault).describe('最大并发任务数（1–50，默认 5）'),
   "ai_monthly_token_quota": zod.int().min(updatePlanBodyQuotasAiMonthlyTokenQuotaMin).max(updatePlanBodyQuotasAiMonthlyTokenQuotaMax).default(updatePlanBodyQuotasAiMonthlyTokenQuotaDefault).describe('AI 月度 Token 配额（0–10000000000，默认 5000000）'),
-  "ai_requests_per_user_per_minute": zod.int().min(updatePlanBodyQuotasAiRequestsPerUserPerMinuteMin).max(updatePlanBodyQuotasAiRequestsPerUserPerMinuteMax).default(updatePlanBodyQuotasAiRequestsPerUserPerMinuteDefault).describe('单用户每分钟 AI 请求上限（1–600，默认 10）')
+  "ai_requests_per_user_per_minute": zod.int().min(updatePlanBodyQuotasAiRequestsPerUserPerMinuteMin).max(updatePlanBodyQuotasAiRequestsPerUserPerMinuteMax).default(updatePlanBodyQuotasAiRequestsPerUserPerMinuteDefault).describe('单用户每分钟 AI 请求上限（1–600，默认 10）'),
+  "max_analysis_projects": zod.int().min(updatePlanBodyQuotasMaxAnalysisProjectsMin).max(updatePlanBodyQuotasMaxAnalysisProjectsMax).default(updatePlanBodyQuotasMaxAnalysisProjectsDefault).describe('最大活跃分析项目数上限（1–10000，默认 50）'),
+  "max_analysis_concurrent_runs": zod.int().min(updatePlanBodyQuotasMaxAnalysisConcurrentRunsMin).max(updatePlanBodyQuotasMaxAnalysisConcurrentRunsMax).default(updatePlanBodyQuotasMaxAnalysisConcurrentRunsDefault).describe('租户最大分析并发运行上限（1–100，默认 6）'),
+  "max_analysis_schedules": zod.int().min(updatePlanBodyQuotasMaxAnalysisSchedulesMin).max(updatePlanBodyQuotasMaxAnalysisSchedulesMax).default(updatePlanBodyQuotasMaxAnalysisSchedulesDefault).describe('最大启用后台分析调度数上限（0–1000，默认 20）'),
+  "max_analysis_share_links": zod.int().min(updatePlanBodyQuotasMaxAnalysisShareLinksMin).max(updatePlanBodyQuotasMaxAnalysisShareLinksMax).default(updatePlanBodyQuotasMaxAnalysisShareLinksDefault).describe('最大有效外部只读分享链接数上限（0–1000，默认 20）'),
+  "analysis_history_retention_days": zod.int().min(updatePlanBodyQuotasAnalysisHistoryRetentionDaysMin).max(updatePlanBodyQuotasAnalysisHistoryRetentionDaysMax).default(updatePlanBodyQuotasAnalysisHistoryRetentionDaysDefault).describe('分析画布历史版本留存天数（7–3650，默认 90）')
 }).describe('套餐资源配额'),
   "version": zod.int().min(updatePlanBodyVersionMin).describe('当前套餐版本号（乐观锁，不匹配时返回 OBJECT_VERSION_CONFLICT）')
 }).describe('编辑功能套餐请求体（编码不可修改，需携带当前版本号进行乐观锁校验）。')
@@ -371,6 +481,21 @@ export const updatePlan200ResponseQuotasAiMonthlyTokenQuotaMax = 10000000000;
 export const updatePlan200ResponseQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const updatePlan200ResponseQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const updatePlan200ResponseQuotasMaxAnalysisProjectsMin = 1;
+export const updatePlan200ResponseQuotasMaxAnalysisProjectsMax = 10000;
+
+export const updatePlan200ResponseQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const updatePlan200ResponseQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const updatePlan200ResponseQuotasMaxAnalysisSchedulesMin = 0;
+export const updatePlan200ResponseQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const updatePlan200ResponseQuotasMaxAnalysisShareLinksMin = 0;
+export const updatePlan200ResponseQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const updatePlan200ResponseQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const updatePlan200ResponseQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 export const updatePlan200ResponseTenantCountMin = 0;
 
 export const updatePlan200ResponseVersionMin = 1;
@@ -388,7 +513,12 @@ export const UpdatePlan200Response = zod.object({
   "storage_quota_gb": zod.int().min(updatePlan200ResponseQuotasStorageQuotaGbMin).max(updatePlan200ResponseQuotasStorageQuotaGbMax).describe('存储空间配额（GB）'),
   "max_concurrent_tasks": zod.int().min(updatePlan200ResponseQuotasMaxConcurrentTasksMin).max(updatePlan200ResponseQuotasMaxConcurrentTasksMax).describe('最大并发任务数'),
   "ai_monthly_token_quota": zod.int().min(updatePlan200ResponseQuotasAiMonthlyTokenQuotaMin).max(updatePlan200ResponseQuotasAiMonthlyTokenQuotaMax).describe('AI 月度 Token 配额'),
-  "ai_requests_per_user_per_minute": zod.int().min(updatePlan200ResponseQuotasAiRequestsPerUserPerMinuteMin).max(updatePlan200ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限')
+  "ai_requests_per_user_per_minute": zod.int().min(updatePlan200ResponseQuotasAiRequestsPerUserPerMinuteMin).max(updatePlan200ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限'),
+  "max_analysis_projects": zod.int().min(updatePlan200ResponseQuotasMaxAnalysisProjectsMin).max(updatePlan200ResponseQuotasMaxAnalysisProjectsMax).describe('最大活跃分析项目数上限'),
+  "max_analysis_concurrent_runs": zod.int().min(updatePlan200ResponseQuotasMaxAnalysisConcurrentRunsMin).max(updatePlan200ResponseQuotasMaxAnalysisConcurrentRunsMax).describe('租户最大分析并发运行上限'),
+  "max_analysis_schedules": zod.int().min(updatePlan200ResponseQuotasMaxAnalysisSchedulesMin).max(updatePlan200ResponseQuotasMaxAnalysisSchedulesMax).describe('最大启用后台分析调度数上限'),
+  "max_analysis_share_links": zod.int().min(updatePlan200ResponseQuotasMaxAnalysisShareLinksMin).max(updatePlan200ResponseQuotasMaxAnalysisShareLinksMax).describe('最大有效外部分享链接数上限'),
+  "analysis_history_retention_days": zod.int().min(updatePlan200ResponseQuotasAnalysisHistoryRetentionDaysMin).max(updatePlan200ResponseQuotasAnalysisHistoryRetentionDaysMax).describe('分析画布历史版本留存天数')
 }).describe('套餐 5 项资源配额'),
   "tenant_count": zod.int().min(updatePlan200ResponseTenantCountMin).describe('已绑定该套餐的租户数量'),
   "updated_at": zod.iso.datetime({"offset":true}).describe('最后更新时间（UTC）'),
@@ -460,6 +590,21 @@ export const updatePlanStatus200ResponseQuotasAiMonthlyTokenQuotaMax = 100000000
 export const updatePlanStatus200ResponseQuotasAiRequestsPerUserPerMinuteMin = 1;
 export const updatePlanStatus200ResponseQuotasAiRequestsPerUserPerMinuteMax = 600;
 
+export const updatePlanStatus200ResponseQuotasMaxAnalysisProjectsMin = 1;
+export const updatePlanStatus200ResponseQuotasMaxAnalysisProjectsMax = 10000;
+
+export const updatePlanStatus200ResponseQuotasMaxAnalysisConcurrentRunsMin = 1;
+export const updatePlanStatus200ResponseQuotasMaxAnalysisConcurrentRunsMax = 100;
+
+export const updatePlanStatus200ResponseQuotasMaxAnalysisSchedulesMin = 0;
+export const updatePlanStatus200ResponseQuotasMaxAnalysisSchedulesMax = 1000;
+
+export const updatePlanStatus200ResponseQuotasMaxAnalysisShareLinksMin = 0;
+export const updatePlanStatus200ResponseQuotasMaxAnalysisShareLinksMax = 1000;
+
+export const updatePlanStatus200ResponseQuotasAnalysisHistoryRetentionDaysMin = 7;
+export const updatePlanStatus200ResponseQuotasAnalysisHistoryRetentionDaysMax = 3650;
+
 export const updatePlanStatus200ResponseTenantCountMin = 0;
 
 
@@ -475,7 +620,12 @@ export const UpdatePlanStatus200Response = zod.object({
   "storage_quota_gb": zod.int().min(updatePlanStatus200ResponseQuotasStorageQuotaGbMin).max(updatePlanStatus200ResponseQuotasStorageQuotaGbMax).describe('存储空间配额（GB）'),
   "max_concurrent_tasks": zod.int().min(updatePlanStatus200ResponseQuotasMaxConcurrentTasksMin).max(updatePlanStatus200ResponseQuotasMaxConcurrentTasksMax).describe('最大并发任务数'),
   "ai_monthly_token_quota": zod.int().min(updatePlanStatus200ResponseQuotasAiMonthlyTokenQuotaMin).max(updatePlanStatus200ResponseQuotasAiMonthlyTokenQuotaMax).describe('AI 月度 Token 配额'),
-  "ai_requests_per_user_per_minute": zod.int().min(updatePlanStatus200ResponseQuotasAiRequestsPerUserPerMinuteMin).max(updatePlanStatus200ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限')
+  "ai_requests_per_user_per_minute": zod.int().min(updatePlanStatus200ResponseQuotasAiRequestsPerUserPerMinuteMin).max(updatePlanStatus200ResponseQuotasAiRequestsPerUserPerMinuteMax).describe('单用户每分钟 AI 请求上限'),
+  "max_analysis_projects": zod.int().min(updatePlanStatus200ResponseQuotasMaxAnalysisProjectsMin).max(updatePlanStatus200ResponseQuotasMaxAnalysisProjectsMax).describe('最大活跃分析项目数上限'),
+  "max_analysis_concurrent_runs": zod.int().min(updatePlanStatus200ResponseQuotasMaxAnalysisConcurrentRunsMin).max(updatePlanStatus200ResponseQuotasMaxAnalysisConcurrentRunsMax).describe('租户最大分析并发运行上限'),
+  "max_analysis_schedules": zod.int().min(updatePlanStatus200ResponseQuotasMaxAnalysisSchedulesMin).max(updatePlanStatus200ResponseQuotasMaxAnalysisSchedulesMax).describe('最大启用后台分析调度数上限'),
+  "max_analysis_share_links": zod.int().min(updatePlanStatus200ResponseQuotasMaxAnalysisShareLinksMin).max(updatePlanStatus200ResponseQuotasMaxAnalysisShareLinksMax).describe('最大有效外部分享链接数上限'),
+  "analysis_history_retention_days": zod.int().min(updatePlanStatus200ResponseQuotasAnalysisHistoryRetentionDaysMin).max(updatePlanStatus200ResponseQuotasAnalysisHistoryRetentionDaysMax).describe('分析画布历史版本留存天数')
 }).describe('套餐 5 项资源配额'),
   "tenant_count": zod.int().min(updatePlanStatus200ResponseTenantCountMin).describe('已绑定该套餐的租户数量'),
   "updated_at": zod.iso.datetime({"offset":true}).describe('最后更新时间（UTC）')

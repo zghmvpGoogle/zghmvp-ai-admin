@@ -1366,6 +1366,34 @@ def test_c2_support_session_denied_on_analysis_dataset_rename_and_draft_discard(
                         None,
                         True,
                     ),
+                    "heartbeatCanvasPresence": (
+                        "POST",
+                        f"/api/v1/tenant/analysis/canvases/{canvas_id}/presence",
+                        {"base_version": 1, "action": "heartbeat"},
+                        None,
+                        True,
+                    ),
+                    "createAnalysisDeliverableReview": (
+                        "POST",
+                        "/api/v1/tenant/analysis/reviews",
+                        {"target_kind": "canvas", "target_id": canvas_id},
+                        None,
+                        True,
+                    ),
+                    "decideAnalysisDeliverableReview": (
+                        "POST",
+                        f"/api/v1/tenant/analysis/reviews/{dummy_approval_id}/decision",
+                        {"decision": "approved", "expected_version": 1},
+                        None,
+                        True,
+                    ),
+                    "revokeAnalysisShareLink": (
+                        "POST",
+                        f"/api/v1/tenant/analysis/share-links/{dummy_approval_id}/revoke",
+                        {"reason": "排障越权撤销外链"},
+                        None,
+                        True,
+                    ),
                 }
                 expected_write_guard_ops = {
                     op_id

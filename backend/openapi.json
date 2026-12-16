@@ -1838,7 +1838,12 @@
                         "storage_quota_gb": 10,
                         "max_concurrent_tasks": 5,
                         "ai_monthly_token_quota": 5000000,
-                        "ai_requests_per_user_per_minute": 10
+                        "ai_requests_per_user_per_minute": 10,
+                        "max_analysis_projects": 50,
+                        "max_analysis_concurrent_runs": 6,
+                        "max_analysis_schedules": 20,
+                        "max_analysis_share_links": 20,
+                        "analysis_history_retention_days": 90
                       },
                       "tenant_count": 2,
                       "updated_at": "2026-12-04T12:00:00Z"
@@ -1935,7 +1940,12 @@
                     "storage_quota_gb": 10,
                     "max_concurrent_tasks": 5,
                     "ai_monthly_token_quota": 5000000,
-                    "ai_requests_per_user_per_minute": 10
+                    "ai_requests_per_user_per_minute": 10,
+                    "max_analysis_projects": 50,
+                    "max_analysis_concurrent_runs": 6,
+                    "max_analysis_schedules": 20,
+                    "max_analysis_share_links": 20,
+                    "analysis_history_retention_days": 90
                   },
                   "tenant_count": 0,
                   "updated_at": "2026-12-04T12:00:00Z",
@@ -2521,7 +2531,12 @@
                     "storage_quota_gb": 10,
                     "max_concurrent_tasks": 5,
                     "ai_monthly_token_quota": 5000000,
-                    "ai_requests_per_user_per_minute": 10
+                    "ai_requests_per_user_per_minute": 10,
+                    "max_analysis_projects": 50,
+                    "max_analysis_concurrent_runs": 6,
+                    "max_analysis_schedules": 20,
+                    "max_analysis_share_links": 20,
+                    "analysis_history_retention_days": 90
                   },
                   "tenant_count": 2,
                   "updated_at": "2026-12-04T12:00:00Z",
@@ -2642,7 +2657,12 @@
                     "storage_quota_gb": 10,
                     "max_concurrent_tasks": 5,
                     "ai_monthly_token_quota": 5000000,
-                    "ai_requests_per_user_per_minute": 10
+                    "ai_requests_per_user_per_minute": 10,
+                    "max_analysis_projects": 50,
+                    "max_analysis_concurrent_runs": 6,
+                    "max_analysis_schedules": 20,
+                    "max_analysis_share_links": 20,
+                    "analysis_history_retention_days": 90
                   },
                   "tenant_count": 2,
                   "updated_at": "2026-12-04T12:00:00Z",
@@ -2809,7 +2829,12 @@
                     "storage_quota_gb": 10,
                     "max_concurrent_tasks": 5,
                     "ai_monthly_token_quota": 5000000,
-                    "ai_requests_per_user_per_minute": 10
+                    "ai_requests_per_user_per_minute": 10,
+                    "max_analysis_projects": 50,
+                    "max_analysis_concurrent_runs": 6,
+                    "max_analysis_schedules": 20,
+                    "max_analysis_share_links": 20,
+                    "analysis_history_retention_days": 90
                   },
                   "tenant_count": 2,
                   "updated_at": "2026-12-04T12:00:00Z"
@@ -39690,6 +39715,1083 @@
         "x-permission": "analysis:canvas:read"
       }
     },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/presence": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看画布当前在线协作者状态与节点软锁",
+        "operationId": "getCanvasPresence",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasPresenceResponse"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-0000-0000-00000000000a",
+                  "server_version": 2,
+                  "ttl_seconds": 90,
+                  "items": [
+                    {
+                      "employee_id": "00000000-0000-0000-0000-000000000014",
+                      "display_name": "张明",
+                      "is_self": true,
+                      "focused_node_id": "n1",
+                      "locked_node_id": "n1",
+                      "lock_acquired_at": "2026-12-16T10:00:00Z",
+                      "base_version": 2,
+                      "last_seen_at": "2026-12-16T10:00:00Z",
+                      "expires_at": "2026-12-16T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "续期画布在线协作者心跳或申请/释放互斥节点软锁",
+        "operationId": "heartbeatCanvasPresence",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasPresenceHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasPresenceResponse"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-0000-0000-00000000000a",
+                  "server_version": 2,
+                  "ttl_seconds": 90,
+                  "items": [
+                    {
+                      "employee_id": "00000000-0000-0000-0000-000000000014",
+                      "display_name": "张明",
+                      "is_self": true,
+                      "focused_node_id": "n1",
+                      "locked_node_id": "n1",
+                      "lock_acquired_at": "2026-12-16T10:00:00Z",
+                      "base_version": 2,
+                      "last_seen_at": "2026-12-16T10:00:00Z",
+                      "expires_at": "2026-12-16T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/merge-preview": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "基于历史基线版本预览画布三方差异与冲突项",
+        "operationId": "previewCanvasThreeWayMerge",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasThreeWayMergePreviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasThreeWayMergePreviewResponse"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-0000-0000-00000000000a",
+                  "base_version": 1,
+                  "server_version": 2,
+                  "can_auto_merge": true,
+                  "conflicts": [],
+                  "merged_name": "华东价格分析",
+                  "merged_definition": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "merged_parameters": [],
+                  "summary": {
+                    "added_nodes": 1,
+                    "updated_nodes": 0,
+                    "removed_nodes": 0,
+                    "added_edges": 0,
+                    "updated_edges": 0,
+                    "removed_edges": 0,
+                    "conflict_count": 0
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/merge-apply": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "按逐项人工冲突决议正式落盘画布三方合并并递增版本",
+        "operationId": "applyCanvasThreeWayMerge",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CanvasThreeWayMergeApplyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasThreeWayMergeApplyResponse"
+                },
+                "example": {
+                  "canvas_id": "00000000-0000-0000-0000-00000000000a",
+                  "base_version": 1,
+                  "previous_server_version": 2,
+                  "merged_version": 3,
+                  "resolved_conflict_count": 0,
+                  "python_confirmations_cleared": false,
+                  "merged_name": "华东价格分析",
+                  "merged_definition": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "merged_parameters": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/reviews": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "提交画布/报告/仪表盘成果审核申请（双人防自审并经由 notify 发送通知）",
+        "operationId": "createAnalysisDeliverableReview",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateDeliverableReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliverableReviewItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000001e",
+                  "project_id": null,
+                  "target_kind": "canvas",
+                  "target_id": "00000000-0000-0000-0000-00000000000a",
+                  "target_version": 2,
+                  "title": "华东价格分析",
+                  "summary": "请复核门店均价口径",
+                  "status": "pending",
+                  "requester_employee_id": "00000000-0000-0000-0000-000000000014",
+                  "requester_name": "张明",
+                  "reviewer_employee_id": "00000000-0000-0000-0000-000000000015",
+                  "reviewer_name": "李敏",
+                  "decision_note": null,
+                  "decided_by_employee_id": null,
+                  "decided_by_name": null,
+                  "decided_at": null,
+                  "version": 1,
+                  "can_decide": true,
+                  "can_cancel": false,
+                  "created_at": "2026-12-16T10:00:00Z",
+                  "updated_at": "2026-12-16T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看当前用户有权访问的分析成果审核工单列表",
+        "operationId": "listAnalysisDeliverableReviews",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "target_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AnalysisDeliverableKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Kind"
+            }
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AnalysisDeliverableReviewStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliverableReviewListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000001e",
+                      "project_id": null,
+                      "target_kind": "canvas",
+                      "target_id": "00000000-0000-0000-0000-00000000000a",
+                      "target_version": 2,
+                      "title": "华东价格分析",
+                      "summary": "请复核门店均价口径",
+                      "status": "pending",
+                      "requester_employee_id": "00000000-0000-0000-0000-000000000014",
+                      "requester_name": "张明",
+                      "reviewer_employee_id": "00000000-0000-0000-0000-000000000015",
+                      "reviewer_name": "李敏",
+                      "decision_note": null,
+                      "decided_by_employee_id": null,
+                      "decided_by_name": null,
+                      "decided_at": null,
+                      "version": 1,
+                      "can_decide": true,
+                      "can_cancel": false,
+                      "created_at": "2026-12-16T10:00:00Z",
+                      "updated_at": "2026-12-16T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/reviews/{review_id}/decision": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "对分析成果审核工单作出批准、退回修改或撤回裁决",
+        "operationId": "decideAnalysisDeliverableReview",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "review_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Review Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideDeliverableReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliverableReviewItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000001e",
+                  "project_id": null,
+                  "target_kind": "canvas",
+                  "target_id": "00000000-0000-0000-0000-00000000000a",
+                  "target_version": 2,
+                  "title": "华东价格分析",
+                  "summary": "请复核门店均价口径",
+                  "status": "pending",
+                  "requester_employee_id": "00000000-0000-0000-0000-000000000014",
+                  "requester_name": "张明",
+                  "reviewer_employee_id": "00000000-0000-0000-0000-000000000015",
+                  "reviewer_name": "李敏",
+                  "decision_note": null,
+                  "decided_by_employee_id": null,
+                  "decided_by_name": null,
+                  "decided_at": null,
+                  "version": 1,
+                  "can_decide": true,
+                  "can_cancel": false,
+                  "created_at": "2026-12-16T10:00:00Z",
+                  "updated_at": "2026-12-16T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/share-links": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "创建默认关闭的外部只读分享链接或受控 iframe 嵌入凭证（明文令牌仅返回一次）",
+        "operationId": "createAnalysisShareLink",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateShareLinkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateShareLinkResponse"
+                },
+                "example": {
+                  "item": {
+                    "id": "00000000-0000-0000-0000-000000000028",
+                    "project_id": null,
+                    "target_kind": "report_snapshot",
+                    "target_id": "00000000-0000-0000-0000-000000000032",
+                    "target_version": 1,
+                    "title": "Q4 市场价格静态月报",
+                    "token_prefix": "shr_a1b2",
+                    "allow_embed": false,
+                    "frame_ancestors": [],
+                    "max_views": 100,
+                    "view_count": 1,
+                    "expires_at": "2026-12-23T10:00:00Z",
+                    "revoked_at": null,
+                    "revoke_reason": null,
+                    "is_active": true,
+                    "status": "active",
+                    "creator_employee_id": "00000000-0000-0000-0000-000000000014",
+                    "last_accessed_at": "2026-12-16T10:00:00Z",
+                    "created_at": "2026-12-16T10:00:00Z",
+                    "updated_at": "2026-12-16T10:00:00Z"
+                  },
+                  "share_token": "shr_sample_only_shown_once",
+                  "public_path": "/share/demo/shr_sample_only_shown_once",
+                  "api_path": "/api/v1/public/analysis-shares/demo/shr_sample_only_shown_once"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      },
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看当前用户有权管理的外部只读分享链接清单（不含明文令牌与哈希）",
+        "operationId": "listAnalysisShareLinks",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "target_kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/AnalysisShareTargetKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Kind"
+            }
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Target Id"
+            }
+          },
+          {
+            "name": "include_revoked",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Include Revoked"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareLinkListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-000000000028",
+                      "project_id": null,
+                      "target_kind": "report_snapshot",
+                      "target_id": "00000000-0000-0000-0000-000000000032",
+                      "target_version": 1,
+                      "title": "Q4 市场价格静态月报",
+                      "token_prefix": "shr_a1b2",
+                      "allow_embed": false,
+                      "frame_ancestors": [],
+                      "max_views": 100,
+                      "view_count": 1,
+                      "expires_at": "2026-12-23T10:00:00Z",
+                      "revoked_at": null,
+                      "revoke_reason": null,
+                      "is_active": true,
+                      "status": "active",
+                      "creator_employee_id": "00000000-0000-0000-0000-000000000014",
+                      "last_accessed_at": "2026-12-16T10:00:00Z",
+                      "created_at": "2026-12-16T10:00:00Z",
+                      "updated_at": "2026-12-16T10:00:00Z"
+                    }
+                  ],
+                  "sharing_enabled": false,
+                  "embed_enabled": false,
+                  "max_ttl_days": 30
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/share-links/{share_link_id}/revoke": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "即时撤销外部只读分享链接（软撤销并保留访问审计台账）",
+        "operationId": "revokeAnalysisShareLink",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "share_link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Share Link Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RevokeShareLinkRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareLinkItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000028",
+                  "project_id": null,
+                  "target_kind": "report_snapshot",
+                  "target_id": "00000000-0000-0000-0000-000000000032",
+                  "target_version": 1,
+                  "title": "Q4 市场价格静态月报",
+                  "token_prefix": "shr_a1b2",
+                  "allow_embed": false,
+                  "frame_ancestors": [],
+                  "max_views": 100,
+                  "view_count": 1,
+                  "expires_at": "2026-12-23T10:00:00Z",
+                  "revoked_at": null,
+                  "revoke_reason": null,
+                  "is_active": true,
+                  "status": "active",
+                  "creator_employee_id": "00000000-0000-0000-0000-000000000014",
+                  "last_accessed_at": "2026-12-16T10:00:00Z",
+                  "created_at": "2026-12-16T10:00:00Z",
+                  "updated_at": "2026-12-16T10:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/share-links/{share_link_id}/access-logs": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看指定外链最近访问与拒绝台账（零明文令牌、零明文 IP、零业务行）",
+        "operationId": "listAnalysisShareLinkAccessLogs",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "share_link_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Share Link Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShareLinkAccessLogListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-000000000029",
+                      "share_link_id": "00000000-0000-0000-0000-000000000028",
+                      "outcome": "allowed",
+                      "denied_reason": null,
+                      "is_embed": false,
+                      "client_ip_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+                      "referer_origin": null,
+                      "accessed_at": "2026-12-16T10:00:00Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/quotas": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看当前租户商业套餐分析配额、实时用量与多租户公平调度器快照",
+        "operationId": "getAnalysisQuotas",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnalysisQuotasSummaryResponse"
+                },
+                "example": {
+                  "plan_code": "standard",
+                  "plan_name": "标准版套餐",
+                  "max_analysis_projects": 50,
+                  "max_analysis_concurrent_runs": 6,
+                  "effective_concurrent_runs_limit": 6,
+                  "max_analysis_schedules": 20,
+                  "max_analysis_share_links": 20,
+                  "analysis_history_retention_days": 90,
+                  "external_sharing_enabled": false,
+                  "external_embed_enabled": false,
+                  "items": [
+                    {
+                      "key": "analysis_projects",
+                      "label": "活跃分析项目",
+                      "used": 1,
+                      "limit": 50,
+                      "remaining": 49,
+                      "unit": "个",
+                      "exceeded": false
+                    }
+                  ],
+                  "fairness": {
+                    "global_max_concurrent": 16,
+                    "active_total": 0,
+                    "queued_total": 0,
+                    "tenant_active": 0,
+                    "tenant_queued": 0,
+                    "effective_tenant_limit": 6
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/public/analysis-shares/{tenant_code}/{token}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "经由有效限时外链公开只读查看已授权静态报告快照或仪表盘（Q47 默认关闭）",
+        "operationId": "getPublicAnalysisShare",
+        "parameters": [
+          {
+            "name": "tenant_code",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Tenant Code"
+            }
+          },
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Token"
+            }
+          },
+          {
+            "name": "embed",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Embed"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAnalysisShareResponse"
+                },
+                "example": {
+                  "share_link_id": "00000000-0000-0000-0000-000000000028",
+                  "tenant_code": "demo",
+                  "target_kind": "report_snapshot",
+                  "title": "Q4 市场价格静态月报",
+                  "target_version": 1,
+                  "allow_embed": false,
+                  "expires_at": "2026-12-23T10:00:00Z",
+                  "view_count": 1,
+                  "max_views": 100,
+                  "generated_at": "2026-12-16T10:00:00Z",
+                  "provenance_summary": {
+                    "target_version": 1
+                  },
+                  "report_content_json": {
+                    "type": "doc",
+                    "content": []
+                  },
+                  "report_blocks": [],
+                  "dashboard_widgets": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "public"
+      }
+    },
     "/api/v1/tenant/data-sources": {
       "get": {
         "tags": [
@@ -45897,6 +46999,27 @@
         "type": "object",
         "title": "AnalysisConversationRequest"
       },
+      "AnalysisDeliverableKind": {
+        "type": "string",
+        "enum": [
+          "canvas",
+          "report",
+          "dashboard"
+        ],
+        "title": "AnalysisDeliverableKind",
+        "description": "第四阶段成果审核目标类型枚举（Q52）。"
+      },
+      "AnalysisDeliverableReviewStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "approved",
+          "changes_requested",
+          "cancelled"
+        ],
+        "title": "AnalysisDeliverableReviewStatus",
+        "description": "第四阶段成果审核工单状态枚举（Q52）。"
+      },
       "AnalysisDerivedRefreshMode": {
         "type": "string",
         "enum": [
@@ -47157,6 +48280,151 @@
         ],
         "title": "AnalysisProjectUpdate"
       },
+      "AnalysisQuotaUsageItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key",
+            "description": "配额项稳定键名（analysis_projects / analysis_concurrent_runs / analysis_schedules / analysis_share_links）"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "配额项中文展示名称"
+          },
+          "used": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Used",
+            "description": "当前已占用数量"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Limit",
+            "description": "当前生效额度上限"
+          },
+          "remaining": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remaining",
+            "description": "当前剩余可用额度"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "description": "计量单位（个 / 条）"
+          },
+          "exceeded": {
+            "type": "boolean",
+            "title": "Exceeded",
+            "description": "当前用量是否已达到或超出上限（含上限为 0 的禁用项）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "used",
+          "limit",
+          "remaining",
+          "unit",
+          "exceeded"
+        ],
+        "title": "AnalysisQuotaUsageItem",
+        "description": "单项可计数分析资源配额的实时使用情况。"
+      },
+      "AnalysisQuotasSummaryResponse": {
+        "properties": {
+          "plan_code": {
+            "type": "string",
+            "title": "Plan Code",
+            "description": "租户当前绑定功能套餐编码"
+          },
+          "plan_name": {
+            "type": "string",
+            "title": "Plan Name",
+            "description": "租户当前绑定功能套餐名称"
+          },
+          "max_analysis_projects": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Analysis Projects",
+            "description": "套餐允许的活跃分析项目上限"
+          },
+          "max_analysis_concurrent_runs": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Analysis Concurrent Runs",
+            "description": "套餐允许的单租户最大并发分析运行数"
+          },
+          "effective_concurrent_runs_limit": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Effective Concurrent Runs Limit",
+            "description": "单租户实际生效并发分析运行上限（取套餐上限与 analysis.concurrent_per_tenant 配置的较小值）"
+          },
+          "max_analysis_schedules": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max Analysis Schedules",
+            "description": "套餐允许的启用中后台调度上限"
+          },
+          "max_analysis_share_links": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max Analysis Share Links",
+            "description": "套餐允许的有效外部只读分享链接上限"
+          },
+          "analysis_history_retention_days": {
+            "type": "integer",
+            "minimum": 7.0,
+            "title": "Analysis History Retention Days",
+            "description": "套餐配置的分析历史版本留存天数"
+          },
+          "external_sharing_enabled": {
+            "type": "boolean",
+            "title": "External Sharing Enabled",
+            "description": "当前租户是否已开启外部只读分享链接能力"
+          },
+          "external_embed_enabled": {
+            "type": "boolean",
+            "title": "External Embed Enabled",
+            "description": "当前租户是否已开启受控 iframe 嵌入能力"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/AnalysisQuotaUsageItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "4 项可计数配额实时用量明细（分析项目、并发运行、后台调度、有效外链）"
+          },
+          "fairness": {
+            "$ref": "#/components/schemas/FairnessSchedulerSnapshot",
+            "description": "多租户公平并发调度器当前实时快照"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "plan_code",
+          "plan_name",
+          "max_analysis_projects",
+          "max_analysis_concurrent_runs",
+          "effective_concurrent_runs_limit",
+          "max_analysis_schedules",
+          "max_analysis_share_links",
+          "analysis_history_retention_days",
+          "external_sharing_enabled",
+          "external_embed_enabled",
+          "items",
+          "fairness"
+        ],
+        "title": "AnalysisQuotasSummaryResponse",
+        "description": "租户当前商业套餐分析配额、实时用量、外链开关与公平调度器快照汇总（Q54 / Q55）。"
+      },
       "AnalysisReportMode": {
         "type": "string",
         "enum": [
@@ -47246,6 +48514,24 @@
         ],
         "title": "AnalysisScheduleTriggerKind",
         "description": "第三阶段后台调度触发方式：定时计划或数据更新触发（Q37）。"
+      },
+      "AnalysisShareAccessOutcome": {
+        "type": "string",
+        "enum": [
+          "allowed",
+          "denied"
+        ],
+        "title": "AnalysisShareAccessOutcome",
+        "description": "第四阶段外链访问台账结果枚举（Q47）。"
+      },
+      "AnalysisShareTargetKind": {
+        "type": "string",
+        "enum": [
+          "report_snapshot",
+          "dashboard"
+        ],
+        "title": "AnalysisShareTargetKind",
+        "description": "第四阶段外部只读分享目标类型枚举（Q47：仅允许静态报告快照或仪表盘）。"
       },
       "AnnouncementDeleteResponse": {
         "properties": {
@@ -49956,6 +51242,93 @@
         ],
         "title": "CanvasChange"
       },
+      "CanvasCollaboratorPresenceItem": {
+        "properties": {
+          "employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Employee Id",
+            "description": "在线协作者员工编号"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "description": "协作者展示姓名（超出员工通讯录范围时脱敏显示为「协作者」）"
+          },
+          "is_self": {
+            "type": "boolean",
+            "title": "Is Self",
+            "description": "是否为当前登录员工本人"
+          },
+          "focused_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Node Id",
+            "description": "协作者当前聚焦的节点标识"
+          },
+          "locked_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locked Node Id",
+            "description": "协作者当前持有软锁的节点标识"
+          },
+          "lock_acquired_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Acquired At",
+            "description": "当前节点软锁获取时间"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "协作者本地工作副本所基于的画布版本号"
+          },
+          "last_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Last Seen At",
+            "description": "协作者最近一次心跳时间"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "在线状态与软锁自动过期时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "employee_id",
+          "display_name",
+          "is_self",
+          "base_version",
+          "last_seen_at",
+          "expires_at"
+        ],
+        "title": "CanvasCollaboratorPresenceItem",
+        "description": "单个在线协作者的实时状态与节点软锁信息。"
+      },
       "CanvasEdgeDiffEntry": {
         "properties": {
           "edge_id": {
@@ -50280,6 +51653,99 @@
         "title": "CanvasParameterDiffEntry",
         "description": "画布配方参数差异条目。"
       },
+      "CanvasPresenceHeartbeatRequest": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "客户端当前编辑所基于的画布版本号",
+            "default": 1
+          },
+          "focused_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Node Id",
+            "description": "当前选中或聚焦的画布节点标识"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "heartbeat",
+              "acquire_lock",
+              "release_lock",
+              "leave"
+            ],
+            "title": "Action",
+            "description": "协同动作：heartbeat 续期心跳 / acquire_lock 申请节点软锁 / release_lock 释放软锁 / leave 离开画布",
+            "default": "heartbeat"
+          },
+          "lock_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lock Node Id",
+            "description": "申请或释放软锁的目标节点标识"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CanvasPresenceHeartbeatRequest",
+        "description": "画布实时协同心跳与节点软锁操作请求。"
+      },
+      "CanvasPresenceResponse": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id",
+            "description": "画布编号"
+          },
+          "server_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Server Version",
+            "description": "服务端画布当前最新版本号"
+          },
+          "ttl_seconds": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Ttl Seconds",
+            "description": "在线状态与节点软锁自动过期时间（秒）"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasCollaboratorPresenceItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前有效在线协作者列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "server_version",
+          "ttl_seconds",
+          "items"
+        ],
+        "title": "CanvasPresenceResponse",
+        "description": "画布当前在线协作者状态与节点软锁总览响应。"
+      },
       "CanvasRollbackRequest": {
         "properties": {
           "expected_version": {
@@ -50593,6 +52059,346 @@
           "definition"
         ],
         "title": "CanvasSave"
+      },
+      "CanvasThreeWayMergeApplyRequest": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "本地编辑所基于的画布历史基线版本号"
+          },
+          "local_definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Local Definition",
+            "description": "本地待合并的画布定义 JSON"
+          },
+          "local_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Name",
+            "description": "可选：本地修改后的画布名称"
+          },
+          "local_parameters": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Parameters",
+            "description": "可选：本地修改后的配方参数列表"
+          },
+          "expected_server_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Server Version",
+            "description": "期望的服务端当前版本号（乐观锁校验）"
+          },
+          "resolutions": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "use_server",
+                "use_local"
+              ]
+            },
+            "type": "object",
+            "title": "Resolutions",
+            "description": "逐项冲突的人工裁决映射（conflict_key -> use_server / use_local）"
+          },
+          "sql_confirmations": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Sql Confirmations",
+            "description": "AI 起草 SQL 节点的人工核对确认摘要映射（node_id -> sql_sha256）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "local_definition",
+          "expected_server_version"
+        ],
+        "title": "CanvasThreeWayMergeApplyRequest",
+        "description": "画布三方冲突合并正式落盘请求（带服务端版本乐观锁与逐项冲突裁决）。"
+      },
+      "CanvasThreeWayMergeApplyResponse": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id",
+            "description": "画布编号"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "共同历史基线版本号"
+          },
+          "previous_server_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Previous Server Version",
+            "description": "合并前的服务端版本号"
+          },
+          "merged_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Merged Version",
+            "description": "合并落盘后递增的新版本号"
+          },
+          "resolved_conflict_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Resolved Conflict Count",
+            "description": "本次经人工裁决解决的冲突项数"
+          },
+          "python_confirmations_cleared": {
+            "type": "boolean",
+            "title": "Python Confirmations Cleared",
+            "description": "是否因 Python 节点代码或血缘变更清空了旧确认签章"
+          },
+          "merged_name": {
+            "type": "string",
+            "title": "Merged Name",
+            "description": "合并落盘后的画布名称"
+          },
+          "merged_definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Merged Definition",
+            "description": "合并落盘后的画布定义"
+          },
+          "merged_parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Merged Parameters",
+            "description": "合并落盘后的配方参数列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "base_version",
+          "previous_server_version",
+          "merged_version",
+          "resolved_conflict_count",
+          "python_confirmations_cleared",
+          "merged_name",
+          "merged_definition",
+          "merged_parameters"
+        ],
+        "title": "CanvasThreeWayMergeApplyResponse",
+        "description": "画布三方冲突合并正式落盘结果。"
+      },
+      "CanvasThreeWayMergePreviewRequest": {
+        "properties": {
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "本地编辑所基于的画布历史基线版本号"
+          },
+          "local_definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Local Definition",
+            "description": "本地待合并的画布定义 JSON"
+          },
+          "local_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Name",
+            "description": "可选：本地修改后的画布名称"
+          },
+          "local_parameters": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Local Parameters",
+            "description": "可选：本地修改后的配方参数列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "base_version",
+          "local_definition"
+        ],
+        "title": "CanvasThreeWayMergePreviewRequest",
+        "description": "画布三方冲突合并预览请求。"
+      },
+      "CanvasThreeWayMergePreviewResponse": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id",
+            "description": "画布编号"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "共同历史基线版本号"
+          },
+          "server_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Server Version",
+            "description": "服务端当前最新版本号"
+          },
+          "can_auto_merge": {
+            "type": "boolean",
+            "title": "Can Auto Merge",
+            "description": "是否零冲突且可直接自动合并"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/MergeConflictItem"
+            },
+            "type": "array",
+            "title": "Conflicts",
+            "description": "检测到的冲突列表"
+          },
+          "merged_name": {
+            "type": "string",
+            "title": "Merged Name",
+            "description": "合并预览后的画布名称"
+          },
+          "merged_definition": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Merged Definition",
+            "description": "合并预览后的画布定义"
+          },
+          "merged_parameters": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Merged Parameters",
+            "description": "合并预览后的配方参数列表"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/CanvasThreeWayMergeSummary",
+            "description": "结构变更与冲突统计摘要"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "base_version",
+          "server_version",
+          "can_auto_merge",
+          "conflicts",
+          "merged_name",
+          "merged_definition",
+          "merged_parameters",
+          "summary"
+        ],
+        "title": "CanvasThreeWayMergePreviewResponse",
+        "description": "画布三方冲突合并预览结果。"
+      },
+      "CanvasThreeWayMergeSummary": {
+        "properties": {
+          "added_nodes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Added Nodes",
+            "description": "相对基线新增的节点数量"
+          },
+          "updated_nodes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Updated Nodes",
+            "description": "相对基线修改的节点数量"
+          },
+          "removed_nodes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Removed Nodes",
+            "description": "相对基线删除的节点数量"
+          },
+          "added_edges": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Added Edges",
+            "description": "相对基线新增的连线数量"
+          },
+          "updated_edges": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Updated Edges",
+            "description": "相对基线修改的连线数量"
+          },
+          "removed_edges": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Removed Edges",
+            "description": "相对基线删除的连线数量"
+          },
+          "conflict_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Conflict Count",
+            "description": "检测到的未解决冲突总数"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "added_nodes",
+          "updated_nodes",
+          "removed_nodes",
+          "added_edges",
+          "updated_edges",
+          "removed_edges",
+          "conflict_count"
+        ],
+        "title": "CanvasThreeWayMergeSummary",
+        "description": "三方合并相对基线的结构变更与冲突统计摘要。"
       },
       "CanvasVersionDiff": {
         "properties": {
@@ -51969,6 +53775,54 @@
         "title": "CreateDataSourceRequest",
         "description": "新建租户只读业务数据源入参。"
       },
+      "CreateDeliverableReviewRequest": {
+        "properties": {
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisDeliverableKind",
+            "description": "待审核成果类型：canvas 画布 / report 报告 / dashboard 仪表盘"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target Id",
+            "description": "待审核成果对象编号"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "可选：提审说明与重点核查事项"
+          },
+          "reviewer_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Employee Id",
+            "description": "可选：指定复核人本租户员工编号（不得为本人）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_kind",
+          "target_id"
+        ],
+        "title": "CreateDeliverableReviewRequest",
+        "description": "提交分析成果（画布 / 报告 / 仪表盘）审核申请请求。"
+      },
       "CreateDenyRuleRequest": {
         "properties": {
           "employee_id": {
@@ -53085,6 +54939,119 @@
         ],
         "title": "CreateServiceAccountRequest",
         "description": "创建服务账号请求体。"
+      },
+      "CreateShareLinkRequest": {
+        "properties": {
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisShareTargetKind",
+            "description": "分享目标类型：仅允许 report_snapshot（静态报告快照）或 dashboard（仪表盘）"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target Id",
+            "description": "目标分析报告编号或仪表盘编号"
+          },
+          "target_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Version",
+            "description": "目标版本号：静态报告快照可选指定发布版本（留空默认最新已发布版本）；仪表盘自动绑定当前版本"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title",
+            "description": "可选外链展示标题（留空默认采用目标报告快照或仪表盘标题）"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "外链强制过期时间（必须带时区且晚于当前时间，不得超过租户最长有效天数上限）"
+          },
+          "max_views": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Views",
+            "description": "可选最大访问次数上限（留空表示不限次数，仅受有效期与撤销控制）"
+          },
+          "allow_embed": {
+            "type": "boolean",
+            "title": "Allow Embed",
+            "description": "是否允许受控 iframe 嵌入（须租户显式开启 embed 且配置 HTTPS frame_ancestors 白名单）",
+            "default": false
+          },
+          "frame_ancestors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 10,
+            "title": "Frame Ancestors",
+            "description": "受控 iframe 嵌入允许的 HTTPS 来源域名白名单（allow_embed=true 时必填 1–10 条）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_kind",
+          "target_id",
+          "expires_at"
+        ],
+        "title": "CreateShareLinkRequest",
+        "description": "创建外部只读分享链接或受控 iframe 嵌入凭证请求。"
+      },
+      "CreateShareLinkResponse": {
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ShareLinkItem"
+          },
+          "share_token": {
+            "type": "string",
+            "title": "Share Token"
+          },
+          "public_path": {
+            "type": "string",
+            "title": "Public Path"
+          },
+          "api_path": {
+            "type": "string",
+            "title": "Api Path"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "item",
+          "share_token",
+          "public_path",
+          "api_path"
+        ],
+        "title": "CreateShareLinkResponse",
+        "description": "创建外部分享链接响应：明文 share_token 仅在创建当下返回一次，后续列表永不回显。"
       },
       "CreateSodRuleRequest": {
         "properties": {
@@ -55725,6 +57692,47 @@
         "title": "DecideApprovalRequest",
         "description": "审批通过或拒绝请求体。"
       },
+      "DecideDeliverableReviewRequest": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approved",
+              "changes_requested",
+              "cancelled"
+            ],
+            "title": "Decision",
+            "description": "审核决定：approved 审核通过 / changes_requested 退回修改 / cancelled 撤回申请"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 1000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note",
+            "description": "可选：审核批注或退回原因"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version",
+            "description": "工单乐观锁版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decision",
+          "expected_version"
+        ],
+        "title": "DecideDeliverableReviewRequest",
+        "description": "对分析成果审核工单作出裁决或撤回请求。"
+      },
       "DeduplicateConfig": {
         "properties": {
           "keys": {
@@ -56017,6 +58025,218 @@
         ],
         "title": "DelegationListResponse",
         "description": "委托分页结果。"
+      },
+      "DeliverableReviewItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id",
+            "description": "审核工单编号"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id",
+            "description": "所属分析项目编号（独立成果为 null）"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisDeliverableKind",
+            "description": "成果类型：canvas / report / dashboard"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target Id",
+            "description": "成果对象编号"
+          },
+          "target_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Target Version",
+            "description": "提审时锁定的成果版本号"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "description": "提审时的成果标题"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary",
+            "description": "提审说明"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AnalysisDeliverableReviewStatus",
+            "description": "审核工单状态"
+          },
+          "requester_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Requester Employee Id",
+            "description": "提交审核人本租户员工编号"
+          },
+          "requester_name": {
+            "type": "string",
+            "title": "Requester Name",
+            "description": "提交审核人展示姓名"
+          },
+          "reviewer_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Employee Id",
+            "description": "指定复核人本租户员工编号"
+          },
+          "reviewer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Name",
+            "description": "指定复核人展示姓名"
+          },
+          "decision_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decision Note",
+            "description": "审核批注或退回原因"
+          },
+          "decided_by_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Employee Id",
+            "description": "实际裁决或撤回操作人本租户员工编号"
+          },
+          "decided_by_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Name",
+            "description": "实际裁决或撤回操作人展示姓名"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At",
+            "description": "裁决或撤回时间"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "description": "工单乐观锁版本号"
+          },
+          "can_decide": {
+            "type": "boolean",
+            "title": "Can Decide",
+            "description": "当前登录员工是否有权对该工单执行通过/退回裁决"
+          },
+          "can_cancel": {
+            "type": "boolean",
+            "title": "Can Cancel",
+            "description": "当前登录员工是否有权撤回该工单"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At",
+            "description": "工单创建时间"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At",
+            "description": "工单最近更新时间"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "target_kind",
+          "target_id",
+          "target_version",
+          "title",
+          "status",
+          "requester_employee_id",
+          "requester_name",
+          "version",
+          "can_decide",
+          "can_cancel",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "DeliverableReviewItem",
+        "description": "单条分析成果审核工单详情。"
+      },
+      "DeliverableReviewListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeliverableReviewItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "当前用户有权查看的成果审核工单列表"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "DeliverableReviewListResponse",
+        "description": "分析成果审核工单列表响应。"
       },
       "DenyRuleItem": {
         "properties": {
@@ -59520,6 +61740,58 @@
         ],
         "title": "ExternalBinding"
       },
+      "FairnessSchedulerSnapshot": {
+        "properties": {
+          "global_max_concurrent": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Global Max Concurrent",
+            "description": "全局并发运行槽位上限"
+          },
+          "active_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Active Total",
+            "description": "进程内全局当前活跃运行数"
+          },
+          "queued_total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Queued Total",
+            "description": "进程内全局当前排队等待数"
+          },
+          "tenant_active": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tenant Active",
+            "description": "当前租户进程内活跃运行数"
+          },
+          "tenant_queued": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tenant Queued",
+            "description": "当前租户进程内排队等待数"
+          },
+          "effective_tenant_limit": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Effective Tenant Limit",
+            "description": "当前租户实际生效的并发运行上限"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "global_max_concurrent",
+          "active_total",
+          "queued_total",
+          "tenant_active",
+          "tenant_queued",
+          "effective_tenant_limit"
+        ],
+        "title": "FairnessSchedulerSnapshot",
+        "description": "进程级多租户公平并发调度器当前实时观测快照（Q54）。"
+      },
       "FieldMeta": {
         "properties": {
           "field_id": {
@@ -61585,6 +63857,76 @@
           "alias"
         ],
         "title": "Measure"
+      },
+      "MergeConflictItem": {
+        "properties": {
+          "conflict_key": {
+            "type": "string",
+            "title": "Conflict Key",
+            "description": "确定性冲突唯一键（用于提交合并决议映射）"
+          },
+          "entity_kind": {
+            "type": "string",
+            "enum": [
+              "node",
+              "edge",
+              "parameter",
+              "canvas_meta"
+            ],
+            "title": "Entity Kind",
+            "description": "冲突实体类别：node / edge / parameter / canvas_meta"
+          },
+          "entity_id": {
+            "type": "string",
+            "title": "Entity Id",
+            "description": "冲突实体标识（节点 ID、连线 ID、参数名或画布属性名）"
+          },
+          "conflict_kind": {
+            "type": "string",
+            "enum": [
+              "node_both_modified",
+              "node_delete_modify",
+              "edge_both_modified",
+              "edge_delete_modify",
+              "parameter_both_modified",
+              "parameter_delete_modify",
+              "name_both_modified"
+            ],
+            "title": "Conflict Kind",
+            "description": "冲突类型"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "description": "面向用户的冲突中文说明"
+          },
+          "base_value": {
+            "$ref": "#/components/schemas/JsonValue",
+            "description": "共同历史基线版本中的值"
+          },
+          "server_value": {
+            "$ref": "#/components/schemas/JsonValue",
+            "description": "服务端最新版本中的值"
+          },
+          "local_value": {
+            "$ref": "#/components/schemas/JsonValue",
+            "description": "本地待合并版本中的值"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "conflict_key",
+          "entity_kind",
+          "entity_id",
+          "conflict_kind",
+          "summary",
+          "base_value",
+          "server_value",
+          "local_value"
+        ],
+        "title": "MergeConflictItem",
+        "description": "单条画布三方合并冲突明细（需要人工选择保留服务端或本地版本）。"
       },
       "MissingConfig": {
         "properties": {
@@ -65049,6 +67391,41 @@
             "minimum": 1.0,
             "title": "Ai Requests Per User Per Minute",
             "description": "单用户每分钟 AI 请求上限"
+          },
+          "max_analysis_projects": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Analysis Projects",
+            "description": "最大活跃分析项目数上限"
+          },
+          "max_analysis_concurrent_runs": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Analysis Concurrent Runs",
+            "description": "租户最大分析并发运行上限"
+          },
+          "max_analysis_schedules": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Max Analysis Schedules",
+            "description": "最大启用后台分析调度数上限"
+          },
+          "max_analysis_share_links": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Max Analysis Share Links",
+            "description": "最大有效外部分享链接数上限"
+          },
+          "analysis_history_retention_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 7.0,
+            "title": "Analysis History Retention Days",
+            "description": "分析画布历史版本留存天数"
           }
         },
         "type": "object",
@@ -65057,10 +67434,15 @@
           "storage_quota_gb",
           "max_concurrent_tasks",
           "ai_monthly_token_quota",
-          "ai_requests_per_user_per_minute"
+          "ai_requests_per_user_per_minute",
+          "max_analysis_projects",
+          "max_analysis_concurrent_runs",
+          "max_analysis_schedules",
+          "max_analysis_share_links",
+          "analysis_history_retention_days"
         ],
         "title": "PlanQuotas",
-        "description": "功能套餐 5 项资源配额出参模型（全量必填）。"
+        "description": "功能套餐 10 项资源配额出参模型（基础 5 项 + Q55 分析 5 项，全量必填）。"
       },
       "PlanQuotasInput": {
         "properties": {
@@ -65103,6 +67485,46 @@
             "title": "Ai Requests Per User Per Minute",
             "description": "单用户每分钟 AI 请求上限（1–600，默认 10）",
             "default": 10
+          },
+          "max_analysis_projects": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Analysis Projects",
+            "description": "最大活跃分析项目数上限（1–10000，默认 50）",
+            "default": 50
+          },
+          "max_analysis_concurrent_runs": {
+            "type": "integer",
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Max Analysis Concurrent Runs",
+            "description": "租户最大分析并发运行上限（1–100，默认 6）",
+            "default": 6
+          },
+          "max_analysis_schedules": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Max Analysis Schedules",
+            "description": "最大启用后台分析调度数上限（0–1000，默认 20）",
+            "default": 20
+          },
+          "max_analysis_share_links": {
+            "type": "integer",
+            "maximum": 1000.0,
+            "minimum": 0.0,
+            "title": "Max Analysis Share Links",
+            "description": "最大有效外部只读分享链接数上限（0–1000，默认 20）",
+            "default": 20
+          },
+          "analysis_history_retention_days": {
+            "type": "integer",
+            "maximum": 3650.0,
+            "minimum": 7.0,
+            "title": "Analysis History Retention Days",
+            "description": "分析画布历史版本留存天数（7–3650，默认 90）",
+            "default": 90
           }
         },
         "additionalProperties": false,
@@ -67166,6 +69588,355 @@
         "title": "ProvisioningStepStatus",
         "description": "单步开通任务执行状态。"
       },
+      "PublicAnalysisShareResponse": {
+        "properties": {
+          "share_link_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Share Link Id"
+          },
+          "tenant_code": {
+            "type": "string",
+            "title": "Tenant Code"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisShareTargetKind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "target_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Target Version"
+          },
+          "allow_embed": {
+            "type": "boolean",
+            "title": "Allow Embed"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "view_count": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "View Count"
+          },
+          "max_views": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Views"
+          },
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "provenance_summary": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Provenance Summary"
+          },
+          "report_content_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Content Json"
+          },
+          "report_blocks": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareReportBlock"
+            },
+            "type": "array",
+            "title": "Report Blocks"
+          },
+          "dashboard_widgets": {
+            "items": {
+              "$ref": "#/components/schemas/PublicShareDashboardWidget"
+            },
+            "type": "array",
+            "title": "Dashboard Widgets"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "share_link_id",
+          "tenant_code",
+          "target_kind",
+          "title",
+          "target_version",
+          "allow_embed",
+          "expires_at",
+          "view_count",
+          "generated_at"
+        ],
+        "title": "PublicAnalysisShareResponse",
+        "description": "公开只读分析成果响应：仅返回已授权脱敏/保护后的静态报告快照或仪表盘只读视图。"
+      },
+      "PublicShareDashboardWidget": {
+        "properties": {
+          "widget_id": {
+            "type": "string",
+            "title": "Widget Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "widget_type": {
+            "type": "string",
+            "title": "Widget Type"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "suppressed"
+            ],
+            "title": "Status"
+          },
+          "columns": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columns"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count",
+            "default": 0
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed",
+            "default": false
+          },
+          "metric_summary": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Metric Summary"
+          },
+          "text_content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text Content"
+          },
+          "chart_config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Chart Config"
+          },
+          "position": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Position"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "widget_id",
+          "title",
+          "widget_type",
+          "status"
+        ],
+        "title": "PublicShareDashboardWidget",
+        "description": "公开只读仪表盘组件（剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息）。"
+      },
+      "PublicShareReportBlock": {
+        "properties": {
+          "block_id": {
+            "type": "string",
+            "title": "Block Id"
+          },
+          "block_type": {
+            "type": "string",
+            "title": "Block Type"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "suppressed"
+            ],
+            "title": "Status"
+          },
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "conclusion_category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conclusion Category"
+          },
+          "evidence_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Note"
+          },
+          "columns": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columns"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count",
+            "default": 0
+          },
+          "suppressed": {
+            "type": "boolean",
+            "title": "Suppressed",
+            "default": false
+          },
+          "metric_definition": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Metric Definition"
+          },
+          "chart_config": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "type": "object",
+            "title": "Chart Config"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "block_id",
+          "block_type",
+          "status"
+        ],
+        "title": "PublicShareReportBlock",
+        "description": "公开只读静态报告块（剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息）。"
+      },
       "PublishAnnouncementRequest": {
         "properties": {
           "expected_version": {
@@ -68563,6 +71334,27 @@
           "revoked_count"
         ],
         "title": "RevokeOtherSessionsResponse"
+      },
+      "RevokeShareLinkRequest": {
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "可选撤销原因说明（写入审计与外链状态）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RevokeShareLinkRequest",
+        "description": "即时撤销外部只读分享链接请求（只撤销不物理删除，保留访问日志）。"
       },
       "RevokeSupportAccessGrantRequest": {
         "properties": {
@@ -71392,6 +74184,286 @@
           "order"
         ],
         "title": "SettingsCategoryItem"
+      },
+      "ShareLinkAccessLogItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "share_link_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Share Link Id"
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/AnalysisShareAccessOutcome"
+          },
+          "denied_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Denied Reason"
+          },
+          "is_embed": {
+            "type": "boolean",
+            "title": "Is Embed"
+          },
+          "client_ip_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Ip Hash"
+          },
+          "referer_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referer Origin"
+          },
+          "accessed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Accessed At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "share_link_id",
+          "outcome",
+          "is_embed",
+          "accessed_at"
+        ],
+        "title": "ShareLinkAccessLogItem",
+        "description": "单条外链公开访问或拒绝台账（零明文令牌、零明文 IP、零业务行）。"
+      },
+      "ShareLinkAccessLogListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShareLinkAccessLogItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "ShareLinkAccessLogListResponse",
+        "description": "指定外链最近访问台账响应（按时间倒序最多 200 条）。"
+      },
+      "ShareLinkItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "target_kind": {
+            "$ref": "#/components/schemas/AnalysisShareTargetKind"
+          },
+          "target_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target Id"
+          },
+          "target_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Target Version"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "token_prefix": {
+            "type": "string",
+            "title": "Token Prefix"
+          },
+          "allow_embed": {
+            "type": "boolean",
+            "title": "Allow Embed"
+          },
+          "frame_ancestors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Frame Ancestors"
+          },
+          "max_views": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Views"
+          },
+          "view_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "View Count"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "revoked_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoked At"
+          },
+          "revoke_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revoke Reason"
+          },
+          "is_active": {
+            "type": "boolean",
+            "title": "Is Active"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "expired",
+              "revoked",
+              "exhausted"
+            ],
+            "title": "Status"
+          },
+          "creator_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Creator Employee Id"
+          },
+          "last_accessed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Accessed At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "target_kind",
+          "target_id",
+          "target_version",
+          "title",
+          "token_prefix",
+          "allow_embed",
+          "view_count",
+          "expires_at",
+          "is_active",
+          "status",
+          "creator_employee_id",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ShareLinkItem",
+        "description": "外部分享链接管理条目（严禁包含明文令牌或 token_hash）。"
+      },
+      "ShareLinkListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ShareLinkItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "sharing_enabled": {
+            "type": "boolean",
+            "title": "Sharing Enabled"
+          },
+          "embed_enabled": {
+            "type": "boolean",
+            "title": "Embed Enabled"
+          },
+          "max_ttl_days": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Max Ttl Days"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "sharing_enabled",
+          "embed_enabled",
+          "max_ttl_days"
+        ],
+        "title": "ShareLinkListResponse",
+        "description": "外部分享链接管理列表与当前租户分享策略生效状态。"
       },
       "SodRuleItem": {
         "properties": {

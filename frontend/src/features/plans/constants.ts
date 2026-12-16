@@ -5,6 +5,21 @@ import {
   createPlanBodyQuotasAiRequestsPerUserPerMinuteDefault,
   createPlanBodyQuotasAiRequestsPerUserPerMinuteMax,
   createPlanBodyQuotasAiRequestsPerUserPerMinuteMin,
+  createPlanBodyQuotasAnalysisHistoryRetentionDaysDefault,
+  createPlanBodyQuotasAnalysisHistoryRetentionDaysMax,
+  createPlanBodyQuotasAnalysisHistoryRetentionDaysMin,
+  createPlanBodyQuotasMaxAnalysisConcurrentRunsDefault,
+  createPlanBodyQuotasMaxAnalysisConcurrentRunsMax,
+  createPlanBodyQuotasMaxAnalysisConcurrentRunsMin,
+  createPlanBodyQuotasMaxAnalysisProjectsDefault,
+  createPlanBodyQuotasMaxAnalysisProjectsMax,
+  createPlanBodyQuotasMaxAnalysisProjectsMin,
+  createPlanBodyQuotasMaxAnalysisSchedulesDefault,
+  createPlanBodyQuotasMaxAnalysisSchedulesMax,
+  createPlanBodyQuotasMaxAnalysisSchedulesMin,
+  createPlanBodyQuotasMaxAnalysisShareLinksDefault,
+  createPlanBodyQuotasMaxAnalysisShareLinksMax,
+  createPlanBodyQuotasMaxAnalysisShareLinksMin,
   createPlanBodyQuotasMaxConcurrentTasksDefault,
   createPlanBodyQuotasMaxConcurrentTasksMax,
   createPlanBodyQuotasMaxConcurrentTasksMin,
@@ -31,6 +46,11 @@ export type PlanQuotaFieldKey =
   | 'max_concurrent_tasks'
   | 'ai_monthly_token_quota'
   | 'ai_requests_per_user_per_minute'
+  | 'max_analysis_projects'
+  | 'max_analysis_concurrent_runs'
+  | 'max_analysis_schedules'
+  | 'max_analysis_share_links'
+  | 'analysis_history_retention_days'
 
 export interface PlanQuotaFieldSpec {
   key: PlanQuotaFieldKey
@@ -88,6 +108,51 @@ export const PLAN_QUOTA_SPEC_MAP: Readonly<Record<PlanQuotaFieldKey, PlanQuotaFi
     max: createPlanBodyQuotasAiRequestsPerUserPerMinuteMax,
     placeholder: String(createPlanBodyQuotasAiRequestsPerUserPerMinuteDefault),
   },
+  max_analysis_projects: {
+    key: 'max_analysis_projects',
+    label: '最大活跃分析项目数',
+    unit: '个',
+    defaultValue: createPlanBodyQuotasMaxAnalysisProjectsDefault,
+    min: createPlanBodyQuotasMaxAnalysisProjectsMin,
+    max: createPlanBodyQuotasMaxAnalysisProjectsMax,
+    placeholder: String(createPlanBodyQuotasMaxAnalysisProjectsDefault),
+  },
+  max_analysis_concurrent_runs: {
+    key: 'max_analysis_concurrent_runs',
+    label: '最大分析并发运行数',
+    unit: '个',
+    defaultValue: createPlanBodyQuotasMaxAnalysisConcurrentRunsDefault,
+    min: createPlanBodyQuotasMaxAnalysisConcurrentRunsMin,
+    max: createPlanBodyQuotasMaxAnalysisConcurrentRunsMax,
+    placeholder: String(createPlanBodyQuotasMaxAnalysisConcurrentRunsDefault),
+  },
+  max_analysis_schedules: {
+    key: 'max_analysis_schedules',
+    label: '最大启用后台调度数',
+    unit: '个',
+    defaultValue: createPlanBodyQuotasMaxAnalysisSchedulesDefault,
+    min: createPlanBodyQuotasMaxAnalysisSchedulesMin,
+    max: createPlanBodyQuotasMaxAnalysisSchedulesMax,
+    placeholder: String(createPlanBodyQuotasMaxAnalysisSchedulesDefault),
+  },
+  max_analysis_share_links: {
+    key: 'max_analysis_share_links',
+    label: '最大有效外部分享链接数',
+    unit: '条',
+    defaultValue: createPlanBodyQuotasMaxAnalysisShareLinksDefault,
+    min: createPlanBodyQuotasMaxAnalysisShareLinksMin,
+    max: createPlanBodyQuotasMaxAnalysisShareLinksMax,
+    placeholder: String(createPlanBodyQuotasMaxAnalysisShareLinksDefault),
+  },
+  analysis_history_retention_days: {
+    key: 'analysis_history_retention_days',
+    label: '分析历史版本留存天数',
+    unit: '天',
+    defaultValue: createPlanBodyQuotasAnalysisHistoryRetentionDaysDefault,
+    min: createPlanBodyQuotasAnalysisHistoryRetentionDaysMin,
+    max: createPlanBodyQuotasAnalysisHistoryRetentionDaysMax,
+    placeholder: String(createPlanBodyQuotasAnalysisHistoryRetentionDaysDefault),
+  },
 }
 
 export const PLAN_QUOTA_FIELD_SPECS: readonly PlanQuotaFieldSpec[] = [
@@ -96,4 +161,9 @@ export const PLAN_QUOTA_FIELD_SPECS: readonly PlanQuotaFieldSpec[] = [
   PLAN_QUOTA_SPEC_MAP.max_concurrent_tasks,
   PLAN_QUOTA_SPEC_MAP.ai_monthly_token_quota,
   PLAN_QUOTA_SPEC_MAP.ai_requests_per_user_per_minute,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_projects,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_concurrent_runs,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_schedules,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_share_links,
+  PLAN_QUOTA_SPEC_MAP.analysis_history_retention_days,
 ] as const

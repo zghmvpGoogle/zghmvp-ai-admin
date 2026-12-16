@@ -34,6 +34,8 @@ from app.db.tenant.analysis import (
     DatasetRowScopeMode,
     DatasetScopeMigrationStatus,
 )
+from app.db.tenant.departments import DepartmentClosure
+from app.db.tenant.employees import Employee, EmployeeDepartment, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantGranteeType
 
 ANALYSIS_OPERATIONS: Final[frozenset[str]] = frozenset({"read", "run", "edit", "combine", "code", "export", "share"})
@@ -1116,6 +1118,38 @@ def apply_dataset_row_and_field_policy(
     return lazy.collect()
 
 
+async def expand_department_member_employee_ids(
+    db: AsyncSession,
+    *,
+    direct_dept_ids: Iterable[UUID],
+    subtree_root_ids: Iterable[UUID],
+) -> set[UUID]:
+    """按部门闭包展开直接授权部门与含下级部门下的活跃成员员工编号集合（主部门 + 兼职部门）。"""
+    expanded_depts: set[UUID] = set(direct_dept_ids)
+    roots = set(subtree_root_ids)
+    if roots:
+        descendants = (
+            await db.scalars(select(DepartmentClosure.descendant_id).where(DepartmentClosure.ancestor_id.in_(roots)))
+        ).all()
+        expanded_depts.update(descendants)
+    if not expanded_depts:
+        return set()
+    primary_emps = (
+        await db.scalars(
+            select(Employee.id).where(
+                Employee.employee_type == EmployeeType.MEMBER.value,
+                Employee.primary_department_id.in_(expanded_depts),
+            )
+        )
+    ).all()
+    part_time_emps = (
+        await db.scalars(
+            select(EmployeeDepartment.employee_id).where(EmployeeDepartment.department_id.in_(expanded_depts))
+        )
+    ).all()
+    return set(primary_emps) | set(part_time_emps)
+
+
 __all__ = [
     "ANALYSIS_OPERATIONS",
     "MODEL_ACCESS_RANK",
@@ -1130,6 +1164,7 @@ __all__ = [
     "evaluate_dataset_access",
     "evaluate_policies_in_memory",
     "evaluate_project_access",
+    "expand_department_member_employee_ids",
     "intersect_dataset_access",
     "list_accessible_project_ids",
     "parse_business_key_group",

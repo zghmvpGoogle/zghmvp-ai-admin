@@ -28,6 +28,8 @@ from app.db.tenant.audit import (
     TenantAuditOutcome,
 )
 
+TENANT_AUDIT_TABLE_NAME: Final[str] = TenantAuditEvent.__tablename__
+
 type TenantAuditDetailScalar = str | int | float | bool | None
 type SensitiveViewedSource = Literal["list", "detail", "create", "update", "transfer", "status"]
 type _SingleFieldType = type[int] | type[bool] | type[str] | type[float] | type[None]
@@ -2387,6 +2389,7 @@ def get_tenant_audit_action_category(action: TenantAuditAction) -> TenantAuditCa
 __all__ = [
     "TENANT_AUDIT_DETAIL_WHITELIST",
     "TENANT_AUDIT_PROXY_DETAIL_KEYS",
+    "TENANT_AUDIT_TABLE_NAME",
     "SensitiveViewedSource",
     "TenantAuditAction",
     "TenantAuditActorType",

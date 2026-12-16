@@ -59,6 +59,7 @@ PUBLIC_OR_LIMITED_OPERATIONS = frozenset(
         "recordMyAnnouncementView",
         "acknowledgeMyAnnouncement",
         "dismissMyAnnouncementBanner",
+        "getPublicAnalysisShare",
     }
 )
 
@@ -76,6 +77,10 @@ TENANT_NON_GET_READ_OPERATIONS: Mapping[str, TenantNonGetReadMode] = MappingProx
         "updateAnalysisNodeComment": TenantNonGetReadMode.WRITE_GUARD,
         "deleteAnalysisNodeComment": TenantNonGetReadMode.WRITE_GUARD,
         "deriveAnalysisSchema": TenantNonGetReadMode.READ_ONLY,
+        "heartbeatCanvasPresence": TenantNonGetReadMode.WRITE_GUARD,
+        "createAnalysisDeliverableReview": TenantNonGetReadMode.WRITE_GUARD,
+        "decideAnalysisDeliverableReview": TenantNonGetReadMode.WRITE_GUARD,
+        "revokeAnalysisShareLink": TenantNonGetReadMode.WRITE_GUARD,
     }
 )
 

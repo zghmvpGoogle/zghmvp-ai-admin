@@ -83,6 +83,7 @@ def _resolve_persisted_format(
 async def _parse_uploaded_file_for_persistence(
     ctx: TenantContext,
     db: AsyncSession,
+    platform: AsyncSession,
     payload: dto.FileDatasetUploadBase,
     limits: excel.Limits,
     disconnected: Callable[[], Awaitable[bool]],
@@ -115,7 +116,7 @@ async def _parse_uploaded_file_for_persistence(
         selected_columns=selected,
     )
     await db.rollback()
-    layout, frame = await excel.inspect(ctx, db, limits, inspection, disconnected)
+    layout, frame = await excel.inspect(ctx, db, platform, limits, inspection, disconnected)
     clean_frame, _ = excel.normalize_selected_columns(layout, frame, selected)
     persisted_fmt = _resolve_persisted_format(payload.file_format, layout.detected_format, payload.original_filename)
     return clean_frame, source_sha256, persisted_fmt
@@ -204,7 +205,7 @@ async def create_file_dataset(
     _require_perm(ctx, ANALYSIS_DATASET_READ)
 
     clean_frame, source_sha256, persisted_fmt = await _parse_uploaded_file_for_persistence(
-        ctx, db, payload, limits, disconnected
+        ctx, db, platform, payload, limits, disconnected
     )
     parquet_buf = io.BytesIO()
     clean_frame.write_parquet(parquet_buf)
@@ -474,7 +475,7 @@ async def append_dataset_batch(
     _require_perm(ctx, ANALYSIS_DATASET_READ)
 
     clean_frame, source_sha256, persisted_fmt = await _parse_uploaded_file_for_persistence(
-        ctx, db, payload, limits, disconnected
+        ctx, db, platform, payload, limits, disconnected
     )
     incoming_cols: dict[str, dto.Classification] = {col.name: col.kind for col in payload.selected_columns}
     clean_orig_name, _ = files_service.sanitize_attachment_filename(payload.original_filename)

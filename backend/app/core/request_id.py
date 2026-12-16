@@ -9,6 +9,8 @@ from uuid import uuid4
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.core.redaction import redact_text
+
 REQUEST_ID_HEADER = "X-Request-ID"
 _REQUEST_ID_HEADER_LOWER = b"x-request-id"
 _SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
@@ -93,12 +95,14 @@ class RequestIdMiddleware:
             await self.app(scope, receive, _send_with_request_id)
         finally:
             duration_ms = round((time.perf_counter() - started_at) * 1000, 2)
+            raw_path = scope.get("path")
+            safe_path = redact_text(raw_path) if isinstance(raw_path, str) else raw_path
             _access_logger.info(
                 "HTTP 请求完成",
                 extra={
                     "request_id": request_id,
                     "method": scope.get("method"),
-                    "path": scope.get("path"),
+                    "path": safe_path,
                     "status_code": status_code,
                     "duration_ms": duration_ms,
                 },

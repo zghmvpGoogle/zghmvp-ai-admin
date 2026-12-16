@@ -960,7 +960,7 @@ async def _complete_chat_turn(
         checked = None
         if base and turn and turn.batch and result.output == turn.intent:
             try:
-                checked = await analysis_service.prepare_proposal(ctx, t_s, base, turn, secret_box, settings)
+                checked = await analysis_service.prepare_proposal(ctx, t_s, p_s, base, turn, secret_box, settings)
             except KeyError, ValueError:
                 raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
             await turn.check()

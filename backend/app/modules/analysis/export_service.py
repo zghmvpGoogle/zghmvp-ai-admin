@@ -652,7 +652,9 @@ async def _execute_target_node_full(
         if graph.issues:
             raise invalid_plan(graph.issues)
 
-        async with runs.RunTracker(ctx, db, run_id, limits, canvas_id, candidate=False, stream=None) as tracker:
+        async with runs.RunTracker(
+            ctx, db, run_id, limits, canvas_id, candidate=False, platform=platform, stream=None
+        ) as tracker:
             tracker.prepare(graph, recipe)
             job = Job(limits)
 
