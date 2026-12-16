@@ -259,6 +259,39 @@ describe('SidebarTreeMenu 二级可折叠树形侧栏菜单', () => {
     expect(navigated).toEqual(['/platform/settings'])
   })
 
+  test('折叠窄轨 Popover 采用非模态浮层，悬停后点击父图标保持展开且不渲染遮挡全屏 underlay', async () => {
+    const user = userEvent.setup()
+    const navigated: string[] = []
+
+    render(
+      <SidebarTreeMenu
+        workspace="tenant"
+        menus={FULL_TENANT_MENUS}
+        pathname="/analysis/canvas/demo"
+        collapsed={true}
+        ariaLabel="租户工作区导航"
+        onNavigate={(path) => {
+          navigated.push(path)
+        }}
+      />,
+    )
+
+    const nav = screen.getByRole('navigation', { name: '租户工作区导航' })
+    const analysisTrigger = within(nav).getByRole('button', { name: '数据分析' })
+
+    // 悬停打开后紧接点击固定，不得挂载阻塞图标交互的全屏 underlay
+    await user.hover(analysisTrigger)
+    const dialog = await screen.findByRole('dialog', { name: '数据分析' })
+    expect(screen.queryByTestId('underlay')).not.toBeInTheDocument()
+
+    await user.click(analysisTrigger)
+    expect(screen.getByRole('dialog', { name: '数据分析' })).toBeVisible()
+    expect(screen.queryByTestId('underlay')).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('link', { name: '数据集' }))
+    expect(navigated).toEqual(['/analysis/datasets'])
+  })
+
   test('focusMode 进入时自动收起桌面侧栏为窄轨，离开后自动恢复先前的展开状态', () => {
     const media = { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }
     vi.stubGlobal('matchMedia', () => media)

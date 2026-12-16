@@ -404,7 +404,9 @@ function CollapsedGroupFlyout({ group, pathname, hasActiveChild, onNavigate }: C
         <GroupIcon className="size-4 shrink-0" aria-hidden="true" />
       </Button>
 
+      {/* 非模态浮层（isNonModal）：避免全屏 underlay 遮挡折叠图标轨按钮，防止 hover/click 触发 onHoverEnd 导致浮层循环闪退 */}
       <Popover.Content
+        isNonModal
         placement="right top"
         offset={8}
         className="min-w-[188px] rounded-lg border border-separator bg-overlay p-0 shadow-overlay"
