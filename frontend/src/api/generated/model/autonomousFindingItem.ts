@@ -29,4 +29,6 @@ export interface AutonomousFindingItem {
   evidence_node_id?: string | null;
   /** 可信度等级：high / medium / low */
   confidence: AutonomousFindingItemConfidence;
+  /** 是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding */
+  execution_verified?: boolean;
 }

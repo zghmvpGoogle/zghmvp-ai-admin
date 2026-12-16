@@ -32,8 +32,13 @@ from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import AnalysisRuleSet, AnalysisSubflow
 from app.engine.analytics.plan import Parameter
+from app.engine.analytics.rules import StandardizationRuleItem
 from app.modules.analysis import phase2_assets_schemas as p2
-from app.modules.analysis.validation import has_permission, require_permission
+from app.modules.analysis.validation import (
+    has_permission,
+    require_permission,
+    verify_standardize_rule_binding_entries,
+)
 from app.modules.analysis.versions_service import (
     check_dependencies_authorized,
     extract_dataset_ids_from_definition,
@@ -185,6 +190,30 @@ async def _validate_nested_subflows_and_collect_rules(
 ) -> dict[str, int]:
     """递归校验嵌套子流程无自引用/无环/不超层深/不跨私有项目泄漏/不含临时 Excel，并合并规则版本依赖。"""
     merged_rules = extract_rule_versions_from_definition(definition_dict)
+    raw_nodes = definition_dict.get("nodes")
+    if isinstance(raw_nodes, list):
+        inline_bindings: list[tuple[str, UUID, int | None, list[StandardizationRuleItem]]] = []
+        for node in raw_nodes:
+            if not isinstance(node, Mapping) or node.get("type") != "standardize":
+                continue
+            cfg = node.get("config")
+            if not isinstance(cfg, Mapping) or not cfg.get("rule_set_id") or not isinstance(cfg.get("rules"), list):
+                continue
+            node_id = str(node.get("id", "standardize"))
+            try:
+                rs_id = UUID(str(cfg["rule_set_id"]))
+                raw_ver = cfg.get("rule_version")
+                ver = int(raw_ver) if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) else None
+                parsed_rules = [StandardizationRuleItem.model_validate(item) for item in cfg["rules"]]
+            except (ValueError, TypeError) as exc:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"子流程标准化节点「{node_id}」规则绑定配置无效",
+                    detail={"reason": "invalid_subflow_standardize_rule_binding", "node_id": node_id},
+                ) from exc
+            inline_bindings.append((node_id, rs_id, ver, parsed_rules))
+        if inline_bindings:
+            await verify_standardize_rule_binding_entries(ctx, db, inline_bindings)
     initial_refs = _extract_subflow_refs(definition_dict)
     if not initial_refs:
         return merged_rules

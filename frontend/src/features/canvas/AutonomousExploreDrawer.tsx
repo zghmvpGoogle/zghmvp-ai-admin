@@ -160,7 +160,7 @@ const ACTION_KIND_LABELS: Record<string, string> = {
   profile_schema: '结构与质量探查',
   add_summary: '追加分组汇总',
   add_anomaly_check: '追加异常检测',
-  add_forecast: '追加趋势预测',
+  add_forecast: '追加时间序列预测',
   synthesize_findings: '综合归纳发现',
 }
 
@@ -218,6 +218,12 @@ function resolveAutonomousError(error: unknown): string | null {
         if (reason === 'autonomous_port_ambiguous' || reason === 'autonomous_port_invalid') {
           return '上游分流节点包含 matched / unmatched 两个输出分支，请在指令中明确目标分支后重试。'
         }
+        if (reason === 'autonomous_forecast_horizon_out_of_range') {
+          return '时间序列预测步长需在 1 至 36 期之间，请调整预测周期后重试。'
+        }
+        if (reason === 'person_forecast_forbidden') {
+          return '涉人数据（含已保护涉人汇总）禁止执行时间序列预测，请使用非涉人业务数据源。'
+        }
         return '请求参数或当前任务状态不支持此操作，请核对预算上限与任务状态后重试。'
       case ErrorCode.AI_UNAVAILABLE:
         if (reason === 'route_not_configured') {
@@ -264,11 +270,14 @@ function EpistemicCategoryIcon({ category }: { category: AutonomousFindingItemCa
 }
 
 export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFindingItem; index: number }) {
+  const isUnverifiedStat = finding.category === 'statistical_finding' && finding.execution_verified !== true
   const meta = EPISTEMIC_CATEGORY_META[finding.category]
+  const badgeColor = isUnverifiedStat ? 'warning' : meta.chipColor
+  const badgeLabel = isUnverifiedStat ? '待执行核验（非统计发现）' : meta.label
   return (
     <article
       data-testid={`epistemic-finding-${finding.category}-${String(index)}`}
-      className={`grid gap-1.5 rounded-md border p-3 text-xs ${meta.cardClass}`}
+      className={`grid gap-1.5 rounded-md border p-3 text-xs ${isUnverifiedStat ? 'border-warning-border bg-warning-soft/35' : meta.cardClass}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -276,12 +285,23 @@ export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFi
           <Chip
             size="sm"
             variant="soft"
-            color={meta.chipColor}
+            color={badgeColor}
             data-testid={`epistemic-badge-${finding.category}`}
             className="font-medium"
           >
-            {meta.label}
+            {badgeLabel}
           </Chip>
+          {finding.execution_verified !== true && (
+            <Chip
+              size="sm"
+              variant="soft"
+              color="warning"
+              data-testid={`finding-unexecuted-badge-${String(index)}`}
+              className="text-[11px]"
+            >
+              未执行验证
+            </Chip>
+          )}
           <span className="font-semibold text-foreground">{finding.title}</span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -306,12 +326,18 @@ function BudgetProgressBar({
   limit,
   unit,
   testId,
+  usedLabel = '已消耗',
+  badgeText,
+  badgeTestId,
 }: {
   label: string
   used: number
   limit: number
   unit: string
   testId: string
+  usedLabel?: string
+  badgeText?: string
+  badgeTestId?: string
 }) {
   const safeLimit = Math.max(1, limit)
   const pct = Math.min(100, Math.round((used / safeLimit) * 100))
@@ -319,7 +345,7 @@ function BudgetProgressBar({
 
   return (
     <div className="grid gap-1.5 rounded-lg border border-separator bg-surface p-2.5" data-testid={testId}>
-      <div className="flex items-center justify-between gap-2 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <span className="font-medium text-muted">{label}</span>
         <span className="font-semibold text-foreground tabular-nums">
           {formatNumber(used)} / {formatNumber(limit)} {unit}
@@ -335,8 +361,15 @@ function BudgetProgressBar({
       >
         <div className={`h-full rounded-xs ${barTone}`} style={{ width: `${String(pct)}%` }} />
       </div>
-      <div className="flex items-center justify-between text-[11px] text-muted tabular-nums">
-        <span>已消耗 {formatNumber(pct)}%</span>
+      <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted tabular-nums">
+        <span>
+          {usedLabel} {formatNumber(pct)}%
+        </span>
+        {badgeText && (
+          <Chip size="sm" variant="soft" color="warning" data-testid={badgeTestId} className="h-4 px-1 text-[10px]">
+            {badgeText}
+          </Chip>
+        )}
         <span>
           剩余 {formatNumber(Math.max(0, limit - used))} {unit}
         </span>
@@ -658,6 +691,9 @@ function AutonomousExploreContent({
   const displayCostMicroUsd = activeTask
     ? activeTask.estimated_cost_micro_usd
     : (budgetData?.personal_estimated_cost_micro_usd ?? 0)
+  const tokensIsEstimated = activeTask
+    ? (activeTask.tokens_is_estimated ?? true)
+    : (budgetData?.tokens_is_estimated ?? true)
 
   return (
     <Modal.Backdrop
@@ -767,8 +803,8 @@ function AutonomousExploreContent({
                     <Alert.Content>
                       <Alert.Title>仅在隔离工作副本中探索，绝不直接改动正式画布</Alert.Title>
                       <Alert.Description>
-                        每次步进均记录工作副本前后快照并受租户步数与 Token
-                        上限约束；需由你确认后手动「应用到个人草稿」并审阅保存。
+                        每次步进均记录工作副本前后快照并受租户步数与估算 Token
+                        上限约束；探索步骤仅配置工作副本节点而尚未执行真实计算，需确认后手动「应用到个人草稿」并在画布中运行验收。
                       </Alert.Description>
                     </Alert.Content>
                   </Alert>
@@ -787,18 +823,31 @@ function AutonomousExploreContent({
                       testId="budget-steps-progress"
                     />
                     <BudgetProgressBar
-                      label={activeTask ? '当前任务 Token 预算' : '个人已用 Token / 租户上限'}
+                      label={
+                        tokensIsEstimated
+                          ? activeTask
+                            ? '当前任务估算 Token 预算'
+                            : '个人估算 Token / 租户上限'
+                          : activeTask
+                            ? '当前任务 Token 预算'
+                            : '个人已用 Token / 租户上限'
+                      }
                       used={displayUsedTokens}
                       limit={displayTokenBudget}
                       unit="Token"
                       testId="budget-tokens-progress"
+                      usedLabel={tokensIsEstimated ? '估算已用' : '已消耗'}
+                      badgeText={tokensIsEstimated ? '估算值（非实际消费）' : undefined}
+                      badgeTestId={tokensIsEstimated ? 'budget-tokens-estimated-badge' : undefined}
                     />
                     <div
                       className="grid gap-1.5 rounded-lg border border-separator bg-surface p-2.5 text-xs"
                       data-testid="budget-cost-card"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-muted">预估成本</span>
+                        <span className="font-medium text-muted">
+                          {tokensIsEstimated ? '预估成本（非实际账单）' : '预估成本'}
+                        </span>
                         <span className="font-semibold text-foreground tabular-nums">
                           {formatMicroUsd(displayCostMicroUsd)}
                         </span>
@@ -961,6 +1010,26 @@ function AutonomousExploreContent({
                               >
                                 {TASK_STATUS_META[activeTask.status].label}
                               </Chip>
+                              {activeTask.nodes_executed !== true && (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color="warning"
+                                  data-testid="autonomous-unexecuted-badge"
+                                >
+                                  节点尚未执行
+                                </Chip>
+                              )}
+                              {(activeTask.tokens_is_estimated ?? true) && (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color="default"
+                                  data-testid="autonomous-estimated-tokens-badge"
+                                >
+                                  Token 为估算值
+                                </Chip>
+                              )}
                               {activeTask.applied_to_draft && (
                                 <Chip
                                   size="sm"
@@ -1180,10 +1249,22 @@ function AutonomousExploreContent({
                                       <Chip size="sm" variant="soft" color={stMeta.color}>
                                         {stMeta.label}
                                       </Chip>
+                                      {step.nodes_executed !== true && (
+                                        <Chip
+                                          size="sm"
+                                          variant="soft"
+                                          color="warning"
+                                          data-testid={`autonomous-step-unexecuted-${String(step.step_no)}`}
+                                        >
+                                          仅配置未执行
+                                        </Chip>
+                                      )}
                                     </div>
                                     <span className="text-[11px] text-muted tabular-nums">
-                                      消耗 {formatNumber(step.tokens_used)} Token ·{' '}
-                                      {formatDateTimeMinute(step.created_at)}
+                                      {(step.tokens_is_estimated ?? true)
+                                        ? `估算 ${formatNumber(step.tokens_used)} Token（非实际消费）`
+                                        : `实际消耗 ${formatNumber(step.tokens_used)} Token`}{' '}
+                                      · {formatDateTimeMinute(step.created_at)}
                                     </span>
                                   </div>
                                   <p className="text-foreground/90">{step.summary}</p>

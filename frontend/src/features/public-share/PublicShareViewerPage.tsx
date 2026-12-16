@@ -306,6 +306,18 @@ function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
             metricSummary: readMetricSummary(block.metric_definition),
             metricColumn: readMetricColumn(block.metric_definition),
           })
+          if (metric.issue) {
+            return (
+              <div
+                role="alert"
+                data-testid={`public-report-kpi-invalid-${block.block_id}`}
+                className="flex flex-col gap-1 rounded-md border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-warning-soft-foreground"
+              >
+                <span className="font-semibold">{metric.label}</span>
+                <span>{metric.issue}</span>
+              </div>
+            )
+          }
           return (
             <KpiCard
               label={metric.label}
@@ -385,6 +397,18 @@ function PublicDashboardWidgetCard({ widget }: { widget: PublicShareDashboardWid
               rowCount: widget.row_count ?? normalizedRows.length,
               metricSummary: widget.metric_summary,
             })
+            if (metric.issue) {
+              return (
+                <div
+                  role="alert"
+                  data-testid={`public-widget-kpi-invalid-${widget.widget_id}`}
+                  className="flex flex-col gap-1 rounded-md border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-warning-soft-foreground"
+                >
+                  <span className="font-semibold">{metric.label}</span>
+                  <span>{metric.issue}</span>
+                </div>
+              )
+            }
             return (
               <KpiCard
                 label={metric.label}

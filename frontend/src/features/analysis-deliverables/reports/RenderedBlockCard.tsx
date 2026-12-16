@@ -143,6 +143,18 @@ export function RenderedBlockCard({ block, onOpenCanvas }: RenderedBlockCardProp
             metricSummary: readMetricSummary(block.metric_definition),
             metricColumn: readMetricColumn(block.metric_definition),
           })
+          if (metric.issue) {
+            return (
+              <div
+                role="alert"
+                data-testid="metric-column-invalid-notice"
+                className="flex flex-col gap-1 rounded-md border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-warning-soft-foreground"
+              >
+                <span className="font-semibold">{metric.label}</span>
+                <span>{metric.issue}</span>
+              </div>
+            )
+          }
           return (
             <KpiCard
               label={metric.label}

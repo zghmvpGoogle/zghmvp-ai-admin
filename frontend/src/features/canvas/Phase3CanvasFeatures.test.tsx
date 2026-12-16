@@ -22,7 +22,7 @@ import {
 } from '@/api/generated/zod/analysis/analysis.zod'
 import { createAppQueryClient } from '@/lib/query-client'
 import { selectProOption } from '@/test/pro-controls-helpers'
-import { AutonomousExploreDrawer } from './AutonomousExploreDrawer'
+import { AutonomousExploreDrawer, EpistemicFindingCard } from './AutonomousExploreDrawer'
 import { CanvasHeader } from './CanvasHeader'
 import type { CanvasCommand, CanvasCommandId, CanvasCommandMap } from './commands'
 import {
@@ -163,6 +163,7 @@ const ALL_FIVE_EPISTEMIC_FINDINGS: AutonomousFindingItem[] = [
     detail: '在阈值 3.0 下检测到 4 个异常高点，异常占比 2.8%。',
     evidence_node_id: 'anomaly_1',
     confidence: 'high',
+    execution_verified: true,
   },
   {
     category: 'hypothesis',
@@ -941,12 +942,19 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     expect(stepRequests[0]).toMatchObject({ action_kind: 'add_anomaly_check' })
     expect(screen.getByTestId('budget-steps-progress')).toHaveTextContent('1 / 6 步')
     expect(screen.getByTestId('budget-tokens-progress')).toHaveTextContent('1,500 / 24,000 Token')
+    expect(screen.getByTestId('budget-tokens-estimated-badge')).toHaveTextContent('估算值（非实际消费）')
     expect(screen.getByTestId('budget-cost-card')).toHaveTextContent('$0.003')
+    expect(screen.getByTestId('budget-cost-card')).toHaveTextContent('非实际账单')
+    expect(screen.getByTestId('autonomous-unexecuted-badge')).toHaveTextContent('节点尚未执行')
+    expect(screen.getByTestId('autonomous-step-unexecuted-1')).toHaveTextContent('仅配置未执行')
+    expect(screen.getByTestId('autonomous-step-item-1')).toHaveTextContent('估算 1,500 Token（非实际消费）')
 
-    // 验证五类认识论分级徽章完整渲染
+    // 验证五类认识论分级徽章完整渲染，且未执行验证的发现显式标注「未执行验证」
     const findingsSection = screen.getByTestId('autonomous-findings-list')
     expect(within(findingsSection).getByTestId('epistemic-badge-fact')).toHaveTextContent('客观事实')
+    expect(within(findingsSection).getByTestId('finding-unexecuted-badge-0')).toHaveTextContent('未执行验证')
     expect(within(findingsSection).getByTestId('epistemic-badge-statistical_finding')).toHaveTextContent('统计发现')
+    expect(within(findingsSection).queryByTestId('finding-unexecuted-badge-1')).not.toBeInTheDocument()
     expect(within(findingsSection).getByTestId('epistemic-badge-hypothesis')).toHaveTextContent('待验假设')
     expect(within(findingsSection).getByTestId('epistemic-badge-recommendation')).toHaveTextContent('行动建议')
     expect(within(findingsSection).getByTestId('epistemic-badge-limitation')).toHaveTextContent('方法局限')
@@ -1296,5 +1304,24 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     expect(alert).toHaveTextContent('可选维度：brand、month')
     expect(alert).toHaveTextContent('可选度量：revenue、ad_spend')
     expect(alert).toHaveTextContent('不会自动代选首个字段')
+  })
+
+  it('未执行验证的发现卡片绝不冒充统计发现，显式降级为待执行核验并标注未执行验证', () => {
+    render(
+      <EpistemicFindingCard
+        index={0}
+        finding={{
+          category: 'statistical_finding',
+          title: '未执行的预测节点配置',
+          detail: '仅追加工作副本节点，尚未运行计算。',
+          evidence_node_id: 'auto_fcst_s1',
+          confidence: 'medium',
+          execution_verified: false,
+        }}
+      />,
+    )
+
+    expect(screen.getByTestId('epistemic-badge-statistical_finding')).toHaveTextContent('待执行核验（非统计发现）')
+    expect(screen.getByTestId('finding-unexecuted-badge-0')).toHaveTextContent('未执行验证')
   })
 })

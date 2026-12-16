@@ -1088,6 +1088,18 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                 metricSummary: liveWidget.metric_summary,
                                 metricColumn: widget.metric_column,
                               })
+                              if (metric.issue) {
+                                return (
+                                  <div
+                                    role="alert"
+                                    data-testid="metric-column-invalid-notice"
+                                    className="flex flex-col gap-1 rounded-md border border-warning-border bg-warning-soft px-3 py-2.5 text-xs text-warning-soft-foreground"
+                                  >
+                                    <span className="font-semibold">{metric.label}</span>
+                                    <span>{metric.issue}</span>
+                                  </div>
+                                )
+                              }
                               return (
                                 <div className="flex flex-col gap-2">
                                   <KpiCard

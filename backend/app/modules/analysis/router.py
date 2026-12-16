@@ -2091,6 +2091,8 @@ _SAMPLE_AUTONOMOUS_TASK = p3a.AutonomousTaskItem(
     used_tokens=0,
     remaining_tokens=20000,
     estimated_cost_micro_usd=0,
+    tokens_is_estimated=True,
+    nodes_executed=False,
     model_access_level_ceiling=dto.DatasetModelAccessLevel.SUMMARY,
     working_plan_json={"schema_version": 2, "nodes": [], "edges": []},
     base_canvas_version=1,
@@ -2133,6 +2135,7 @@ _SAMPLE_BUDGET_SUMMARY = p3a.AutonomousBudgetSummaryResponse(
     personal_estimated_cost_micro_usd=1200,
     personal_running_tasks=1,
     personal_completed_tasks=0,
+    tokens_is_estimated=True,
 )
 _SAMPLE_SCHEDULE_RUN_DRAFT = p3s.ScheduleRunDraftResponse(
     schedule_id=UUID(int=72),

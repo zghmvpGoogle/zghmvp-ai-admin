@@ -53,4 +53,6 @@ export interface AutonomousBudgetSummaryResponse {
   personal_running_tasks: number;
   /** @minimum 0 */
   personal_completed_tasks: number;
+  /** 汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费） */
+  tokens_is_estimated?: boolean;
 }

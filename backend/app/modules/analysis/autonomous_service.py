@@ -57,6 +57,7 @@ from app.db.tenant.analysis import (
     AnalysisDraft,
     DatasetModelAccessLevel,
 )
+from app.engine.analytics.ml_ops import TsForecastNode
 from app.engine.analytics.nodes import DatasetNode, ExcelNode
 from app.engine.analytics.plan import Parameter, Plan
 from app.modules.analysis import phase3_autonomous_schemas as p3
@@ -468,6 +469,9 @@ def _assert_model_ceiling_allows_exploration(
 
 
 def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
+    evidence = row.evidence_json if isinstance(row.evidence_json, dict) else {}
+    nodes_executed = bool(evidence.get("nodes_executed", False))
+    tokens_is_estimated = evidence.get("tokens_accounting_mode", "estimated") != "actual"
     return p3.AutonomousStepItem(
         id=row.id,
         task_id=row.task_id,
@@ -479,6 +483,8 @@ def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
         plan_after_json=copy.deepcopy(row.plan_after_json),
         evidence_json=copy.deepcopy(row.evidence_json),
         tokens_used=int(row.tokens_used),
+        tokens_is_estimated=tokens_is_estimated,
+        nodes_executed=nodes_executed,
         created_at=row.created_at,
     )
 
@@ -494,6 +500,9 @@ def _serialize_task(
 ) -> p3.AutonomousTaskItem:
     remaining_steps = max(0, int(row.max_steps) - int(row.used_steps))
     remaining_tokens = max(0, int(row.token_budget) - int(row.used_tokens))
+    serialized_steps = [_serialize_step(s) for s in steps]
+    nodes_executed = any(s.nodes_executed for s in serialized_steps)
+    tokens_is_estimated = all(s.tokens_is_estimated for s in serialized_steps) if serialized_steps else True
     return p3.AutonomousTaskItem(
         id=row.id,
         canvas_id=row.canvas_id,
@@ -508,6 +517,8 @@ def _serialize_task(
         used_tokens=int(row.used_tokens),
         remaining_tokens=remaining_tokens,
         estimated_cost_micro_usd=int(row.estimated_cost_micro_usd),
+        tokens_is_estimated=tokens_is_estimated,
+        nodes_executed=nodes_executed,
         model_access_level_ceiling=parse_model_access_level(row.model_access_level_ceiling),
         working_plan_json=copy.deepcopy(row.working_plan_json),
         base_canvas_version=int(row.base_canvas_version),
@@ -515,7 +526,7 @@ def _serialize_task(
         applied_to_draft=bool(row.applied_to_draft),
         owner_employee_id=row.owner_employee_id,
         version=int(row.version),
-        steps=[_serialize_step(s) for s in steps],
+        steps=serialized_steps,
         created_at=row.created_at,
         updated_at=row.updated_at,
         finished_at=row.finished_at,
@@ -682,6 +693,14 @@ _NON_FIELD_ASCII_TOKENS: Final[frozenset[str]] = frozenset(
         "rank",
         "percent_rank",
         "moving_avg",
+        "holt",
+        "holt_linear",
+        "ts_forecast",
+        "horizon",
+        "periods",
+        "steps",
+        "next",
+        "future",
         "ma",
         "ma3",
         "p95",
@@ -950,6 +969,24 @@ _ALLOWED_CN_SUMMARY_COUNT_TERMS: Final[frozenset[str]] = frozenset(
         "记录数",
     }
 )
+# 仅在 add_forecast 推导时间序列预测参数时放行的预测语法词（严禁收录“月份/日期/时间”等可能指代业务列名的词）。
+_ALLOWED_CN_FORECAST_TERMS: Final[frozenset[str]] = frozenset(
+    {
+        "时间序列预测",
+        "时序预测",
+        "线性平滑",
+        "时间周期列",
+        "时间列",
+        "周期列",
+        "预测步长",
+        "预测期数",
+        "预测周期",
+        "步长",
+        "外推",
+        "未来",
+        "作为",
+    }
+)
 _ALLOWED_CN_COMMON_RE: Final[re.Pattern[str]] = re.compile(
     "|".join(re.escape(term) for term in sorted(_ALLOWED_CN_COMMON_TERMS, key=len, reverse=True))
 )
@@ -958,6 +995,69 @@ _ALLOWED_CN_SUMMARY_RE: Final[re.Pattern[str]] = re.compile(
         re.escape(term)
         for term in sorted(_ALLOWED_CN_COMMON_TERMS | _ALLOWED_CN_SUMMARY_COUNT_TERMS, key=len, reverse=True)
     )
+)
+_ALLOWED_CN_FORECAST_RE: Final[re.Pattern[str]] = re.compile(
+    "|".join(
+        re.escape(term) for term in sorted(_ALLOWED_CN_COMMON_TERMS | _ALLOWED_CN_FORECAST_TERMS, key=len, reverse=True)
+    )
+)
+_CN_NUM_TOKEN = r"[一二两三四五六七八九十百]+"
+_FORECAST_HORIZON_PATTERNS: Final[tuple[re.Pattern[str], ...]] = (
+    re.compile(
+        rf"(?:horizon|预测期数|预测步长|预测周期|步长)\s*[:=：为]?\s*(\d+|{_CN_NUM_TOKEN})\s*(?:个)?(?:期|步|天|日|周|月|季度|季|年)?",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"(?:未来|后续|往后|向后|下|外推|预测)\s*(\d+|{_CN_NUM_TOKEN})\s*(?:个)?(?:期|步|天|日|周|月|季度|季|年)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"(\d+|{_CN_NUM_TOKEN})\s*(?:个)?(?:期|步)\s*(?:预测|趋势|走势|外推)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:next|future|horizon)\s+(\d+)\s*(?:periods?|steps?|days?|weeks?|months?|quarters?|years?)?\b",
+        re.IGNORECASE,
+    ),
+    re.compile(r"\b(\d+)\s*(?:periods?|steps?)\b", re.IGNORECASE),
+)
+_TIME_ASCII_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "date",
+        "dt",
+        "time",
+        "ts",
+        "timestamp",
+        "datetime",
+        "month",
+        "ym",
+        "yearmonth",
+        "week",
+        "quarter",
+        "qtr",
+        "year",
+        "day",
+        "period",
+        "cycle",
+        "calendar",
+    }
+)
+_TIME_CN_EXACT: Final[frozenset[str]] = frozenset({"年", "月", "日", "周", "季", "期"})
+_TIME_CN_SUBSTRINGS: Final[tuple[str, ...]] = (
+    "日期",
+    "时间",
+    "月份",
+    "月度",
+    "年月",
+    "账期",
+    "周期",
+    "季度",
+    "年份",
+    "年度",
+    "周次",
+    "统计期",
+    "期次",
+    "时段",
 )
 _UPSTREAM_AGG_REF_RE: Final[re.Pattern[str]] = re.compile(
     r"(?:前置汇总|上游汇总|当前汇总|汇总结果|上游结果|当前结果|输出结果)"
@@ -1068,7 +1168,93 @@ def _trace_node_schema(
         out_col = cfg.get("output_column")
         extra = (str(out_col),) if isinstance(out_col, str) and out_col not in up_measures else ()
         return up_dims, (*up_measures, *extra), up_person
+    if node_type == "ts_forecast":
+        t_col = cfg.get("time_column")
+        v_col = cfg.get("value_column")
+        gb = tuple(str(g) for g in (cfg.get("group_by") or ()) if isinstance(g, str))
+        fc_dims = (*gb, str(t_col), "record_kind") if isinstance(t_col, str) else (*gb, "record_kind")
+        fc_measures = (
+            (str(v_col), "forecast_lower", "forecast_upper")
+            if isinstance(v_col, str)
+            else ("forecast_lower", "forecast_upper")
+        )
+        return fc_dims, fc_measures, up_person
     return up_dims, up_measures, up_person
+
+
+def _parse_cn_or_arabic_int(raw: str) -> int | None:
+    s = raw.strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+    digits = {"零": 0, "一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+    if s in digits:
+        return digits[s]
+    if s == "十":
+        return 10
+    if "百" in s:
+        return None
+    if "十" in s:
+        left, _, right = s.partition("十")
+        tens = 1 if not left else digits.get(left)
+        ones = 0 if not right else digits.get(right)
+        if tens is None or ones is None:
+            return None
+        return tens * 10 + ones
+    return None
+
+
+def _extract_forecast_horizon(text: str | None) -> int | None:
+    if not text or not text.strip():
+        return None
+    for pat in _FORECAST_HORIZON_PATTERNS:
+        m = pat.search(text)
+        if m is not None:
+            parsed = _parse_cn_or_arabic_int(m.group(1))
+            if parsed is not None:
+                return parsed
+    return None
+
+
+def _strip_forecast_horizon_phrases(text: str) -> str:
+    cleaned = text
+    for pat in _FORECAST_HORIZON_PATTERNS:
+        cleaned = pat.sub(";", cleaned)
+    return cleaned
+
+
+def _is_time_column_name(col: str) -> bool:
+    trimmed = col.strip()
+    if not trimmed:
+        return False
+    if trimmed in _TIME_CN_EXACT or any(sub in trimmed for sub in _TIME_CN_SUBSTRINGS):
+        return True
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", trimmed).lower()
+    if camel_split.endswith("_at"):
+        return True
+    parts = [p for p in re.split(r"[^a-z0-9]+", camel_split) if p]
+    return any(p in _TIME_ASCII_TOKENS for p in parts)
+
+
+def _extract_explicit_time_column(text: str | None, allowed_columns: Sequence[str]) -> str | None:
+    if not text or not text.strip() or not allowed_columns:
+        return None
+    for col in sorted(allowed_columns, key=len, reverse=True):
+        esc = re.escape(col)
+        flags = re.IGNORECASE if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", col) else 0
+        boundary_end = r"(?![A-Za-z0-9_])" if flags else ""
+        pat_after = re.compile(
+            rf"(?:时间周期列|时间列|周期列)\s*[「『\"'`为是：:= ]*{esc}{boundary_end}",
+            flags,
+        )
+        pat_before = re.compile(
+            rf"(?:以|把|将)\s*[「『\"'`]?{esc}{boundary_end}[」』\"'`]?\s*(?:作)?为\s*(?:时间周期列|时间列|周期列)",
+            flags,
+        )
+        if pat_after.search(text) or pat_before.search(text):
+            return col
+    return None
 
 
 def _has_department_column(columns: Sequence[str]) -> bool:
@@ -1099,7 +1285,13 @@ def _extract_unmatched_chinese_terms(
         else:
             masked = masked.replace(phrase, ";")
 
-    whitelist_re = _ALLOWED_CN_SUMMARY_RE if action_kind == "add_summary" else _ALLOWED_CN_COMMON_RE
+    if action_kind == "add_forecast":
+        masked = _strip_forecast_horizon_phrases(masked)
+        whitelist_re = _ALLOWED_CN_FORECAST_RE
+    elif action_kind == "add_summary":
+        whitelist_re = _ALLOWED_CN_SUMMARY_RE
+    else:
+        whitelist_re = _ALLOWED_CN_COMMON_RE
     stripped = whitelist_re.sub(";", masked)
     unknown_set = {u.lower() for u in already_unknown}
     terms: list[str] = []
@@ -1688,12 +1880,16 @@ def _resolve_step_field_bindings(
         if explicit_source_node_id is None and latest_agg is not None:
             raw_agg_cfg = latest_agg.get("config")
             agg_measures_cfg = raw_agg_cfg.get("measures") if isinstance(raw_agg_cfg, dict) else None
+            raw_agg_groups = raw_agg_cfg.get("groups") if isinstance(raw_agg_cfg, dict) else None
+            agg_groups_set = {str(g) for g in (raw_agg_groups or ()) if isinstance(g, str)}
             for m_item in agg_measures_cfg or ():
                 if not isinstance(m_item, dict):
                     continue
                 alias = m_item.get("alias")
                 col = m_item.get("column")
-                if isinstance(alias, str) and (alias == req_metric or col == req_metric):
+                if isinstance(alias, str) and (
+                    alias == req_metric or (col == req_metric and set(mentioned_dims).issubset(agg_groups_set))
+                ):
                     matched_agg_alias = alias
                     break
         if matched_agg_alias is not None and latest_agg is not None:
@@ -1796,7 +1992,11 @@ def _apply_exploration_step(
     existing_node_ids = {str(n["id"]) for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
     existing_edge_ids = {str(e["id"]) for e in edges if isinstance(e, dict) and isinstance(e.get("id"), str)}
     latest_agg = _find_latest_node_of_types(nodes, {"aggregate"})
-    latest_analytical = _find_latest_node_of_types(nodes, {"window_stats", "aggregate", "sort", "dataset", "excel"})
+    latest_analytical = _find_latest_node_of_types(
+        nodes, {"ts_forecast", "window_stats", "aggregate", "sort", "dataset", "excel"}
+    )
+    node_by_id = {str(n["id"]): n for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    source_by_id = {s.node_id: s for s in canvas_ctx.source_nodes}
 
     binding = _resolve_step_field_bindings(
         action_kind=action_kind,
@@ -1819,23 +2019,25 @@ def _apply_exploration_step(
     findings: list[p3.AutonomousFindingItem] = []
     added_node_id: str | None = None
     summary: str
+    extra_evidence: dict[str, Any] = {}
 
     if action_kind == "profile_schema":
         summary = (
-            f"已完成画布结构盘点：识别 {canvas_ctx.source_count} 个受权来源、"
+            f"已完成画布结构盘点（仅元数据盘点，尚未执行数据节点）：识别 {canvas_ctx.source_count} 个受权来源、"
             f"{len(dims)} 个维度列与 {len(measures)} 个度量列（模型访问上限：{ceiling_zh}）"
         )
         findings.append(
             p3.AutonomousFindingItem(
                 category="fact",
-                title="画布输入结构已核验",
+                title="画布输入结构已核验（尚未执行计算）",
                 detail=(
                     f"工作副本基于正式画布第 {canvas_ctx.canvas.version} 版拷贝，"
                     f"包含 {len(nodes)} 个节点、{len(edges)} 条连线、"
-                    f"{len(dims)} 个可见维度与 {len(measures)} 个可见度量。"
+                    f"{len(dims)} 个可见维度与 {len(measures)} 个可见度量；本步骤仅盘点元数据，尚未执行任何计算节点。"
                 ),
                 evidence_node_id=source_node_id,
                 confidence="high",
+                execution_verified=False,
             )
         )
         if canvas_ctx.person_related:
@@ -1849,19 +2051,21 @@ def _apply_exploration_step(
                     ),
                     evidence_node_id=source_node_id,
                     confidence="high",
+                    execution_verified=False,
                 )
             )
         else:
             findings.append(
                 p3.AutonomousFindingItem(
                     category="limitation",
-                    title="未执行实时明细前的口径边界",
+                    title="未执行实时计算前的口径边界",
                     detail=(
                         f"当前步骤仅基于受权元数据与画布拓扑完成盘点（模型访问上限：{ceiling_zh}），"
-                        "具体业务数值须在运行受权节点并核对口径后确认。"
+                        "工作副本节点尚未执行且不产生统计发现；具体业务数值须在运行受权节点并核对口径后确认。"
                     ),
                     evidence_node_id=source_node_id,
                     confidence="medium",
+                    execution_verified=False,
                 )
             )
 
@@ -1915,17 +2119,21 @@ def _apply_exploration_step(
         )
         positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 140}
         group_desc = f"按「{'、'.join(groups)}」分组" if groups else "全局汇总"
-        summary = f"已在工作副本追加汇总节点 {added_node_id}（{group_desc}，度量：{measure_desc}）{instruction_suffix}"
+        summary = (
+            f"已在工作副本配置汇总节点 {added_node_id}（尚未执行，{group_desc}，度量：{measure_desc}）"
+            f"{instruction_suffix}"
+        )
         findings.append(
             p3.AutonomousFindingItem(
-                category="statistical_finding",
-                title="已构建分组汇总分析分支",
+                category="fact",
+                title="工作副本已配置分组汇总节点（尚未执行）",
                 detail=(
-                    f"围绕目标「{goal[:80]}」在工作副本新增汇总节点 {added_node_id}，"
-                    f"采用{group_desc}计算{measure_desc}，便于比较各业务切片的体量差异。"
+                    f"围绕目标「{goal[:80]}」在工作副本新增汇总节点 {added_node_id}（尚未执行数据计算），"
+                    f"配置为{group_desc}计算{measure_desc}；须应用到个人草稿并在画布运行后才会产出真实统计结果。"
                 ),
                 evidence_node_id=added_node_id,
-                confidence="medium",
+                confidence="high",
+                execution_verified=False,
             )
         )
         findings.append(
@@ -1934,10 +2142,11 @@ def _apply_exploration_step(
                 title="待验证的业务头部集中假设",
                 detail=(
                     f"初步假设：{group_desc}后的核心指标可能集中在少数关键分组；"
-                    "该判断仅为探索假设，须执行节点并复核汇总事实后确认。"
+                    "当前节点尚未执行，该判断仅为探索假设，须执行节点并复核汇总事实后确认。"
                 ),
                 evidence_node_id=added_node_id,
                 confidence="low",
+                execution_verified=False,
             )
         )
 
@@ -1973,7 +2182,10 @@ def _apply_exploration_step(
                 },
             }
         )
-        detail_text = f"基于上游节点 {parent_id} 的数值列「{target_measure}」计算降序百分位排名，定位高位离群切片。"
+        detail_text = (
+            f"基于上游节点 {parent_id} 的数值列「{target_measure}」配置降序百分位排名节点 {added_node_id}"
+            "（尚未执行计算），暂未产出真实异常统计结果，须应用到个人草稿并运行画布后核验高位离群切片。"
+        )
 
         edges.append(
             {
@@ -1986,23 +2198,30 @@ def _apply_exploration_step(
             }
         )
         positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 220}
-        summary = f"已在工作副本追加异常监测节点 {added_node_id}{instruction_suffix}"
+        summary = (
+            f"已在工作副本配置异常监测节点 {added_node_id}（尚未执行，目标列：{target_measure}）{instruction_suffix}"
+        )
         findings.append(
             p3.AutonomousFindingItem(
-                category="statistical_finding",
-                title="已配置高位异常分位筛查节点",
+                category="fact",
+                title="工作副本已配置高位异常分位筛查节点（尚未执行）",
                 detail=detail_text,
                 evidence_node_id=added_node_id,
-                confidence="medium",
+                confidence="high",
+                execution_verified=False,
             )
         )
         findings.append(
             p3.AutonomousFindingItem(
                 category="hypothesis",
                 title="异常峰值可能由结构性波动或口径变更导致",
-                detail="待核实假设：位于最高分位的异常记录可能源自短期促销、区域集中或统计口径变化，需人工核查原始来源。",
+                detail=(
+                    "待核实假设：执行节点后若检出位于最高分位的异常记录，可能源自短期促销、区域集中或统计口径变化，"
+                    "须运行节点并由人工核查原始来源。"
+                ),
                 evidence_node_id=added_node_id,
                 confidence="low",
+                execution_verified=False,
             )
         )
 
@@ -2012,7 +2231,7 @@ def _apply_exploration_step(
         if parent_node is None or not binding.bound_measures:
             hint = _format_available_columns_hint(dims, measures)
             _raise_field_clarification(
-                f"趋势预测步骤必须绑定明确的数值指标列（{hint}）",
+                f"时间序列预测步骤必须绑定明确的数值指标列、时间列与预测周期（{hint}）",
                 available_dimensions=dims,
                 available_measures=measures,
                 source_node_id=source_node_id,
@@ -2020,26 +2239,190 @@ def _apply_exploration_step(
             raise AssertionError("unreachable")
 
         parent_id = str(parent_node["id"])
+        parent_dims, parent_measures, parent_person = _trace_node_schema(
+            parent_id,
+            node_by_id=node_by_id,
+            edges=edges,
+            source_by_id=source_by_id,
+        )
+        if binding.source_person_related or parent_person or canvas_ctx.person_related:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "涉人数据（含已保护涉人汇总）禁止执行时间序列预测，请使用非涉人业务数据源",
+                detail={"reason": "person_forecast_forbidden", "source_node_id": parent_id},
+            )
+
         target_measure = binding.bound_measures[0]
+        parent_all_cols = list(dict.fromkeys([*parent_dims, *parent_measures]))
+        parent_hint = _format_available_columns_hint(parent_dims, parent_measures)
+
+        # 1. 解析并绑定真实预测时间列（严禁退化为无时间列的移动平均窗口节点）
+        explicit_time_col = _extract_explicit_time_column(
+            instruction, parent_all_cols
+        ) or _extract_explicit_time_column(goal, parent_all_cols)
+        time_column: str | None = None
+        group_by: list[str] = []
+
+        if explicit_time_col is not None:
+            if explicit_time_col == target_measure:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"时间周期列「{explicit_time_col}」不能与预测数值列相同，请分别指定时间列与指标列",
+                    detail={
+                        "reason": "autonomous_field_clarification_required",
+                        "available_dimensions": _jlist(parent_dims),
+                        "available_measures": _jlist(parent_measures),
+                        "source_node_id": parent_id,
+                    },
+                )
+            time_column = explicit_time_col
+            group_by = [d for d in binding.bound_groups if d != time_column and d in parent_dims]
+        else:
+            missing_mentioned_dims = [d for d in binding.bound_groups if d not in parent_dims]
+            if missing_mentioned_dims:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"上游节点「{parent_id}」不包含所指定的维度列：{', '.join(missing_mentioned_dims)}",
+                    detail={
+                        "reason": "autonomous_field_not_found",
+                        "source_node_id": parent_id,
+                        "unknown_fields": _jlist(missing_mentioned_dims),
+                        "available_dimensions": _jlist(parent_dims),
+                        "available_measures": _jlist(parent_measures),
+                    },
+                )
+            mentioned_parent_dims = [d for d in binding.bound_groups if d in parent_dims]
+            if mentioned_parent_dims:
+                time_candidates = [d for d in mentioned_parent_dims if _is_time_column_name(d)]
+                if len(time_candidates) == 1:
+                    time_column = time_candidates[0]
+                    group_by = [d for d in mentioned_parent_dims if d != time_column]
+                elif len(time_candidates) > 1:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"时间序列预测检测到多个候选时间列（{', '.join(time_candidates)}），请明确指定唯一的时间周期列",
+                        detail={
+                            "reason": "autonomous_field_ambiguous",
+                            "candidate_fields": _jlist(time_candidates),
+                            "available_dimensions": _jlist(parent_dims),
+                            "available_measures": _jlist(parent_measures),
+                            "source_node_id": parent_id,
+                        },
+                    )
+                else:
+                    _raise_field_clarification(
+                        f"时间序列预测必须绑定明确的时间周期列，已提及的维度（{', '.join(mentioned_parent_dims)}）"
+                        f"并非时间列；系统不会用无时间列的移动平均冒充预测（{parent_hint}）",
+                        available_dimensions=parent_dims,
+                        available_measures=parent_measures,
+                        source_node_id=parent_id,
+                    )
+            elif parent_node.get("type") == "aggregate":
+                agg_time_candidates = [d for d in parent_dims if _is_time_column_name(d)]
+                if len(agg_time_candidates) == 1:
+                    time_column = agg_time_candidates[0]
+                    group_by = [d for d in parent_dims if d != time_column]
+                elif len(agg_time_candidates) > 1:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"上游汇总节点包含多个候选时间列（{', '.join(agg_time_candidates)}），"
+                        "请明确指定唯一的时间周期列",
+                        detail={
+                            "reason": "autonomous_field_ambiguous",
+                            "candidate_fields": _jlist(agg_time_candidates),
+                            "available_dimensions": _jlist(parent_dims),
+                            "available_measures": _jlist(parent_measures),
+                            "source_node_id": parent_id,
+                        },
+                    )
+                else:
+                    _raise_field_clarification(
+                        "上游汇总节点不包含可识别的时间周期列，禁止用无时间列的移动平均冒充预测；"
+                        f"请先按时间列汇总或在指令中明确指定时间列（{parent_hint}）",
+                        available_dimensions=parent_dims,
+                        available_measures=parent_measures,
+                        source_node_id=parent_id,
+                    )
+            else:
+                _raise_field_clarification(
+                    "时间序列预测必须明确绑定时间周期列（如按 month 预测），"
+                    f"系统不会从原始来源自动代选时间列或用移动平均冒充预测（{parent_hint}）",
+                    available_dimensions=parent_dims,
+                    available_measures=parent_measures,
+                    source_node_id=parent_id,
+                )
+
+        if time_column is None:
+            raise AssertionError("unreachable")
+        if len(group_by) > 6:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"时间序列预测最多支持 6 个分组维度，当前指定了 {len(group_by)} 个",
+                detail={"reason": "autonomous_forecast_too_many_groups", "group_by": _jlist(group_by)},
+            )
+
+        # 2. 解析并强校验预测周期/步长（horizon: 1..36）
+        horizon = _extract_forecast_horizon(instruction)
+        if horizon is None:
+            horizon = _extract_forecast_horizon(goal)
+        if horizon is None:
+            _raise_field_clarification(
+                "时间序列预测必须明确预测周期/步长（1–36 期，例如「未来 3 期」或「horizon=4」），"
+                f"系统不会隐式代填默认步长或用移动平均冒充预测（{parent_hint}）",
+                available_dimensions=parent_dims,
+                available_measures=parent_measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        if not (1 <= horizon <= 36):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"时间序列预测步长（{horizon} 期）超出允许范围（1–36 期），请调整预测周期后重试",
+                detail={"reason": "autonomous_forecast_horizon_out_of_range", "horizon": horizon},
+            )
+
+        method_probe = f"{instruction or ''} {goal}"
+        forecast_method = (
+            "moving_avg"
+            if ("移动平均" in method_probe or re.search(r"\bmoving_avg\b", method_probe, re.IGNORECASE))
+            else "holt_linear"
+        )
+        method_zh = "移动平均" if forecast_method == "moving_avg" else "Holt 线性平滑"
+
         added_node_id = _next_unique_key(existing_node_ids, "auto_fcst", step_no)
         edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
 
-        nodes.append(
-            {
-                "id": added_node_id,
-                "type": "window_stats",
-                "label": "自主趋势移动平均",
-                "config_version": 1,
-                "config": {
-                    "metric": "moving_avg",
-                    "value_column": target_measure,
-                    "window_size": 3,
-                    "min_samples": 1,
-                    "output_column": f"{target_measure}_ma3",
-                },
-            }
+        forecast_config: dict[str, Any] = {
+            "time_column": time_column,
+            "value_column": target_measure,
+            "group_by": group_by,
+            "method": forecast_method,
+            "horizon": horizon,
+            "confidence_level": 0.95,
+        }
+        if forecast_method == "holt_linear":
+            forecast_config["alpha"] = 0.4
+            forecast_config["beta"] = 0.2
+        else:
+            forecast_config["window"] = 3
+
+        forecast_node_dict: dict[str, Any] = {
+            "id": added_node_id,
+            "type": "ts_forecast",
+            "label": "自主时间序列预测",
+            "config_version": 1,
+            "config": forecast_config,
+        }
+        TsForecastNode.model_validate(forecast_node_dict)
+        nodes.append(forecast_node_dict)
+
+        group_desc_fc = f"，分组「{'、'.join(group_by)}」" if group_by else ""
+        trend_detail = (
+            f"基于上游节点 {parent_id} 在工作副本配置真实时间序列预测节点 {added_node_id}（尚未执行计算）："
+            f"时间列「{time_column}」、预测指标「{target_measure}」{group_desc_fc}、"
+            f"方法「{method_zh}」、外推未来 {horizon} 期；"
+            "须应用到个人草稿并运行画布后才会产出预测值、回测误差与置信区间。"
         )
-        trend_detail = f"对「{target_measure}」构造 3 期移动平均平滑基线，用于观察中期走势与偏离幅度。"
 
         edges.append(
             {
@@ -2052,24 +2435,40 @@ def _apply_exploration_step(
             }
         )
         positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 300}
-        summary = f"已在工作副本追加趋势平滑预测基线节点 {added_node_id}{instruction_suffix}"
+        summary = (
+            f"已在工作副本配置时间序列预测节点 {added_node_id}（尚未执行，时间列：{time_column}，"
+            f"指标：{target_measure}{group_desc_fc}，未来 {horizon} 期）{instruction_suffix}"
+        )
         findings.append(
             p3.AutonomousFindingItem(
-                category="statistical_finding",
-                title="已建立移动平均趋势基线",
+                category="fact",
+                title="工作副本已配置时间序列预测节点（尚未执行）",
                 detail=trend_detail,
                 evidence_node_id=added_node_id,
-                confidence="medium",
+                confidence="high",
+                execution_verified=False,
             )
         )
         findings.append(
             p3.AutonomousFindingItem(
                 category="limitation",
-                title="外推趋势适用边界说明",
-                detail="移动平均平滑仅反映既有样本区间内的惯性走势，不自动代表外部环境突变后的未来确定结果。",
+                title="时间序列预测适用边界与待执行说明",
+                detail=(
+                    "当前仅完成工作副本预测节点配置而尚未实际执行计算；运行后预测结果仍基于历史水平与趋势外推，"
+                    "无法预知突发外生冲击，且短序列或独立回测点不足时将置空置信区间而绝不伪造区间。"
+                ),
                 evidence_node_id=added_node_id,
                 confidence="high",
+                execution_verified=False,
             )
+        )
+        extra_evidence.update(
+            {
+                "bound_time_column": time_column,
+                "bound_forecast_group_by": group_by,
+                "bound_forecast_horizon": horizon,
+                "bound_forecast_method": forecast_method,
+            }
         )
 
     else:
@@ -2099,41 +2498,47 @@ def _apply_exploration_step(
             )
             positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 140}
         evidence_anchor = added_node_id or parent_id
-        summary = f"已完成阶段性结论汇总与工作副本核查建议（共 {len(nodes)} 个节点）{instruction_suffix}"
+        summary = (
+            f"已完成工作副本阶段性规划汇总与核查建议（共 {len(nodes)} 个节点，新增节点尚未执行）{instruction_suffix}"
+        )
         findings.append(
             p3.AutonomousFindingItem(
                 category="fact",
-                title="工作副本与正式画布保持严格隔离",
+                title="工作副本与正式画布保持严格隔离（节点尚未执行）",
                 detail=(
                     f"当前工作副本共包含 {len(nodes)} 个节点与 {len(edges)} 条连线，"
-                    f"正式画布仍保持第 {canvas_ctx.canvas.version} 版未改动。"
+                    f"正式画布仍保持第 {canvas_ctx.canvas.version} 版未改动；"
+                    "所有新增探索节点当前仅完成配置、尚未执行计算。"
                 ),
                 evidence_node_id=evidence_anchor,
                 confidence="high",
+                execution_verified=False,
             )
         )
         findings.append(
             p3.AutonomousFindingItem(
                 category="recommendation",
-                title="核查工作副本后再写入个人草稿",
+                title="核查配置后写入个人草稿并运行节点验收",
                 detail=(
-                    "建议逐一核查工作副本新增的汇总与窗口节点配置，确认口径无误后执行「写入个人草稿」，"
-                    "再在正式画布编辑器中运行验收并显式保存。"
+                    "建议逐一核查工作副本新增的汇总、异常与预测节点配置，确认口径无误后执行「写入个人草稿」，"
+                    "再在正式画布编辑器中实际运行节点获取统计结果并显式保存。"
                 ),
                 evidence_node_id=evidence_anchor,
                 confidence="high",
+                execution_verified=False,
             )
         )
         findings.append(
             p3.AutonomousFindingItem(
                 category="limitation",
-                title="自主探索边界与人工复核要求",
+                title="未执行节点与估算 Token 边界说明",
                 detail=(
-                    f"本次探索受租户预算与「{ceiling_zh}」模型访问上限约束；"
-                    "所有标记为假设与建议的条目均须由业务人员结合实际数据运行结果复核后采纳。"
+                    f"本次探索受租户预算与「{ceiling_zh}」模型访问上限约束；当前步骤仅修改工作副本节点定义而未执行真实数据计算，"
+                    "因此不产出真实统计发现；步骤记录的 Token 与成本为确定性预算估算值，非真实大模型账单消费。"
                 ),
                 evidence_node_id=evidence_anchor,
                 confidence="high",
+                execution_verified=False,
             )
         )
 
@@ -2154,7 +2559,11 @@ def _apply_exploration_step(
         "bound_measures": list(binding.bound_measures),
         "bound_agg_op": binding.bound_agg_op,
         "person_related": canvas_ctx.person_related,
+        "nodes_executed": False,
+        "execution_status": "plan_only_unexecuted",
+        "tokens_accounting_mode": "estimated",
         "step_findings": [item.model_dump(mode="json") for item in findings],
+        **extra_evidence,
     }
     return plan_after, summary[:500], findings, evidence
 
@@ -3313,6 +3722,7 @@ async def get_autonomous_budget_summary(
         personal_estimated_cost_micro_usd=personal_cost,
         personal_running_tasks=personal_running,
         personal_completed_tasks=personal_completed,
+        tokens_is_estimated=True,
     )
 
 

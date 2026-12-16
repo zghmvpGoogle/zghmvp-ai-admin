@@ -37,6 +37,8 @@ export interface MetricDisplayInfo {
   label: string
   value: number | string | null
   secondaryStats: Array<{ label: string; value: string }>
+  issue: string | null
+  missingMetricColumn?: string | null
 }
 
 function isNumericDtype(dtype: string | undefined): boolean {
@@ -188,7 +190,23 @@ export function buildDeliverableChartOption({
   const xConfig = readConfigString(chartConfig, 'x_field') ?? readConfigString(chartConfig, 'category_field')
   const yConfig = readConfigString(chartConfig, 'y_field')
   const valueConfig = readConfigString(chartConfig, 'value_field')
-  const measuresConfig = readConfigStringArray(chartConfig, 'measures').filter((col) => allCols.includes(col))
+  const rawMeasuresConfig = readConfigStringArray(chartConfig, 'measures')
+  const missingExplicitMeasures = rawMeasuresConfig.filter((col) => !allCols.includes(col))
+  const missingExplicitFields: string[] = [...missingExplicitMeasures]
+  if (xConfig && !allCols.includes(xConfig)) missingExplicitFields.push(xConfig)
+  if (yConfig && !allCols.includes(yConfig)) missingExplicitFields.push(yConfig)
+  if (valueConfig && !allCols.includes(valueConfig)) missingExplicitFields.push(valueConfig)
+  if (missingExplicitFields.length > 0) {
+    const uniqMissing = [...new Set(missingExplicitFields)]
+    return {
+      option: null,
+      issue: `图表显式配置的字段「${uniqMissing.join('、')}」不存在或已失效，已禁止自动替换为其他列，请重新配置字段。`,
+      primaryDimensionField: null,
+      secondaryDimensionField: null,
+      categoryValues: [],
+    }
+  }
+  const measuresConfig = rawMeasuresConfig
 
   const aria = { enabled: true, label: { description: ariaLabel } }
   const legend = { type: 'scroll', top: 0 } as const
@@ -587,19 +605,34 @@ export function extractMetricDisplay({
   metricSummary?: Record<string, Record<string, string | number>>
   metricColumn?: string | null
 }): MetricDisplayInfo {
+  const explicitMetric = metricColumn?.trim() || null
   const summaryCols = metricSummary ? Object.keys(metricSummary) : []
-  const { numericCols } = classifyColumns(columns, rows)
-  const targetCol =
-    (metricColumn &&
-    (summaryCols.includes(metricColumn) || numericCols.includes(metricColumn) || metricColumn in columns)
-      ? metricColumn
-      : (summaryCols[0] ?? numericCols[0])) ?? null
+  const { allCols, numericCols } = classifyColumns(columns, rows)
+
+  if (explicitMetric) {
+    const explicitExists =
+      summaryCols.includes(explicitMetric) ||
+      allCols.includes(explicitMetric) ||
+      rows.some((row) => Object.hasOwn(row, explicitMetric))
+    if (!explicitExists) {
+      return {
+        label: `${title}（${explicitMetric}）`,
+        value: null,
+        secondaryStats: [],
+        issue: `显式配置的指标列「${explicitMetric}」不存在或已失效，已禁止替换为其他数值列或行数，请检查上游节点或重新配置指标列。`,
+        missingMetricColumn: explicitMetric,
+      }
+    }
+  }
+
+  const targetCol = explicitMetric ?? summaryCols[0] ?? numericCols[0] ?? null
 
   if (!targetCol) {
     return {
       label: title,
       value: rowCount,
       secondaryStats: [{ label: '返回行数', value: formatNumber(rowCount) }],
+      issue: null,
     }
   }
 
@@ -626,19 +659,49 @@ export function extractMetricDisplay({
       secondaryStats.push({ label: '样本数', value: formatNumber(countNum) })
     }
 
-    const primaryVal = sumNum ?? (rows.length === 1 ? toFiniteNumber(rows[0]?.[targetCol]) : meanNum) ?? rowCount
+    const primaryVal = sumNum ?? (rows.length === 1 ? toFiniteNumber(rows[0]?.[targetCol]) : meanNum)
+    if (primaryVal === null) {
+      return {
+        label: `${title}（${targetCol}）`,
+        value: null,
+        secondaryStats,
+        issue: `指标列「${targetCol}」当前无有效数值（可能全部为空或已被脱敏/过滤），已禁止以行数替代，请检查数据口径。`,
+        missingMetricColumn: explicitMetric,
+      }
+    }
     return {
       label: `${title}（${targetCol}）`,
       value: primaryVal,
       secondaryStats,
+      issue: null,
+    }
+  }
+
+  if (rows.length === 0) {
+    return {
+      label: `${title}（${targetCol}）`,
+      value: null,
+      secondaryStats: [{ label: '返回行数', value: formatNumber(rowCount) }],
+      issue: explicitMetric ? `指标列「${explicitMetric}」当前无返回数据行，已禁止以行数替代指标值。` : null,
+      missingMetricColumn: explicitMetric,
     }
   }
 
   const firstVal = rows[0]?.[targetCol]
   const numericFirst = toFiniteNumber(firstVal)
+  if (explicitMetric && numericFirst === null && (typeof firstVal !== 'string' || firstVal.trim() === '')) {
+    return {
+      label: `${title}（${explicitMetric}）`,
+      value: null,
+      secondaryStats: [{ label: '返回行数', value: formatNumber(rowCount) }],
+      issue: `指标列「${explicitMetric}」当前无有效取值，已禁止替换为其他数值列或行数。`,
+      missingMetricColumn: explicitMetric,
+    }
+  }
   return {
     label: `${title}（${targetCol}）`,
     value: numericFirst ?? (typeof firstVal === 'string' ? firstVal : EMPTY_DISPLAY),
     secondaryStats: [{ label: '返回行数', value: formatNumber(rowCount) }],
+    issue: null,
   }
 }

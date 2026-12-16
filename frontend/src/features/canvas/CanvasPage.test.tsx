@@ -1906,3 +1906,351 @@ it('项目画布混合依赖全局策略与项目内策略数据集时按 projec
     expected_input_versions: { [globalDs.id]: 3, [projectOnlyDs.id]: 2 },
   })
 })
+
+it('全图华东后按华南预览 B，A 导出与存派生不沿用 B 参数，分支比较拦错配，失败/取消/切画布均可靠失效', async () => {
+  const ds = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000701',
+    name: '大区销售表',
+    columns: { region: 'dimension', score: 'measure' } as const,
+    filterable: ['region', 'score'],
+    group_by: ['region'],
+  }
+  const makeTwoBranchDef = () => ({
+    schema_version: 2 as const,
+    nodes: [
+      { id: 'root', type: 'dataset' as const, label: '数据源', config_version: 1, config: { dataset_id: ds.id } },
+      {
+        id: 'branch_a',
+        type: 'filter' as const,
+        label: '分支A',
+        config_version: 1,
+        config: { column: 'region', op: 'eq' as const, parameter: 'region' },
+      },
+      {
+        id: 'branch_b',
+        type: 'filter' as const,
+        label: '分支B',
+        config_version: 1,
+        config: { column: 'region', op: 'eq' as const, parameter: 'region' },
+      },
+    ],
+    edges: [
+      { id: 'e_a', source: 'root', source_port: 'output', target: 'branch_a', target_port: 'main', ordinal: 0 },
+      { id: 'e_b', source: 'root', source_port: 'output', target: 'branch_b', target_port: 'main', ordinal: 0 },
+    ],
+  })
+  const canvas1 = {
+    ...canvas,
+    id: '00000000-0000-4000-8000-000000000711',
+    name: '参数双分支画布一',
+    version: 3,
+    is_recipe: true,
+    parameters: [{ name: 'region', kind: 'dimension' as const }],
+    definition: makeTwoBranchDef(),
+    can_edit: true,
+  }
+  const canvas2 = {
+    ...canvas,
+    id: '00000000-0000-4000-8000-000000000712',
+    name: '参数双分支画布二',
+    version: 1,
+    is_recipe: true,
+    parameters: [{ name: 'region', kind: 'dimension' as const }],
+    definition: makeTwoBranchDef(),
+    can_edit: true,
+  }
+
+  const exportBodies: Array<{ canvasId: string; body: Record<string, unknown> }> = []
+  const derivedBodies: Array<Record<string, unknown>> = []
+
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () => HttpResponse.json({ items: [ds], can_manage: true })),
+    http.get(`*/api/v1/tenant/analysis/canvases/${canvas1.id}`, () => HttpResponse.json(canvas1)),
+    http.get(`*/api/v1/tenant/analysis/canvases/${canvas2.id}`, () => HttpResponse.json(canvas2)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+    http.get('*/api/v1/tenant/analysis/exports', () => HttpResponse.json({ items: [] })),
+    http.post('*/api/v1/tenant/analysis/canvases/:canvasId/exports', async ({ params, request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      exportBodies.push({ canvasId: String(params.canvasId), body })
+      return HttpResponse.json(responseExamples.createAnalysisExport['200'])
+    }),
+    http.post('*/api/v1/tenant/analysis/derived-datasets', async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>
+      derivedBodies.push(body)
+      return HttpResponse.json({
+        ...responseExamples.createAnalysisDerivedDataset['200'],
+        id: '00000000-0000-4000-8000-000000000729',
+        snapshot_id: '00000000-0000-4000-8000-00000000072a',
+        source_canvas_id: canvas1.id,
+      })
+    }),
+  )
+
+  let streamMode: 'succeed' | 'fail' | 'cancel' = 'succeed'
+  let releaseCancel: (() => void) | null = null
+
+  vi.spyOn(sessionManager, 'apiStreamFetch').mockImplementation((_url, init) => {
+    const parsed = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<string, unknown>
+    const runId = String(parsed.run_id)
+    const targetNode = typeof parsed.node_id === 'string' ? parsed.node_id : undefined
+    const paramsObj = (parsed.parameters ?? {}) as Record<string, string>
+    const regionVal = paramsObj.region ?? ''
+
+    if (streamMode === 'fail') {
+      const frames =
+        JSON.stringify({
+          type: 'done',
+          run_id: runId,
+          status: {
+            run_id: runId,
+            state: 'failed',
+            nodes: [{ node_id: targetNode ?? 'branch_b', state: 'failed', duration_ms: 5 }],
+          },
+          candidate: false,
+          ports: [],
+        }) + '\n'
+      return Promise.resolve(new Response(frames, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+    }
+
+    if (streamMode === 'cancel') {
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal
+        const abortNow = () => {
+          reject(new DOMException('Aborted', 'AbortError'))
+        }
+        if (signal?.aborted) {
+          abortNow()
+          return
+        }
+        signal?.addEventListener('abort', abortNow, { once: true })
+        releaseCancel = abortNow
+      })
+    }
+
+    const scoreBase = regionVal === '华东' ? 100 : 250
+    const makePort = (nodeId: string, delta: number) => ({
+      node_id: nodeId,
+      port: 'output',
+      columns: { region: 'String', score: 'Float64' },
+      dimensions: ['region'],
+      rows: [{ region: regionVal, score: scoreBase + delta }],
+      row_count: 1,
+      suppressed: false,
+      schema_only: false,
+      protected_display: null,
+      small_groups: 0,
+      min_group_size: 5,
+    })
+    const nodeIds = targetNode ? ['root', targetNode] : ['root', 'branch_a', 'branch_b']
+    const portNodes = nodeIds.map((nid, idx) => makePort(nid, idx * 10))
+    const frames =
+      [
+        ...portNodes.map((portNode) => ({
+          type: 'port',
+          run_id: runId,
+          node: portNode,
+        })),
+        {
+          type: 'done',
+          run_id: runId,
+          status: {
+            run_id: runId,
+            state: 'succeeded',
+            nodes: nodeIds.map((nid) => ({ node_id: nid, state: 'succeeded', duration_ms: 5 })),
+          },
+          candidate: false,
+          ports: nodeIds.map((nid) => ({ node_id: nid, port: 'output', evidence: null })),
+        },
+      ]
+        .map((frame) => JSON.stringify(frame))
+        .join('\n') + '\n'
+    return Promise.resolve(new Response(frames, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+  })
+
+  const { user, route } = mount(canvas1.id, true)
+  expect(await screen.findByRole('heading', { name: canvas1.name })).toBeVisible()
+
+  // 1. 全图运行：region = 华东
+  const runAllBtn = await screen.findByRole('button', { name: '运行画布' })
+  await waitFor(() => {
+    expect(runAllBtn).toBeEnabled()
+  })
+  await user.click(runAllBtn)
+  const runDialog1 = await screen.findByRole('dialog', { name: '填写运行参数' })
+  await user.type(within(runDialog1).getByLabelText(/region/), '华东')
+  await user.click(within(runDialog1).getByRole('button', { name: '运行' }))
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '填写运行参数' })).toBeNull()
+  })
+
+  // 2. 选中分支B并按 华南 预览
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  fireEvent.click(await graph.findByRole('button', { name: '分支B' }))
+  const dock = screen.getByRole('region', { name: '节点结果' })
+  await user.click(within(dock).getByRole('button', { name: '预览节点' }))
+  const runDialog2 = await screen.findByRole('dialog', { name: '填写运行参数' })
+  await user.type(within(runDialog2).getByLabelText(/region/), '华南')
+  await user.click(within(runDialog2).getByRole('button', { name: '运行' }))
+  await waitFor(() => {
+    expect(within(dock).getByText('华南')).toBeVisible()
+  })
+
+  // 3. 切回分支A：导出与存派生必须携带 A 自己的 华东 参数，绝不能沿用 B 的 华南
+  fireEvent.click(await graph.findByRole('button', { name: '分支A' }))
+  await waitFor(() => {
+    expect(within(dock).getByText('华东')).toBeVisible()
+  })
+
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」结果表格/ }))
+  const exportBtnA = await screen.findByTestId('create-analysis-export-btn')
+  await waitFor(() => {
+    expect(exportBtnA).toBeEnabled()
+  })
+  await user.click(exportBtnA)
+  await waitFor(() => {
+    expect(exportBodies).toHaveLength(1)
+  })
+  expect(exportBodies[0]?.body.node_id).toBe('branch_a')
+  expect(exportBodies[0]?.body.parameters).toEqual({ region: '华东' })
+  await user.click(screen.getByRole('button', { name: '关闭' }))
+
+  await user.click(within(dock).getByRole('button', { name: /将节点「分支A」结果保存为派生数据集/ }))
+  const saveDerivedBtnA = await screen.findByTestId('confirm-save-derived-btn')
+  await waitFor(() => {
+    expect(saveDerivedBtnA).toBeEnabled()
+  })
+  await user.click(saveDerivedBtnA)
+  await waitFor(() => {
+    expect(derivedBodies).toHaveLength(1)
+  })
+  expect(derivedBodies[0]?.node_id).toBe('branch_a')
+  expect(derivedBodies[0]?.parameters).toEqual({ region: '华东' })
+  expect(await screen.findByTestId('save-derived-success')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: '完成' }))
+
+  // 4. 分支对比：分支A（华东）vs 分支B（华南）参数不一致，必须拦截错配对比
+  await user.click(within(dock).getByRole('button', { name: '并排对比分支结果' }))
+  expect(await screen.findByTestId('branch-compare-param-mismatch')).toBeVisible()
+  expect(screen.getByTestId('branch-compare-param-mismatch')).toHaveTextContent('华东')
+  expect(screen.getByTestId('branch-compare-param-mismatch')).toHaveTextContent('华南')
+  expect(screen.queryByTestId('branch-measure-diff')).toBeNull()
+  await user.click(screen.getByRole('button', { name: '关闭' }))
+
+  // 5. 分支B 按 西北 预览失败：B 旧快照失效且不得使用失败的 西北，A 仍保持 华东
+  streamMode = 'fail'
+  fireEvent.click(await graph.findByRole('button', { name: '分支B' }))
+  await user.click(within(dock).getByRole('button', { name: '预览节点' }))
+  const runDialog3 = await screen.findByRole('dialog', { name: '填写运行参数' })
+  await user.type(within(runDialog3).getByLabelText(/region/), '西北')
+  await user.click(within(runDialog3).getByRole('button', { name: '运行' }))
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: '填写运行参数' })).toBeNull()
+  })
+
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支B」结果表格/ }))
+  expect(await screen.findByTestId('missing-run-params-export-warning')).toBeVisible()
+  expect(screen.getByTestId('create-analysis-export-btn')).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: '关闭' }))
+
+  await user.click(within(dock).getByRole('button', { name: /将节点「分支B」结果保存为派生数据集/ }))
+  expect(await screen.findByTestId('missing-run-params-derived-warning')).toBeVisible()
+  expect(screen.getByTestId('confirm-save-derived-btn')).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: '取消' }))
+
+  // 切回 A：仍保留自己的 华东 快照，不受 B 失败污染
+  fireEvent.click(await graph.findByRole('button', { name: '分支A' }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」结果表格/ }))
+  await user.click(await screen.findByTestId('create-analysis-export-btn'))
+  await waitFor(() => {
+    expect(exportBodies).toHaveLength(2)
+  })
+  expect(exportBodies[1]?.body.parameters).toEqual({ region: '华东' })
+  await user.click(screen.getByRole('button', { name: '关闭' }))
+
+  // 6. 分支B 按 西南 预览取消：不得写入 西南 快照
+  streamMode = 'cancel'
+  fireEvent.click(await graph.findByRole('button', { name: '分支B' }))
+  await user.click(within(dock).getByRole('button', { name: '预览节点' }))
+  const runDialog4 = await screen.findByRole('dialog', { name: '填写运行参数' })
+  await user.type(within(runDialog4).getByLabelText(/region/), '西南')
+  await user.click(within(runDialog4).getByRole('button', { name: '运行' }))
+  await waitFor(() => {
+    expect(releaseCancel).not.toBeNull()
+  })
+  act(() => {
+    releaseCancel?.()
+  })
+  await waitFor(() => {
+    expect(within(dock).getByRole('button', { name: /导出节点「分支B」结果表格/ })).toBeEnabled()
+  })
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支B」结果表格/ }))
+  expect(await screen.findByTestId('missing-run-params-export-warning')).toBeVisible()
+  expect(screen.getByTestId('create-analysis-export-btn')).toBeDisabled()
+  await user.click(screen.getByRole('button', { name: '关闭' }))
+
+  // 7. 切换画布到画布二（同名节点与同名参数）：严禁沿用画布一的 华东 快照
+  route(canvas2.id)
+  expect(await screen.findByRole('heading', { name: canvas2.name })).toBeVisible()
+  const graph2 = within(await screen.findByRole('region', { name: '分析计划' }))
+  fireEvent.click(await graph2.findByRole('button', { name: '分支A' }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」结果表格/ }))
+  expect(await screen.findByTestId('missing-run-params-export-warning')).toBeVisible()
+  expect(screen.getByTestId('create-analysis-export-btn')).toBeDisabled()
+})
+
+it('纯数值上游选中状态下点击添加经办与部门匹配（org_match）不崩溃且友好提示需要文本列', async () => {
+  const numericDataset = {
+    ...sampleDataset,
+    id: '00000000-0000-4000-8000-000000000977',
+    name: '纯数值指标源表',
+    kind: 'external' as const,
+    columns: {
+      amount: 'measure' as const,
+      quantity: 'measure' as const,
+    },
+    group_by: [],
+    filterable: ['amount', 'quantity'],
+    person_related: false,
+  }
+  const numericCanvas = {
+    ...canvas,
+    id: '00000000-0000-4000-8000-000000000978',
+    name: '纯数值上游测试画布',
+    definition: {
+      schema_version: 2 as const,
+      nodes: [{ id: 'root', type: 'dataset' as const, config_version: 1, config: { dataset_id: numericDataset.id } }],
+      edges: [],
+    },
+    parameters: [],
+    can_edit: true,
+  }
+
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({ items: [numericDataset], can_manage: true }),
+    ),
+    http.get(`*/api/v1/tenant/analysis/canvases/${numericCanvas.id}`, () => HttpResponse.json(numericCanvas)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+
+  const { user } = mount(numericCanvas.id, true)
+  expect(await screen.findByRole('heading', { name: numericCanvas.name })).toBeVisible()
+
+  // 选中纯数值数据源节点，再点击节点库中的「经办与部门匹配」
+  const graph = within(await screen.findByRole('region', { name: '分析计划' }))
+  fireEvent.click(await graph.findByRole('button', { name: '读取数据集 1' }))
+  const orgMatchBtn = await screen.findByRole('button', { name: '经办与部门匹配' })
+  await user.click(orgMatchBtn)
+
+  // 不得抛 Zod parse 异常，应友好提示所需文本列，且新增节点保持未连线等待正确上游
+  await waitFor(() => {
+    const matches = screen.getAllByText(/需要上游至少包含 1 个文本匹配列/)
+    expect(matches.length).toBeGreaterThanOrEqual(1)
+  })
+  const addedOrgNode = await graph.findByRole('button', { name: '经办与部门匹配 1' })
+  fireEvent.doubleClick(addedOrgNode)
+  const dialog = within(await screen.findByRole('dialog'))
+  expect(dialog.getByText(/请先连接「输入」端口/)).toBeVisible()
+  expect(dialog.getByRole('button', { name: '应用' })).toBeDisabled()
+})

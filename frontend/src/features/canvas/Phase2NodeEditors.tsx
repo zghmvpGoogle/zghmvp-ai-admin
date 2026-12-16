@@ -6,9 +6,9 @@
  *   并编辑输入列映射（input_column_map）与参数值（parameter_values）。
  */
 
-import { Button, Chip, Input } from '@heroui/react'
-import { BookCheck, ChevronDown, ChevronRight, Plus, Trash2, Workflow } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { Alert, Button, Chip, Input } from '@heroui/react'
+import { AlertTriangle, BookCheck, ChevronDown, ChevronRight, Plus, Trash2, Workflow } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type {
   RuleSetItem,
@@ -19,7 +19,11 @@ import type {
   SubflowConfig,
   SubflowItem,
 } from '@/api/generated/model'
-import { getAnalysisSubflow, listAnalysisRuleSets } from '@/api/generated/react-query/analysis/analysis'
+import {
+  getAnalysisRuleSet,
+  getAnalysisSubflow,
+  listAnalysisRuleSets,
+} from '@/api/generated/react-query/analysis/analysis'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProSelect } from '@/components/common/ProSelect'
 import { formatNumber } from '@/lib/format'
@@ -40,12 +44,20 @@ const NORMALIZE_OP_LABELS: Record<StandardizationRuleItemOperationsItem, string>
   collapse_space: '合并连续空格',
 }
 
-/** 将版本化规则集中的 StandardizationRuleEntry 列表转换为 StandardizeNode 可执行的 StandardizationRuleItem 列表。 */
-export function convertRuleEntriesToItems(
+const SUPPORTED_NORMALIZE_ENTRY_OPS: Readonly<Record<string, StandardizationRuleItemOperationsItem>> = {
+  trim: 'strip',
+  lower: 'lower',
+  upper: 'upper',
+  collapse_spaces: 'collapse_space',
+}
+
+/** 严格转换版本化规则条目为 StandardizeNode 可执行规则列表，并显式报告不受支持的归一化算子。 */
+export function convertRuleEntriesToItemsStrict(
   entries: readonly StandardizationRuleEntry[],
   fallbackKind?: RuleSetItem['rule_kind'],
-): StandardizationRuleItem[] {
+): { items: StandardizationRuleItem[]; unsupportedOps: string[] } {
   const result: StandardizationRuleItem[] = []
+  const unsupportedOps: string[] = []
   const exactMapEntries: Record<string, string> = {}
   let exactCaseSensitive = true
   let exactRuleId: string | null = null
@@ -72,14 +84,11 @@ export function convertRuleEntriesToItems(
         description: entry.note ?? null,
       })
     } else if (kind === 'normalize' && entry.operation) {
-      const mappedOp: StandardizationRuleItemOperationsItem =
-        entry.operation === 'lower'
-          ? 'lower'
-          : entry.operation === 'upper'
-            ? 'upper'
-            : entry.operation === 'collapse_spaces'
-              ? 'collapse_space'
-              : 'strip'
+      const mappedOp = SUPPORTED_NORMALIZE_ENTRY_OPS[entry.operation]
+      if (!mappedOp) {
+        unsupportedOps.push(entry.operation)
+        continue
+      }
       result.push({
         rule_id: entry.rule_id ?? null,
         kind: 'normalize',
@@ -99,10 +108,84 @@ export function convertRuleEntriesToItems(
     })
   }
 
-  if (result.length === 0) {
+  if (result.length === 0 && unsupportedOps.length === 0) {
     result.push({ kind: 'normalize', operations: ['strip'] })
   }
-  return result
+  return { items: result, unsupportedOps }
+}
+
+/** 将版本化规则集中的 StandardizationRuleEntry 列表转换为 StandardizeNode 可执行的 StandardizationRuleItem 列表。 */
+export function convertRuleEntriesToItems(
+  entries: readonly StandardizationRuleEntry[],
+  fallbackKind?: RuleSetItem['rule_kind'],
+): StandardizationRuleItem[] {
+  return convertRuleEntriesToItemsStrict(entries, fallbackKind).items
+}
+
+/** 计算标准化规则列表的可执行语义规范签名（与后端一致，忽略 rule_id/description 展示元数据）。 */
+export function canonicalizeRuleItemsSignature(rules: readonly StandardizationRuleItem[]): string {
+  type CanonicalEntry =
+    | { kind: 'exact_map'; case_sensitive: boolean; mapping: Array<[string, string]> }
+    | { kind: 'regex_replace'; pattern: string; replacement: string }
+    | { kind: 'normalize'; operations: StandardizationRuleItemOperationsItem[] }
+    | { kind: 'fuzzy_synonym'; canonical_values: string[]; threshold: number; max_candidates: number }
+
+  const out: CanonicalEntry[] = []
+  for (const rule of rules) {
+    if (rule.kind === 'exact_map') {
+      const caseSensitive = rule.case_sensitive !== false
+      const pairs = Object.entries(rule.mapping ?? {})
+      const prev = out.at(-1)
+      if (prev && prev.kind === 'exact_map' && prev.case_sensitive === caseSensitive) {
+        const merged = new Map<string, string>(prev.mapping)
+        for (const [k, v] of pairs) merged.set(k, v)
+        prev.mapping = [...merged.entries()].sort(([a], [b]) => a.localeCompare(b))
+      } else {
+        out.push({
+          kind: 'exact_map',
+          case_sensitive: caseSensitive,
+          mapping: [...pairs].sort(([a], [b]) => a.localeCompare(b)),
+        })
+      }
+    } else if (rule.kind === 'regex_replace') {
+      out.push({
+        kind: 'regex_replace',
+        pattern: rule.pattern ?? '',
+        replacement: rule.replacement ?? '',
+      })
+    } else if (rule.kind === 'normalize') {
+      const ops = [...(rule.operations ?? [])]
+      const prev = out.at(-1)
+      if (prev && prev.kind === 'normalize') {
+        prev.operations = [...prev.operations, ...ops]
+      } else {
+        out.push({ kind: 'normalize', operations: ops })
+      }
+    } else {
+      out.push({
+        kind: 'fuzzy_synonym',
+        canonical_values: [...(rule.canonical_values ?? [])],
+        threshold: Number((rule.threshold ?? 0.8).toFixed(6)),
+        max_candidates: rule.max_candidates ?? 3,
+      })
+    }
+  }
+  return JSON.stringify(out)
+}
+
+export function areRuleItemsEquivalent(
+  actual: readonly StandardizationRuleItem[],
+  expected: readonly StandardizationRuleItem[],
+): boolean {
+  return canonicalizeRuleItemsSignature(actual) === canonicalizeRuleItemsSignature(expected)
+}
+
+async function defaultFetchRuleSetDetail(ruleSetId: string): Promise<RuleSetItem> {
+  const res = await getAnalysisRuleSet(ruleSetId)
+  if (res.status !== 200) {
+    throw new Error('加载规则集历史版本详情失败')
+  }
+  return res.data
 }
 
 export interface StandardizeNodeEditorProps {
@@ -111,6 +194,7 @@ export interface StandardizeNodeEditorProps {
   projectId?: string | null
   readOnly: boolean
   initialRuleSets?: readonly RuleSetItem[]
+  fetchRuleSetDetail?: (ruleSetId: string) => Promise<RuleSetItem>
   onChange: (next: StandardizeConfig) => void
 }
 
@@ -120,11 +204,27 @@ export function StandardizeNodeEditor({
   projectId,
   readOnly,
   initialRuleSets,
+  fetchRuleSetDetail = defaultFetchRuleSetDetail,
   onChange,
 }: StandardizeNodeEditorProps) {
   const [fetchedRuleSets, setFetchedRuleSets] = useState<RuleSetItem[]>([])
   const [loadedKey, setLoadedKey] = useState<string | null>(null)
   const [failedKey, setFailedKey] = useState<string | null>(null)
+  const [ruleSetDetails, setRuleSetDetails] = useState<Record<string, RuleSetItem>>({})
+  const [manualLoadingDetailId, setManualLoadingDetailId] = useState<string | null>(null)
+  const [detailErrors, setDetailErrors] = useState<Record<string, string>>({})
+  const [actionError, setActionError] = useState<string | null>(null)
+  const [detachNotice, setDetachNotice] = useState<string | null>(null)
+
+  const configRef = useRef(config)
+  const activeRuleSetIdRef = useRef<string | null | undefined>(config.rule_set_id)
+  const detailSeqRef = useRef(0)
+  const versionSelectSeqRef = useRef(0)
+
+  useLayoutEffect(() => {
+    configRef.current = config
+    activeRuleSetIdRef.current = config.rule_set_id
+  }, [config])
 
   const fetchKey = initialRuleSets ? null : (projectId ?? '__all__')
   const loadingRuleSets = fetchKey !== null && loadedKey !== fetchKey
@@ -155,10 +255,77 @@ export function StandardizeNodeEditor({
     }
   }, [fetchKey, projectId])
 
-  const selectedRuleSet = useMemo(
+  const baseSelectedRuleSet = useMemo(
     () => (config.rule_set_id ? ruleSets.find((rs) => rs.id === config.rule_set_id) : undefined),
     [config.rule_set_id, ruleSets],
   )
+
+  const selectedRuleSet = useMemo(() => {
+    if (!config.rule_set_id) return undefined
+    const cached = ruleSetDetails[config.rule_set_id]
+    if (cached && (cached.versions?.length ?? 0) > 0) return cached
+    return baseSelectedRuleSet
+  }, [config.rule_set_id, ruleSetDetails, baseSelectedRuleSet])
+
+  const loadRuleSetDetail = useCallback(
+    async (ruleSetId: string): Promise<RuleSetItem> => {
+      const existing = ruleSetDetails[ruleSetId] ?? ruleSets.find((rs) => rs.id === ruleSetId)
+      if (existing?.versions && existing.versions.length > 0) {
+        return existing
+      }
+      const seq = ++detailSeqRef.current
+      setManualLoadingDetailId(ruleSetId)
+      setDetailErrors((prev) => {
+        if (!(ruleSetId in prev)) return prev
+        return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== ruleSetId))
+      })
+      try {
+        const detail = await fetchRuleSetDetail(ruleSetId)
+        if (detailSeqRef.current === seq) {
+          setRuleSetDetails((prev) => ({ ...prev, [detail.id]: detail }))
+          setManualLoadingDetailId((prev) => (prev === ruleSetId ? null : prev))
+        }
+        return detail
+      } catch (err) {
+        if (detailSeqRef.current === seq) {
+          setManualLoadingDetailId((prev) => (prev === ruleSetId ? null : prev))
+          setDetailErrors((prev) => ({ ...prev, [ruleSetId]: '加载规则集历史版本详情失败，请重试后切换版本。' }))
+        }
+        throw err
+      }
+    },
+    [fetchRuleSetDetail, ruleSetDetails, ruleSets],
+  )
+
+  const activeRuleSetId = config.rule_set_id ?? null
+  const needsDetailFetch = Boolean(
+    activeRuleSetId && !(ruleSetDetails[activeRuleSetId]?.versions?.length || baseSelectedRuleSet?.versions?.length),
+  )
+  const detailError = actionError ?? (activeRuleSetId ? (detailErrors[activeRuleSetId] ?? null) : null)
+
+  // 当已选规则集来自列表接口（versions=[]）时，自动拉取完整详情以获取全部历史不可变版本及规则条目。
+  useEffect(() => {
+    const ruleSetId = activeRuleSetId
+    if (!ruleSetId || !needsDetailFetch) return
+    let cancelled = false
+    const seq = ++detailSeqRef.current
+    void fetchRuleSetDetail(ruleSetId)
+      .then((detail) => {
+        if (cancelled || detailSeqRef.current !== seq || activeRuleSetIdRef.current !== ruleSetId) return
+        setRuleSetDetails((prev) => ({ ...prev, [detail.id]: detail }))
+        setDetailErrors((prev) => {
+          if (!(ruleSetId in prev)) return prev
+          return Object.fromEntries(Object.entries(prev).filter(([key]) => key !== ruleSetId))
+        })
+      })
+      .catch(() => {
+        if (cancelled || detailSeqRef.current !== seq || activeRuleSetIdRef.current !== ruleSetId) return
+        setDetailErrors((prev) => ({ ...prev, [ruleSetId]: '加载规则集历史版本详情失败，暂不可切换历史版本。' }))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeRuleSetId, fetchRuleSetDetail, needsDetailFetch])
 
   const columnOptions = useMemo(() => {
     const cols = upstream.dimensions.length > 0 ? upstream.dimensions : upstream.columns
@@ -181,23 +348,88 @@ export function StandardizeNodeEditor({
     [ruleSets],
   )
 
+  const loadedVersions = useMemo(() => selectedRuleSet?.versions ?? [], [selectedRuleSet])
+  const isDetailLoading = Boolean(
+    activeRuleSetId && (manualLoadingDetailId === activeRuleSetId || (needsDetailFetch && !detailError)),
+  )
+
   const versionOptions = useMemo(() => {
     if (!selectedRuleSet) return []
-    const versions = selectedRuleSet.versions ?? []
-    if (versions.length > 0) {
-      return versions.map((v) => ({
+    if (loadedVersions.length > 0) {
+      return loadedVersions.map((v) => ({
         value: String(v.version_no),
         label: `v${formatNumber(v.version_no)}${v.change_note ? ` · ${v.change_note}` : ''}`,
       }))
     }
-    return Array.from({ length: selectedRuleSet.latest_version }, (_, i) => {
-      const vNo = selectedRuleSet.latest_version - i
-      return { value: String(vNo), label: `v${formatNumber(vNo)}` }
-    })
-  }, [selectedRuleSet])
+    return [
+      {
+        value: String(config.rule_version ?? selectedRuleSet.latest_version),
+        label: `v${formatNumber(config.rule_version ?? selectedRuleSet.latest_version)}（正在加载历史版本…）`,
+      },
+    ]
+  }, [selectedRuleSet, loadedVersions, config.rule_version])
+
+  // 核对当前节点 rules 与所声明 (rule_set_id, rule_version) 对应不可变快照是否一致；内容不符不得标注已绑定该版本。
+  const boundVersionVerification = useMemo(() => {
+    if (!config.rule_set_id || config.rule_version == null) {
+      return { status: 'unbound' as const, expectedItems: null as StandardizationRuleItem[] | null }
+    }
+    if (!selectedRuleSet) {
+      return { status: loadingRuleSets ? ('loading' as const) : ('unknown' as const), expectedItems: null }
+    }
+    const matchedVer = loadedVersions.find((v) => v.version_no === config.rule_version)
+    const sourceEntries =
+      matchedVer?.rules ??
+      (config.rule_version === selectedRuleSet.latest_version ? selectedRuleSet.latest_rules : undefined)
+    if (!sourceEntries) {
+      return {
+        status: isDetailLoading ? ('loading' as const) : ('unknown' as const),
+        expectedItems: null,
+      }
+    }
+    const converted = convertRuleEntriesToItemsStrict(sourceEntries, selectedRuleSet.rule_kind)
+    if (converted.unsupportedOps.length > 0) {
+      return { status: 'mismatch' as const, expectedItems: null }
+    }
+    const matched = areRuleItemsEquivalent(config.rules, converted.items)
+    return {
+      status: matched ? ('verified' as const) : ('mismatch' as const),
+      expectedItems: converted.items,
+    }
+  }, [
+    config.rule_set_id,
+    config.rule_version,
+    config.rules,
+    selectedRuleSet,
+    loadedVersions,
+    isDetailLoading,
+    loadingRuleSets,
+  ])
+
+  const updateInlineRules = (nextRules: StandardizationRuleItem[]) => {
+    versionSelectSeqRef.current += 1
+    if (config.rule_set_id || config.rule_version != null) {
+      setDetachNotice('已手工修改规则条目，已自动解除规则集版本绑定并转为内联规则。')
+      onChange({
+        ...config,
+        rule_set_id: null,
+        rule_version: null,
+        rule_set_name: null,
+        rules: nextRules,
+      })
+      return
+    }
+    onChange({ ...config, rules: nextRules })
+  }
 
   const handleSelectRuleSet = (ruleSetId: string) => {
+    versionSelectSeqRef.current += 1
+    detailSeqRef.current += 1
+    setActionError(null)
+    setDetachNotice(null)
+    activeRuleSetIdRef.current = ruleSetId || null
     if (!ruleSetId) {
+      setManualLoadingDetailId(null)
       onChange({
         ...config,
         rule_set_id: null,
@@ -206,31 +438,71 @@ export function StandardizeNodeEditor({
       })
       return
     }
-    const matched = ruleSets.find((rs) => rs.id === ruleSetId)
+    const matched = ruleSetDetails[ruleSetId] ?? ruleSets.find((rs) => rs.id === ruleSetId)
     if (!matched) return
     const latestVerObj = matched.versions?.find((v) => v.version_no === matched.latest_version)
     const sourceEntries = latestVerObj?.rules ?? matched.latest_rules ?? []
+    const converted = convertRuleEntriesToItemsStrict(sourceEntries, matched.rule_kind)
+    if (converted.unsupportedOps.length > 0) {
+      setActionError(
+        `规则集最新版本包含当前节点暂不支持的归一化算子（${converted.unsupportedOps.join('、')}），无法绑定。`,
+      )
+      return
+    }
     onChange({
       ...config,
       rule_set_id: matched.id,
       rule_version: matched.latest_version,
       rule_set_name: matched.name,
-      rules: convertRuleEntriesToItems(sourceEntries, matched.rule_kind),
+      rules: converted.items,
     })
   }
 
   const handleSelectRuleVersion = (versionText: string) => {
     const versionNo = Number(versionText)
     if (!Number.isInteger(versionNo) || versionNo < 1 || !selectedRuleSet) return
-    const matchedVersion = selectedRuleSet.versions?.find((v) => v.version_no === versionNo)
-    const nextRules = matchedVersion
-      ? convertRuleEntriesToItems(matchedVersion.rules, selectedRuleSet.rule_kind)
-      : config.rules
-    onChange({
-      ...config,
-      rule_version: versionNo,
-      rules: nextRules,
-    })
+    const targetRuleSetId = selectedRuleSet.id
+    const seq = ++versionSelectSeqRef.current
+    setActionError(null)
+    setDetachNotice(null)
+
+    const applyVersionFromDetail = (detail: RuleSetItem) => {
+      if (versionSelectSeqRef.current !== seq || activeRuleSetIdRef.current !== targetRuleSetId) {
+        return
+      }
+      const matchedVersion = detail.versions?.find((v) => v.version_no === versionNo)
+      if (!matchedVersion) {
+        setActionError(`未找到规则集 v${formatNumber(versionNo)} 的版本条目，请刷新规则库后重试。`)
+        return
+      }
+      const converted = convertRuleEntriesToItemsStrict(matchedVersion.rules, detail.rule_kind)
+      if (converted.unsupportedOps.length > 0) {
+        setActionError(
+          `规则集 v${formatNumber(versionNo)} 包含当前节点暂不支持的归一化算子（${converted.unsupportedOps.join('、')}），不得绑定该版本。`,
+        )
+        return
+      }
+      onChange({
+        ...configRef.current,
+        rule_set_id: detail.id,
+        rule_set_name: detail.name,
+        rule_version: matchedVersion.version_no,
+        rules: converted.items,
+      })
+    }
+
+    if (selectedRuleSet.versions && selectedRuleSet.versions.length > 0) {
+      applyVersionFromDetail(selectedRuleSet)
+      return
+    }
+
+    void loadRuleSetDetail(targetRuleSetId)
+      .then((detail) => {
+        applyVersionFromDetail(detail)
+      })
+      .catch(() => {
+        // 详情加载失败时严禁只改 rule_version 却保留旧版本规则条目
+      })
   }
 
   const rules =
@@ -256,7 +528,7 @@ export function StandardizeNodeEditor({
             <BookCheck className="size-3.5 text-accent" aria-hidden="true" />
             版本化标准化规则库
           </span>
-          {config.rule_set_id && config.rule_version != null && (
+          {config.rule_set_id && config.rule_version != null && boundVersionVerification.status === 'verified' && (
             <Chip
               size="sm"
               variant="soft"
@@ -265,6 +537,11 @@ export function StandardizeNodeEditor({
               data-testid="standardize-bound-version"
             >
               已绑定 v{formatNumber(config.rule_version)}
+            </Chip>
+          )}
+          {config.rule_set_id && config.rule_version != null && boundVersionVerification.status === 'mismatch' && (
+            <Chip size="sm" variant="soft" color="warning" className="tabular-nums">
+              内容与 v{formatNumber(config.rule_version)} 不一致
             </Chip>
           )}
         </div>
@@ -282,12 +559,76 @@ export function StandardizeNodeEditor({
         {selectedRuleSet && versionOptions.length > 0 && (
           <ProSelect
             label="锁定规则版本"
-            disabled={readOnly}
+            disabled={readOnly || isDetailLoading || loadedVersions.length === 0}
             value={config.rule_version != null ? String(config.rule_version) : String(selectedRuleSet.latest_version)}
             options={versionOptions}
             onChange={handleSelectRuleVersion}
             data-testid="standardize-rule-version-select"
           />
+        )}
+        {isDetailLoading && <p className="text-[11px] text-muted">正在加载规则集历史版本详情…</p>}
+        {detailError && (
+          <p role="alert" className="text-[11px] text-danger" data-testid="standardize-detail-error">
+            {detailError}
+          </p>
+        )}
+        {detachNotice && (
+          <p role="status" className="text-[11px] text-muted" data-testid="standardize-detach-notice">
+            {detachNotice}
+          </p>
+        )}
+        {boundVersionVerification.status === 'mismatch' && config.rule_version != null && (
+          <Alert status="warning" data-testid="standardize-version-mismatch">
+            <Alert.Indicator>
+              <AlertTriangle className="size-3.5" aria-hidden="true" />
+            </Alert.Indicator>
+            <Alert.Content>
+              <Alert.Title className="text-xs">
+                规则条目与规则集 v{formatNumber(config.rule_version)} 不一致
+              </Alert.Title>
+              <Alert.Description className="grid gap-1.5 text-[11px]">
+                <span>当前计算规则与所引用版本快照不匹配，已移除版本绑定标识；后端也会拒绝保存或运行失真引用。</span>
+                {!readOnly && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {boundVersionVerification.expectedItems &&
+                      (() => {
+                        const expectedItems = boundVersionVerification.expectedItems
+                        return (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 px-2 text-[11px]"
+                            onPress={() => {
+                              onChange({
+                                ...config,
+                                rules: expectedItems,
+                              })
+                            }}
+                          >
+                            重新载入 v{formatNumber(config.rule_version)} 规则
+                          </Button>
+                        )
+                      })()}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-2 text-[11px]"
+                      onPress={() => {
+                        onChange({
+                          ...config,
+                          rule_set_id: null,
+                          rule_version: null,
+                          rule_set_name: null,
+                        })
+                      }}
+                    >
+                      解除绑定转为内联规则
+                    </Button>
+                  </div>
+                )}
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
         )}
       </div>
 
@@ -325,10 +666,7 @@ export function StandardizeNodeEditor({
               variant="outline"
               className="h-6 gap-1 px-2 text-xs"
               onPress={() => {
-                onChange({
-                  ...config,
-                  rules: [...rules, { kind: 'normalize', operations: ['strip'] }],
-                })
+                updateInlineRules([...rules, { kind: 'normalize', operations: ['strip'] }])
               }}
             >
               <Plus className="size-3" aria-hidden="true" />
@@ -351,7 +689,7 @@ export function StandardizeNodeEditor({
                     className="size-6 min-w-6 text-danger"
                     aria-label={`移除第 ${formatNumber(idx + 1)} 条规则`}
                     onPress={() => {
-                      onChange({ ...config, rules: rules.filter((_, i) => i !== idx) })
+                      updateInlineRules(rules.filter((_, i) => i !== idx))
                     }}
                   >
                     <Trash2 className="size-3" aria-hidden="true" />
@@ -372,7 +710,7 @@ export function StandardizeNodeEditor({
                         : nextKind === 'fuzzy_synonym'
                           ? { kind: 'fuzzy_synonym', canonical_values: ['标准值'], threshold: 0.8 }
                           : { kind: 'normalize', operations: ['strip'] }
-                  onChange({ ...config, rules: rules.map((r, i) => (i === idx ? replacement : r)) })
+                  updateInlineRules(rules.map((r, i) => (i === idx ? replacement : r)))
                 }}
               />
               {rule.kind === 'normalize' && (
@@ -388,10 +726,7 @@ export function StandardizeNodeEditor({
                         onChange={(checked) => {
                           const nextOps = checked ? [...new Set([...ops, op])] : ops.filter((o) => o !== op)
                           if (nextOps.length === 0) return
-                          onChange({
-                            ...config,
-                            rules: rules.map((r, i) => (i === idx ? { ...r, operations: nextOps } : r)),
-                          })
+                          updateInlineRules(rules.map((r, i) => (i === idx ? { ...r, operations: nextOps } : r)))
                         }}
                       />
                     )
@@ -407,10 +742,7 @@ export function StandardizeNodeEditor({
                       disabled={readOnly}
                       value={rule.pattern ?? ''}
                       onChange={(e) => {
-                        onChange({
-                          ...config,
-                          rules: rules.map((r, i) => (i === idx ? { ...r, pattern: e.target.value } : r)),
-                        })
+                        updateInlineRules(rules.map((r, i) => (i === idx ? { ...r, pattern: e.target.value } : r)))
                       }}
                     />
                   </label>
@@ -421,10 +753,7 @@ export function StandardizeNodeEditor({
                       disabled={readOnly}
                       value={rule.replacement ?? ''}
                       onChange={(e) => {
-                        onChange({
-                          ...config,
-                          rules: rules.map((r, i) => (i === idx ? { ...r, replacement: e.target.value } : r)),
-                        })
+                        updateInlineRules(rules.map((r, i) => (i === idx ? { ...r, replacement: e.target.value } : r)))
                       }}
                     />
                   </label>
@@ -459,10 +788,7 @@ export function StandardizeNodeEditor({
                         .split(/[,，]/)
                         .map((s) => s.trim())
                         .filter(Boolean)
-                      onChange({
-                        ...config,
-                        rules: rules.map((r, i) => (i === idx ? { ...r, canonical_values: vals } : r)),
-                      })
+                      updateInlineRules(rules.map((r, i) => (i === idx ? { ...r, canonical_values: vals } : r)))
                     }}
                   />
                 </label>

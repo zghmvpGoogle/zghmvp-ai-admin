@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -578,6 +579,92 @@ def test_ts_forecast_holt_linear_and_moving_avg_with_groups_and_backtest() -> No
     short_view = _biz_view({"month": ["2026-01"], "sales": [10.0]}, measures={"sales"}, dimensions=("month",))
     with pytest.raises(ValueError, match="不足"):
         step(holt_node, State(short_view), {}, LIMITS)
+
+
+def test_ts_forecast_holt_excludes_init_point_and_forbids_fake_zero_error_and_interval() -> None:
+    """验证 Holt 初始化点绝不计入独立回测，且样本不足时禁止输出伪零误差与伪预测区间。"""
+    # 1. 仅 2 期数据：Holt 前 2 期仅够初始化，0 个独立回测点 -> 必须 Fail-Fast，不得伪造 0 误差或零宽区间
+    two_pts = _biz_view(
+        {"month": ["2026-01", "2026-02"], "sales": [10.0, 20.0]},
+        measures={"sales"},
+        dimensions=("month",),
+    )
+    holt_node = TsForecastNode(
+        id="fc_holt_strict",
+        type="ts_forecast",
+        config_version=1,
+        config=TsForecastConfig(
+            time_column="month",
+            value_column="sales",
+            method="holt_linear",
+            horizon=2,
+            alpha=0.5,
+            beta=0.3,
+            confidence_level=0.95,
+        ),
+    )
+    with pytest.raises(ValueError, match="至少需要 3 期"):
+        step(holt_node, State(two_pts), {}, LIMITS)
+
+    # 2. 3 期数据 [10, 20, 35]：独立回测仅含 t=2（误差 5.0），绝不含 t=1 的伪零误差；
+    # 且仅 1 个回测点自由度为 0，不得伪造置信区间，forecast_lower/upper 必须为 None。
+    three_pts = _biz_view(
+        {"month": ["2026-01", "2026-02", "2026-03"], "sales": [10.0, 20.0, 35.0]},
+        measures={"sales"},
+        dimensions=("month",),
+    )
+    st3 = step(holt_node, State(three_pts), {}, LIMITS)
+    assert st3.evaluation is not None
+    assert st3.evaluation["backtest_points"] == 1
+    assert st3.evaluation["backtest_mae"] == pytest.approx(5.0, abs=1e-6)
+    assert st3.evaluation["backtest_rmse"] == pytest.approx(5.0, abs=1e-6)
+    assert st3.evaluation["interval_available"] is False
+    fc3 = st3.visible(False).filter(pl.col("record_kind") == "forecast")
+    assert fc3["forecast_lower"].null_count() == 2
+    assert fc3["forecast_upper"].null_count() == 2
+
+    # 3. 4 期数据 [10, 20, 35, 40]：手工独立验算 t=2 (err=5.0), t=3 (err=-3.25)，仅 2 个独立回测点
+    four_pts = _biz_view(
+        {"month": ["2026-01", "2026-02", "2026-03", "2026-04"], "sales": [10.0, 20.0, 35.0, 40.0]},
+        measures={"sales"},
+        dimensions=("month",),
+    )
+    st4 = step(holt_node, State(four_pts), {}, LIMITS)
+    assert st4.evaluation is not None
+    assert st4.evaluation["backtest_points"] == 2
+    assert st4.evaluation["backtest_mae"] == pytest.approx(4.125, abs=1e-6)
+    assert st4.evaluation["backtest_rmse"] == pytest.approx(math.sqrt(17.78125), abs=1e-5)
+    assert st4.evaluation["interval_available"] is True
+    fc4 = st4.visible(False).filter(pl.col("record_kind") == "forecast")
+    assert fc4["forecast_lower"].null_count() == 0
+    assert fc4["forecast_upper"].null_count() == 0
+
+    # 4. 移动平均仅 2 期数据：独立回测仅 1 点，不可估计残差标准差 -> 区间置空
+    ma_node = TsForecastNode(
+        id="fc_ma_short",
+        type="ts_forecast",
+        config_version=1,
+        config=TsForecastConfig(
+            time_column="month",
+            value_column="sales",
+            method="moving_avg",
+            window=2,
+            horizon=2,
+        ),
+    )
+    st_ma2 = step(ma_node, State(two_pts), {}, LIMITS)
+    assert st_ma2.evaluation is not None
+    assert st_ma2.evaluation["backtest_points"] == 1
+    assert st_ma2.evaluation["interval_available"] is False
+    fc_ma2 = st_ma2.visible(False).filter(pl.col("record_kind") == "forecast")
+    assert fc_ma2["forecast_lower"].null_count() == 2
+    assert fc_ma2["forecast_upper"].null_count() == 2
+
+    # 5. schema_only 模式不得输出伪 0.0 回测误差
+    st_schema = step(holt_node, State(four_pts), {}, LIMITS, schema_only=True)
+    assert st_schema.evaluation is not None
+    assert st_schema.evaluation["backtest_mae"] is None
+    assert st_schema.evaluation["backtest_rmse"] is None
 
 
 def test_association_rules_apriori_metrics_and_non_causal_notice() -> None:

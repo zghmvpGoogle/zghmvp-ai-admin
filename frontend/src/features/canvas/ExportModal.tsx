@@ -30,7 +30,7 @@ import {
   verifyAnalysisExport as verifyAnalysisExportRaw,
 } from '@/api/generated/react-query/analysis/analysis'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
-import { safeAncestors } from '@/features/canvas/model'
+import { formatRunParametersSummary, safeAncestors } from '@/features/canvas/model'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { parseContentDispositionFileName, triggerBrowserBlobDownload } from '@/lib/download'
 import { EMPTY_DISPLAY, formatBytes, formatDateTime, formatNumber } from '@/lib/format'
@@ -230,6 +230,9 @@ export interface ExportModalProps {
   nodeLabel?: string
   port?: string
   parameters?: RunParameters
+  /** 目标节点依赖画布参数但当前端口缺少有效成功运行快照时阻断，避免沿用其他端口或失败运行的参数 */
+  missingRunParameters?: boolean
+  requiredParameterNames?: readonly string[]
   /** 可选传入当前画布图，用于在前端提前识别目标节点是否依赖零落盘临时 Excel 输入 */
   plan?: Plan | null
   /** 显式指定目标节点是否依赖未持久化临时表格输入（若传入则优先使用） */
@@ -260,6 +263,8 @@ function ExportModalContent({
   nodeLabel,
   port = 'output',
   parameters,
+  missingRunParameters = false,
+  requiredParameterNames = [],
   plan,
   hasTempExcelDependency,
   hasUnsavedChanges = false,
@@ -362,7 +367,7 @@ function ExportModalContent({
   }, [api, applyExportsListResult, canvasId])
 
   const handleCreateExport = useCallback(async () => {
-    if (tempExcelBlocked || hasUnsavedChanges || busy) {
+    if (tempExcelBlocked || hasUnsavedChanges || missingRunParameters || busy) {
       return
     }
     const token = sessionTokenRef.current
@@ -404,6 +409,7 @@ function ExportModalContent({
     canvasVersion,
     exportFormat,
     hasUnsavedChanges,
+    missingRunParameters,
     nodeId,
     onExportCreated,
     parameters,
@@ -527,6 +533,11 @@ function ExportModalContent({
                       端口：{port}
                     </Chip>
                   )}
+                  {parameters && Object.keys(parameters).length > 0 && (
+                    <Chip size="sm" variant="soft" color="accent" data-testid="export-bound-params-chip">
+                      运行参数：{formatRunParametersSummary(parameters)}
+                    </Chip>
+                  )}
                 </div>
               </section>
 
@@ -557,6 +568,21 @@ function ExportModalContent({
                 </Alert>
               )}
 
+              {/* 参数化端口缺少成功运行快照拦截 */}
+              {!tempExcelBlocked && !hasUnsavedChanges && missingRunParameters && (
+                <Alert status="warning" data-testid="missing-run-params-export-warning">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>当前节点缺少有效的成功运行参数快照</Alert.Title>
+                    <Alert.Description>
+                      该节点依赖画布参数
+                      {requiredParameterNames.length > 0 ? `（${requiredParameterNames.join('、')}）` : ''}
+                      ，且尚未在当前版本下以明确参数成功运行（或最近一次运行已失败、取消、失效）。为防止沿用其他端口参数造成数据错配，请先成功运行该节点后再发起正式导出。
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
+
               {/* 导出格式选择与生成触发 */}
               <section
                 aria-label="生成新导出"
@@ -571,12 +597,12 @@ function ExportModalContent({
                     }
                   }}
                   options={FORMAT_OPTIONS}
-                  disabled={busy || tempExcelBlocked || hasUnsavedChanges}
+                  disabled={busy || tempExcelBlocked || hasUnsavedChanges || missingRunParameters}
                   data-testid="export-format-select"
                 />
                 <Button
                   variant="primary"
-                  isDisabled={busy || tempExcelBlocked || hasUnsavedChanges}
+                  isDisabled={busy || tempExcelBlocked || hasUnsavedChanges || missingRunParameters}
                   isPending={creating}
                   onPress={() => {
                     void handleCreateExport()

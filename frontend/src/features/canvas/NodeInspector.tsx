@@ -52,7 +52,15 @@ import { OrgMatchNotice } from './OrgMatchNotice'
 import { StandardizeNodeEditor, SubflowNodeInspectorEditor } from './Phase2NodeEditors'
 import { isPhase3MlNode, Phase3MlNodeEditor } from './Phase3NodeEditors'
 import { SchemaForm } from './SchemaForm'
-import { allowed, createNode, formatDataType, iconFor, isOrgMatchNode, specFor, type Catalogue } from './schema'
+import {
+  createNode,
+  formatDataType,
+  iconFor,
+  incompatibleInputReason,
+  isOrgMatchNode,
+  specFor,
+  type Catalogue,
+} from './schema'
 
 export type InspectorTab = 'props' | 'ai' | 'comments' | 'problems'
 
@@ -246,12 +254,15 @@ function SelectedNodeBody({
     ...Object.fromEntries(spec.inputs.map((p) => [p.name, upstream(edges.find((e) => e.target_port === p.name))])),
   }
   const missing = missingPorts(draft.plan, node.id, spec)
-  const waiting =
-    !missing.length &&
-    edges.some((edge) => {
-      const source = upstream(edge)
-      return !source.columns.length || !allowed(spec, source, edge.target_port)
-    })
+  const waitingReason = missing.length
+    ? null
+    : edges.reduce<string | null>((found, edge) => {
+        if (found) return found
+        const source = upstream(edge)
+        if (!source.columns.length) return '上游结构待确定，请先检查上游节点配置。'
+        return incompatibleInputReason(spec, source, edge.target_port)
+      }, null)
+  const waiting = Boolean(waitingReason)
   const ready = !missing.length && !waiting
 
   const selectedDataset =
@@ -441,9 +452,13 @@ function SelectedNodeBody({
         </p>
       )}
 
-      {waiting && (
-        <p role="status" className="text-xs text-muted">
-          上游结构待确定，请先检查上游节点配置。
+      {waitingReason && (
+        <p
+          role="status"
+          data-testid="inspector-upstream-waiting"
+          className="rounded-md border border-warning/40 bg-warning-soft/40 p-2 text-xs text-warning-soft-foreground"
+        >
+          {waitingReason}
         </p>
       )}
 

@@ -281,6 +281,7 @@ from app.modules.analysis.validation import (
     subflow_contains_python,
     validate_candidate,
     validate_canvas_semantics_for_write,
+    verify_standardize_rule_bindings,
     visible_fields_for_definition,
 )
 from app.modules.analysis.versions_service import (
@@ -1777,6 +1778,7 @@ async def _run(
         raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
     live_dataset_versions = await dataset_versions(db, plan.dataset_ids)
     live_input_versions = await dataset_input_versions(db, plan.dataset_ids)
+    await verify_standardize_rule_bindings(ctx, db, plan)
     if not schema_only:
         if request.expected_dataset_versions is not None and request.expected_dataset_versions != live_dataset_versions:
             changed: list[JsonValue] = [

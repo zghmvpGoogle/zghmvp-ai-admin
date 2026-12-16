@@ -936,10 +936,14 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await shot('画布库直接运行含个人草稿')
     await button('恢复个人草稿').click()
     await expect(card('SQL')).toBeVisible()
-    // 恢复后继续编辑并自动保存，不应触发 409 冲突
+    // 恢复后继续编辑并自动保存，不应触发 409 草稿/版本冲突（作用域限定在画布状态与告警，避免误命中工具栏「冲突合并」按钮及 Monaco 空无障碍容器）
     await library.getByRole('button', { name: '输出', exact: true }).click()
     await expect(page.getByText('个人草稿已保存')).toBeVisible({ timeout: 15000 })
-    await expect(page.getByText(/冲突/)).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '画布状态' }).getByRole('alert')).toHaveCount(0)
+    await expect(page.getByRole('alert').filter({ hasText: /冲突|未同步|无法同步|已有更新|未覆盖新版本/ })).toHaveCount(
+      0,
+    )
+    await expect(page.getByText(/版本冲突|草稿已有更新|未覆盖新版本|无法同步个人草稿/)).toHaveCount(0)
     await page.getByRole('button', { name: /画布状态/ }).click()
     await button('丢弃个人草稿').click()
     await dialog.getByRole('button', { name: '丢弃草稿' }).click()

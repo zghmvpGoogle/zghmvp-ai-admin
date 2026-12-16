@@ -23,6 +23,7 @@ import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 import { detectTempExcelDependency } from './ExportModal'
+import { formatRunParametersSummary } from './model'
 
 export interface SaveDerivedApi {
   createDerivedDataset: (
@@ -89,6 +90,8 @@ export interface SaveDerivedModalProps {
   nodeLabel?: string
   port?: string
   parameters?: RunParameters
+  missingRunParameters?: boolean
+  requiredParameterNames?: readonly string[]
   plan?: Plan | null
   hasTempExcelDependency?: boolean
   hasUnsavedChanges?: boolean
@@ -112,6 +115,8 @@ function SaveDerivedModalContent({
   nodeLabel,
   port = 'output',
   parameters,
+  missingRunParameters = false,
+  requiredParameterNames = [],
   plan,
   hasTempExcelDependency,
   hasUnsavedChanges = false,
@@ -136,7 +141,7 @@ function SaveDerivedModalContent({
     [projects],
   )
 
-  const blocked = submitting || tempExcelBlocked || hasUnsavedChanges || !name.trim()
+  const blocked = submitting || tempExcelBlocked || hasUnsavedChanges || missingRunParameters || !name.trim()
 
   const handleSubmit = async () => {
     if (blocked) return
@@ -208,6 +213,11 @@ function SaveDerivedModalContent({
                     端口：{port}
                   </Chip>
                 )}
+                {parameters && Object.keys(parameters).length > 0 && (
+                  <Chip size="sm" variant="soft" color="accent" data-testid="save-derived-bound-params-chip">
+                    运行参数：{formatRunParametersSummary(parameters)}
+                  </Chip>
+                )}
               </section>
 
               {tempExcelBlocked && (
@@ -230,6 +240,20 @@ function SaveDerivedModalContent({
                     <Alert.Title>画布存在未保存修改</Alert.Title>
                     <Alert.Description>
                       派生数据集必须绑定已保存的正式画布版本。请先保存当前画布，再创建派生数据集。
+                    </Alert.Description>
+                  </Alert.Content>
+                </Alert>
+              )}
+
+              {!tempExcelBlocked && !hasUnsavedChanges && missingRunParameters && (
+                <Alert status="warning" data-testid="missing-run-params-derived-warning">
+                  <Alert.Indicator />
+                  <Alert.Content>
+                    <Alert.Title>当前节点缺少有效的成功运行参数快照</Alert.Title>
+                    <Alert.Description>
+                      该节点依赖画布参数
+                      {requiredParameterNames.length > 0 ? `（${requiredParameterNames.join('、')}）` : ''}
+                      ，且尚未在当前版本下以明确参数成功运行（或最近一次运行已失败、取消、失效）。为防止沿用其他端口参数造成派生结果错配，请先成功运行该节点后再保存为派生数据集。
                     </Alert.Description>
                   </Alert.Content>
                 </Alert>
@@ -270,7 +294,7 @@ function SaveDerivedModalContent({
                     <Input
                       aria-label="派生数据集名称"
                       maxLength={80}
-                      disabled={submitting || tempExcelBlocked || hasUnsavedChanges}
+                      disabled={submitting || tempExcelBlocked || hasUnsavedChanges || missingRunParameters}
                       placeholder="请输入 1-80 字的派生数据集名称"
                       value={name}
                       onChange={(e) => {
@@ -283,7 +307,7 @@ function SaveDerivedModalContent({
                     label="刷新方式"
                     value={refreshMode}
                     options={REFRESH_MODE_OPTIONS}
-                    disabled={submitting || tempExcelBlocked || hasUnsavedChanges}
+                    disabled={submitting || tempExcelBlocked || hasUnsavedChanges || missingRunParameters}
                     onChange={(val) => {
                       if (val === 'manual' || val === 'on_demand') {
                         setRefreshMode(val)
@@ -296,7 +320,7 @@ function SaveDerivedModalContent({
                     <ProSelect
                       label="所属分析项目（可选）"
                       value={projectId}
-                      disabled={submitting || tempExcelBlocked || hasUnsavedChanges}
+                      disabled={submitting || tempExcelBlocked || hasUnsavedChanges || missingRunParameters}
                       options={[
                         { value: '', label: '独立分析（不归属项目）' },
                         ...editableProjects.map((p) => ({ value: p.id, label: `分析项目 · ${p.name}` })),

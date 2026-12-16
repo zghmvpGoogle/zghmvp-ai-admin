@@ -21,6 +21,7 @@ import type { ChartProps } from '@/components/charts/Chart'
 import { DashboardsPage } from '@/features/analysis-deliverables/dashboards/DashboardsPage'
 import {
   buildDeliverableChartOption,
+  extractMetricDisplay,
   type DeliverableChartType,
 } from '@/features/analysis-deliverables/utils/chart-builder'
 import { setDefaultApiRuntime } from '@/lib/api-client'
@@ -428,5 +429,97 @@ describe('DashboardsPage 多画布仪表盘与实时权限隔离', () => {
         expect(built.option?.visualMap).toBeDefined()
       }
     }
+  })
+
+  it('显式指标不存在或失效时禁止替换为其他数值列或行数，仪表盘 KPI 明确提示', async () => {
+    // 1. extractMetricDisplay 纯函数契约：显式指标列缺失时禁止回退其他数值列或行数
+    const missingMetric = extractMetricDisplay({
+      title: '核心 GMV',
+      rows: [{ region: '华东', other_cost: 8888 }],
+      columns: { region: 'String', other_cost: 'Float64' },
+      rowCount: 7,
+      metricSummary: { other_cost: { sum: 8888, mean: 8888, count: 1 } },
+      metricColumn: 'deleted_gmv',
+    })
+    expect(missingMetric.value).toBeNull()
+    expect(missingMetric.issue).toContain('deleted_gmv')
+
+    // 显式指标列存在但无任何有效数值时，禁止用 rowCount 冒充指标值
+    const emptyMetric = extractMetricDisplay({
+      title: '有效利润',
+      rows: [{ region: '华东', profit: null }],
+      columns: { region: 'String', profit: 'Float64' },
+      rowCount: 5,
+      metricSummary: { profit: { count: 0 } },
+      metricColumn: 'profit',
+    })
+    expect(emptyMetric.value).toBeNull()
+    expect(emptyMetric.issue).toContain('profit')
+
+    // 图表显式配置失效指标列时禁止静默替换为其他数值列
+    const badBar = buildDeliverableChartOption({
+      chartType: 'bar',
+      rows: [{ region: '华东', other_cost: 8888 }],
+      columns: { region: 'String', other_cost: 'Float64' },
+      chartConfig: { measures: ['deleted_gmv'] },
+      ariaLabel: '失效柱图',
+    })
+    expect(badBar.option).toBeNull()
+    expect(badBar.issue).toContain('deleted_gmv')
+
+    // 2. 仪表盘实际渲染：metric_column 失效时展示明确提示，不显示其他列汇总 8,888 或行数 7
+    setupSession()
+    const brokenDashboard = {
+      ...sampleDashboard,
+      layout: {
+        columns: 12,
+        widgets: [
+          {
+            widget_id: 'w_broken_kpi',
+            title: '核心 GMV',
+            widget_type: DashboardWidgetWidgetType.metric,
+            canvas_id: canvasA,
+            node_id: 'agg_region',
+            port: 'output',
+            metric_column: 'missing_gmv',
+            position: { x: 0, y: 0, w: 6, h: 4 },
+            linkage_keys: [],
+          },
+        ],
+      },
+    }
+    server.use(
+      http.get('*/api/v1/tenant/analysis/dashboards', () =>
+        HttpResponse.json({ items: [brokenDashboard], can_create: true }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/dashboards/${dashboardId}`, () => HttpResponse.json(brokenDashboard)),
+      http.post(`*/api/v1/tenant/analysis/dashboards/${dashboardId}/query`, () =>
+        HttpResponse.json({
+          dashboard_id: dashboardId,
+          dashboard_version: 2,
+          executed_at: '2026-12-16T04:00:00Z',
+          widgets: [
+            {
+              widget_id: 'w_broken_kpi',
+              title: '核心 GMV',
+              widget_type: DashboardWidgetWidgetType.metric,
+              status: 'ok',
+              columns: { region: 'String', other_cost: 'Float64' },
+              rows: [{ region: '华东', other_cost: 8888 }],
+              row_count: 7,
+              truncated: false,
+              suppressed: false,
+              metric_summary: { other_cost: { sum: 8888, mean: 8888, count: 1 } },
+            },
+          ],
+        }),
+      ),
+    )
+
+    renderPage()
+    const notice = await screen.findByTestId('metric-column-invalid-notice')
+    expect(notice).toBeVisible()
+    expect(notice).toHaveTextContent('missing_gmv')
+    expect(screen.queryByText('8,888')).toBeNull()
   })
 })
