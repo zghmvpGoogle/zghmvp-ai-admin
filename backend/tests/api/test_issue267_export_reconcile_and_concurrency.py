@@ -4,10 +4,14 @@ import asyncio
 import logging
 import secrets
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
+from procrastinate import PsycopgConnector
+from procrastinate.exceptions import UniqueViolation as ProcrastinateUniqueViolation
 from procrastinate.jobs import Status
 from pydantic import SecretStr
 from sqlalchemy import select, text
@@ -52,7 +56,10 @@ def _make_settings(platform_url: str, signing_key: str, enc_key: str, storage_ro
     )
 
 
-@pytest.mark.parametrize("mode", ["committed_on_server", "rolled_back_on_server", "verify_unreachable"])
+@pytest.mark.parametrize(
+    "mode",
+    ["committed_on_server", "rolled_back_on_server", "in_progress_on_server", "verify_unreachable"],
+)
 def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
     platform_admin_url: str,
     tmp_path: Path,
@@ -60,7 +67,7 @@ def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
     caplog: pytest.LogCaptureFixture,
     mode: str,
 ) -> None:
-    """验证 #267 第 1 项：COMMIT 期间断连按服务端真实提交状态护盘，绝不误删已提交文件，且日志不泄路径。"""
+    """验证 #267 第 1 项：COMMIT 断连按 pg_xact_status 护盘（仅 aborted 删盘，committed/in progress/不可达保留）。"""
     with temporary_platform_database(platform_admin_url) as (_, url):
         sample = asyncio.run(build_golden_sample(url))
         tenant_id = sample.tenants["A"].tenant_id
@@ -90,11 +97,14 @@ def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
                         await relay_tenant_outbox(tenant_id, factory, engine_pool=pool)
 
                         orig_commit = AsyncSession.commit
+                        orig_rollback = AsyncSession.rollback
                         orig_connect = AsyncEngine.connect
                         injected = False
+                        in_progress_session: AsyncSession | None = None
+                        in_progress_rollback_hits = 0
 
                         async def _flaky_commit(self: AsyncSession) -> None:
-                            nonlocal injected
+                            nonlocal injected, in_progress_session
                             # 仅拦截生成完成（已写 ready）的那次租户库 commit
                             has_ready_job = any(
                                 isinstance(obj, ExportJob) and obj.id == export_id and obj.status == "ready"
@@ -106,10 +116,27 @@ def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
                                     # 服务端先真实提交，随后客户端收到连接中断
                                     await orig_commit(self)
                                     raise ConnectionError("模拟 COMMIT 响应阶段断连")
+                                if mode == "in_progress_on_server":
+                                    # 服务端事务仍在提交中（pg_xact_status 真实返回 'in progress'），客户端先收到断连
+                                    in_progress_session = self
+                                    raise ConnectionError("模拟 COMMIT 仍在服务端执行期间客户端超时")
                                 # 服务端未提交，先回滚再抛断连
-                                await self.rollback()
+                                await orig_rollback(self)
                                 raise ConnectionError("模拟 COMMIT 发送前断连")
                             await orig_commit(self)
+
+                        async def _flaky_rollback(self: AsyncSession) -> None:
+                            nonlocal in_progress_rollback_hits
+                            if mode == "in_progress_on_server" and self is in_progress_session:
+                                in_progress_rollback_hits += 1
+                                if in_progress_rollback_hits == 1:
+                                    # 第一次由 _commit_export_with_file_guard 发起：模拟断开的套接字无法中止在途 COMMIT
+                                    raise ConnectionError("模拟断连套接字无法发送回滚")
+                                if in_progress_rollback_hits == 2:
+                                    # 复核结束后模拟服务端慢 COMMIT 最终落库成功
+                                    await orig_commit(self)
+                                    return
+                            await orig_rollback(self)
 
                         def _broken_connect(self: AsyncEngine) -> AsyncConnection:
                             if injected and mode == "verify_unreachable":
@@ -121,16 +148,25 @@ def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
                             monkeypatch.context() as mp,
                         ):
                             mp.setattr(AsyncSession, "commit", _flaky_commit)
+                            if mode == "in_progress_on_server":
+                                mp.setattr(AsyncSession, "rollback", _flaky_rollback)
                             if mode == "verify_unreachable":
                                 mp.setattr(AsyncEngine, "connect", _broken_connect)
                             await drain_queued_tasks_once(url, file_storage_root=tmp_path)
 
                         assert injected is True
                         files_on_disk = [f for f in tmp_path.rglob("*") if f.is_file()]
-                        if mode in ("committed_on_server", "verify_unreachable"):
+                        if mode in ("committed_on_server", "in_progress_on_server", "verify_unreachable"):
                             assert len(files_on_disk) == 1
                         else:
                             assert len(files_on_disk) == 0
+
+                        if mode == "in_progress_on_server":
+                            assert any(
+                                "导出提交事务状态未最终确定" in rec.getMessage()
+                                and getattr(rec, "xact_status", None) == "in progress"
+                                for rec in caplog.records
+                            )
 
                         # 确认日志绝不泄露物理文件路径
                         for rec in caplog.records:
@@ -146,7 +182,7 @@ def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
                                     )
                                 )
                             ).scalar_one()
-                            if mode in ("committed_on_server", "verify_unreachable"):
+                            if mode in ("committed_on_server", "in_progress_on_server", "verify_unreachable"):
                                 assert dispatch.status == "succeeded"
                             else:
                                 assert dispatch.status == "failed"
@@ -156,7 +192,7 @@ def test_commit_in_doubt_preserves_or_cleans_export_file_safely(
                         await engine.dispose()
 
                 asyncio.run(_exercise())
-                if mode in ("committed_on_server", "verify_unreachable"):
+                if mode in ("committed_on_server", "in_progress_on_server", "verify_unreachable"):
                     dl = client.get(f"/api/v1/tenant/users/exports/{export_id}/file", headers=_auth(token))
                     assert dl.status_code == 200, dl.text
                     assert len(_parse_xlsx(dl.content)[-1]) == 9
@@ -418,3 +454,392 @@ def test_per_tenant_claim_lock_nonblocking_across_tenants_and_concurrency_scope(
                 await engine.dispose()
 
         asyncio.run(_exercise())
+
+
+def test_fetch_job_handles_procrastinate_lock_unique_violation_and_fails_fast_on_other_constraints(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证 PR #373 阻塞 1：真实 LOCK_CONSTRAINT 冲突跳过不崩 worker，非锁约束仍 Fail-Fast。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+
+        async def _exercise() -> None:
+            engine = create_platform_engine(url)
+            factory = create_platform_session_factory(engine)
+            tenant_id = uuid4()
+            try:
+                async with factory() as ps:
+                    tenant = await _seed_tenant_row(ps, tenant_id=tenant_id, code=_random_tenant_code("uv267"))
+                    plan = await ps.get(Plan, tenant.plan_id)
+                    assert plan is not None
+                    plan.max_concurrent_tasks = 1
+                    await ps.commit()
+
+                    # 构造非限额同锁冲突组（ops:health_sweep）+ 可领后备非限额作业
+                    j_unlim_busy = await ps.scalar(
+                        text(
+                            "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority) "
+                            "VALUES ('default', :task, 'ops:lock_conflict', 'doing', 100) RETURNING id"
+                        ),
+                        {"task": OPS_HEALTH_SWEEP_TASK_NAME},
+                    )
+                    j_unlim_conflict = await ps.scalar(
+                        text(
+                            "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority) "
+                            "VALUES ('default', :task, 'ops:lock_conflict', 'todo', 100) RETURNING id"
+                        ),
+                        {"task": OPS_HEALTH_SWEEP_TASK_NAME},
+                    )
+                    j_unlim_fallback = await ps.scalar(
+                        text(
+                            "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority) "
+                            "VALUES ('default', :task, 'ops:lock_free', 'todo', 50) RETURNING id"
+                        ),
+                        {"task": OPS_HEALTH_SWEEP_TASK_NAME},
+                    )
+                    # 构造限额同锁冲突组 + 同租户可领后备限额作业
+                    j_lim_busy = await ps.scalar(
+                        text(
+                            "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority, args) "
+                            "VALUES ('default', :task, 'exp:lock_conflict', 'doing', 40, CAST(:args AS jsonb)) "
+                            "RETURNING id"
+                        ),
+                        {
+                            "task": EXPORT_GENERATE_TASK_NAME,
+                            "args": f'{{"payload_version":1,"tenant_id":"{tenant_id}","export_id":"{uuid4()}"}}',
+                        },
+                    )
+                    j_lim_conflict = await ps.scalar(
+                        text(
+                            "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority, args) "
+                            "VALUES ('default', :task, 'exp:lock_conflict', 'todo', 40, CAST(:args AS jsonb)) "
+                            "RETURNING id"
+                        ),
+                        {
+                            "task": EXPORT_GENERATE_TASK_NAME,
+                            "args": f'{{"payload_version":1,"tenant_id":"{tenant_id}","export_id":"{uuid4()}"}}',
+                        },
+                    )
+                    j_lim_fallback = await ps.scalar(
+                        text(
+                            "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority, args) "
+                            "VALUES ('default', :task, 'exp:lock_free', 'todo', 10, CAST(:args AS jsonb)) RETURNING id"
+                        ),
+                        {
+                            "task": EXPORT_GENERATE_TASK_NAME,
+                            "args": f'{{"payload_version":1,"tenant_id":"{tenant_id}","export_id":"{uuid4()}"}}',
+                        },
+                    )
+                    assert all(
+                        x is not None
+                        for x in (
+                            j_unlim_busy,
+                            j_unlim_conflict,
+                            j_unlim_fallback,
+                            j_lim_busy,
+                            j_lim_conflict,
+                            j_lim_fallback,
+                        )
+                    )
+                    await ps.commit()
+
+                proc_app = create_procrastinate_app(url)
+                async with proc_app.open_async():
+                    jm = proc_app.job_manager
+                    w1 = await jm.register_worker()
+                    orig_exec = PsycopgConnector.execute_query_all_async_with_connection
+
+                    # 1. 非限额直通路径：制造真实 PG18 procrastinate_jobs_lock_idx_v1 冲突，验证跳过冲突锁并领出后备作业
+                    unlim_injected = False
+
+                    async def _inject_real_unlim_lock_collision(
+                        self: PsycopgConnector,
+                        connection: psycopg.AsyncConnection[Any],
+                        query: str,
+                        **arguments: object,
+                    ) -> list[dict[str, Any]]:
+                        nonlocal unlim_injected
+                        if not unlim_injected and "WHERE j.id = %(job_id)s" in query:
+                            unlim_injected = True
+                            # 在同一连接器包装路径下直执行触发真实 PG18 procrastinate_jobs_lock_idx_v1 唯一冲突
+                            return await orig_exec(
+                                self,
+                                connection,
+                                query=(
+                                    "UPDATE procrastinate_jobs SET status = 'doing', worker_id = %(worker_id)s "
+                                    "WHERE id = %(conflict_id)s RETURNING *"
+                                ),
+                                worker_id=arguments["worker_id"],
+                                conflict_id=j_unlim_conflict,
+                            )
+                        return await orig_exec(self, connection, query=query, **arguments)
+
+                    with monkeypatch.context() as mp:
+                        mp.setattr(
+                            PsycopgConnector,
+                            "execute_query_all_async_with_connection",
+                            _inject_real_unlim_lock_collision,
+                        )
+                        # 首次命中真实 LOCK_CONSTRAINT 冲突后跳过冲突锁，再继续领出下一条可领作业
+                        claimed_unlim = await jm.fetch_job(["default"], w1)
+                    assert unlim_injected is True
+                    assert claimed_unlim is not None
+                    assert claimed_unlim.id == j_lim_fallback
+                    await jm.finish_job(claimed_unlim, Status.SUCCEEDED, False)
+
+                    # 2. 限额路径：制造真实 PG18 procrastinate_jobs_lock_idx_v1 冲突，验证跳过冲突锁并领出后备限额作业
+                    async with factory() as ps:
+                        j_lim_second_fallback = await ps.scalar(
+                            text(
+                                "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority, args) "
+                                "VALUES ('default', :task, 'exp:lock_free_2', 'todo', 5, CAST(:args AS jsonb)) "
+                                "RETURNING id"
+                            ),
+                            {
+                                "task": EXPORT_GENERATE_TASK_NAME,
+                                "args": f'{{"payload_version":1,"tenant_id":"{tenant_id}","export_id":"{uuid4()}"}}',
+                            },
+                        )
+                        j_lim_first_probe = await ps.scalar(
+                            text(
+                                "INSERT INTO procrastinate_jobs (queue_name, task_name, lock, status, priority, args) "
+                                "VALUES ('default', :task, 'exp:lock_probe', 'todo', 30, CAST(:args AS jsonb)) "
+                                "RETURNING id"
+                            ),
+                            {
+                                "task": EXPORT_GENERATE_TASK_NAME,
+                                "args": f'{{"payload_version":1,"tenant_id":"{tenant_id}","export_id":"{uuid4()}"}}',
+                            },
+                        )
+                        # 先把 j_unlim_fallback 标为 succeeded，确保 _PEEK_CANDIDATE 立即命中限额作业
+                        await ps.execute(
+                            text("UPDATE procrastinate_jobs SET status = 'succeeded' WHERE id = :id"),
+                            {"id": j_unlim_fallback},
+                        )
+                        await ps.commit()
+                    assert j_lim_first_probe is not None
+                    assert j_lim_second_fallback is not None
+
+                    lim_injected = False
+
+                    async def _inject_real_lim_lock_collision(
+                        self: PsycopgConnector,
+                        connection: psycopg.AsyncConnection[Any],
+                        query: str,
+                        **arguments: object,
+                    ) -> list[dict[str, Any]]:
+                        nonlocal lim_injected
+                        if (
+                            not lim_injected
+                            and "AND j.args->>'tenant_id' = %(tenant_id)s" in query
+                            and "UPDATE procrastinate_jobs" in query
+                        ):
+                            lim_injected = True
+                            return await orig_exec(
+                                self,
+                                connection,
+                                query=(
+                                    "UPDATE procrastinate_jobs SET status = 'doing', worker_id = %(worker_id)s "
+                                    "WHERE id = %(conflict_id)s RETURNING *"
+                                ),
+                                worker_id=arguments["worker_id"],
+                                conflict_id=j_lim_conflict,
+                            )
+                        return await orig_exec(self, connection, query=query, **arguments)
+
+                    with monkeypatch.context() as mp:
+                        mp.setattr(
+                            PsycopgConnector,
+                            "execute_query_all_async_with_connection",
+                            _inject_real_lim_lock_collision,
+                        )
+                        claimed_lim = await jm.fetch_job(["default"], w1)
+                    assert lim_injected is True
+                    assert claimed_lim is not None
+                    assert claimed_lim.id == j_lim_second_fallback
+                    # 已占用租户 max_concurrent_tasks=1，确认未越过并发上限
+                    assert await jm.fetch_job(["default"], w1) is None
+                    await jm.finish_job(claimed_lim, Status.SUCCEEDED, False)
+
+                    # 3. Fail-Fast 反例：非 LOCK_CONSTRAINT 的 UniqueViolation 必须原样抛出，绝不吞掉
+                    async def _inject_non_lock_unique_violation(
+                        self: PsycopgConnector,
+                        connection: psycopg.AsyncConnection[Any],
+                        query: str,
+                        **arguments: object,
+                    ) -> list[dict[str, Any]]:
+                        if "UPDATE procrastinate_jobs" in query:
+                            raise ProcrastinateUniqueViolation("unexpected", constraint_name="other_unique_constraint")
+                        return await orig_exec(self, connection, query=query, **arguments)
+
+                    with monkeypatch.context() as mp:
+                        mp.setattr(
+                            PsycopgConnector,
+                            "execute_query_all_async_with_connection",
+                            _inject_non_lock_unique_violation,
+                        )
+                        with pytest.raises(ProcrastinateUniqueViolation) as exc_info:
+                            await jm.fetch_job(["default"], w1)
+                    assert exc_info.value.constraint_name == "other_unique_constraint"
+            finally:
+                await engine.dispose()
+
+        asyncio.run(_exercise())
+
+
+def test_periodic_stalled_worker_prune_recovers_dead_worker_without_preempting_jitter(
+    platform_admin_url: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证 PR #373 阻塞 2：不依赖 worker 重启，300s 周期清理死 worker 并自动回收 doing 导出且保留活 worker。"""
+    with temporary_platform_database(platform_admin_url) as (_, url):
+        sample = asyncio.run(build_golden_sample(url))
+        tenant_id = sample.tenants["A"].tenant_id
+        try:
+            monkeypatch.setattr(exports_service, "get_export_sync_max_rows", lambda: 1)
+            settings = _make_settings(url, secrets.token_hex(32), generate_encryption_key(), tmp_path)
+            app = create_app(settings=settings)
+            with TestClient(app, base_url="https://testserver") as client:
+                token = _login_tenant(
+                    client,
+                    username=sample.tenants["A"].initial_admin_username,
+                    password=GOLDEN_ACCOUNT_PASSWORD,
+                    tenant_id=tenant_id,
+                )
+                resp = client.post(
+                    "/api/v1/tenant/users/exports", headers=_auth(token), json={"scope": "all_filtered", "query": {}}
+                )
+                assert resp.status_code == 202, resp.text
+                export_id = UUID(resp.json()["export_id"])
+
+                async def _exercise() -> None:
+                    engine = create_platform_engine(url)
+                    factory = create_platform_session_factory(engine)
+                    pool = TenantEnginePool()
+                    try:
+                        import_task_modules()
+                        await relay_tenant_outbox(tenant_id, factory, engine_pool=pool)
+
+                        async with (
+                            factory() as ps,
+                            open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                        ):
+                            job = await ts.get(ExportJob, export_id)
+                            assert job is not None
+                            job.status = "running"
+                            await ts.commit()
+
+                            dispatch = (
+                                await ps.execute(
+                                    select(TaskDispatch).where(
+                                        TaskDispatch.tenant_id == tenant_id,
+                                        TaskDispatch.subject_id == str(export_id),
+                                    )
+                                )
+                            ).scalar_one()
+                            dispatch.status = "running"
+                            alive_wid = await ps.scalar(text("SELECT procrastinate_register_worker_v1()"))
+                            dead_wid = await ps.scalar(text("SELECT procrastinate_register_worker_v1()"))
+                            assert alive_wid is not None
+                            assert dead_wid is not None
+                            job_id = dispatch.procrastinate_job_id
+                            await ps.execute(
+                                text("UPDATE procrastinate_jobs SET status = 'doing', worker_id = :w WHERE id = :j"),
+                                {"w": dead_wid, "j": job_id},
+                            )
+                            # 先模拟 150 秒心跳抖动（< 300s 保守阈值）
+                            await ps.execute(
+                                text(
+                                    "UPDATE procrastinate_workers SET last_heartbeat = now() - interval '150 seconds' "
+                                    "WHERE id = :w"
+                                ),
+                                {"w": dead_wid},
+                            )
+                            await ps.commit()
+
+                        # 1. 心跳抖动期：不得清理 worker，也不得误回收 doing 导出
+                        await relay_all_ready_tenants_once(factory, engine_pool=pool)
+                        async with factory() as ps:
+                            assert (
+                                await ps.scalar(
+                                    text("SELECT COUNT(*) FROM procrastinate_workers WHERE id IN (:a, :d)"),
+                                    {"a": alive_wid, "d": dead_wid},
+                                )
+                                == 2
+                            )
+                            dispatch_mid = (
+                                await ps.execute(
+                                    select(TaskDispatch).where(
+                                        TaskDispatch.tenant_id == tenant_id,
+                                        TaskDispatch.subject_id == str(export_id),
+                                    )
+                                )
+                            ).scalar_one()
+                            assert dispatch_mid.status == "running"
+                            assert (
+                                await ps.scalar(
+                                    text("SELECT status FROM procrastinate_jobs WHERE id = :j"),
+                                    {"j": job_id},
+                                )
+                                == "doing"
+                            )
+
+                        # 2. 模拟进程已死超过 300 秒且无新 worker 重启：下一轮转交自动清理死 worker 并完成导出对账
+                        async with factory() as ps, ps.begin():
+                            await ps.execute(
+                                text(
+                                    "UPDATE procrastinate_workers SET last_heartbeat = now() - interval '305 seconds' "
+                                    "WHERE id = :w"
+                                ),
+                                {"w": dead_wid},
+                            )
+
+                        await relay_all_ready_tenants_once(factory, engine_pool=pool)
+                        async with (
+                            factory() as ps,
+                            open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
+                        ):
+                            # 活 worker 完好，死 worker 已被清理
+                            assert (
+                                await ps.scalar(
+                                    text("SELECT COUNT(*) FROM procrastinate_workers WHERE id = :a"),
+                                    {"a": alive_wid},
+                                )
+                                == 1
+                            )
+                            assert (
+                                await ps.scalar(
+                                    text("SELECT COUNT(*) FROM procrastinate_workers WHERE id = :d"),
+                                    {"d": dead_wid},
+                                )
+                                == 0
+                            )
+                            dispatch_after = (
+                                await ps.execute(
+                                    select(TaskDispatch).where(
+                                        TaskDispatch.tenant_id == tenant_id,
+                                        TaskDispatch.subject_id == str(export_id),
+                                    )
+                                )
+                            ).scalar_one()
+                            assert dispatch_after.status == "failed"
+                            assert dispatch_after.retryable is True
+                            assert (
+                                await ps.scalar(
+                                    text("SELECT status FROM procrastinate_jobs WHERE id = :j"),
+                                    {"j": job_id},
+                                )
+                                == "failed"
+                            )
+                            job_after = await ts.get(ExportJob, export_id)
+                            assert job_after is not None
+                            assert job_after.status == "failed"
+                    finally:
+                        await pool.dispose_all()
+                        await engine.dispose()
+
+                asyncio.run(_exercise())
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))

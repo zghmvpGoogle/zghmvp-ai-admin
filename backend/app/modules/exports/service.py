@@ -25,7 +25,7 @@ from uuid import UUID, uuid4
 from fastapi.responses import Response
 from openpyxl import Workbook
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE, WriteOnlyCell
-from sqlalchemy import event, insert, select
+from sqlalchemy import event, insert, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from sqlalchemy.orm import Session
 
@@ -463,10 +463,13 @@ async def _commit_export_with_file_guard(
     tenant_session: AsyncSession,
     guard: _ExportCommitFileGuard | None,
 ) -> None:
-    """提交导出生成事务；若 COMMIT 期间断连或异常，先经独立查询确认未落库再删盘，无法核实时保守保留文件。"""
+    """提交导出生成事务；若 COMMIT 期间断连或异常，按 PostgreSQL pg_xact_status 确认已中止后再删盘，未明则保守保留。"""
     if guard is None:
         await tenant_session.commit()
         return
+    # 在发出 COMMIT 前取当前写事务编号（此时仍在提交前路径，若取号时即断连则由回滚钩子直接删盘）。
+    raw_xid = await tenant_session.scalar(text("SELECT pg_current_xact_id()::text"))
+    xid = str(raw_xid) if raw_xid is not None else None
     guard.commit_attempted = True
     try:
         await tenant_session.commit()
@@ -474,29 +477,31 @@ async def _commit_export_with_file_guard(
         guard.detach()
         with contextlib.suppress(Exception):
             await tenant_session.rollback()
-        committed_on_server: bool | None = None
-        try:
-            bind = tenant_session.bind
-            stmt = select(ExportJob.status, ExportJob.file_id).where(ExportJob.id == guard.export_id)
-            if isinstance(bind, AsyncEngine):
-                async with bind.connect() as verify_conn:
-                    row = (await verify_conn.execute(stmt)).one_or_none()
-            else:
-                row = (await tenant_session.execute(stmt)).one_or_none()
-                with contextlib.suppress(Exception):
-                    await tenant_session.rollback()
-            committed_on_server = row is not None and row[0] == ExportJobStatus.READY.value and row[1] == guard.file_id
-        except Exception as verify_exc:
-            logger.warning(
-                "导出提交异常且复核连接失败，暂保留文件交由孤儿清理核对",
-                extra={
-                    "export_id": str(guard.export_id),
-                    "file_id": str(guard.file_id),
-                    "error_type": type(verify_exc).__name__,
-                },
-            )
-            committed_on_server = None
-        if committed_on_server is False:
+        xact_status: str | None = None
+        verify_failed = False
+        if xid is not None:
+            try:
+                bind = tenant_session.bind
+                stmt = text("SELECT pg_xact_status(CAST(:xid AS xid8))")
+                if isinstance(bind, AsyncEngine):
+                    async with bind.connect() as verify_conn:
+                        raw_status = await verify_conn.scalar(stmt, {"xid": xid})
+                else:
+                    raw_status = await tenant_session.scalar(stmt, {"xid": xid})
+                    with contextlib.suppress(Exception):
+                        await tenant_session.rollback()
+                xact_status = str(raw_status) if raw_status is not None else None
+            except Exception as verify_exc:
+                verify_failed = True
+                logger.warning(
+                    "导出提交异常且复核事务状态失败，暂保留文件交由孤儿清理核对",
+                    extra={
+                        "export_id": str(guard.export_id),
+                        "file_id": str(guard.file_id),
+                        "error_type": type(verify_exc).__name__,
+                    },
+                )
+        if xact_status == "aborted":
             try:
                 guard.full_path.unlink(missing_ok=True)
             except OSError as unlink_exc:
@@ -508,10 +513,19 @@ async def _commit_export_with_file_guard(
                         "error_type": type(unlink_exc).__name__,
                     },
                 )
-        elif committed_on_server is True:
+        elif xact_status == "committed":
             logger.warning(
                 "导出提交期间客户端断连，但数据库已确认提交成功，保留导出文件",
                 extra={"export_id": str(guard.export_id), "file_id": str(guard.file_id)},
+            )
+        elif not verify_failed:
+            logger.warning(
+                "导出提交事务状态未最终确定，保守保留导出文件交由孤儿清理核对",
+                extra={
+                    "export_id": str(guard.export_id),
+                    "file_id": str(guard.file_id),
+                    "xact_status": xact_status or "unknown",
+                },
             )
         raise
     finally:

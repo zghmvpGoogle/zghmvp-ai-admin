@@ -1,16 +1,19 @@
 """按租户分片咨询锁领取作业，限制重型租户异步任务（正式导出与分析调度）的套餐并发上限。"""
 
 import hashlib
+import logging
 from collections.abc import Iterable
 from uuid import UUID
 
-import psycopg
 from procrastinate import PsycopgConnector
+from procrastinate.exceptions import UniqueViolation as ProcrastinateUniqueViolation
 from procrastinate.jobs import Job
-from procrastinate.manager import JobManager
+from procrastinate.manager import LOCK_CONSTRAINT, JobManager
 
 from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME
 from app.tasks.analysis_schedules import ANALYSIS_SCHEDULE_TASK_NAME
+
+logger = logging.getLogger(__name__)
 
 WORKER_STALE_SECONDS = 120
 
@@ -170,7 +173,13 @@ class TenantJobManager(JobManager):
                 task_name = str(candidate["task_name"])
                 candidate_lock = candidate["lock"]
                 tenant_id_raw = candidate["tenant_id"]
-                tenant_uuid = _parse_uuid_or_none(tenant_id_raw) if task_name in limited_set else None
+                is_limited_task = task_name in limited_set
+                tenant_uuid = _parse_uuid_or_none(tenant_id_raw) if is_limited_task else None
+                if is_limited_task and tenant_uuid is None:
+                    logger.warning(
+                        "限额任务缺少合法 tenant_id，跳过租户并发配额校验",
+                        extra={"job_id": job_id, "task_name": task_name},
+                    )
 
                 if tenant_uuid is None:
                     try:
@@ -181,8 +190,10 @@ class TenantJobManager(JobManager):
                                 job_id=job_id,
                                 worker_id=worker_id,
                             )
-                    except psycopg.errors.UniqueViolation:
-                        if isinstance(candidate_lock, str) and candidate_lock:
+                    except ProcrastinateUniqueViolation as exc:
+                        if exc.constraint_name != LOCK_CONSTRAINT:
+                            raise
+                        if isinstance(candidate_lock, str) and candidate_lock and candidate_lock not in skip_locks:
                             skip_locks.append(candidate_lock)
                         else:
                             skip_ids.append(job_id)
@@ -218,6 +229,11 @@ class TenantJobManager(JobManager):
                             if int(quota["active_count"]) >= int(quota["max_concurrent_tasks"]):
                                 skip_tenants.append(tenant_id_str)
                                 continue
+                        else:
+                            logger.warning(
+                                "限额任务未找到对应租户或套餐配额记录，按无配额上限继续领取",
+                                extra={"job_id": job_id, "task_name": task_name, "tenant_id": tenant_id_str},
+                            )
                         rows = await self.connector.execute_query_all_async_with_connection(
                             connection,
                             query=_CLAIM_LIMITED_FOR_TENANT,
@@ -228,8 +244,10 @@ class TenantJobManager(JobManager):
                             skip_ids=skip_ids,
                             worker_id=worker_id,
                         )
-                except psycopg.errors.UniqueViolation:
-                    if isinstance(candidate_lock, str) and candidate_lock:
+                except ProcrastinateUniqueViolation as exc:
+                    if exc.constraint_name != LOCK_CONSTRAINT:
+                        raise
+                    if isinstance(candidate_lock, str) and candidate_lock and candidate_lock not in skip_locks:
                         skip_locks.append(candidate_lock)
                     else:
                         skip_tenants.append(tenant_id_str)
