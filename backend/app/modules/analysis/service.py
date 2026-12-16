@@ -1,6 +1,6 @@
 """数据集管理涉及授权及原始映射，不注册为 AI 工具。分析问答只可使用保护后的统计。"""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
 from time import monotonic
@@ -22,7 +22,8 @@ from app.auth.object_access import (
     ObjectGrantSpec,
     check_object_access,
     delete_object_grants,
-    list_object_grants,
+    list_objects_grants,
+    load_employee_department_sets,
     replace_object_grants,
 )
 from app.auth.permissions import (
@@ -247,10 +248,12 @@ from app.modules.analysis.validation import (
     NodeLog,
     all_columns_for_definition,
     analysis_limits,
+    authorized_canvas_dependencies_batch,
     authorized_dependencies,
     authorized_dependency,
     authorized_sources,
     canvas_access,
+    canvases_access_batch,
     check_constants,
     check_draft_sources,
     collect_source_refs,
@@ -442,44 +445,73 @@ async def _audit(ctx: TenantContext, db: AsyncSession, action: TenantAuditAction
     await db.commit()
 
 
+async def grant_names_batch(
+    ctx: TenantContext,
+    db: AsyncSession,
+    kind: ObjectGrantObjectType,
+    identifiers: Sequence[UUID],
+) -> dict[UUID, list[DatasetGrant]]:
+    """批量加载多个对象的协作者授权及在当前组织/员工读权范围内的展示名，消除 N+1 查询。"""
+    unique_ids = list(dict.fromkeys(identifiers))
+    if not unique_ids:
+        return {}
+    grants_by_obj = await list_objects_grants(db, object_type=kind, object_ids=unique_ids)
+    employee_ids = list({g.grantee_id for gs in grants_by_obj.values() for g in gs if g.grantee_type == "employee"})
+    department_ids = list({g.grantee_id for gs in grants_by_obj.values() for g in gs if g.grantee_type == "department"})
+    employees: dict[UUID, str] = (
+        dict(
+            (
+                await db.execute(
+                    sa.select(Employee.id, Employee.display_name).where(
+                        Employee.id.in_(employee_ids),
+                        scope_filter_all(
+                            ctx,
+                            (USER_EMPLOYEE_READ,),
+                            domain_column=Employee.primary_department_id,
+                            owner_column=Employee.id,
+                        ),
+                    )
+                )
+            ).all()
+        )
+        if employee_ids
+        else {}
+    )
+    departments: dict[UUID, str] = (
+        dict(
+            (
+                await db.execute(
+                    sa.select(Department.id, Department.name).where(
+                        Department.id.in_(department_ids),
+                        scope_filter_all(
+                            ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()
+                        ),
+                    )
+                )
+            ).all()
+        )
+        if department_ids
+        else {}
+    )
+    return {
+        oid: [
+            DatasetGrant.model_validate(g).model_copy(
+                update={
+                    "display_name": (employees if g.grantee_type == "employee" else departments).get(
+                        g.grantee_id, "不可见"
+                    )
+                }
+            )
+            for g in grants_by_obj.get(oid, ())
+        ]
+        for oid in unique_ids
+    }
+
+
 async def grant_names(
     ctx: TenantContext, db: AsyncSession, kind: ObjectGrantObjectType, identifier: UUID
 ) -> list[DatasetGrant]:
-    grants = await list_object_grants(db, object_type=kind, object_id=identifier)
-    ids = [g.grantee_id for g in grants]
-    employees = dict(
-        (
-            await db.execute(
-                sa.select(Employee.id, Employee.display_name).where(
-                    Employee.id.in_(ids),
-                    scope_filter_all(
-                        ctx,
-                        (USER_EMPLOYEE_READ,),
-                        domain_column=Employee.primary_department_id,
-                        owner_column=Employee.id,
-                    ),
-                )
-            )
-        ).all()
-    )
-    departments = dict(
-        (
-            await db.execute(
-                sa.select(Department.id, Department.name).where(
-                    Department.id.in_(ids),
-                    scope_filter_all(ctx, (ORG_DEPARTMENT_READ,), domain_column=Department.id, owner_column=sa.null()),
-                )
-            )
-        ).all()
-    )
-    return [
-        DatasetGrant.model_validate(g).model_copy(
-            update={
-                "display_name": (employees if g.grantee_type == "employee" else departments).get(g.grantee_id, "不可见")
-            }
-        )
-        for g in grants
-    ]
+    return (await grant_names_batch(ctx, db, kind, (identifier,))).get(identifier, [])
 
 
 async def list_datasets(
@@ -1045,10 +1077,12 @@ async def canvases(
     require_permission(ctx, ANALYSIS_CANVAS_READ)
     if project_id is not None and standalone_only:
         raise AppError(ErrorCode.VALIDATION_FAILED, "不能同时按项目与独立分析筛选画布")
+    prefetched_projects = {}
     if project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
+        prefetched_projects[project_id] = proj
     stmt = sa.select(AnalysisCanvas).order_by(AnalysisCanvas.updated_at.desc())
     if identifier:
         stmt = stmt.where(AnalysisCanvas.id == identifier)
@@ -1056,33 +1090,53 @@ async def canvases(
         stmt = stmt.where(AnalysisCanvas.project_id == project_id)
     elif standalone_only:
         stmt = stmt.where(AnalysisCanvas.project_id.is_(None))
+    rows = list((await db.scalars(stmt)).all())
     items = []
-    for row in await db.scalars(stmt):
-        access = await canvas_access(ctx, db, row)
-        if (
-            not access.can_read
-            or await authorized_dependencies(ctx, db, row.dataset_ids, project_id=row.project_id) is None
-        ):
-            continue
-        items.append(
-            dto.CanvasItem.model_validate(
-                {
-                    "id": row.id,
-                    "project_id": row.project_id,
-                    "name": row.name,
-                    "version": row.version,
-                    "definition": stored_plan(row),
-                    "is_recipe": row.is_recipe,
-                    "parameters": row.parameters,
-                    "updated_at": row.updated_at,
-                    "confirmations": row.confirmations,
-                    "python_provenance": row.python_provenance,
-                    "can_edit": access.can_edit and has_permission(ctx, ANALYSIS_CANVAS_MANAGE),
-                    "is_owner": access.is_owner,
-                    "grants": await grant_names(ctx, db, CANVAS_OBJECT, row.id) if access.is_owner else [],
-                }
-            )
+    if rows:
+        department_sets = (
+            (set(), set())
+            if ctx.is_support_session
+            else await load_employee_department_sets(db, employee_id=ctx.employee_id)
         )
+        access_map = await canvases_access_batch(
+            ctx,
+            db,
+            rows,
+            department_sets=department_sets,
+            prefetched_projects=prefetched_projects,
+        )
+        readable_rows = [row for row in rows if access_map[row.id].can_read]
+        authorized_ids = await authorized_canvas_dependencies_batch(
+            ctx,
+            db,
+            [(row.id, row.dataset_ids, row.project_id) for row in readable_rows],
+            department_sets=department_sets,
+        )
+        visible_rows = [row for row in readable_rows if row.id in authorized_ids]
+        owned_ids = [row.id for row in visible_rows if access_map[row.id].is_owner]
+        grants_map = await grant_names_batch(ctx, db, CANVAS_OBJECT, owned_ids)
+        can_manage_canvas = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+        for row in visible_rows:
+            access = access_map[row.id]
+            items.append(
+                dto.CanvasItem.model_validate(
+                    {
+                        "id": row.id,
+                        "project_id": row.project_id,
+                        "name": row.name,
+                        "version": row.version,
+                        "definition": stored_plan(row),
+                        "is_recipe": row.is_recipe,
+                        "parameters": row.parameters,
+                        "updated_at": row.updated_at,
+                        "confirmations": row.confirmations,
+                        "python_provenance": row.python_provenance,
+                        "can_edit": access.can_edit and can_manage_canvas,
+                        "is_owner": access.is_owner,
+                        "grants": grants_map.get(row.id, []) if access.is_owner else [],
+                    }
+                )
+            )
     if identifier and not items:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     return dto.CanvasList(items=items)

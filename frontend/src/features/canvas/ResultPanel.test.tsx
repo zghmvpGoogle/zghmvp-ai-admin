@@ -196,4 +196,60 @@ describe('画布结果展示边界', () => {
     )
     expect(screen.getByText('部门1')).toBeVisible()
   })
+
+  it('节点状态准确区分超时、资源超限、隔离异常与一般运行失败', () => {
+    const cases = [
+      {
+        error_code: 'ANALYSIS_TIMEOUT' as const,
+        badge: '超时',
+        message: '运行超时，请缩小范围后重试。',
+      },
+      {
+        error_code: 'ANALYSIS_LIMIT' as const,
+        badge: '超限',
+        message: '超出分析资源限制，请减少输入列或缩小计算范围后重试。',
+      },
+      {
+        error_code: 'ANALYSIS_ISOLATION' as const,
+        badge: '隔离异常',
+        message: '分析隔离执行异常，请稍后重试。',
+      },
+      {
+        error_code: 'INTERNAL_ERROR' as const,
+        badge: '失败',
+        message: '运行失败，请检查节点配置后重试。',
+      },
+    ]
+    for (const item of cases) {
+      const { rerender, unmount } = render(
+        <ResultPanel
+          node={node}
+          result={groupedResult}
+          personal={false}
+          grouped
+          disabled={false}
+          run={vi.fn()}
+          status={{ node_id: node.id, state: 'failed', duration_ms: 120, error_code: item.error_code }}
+          allProgress={[{ node_id: node.id, state: 'failed', duration_ms: 120, error_code: item.error_code }]}
+          view="数据"
+        />,
+      )
+      expect(screen.getByText(item.message)).toBeVisible()
+      rerender(
+        <ResultPanel
+          node={node}
+          result={groupedResult}
+          personal={false}
+          grouped
+          disabled={false}
+          run={vi.fn()}
+          status={{ node_id: node.id, state: 'failed', duration_ms: 120, error_code: item.error_code }}
+          allProgress={[{ node_id: node.id, state: 'failed', duration_ms: 120, error_code: item.error_code }]}
+          view="日志"
+        />,
+      )
+      expect(screen.getByText(item.badge)).toBeVisible()
+      unmount()
+    }
+  })
 })

@@ -32,7 +32,7 @@ from app.engine.analytics.isolation import (
 from app.engine.analytics.plan import step
 from app.modules.analysis.validation import _input
 from tests.unit.test_analysis_graph import ROOT, check, link
-from tests.unit.test_analysis_plan import AGG, LIMITS, PY, source
+from tests.unit.test_analysis_plan import AGG, LIMITS, PY, SQL, source
 
 
 @pytest.mark.parametrize(
@@ -89,6 +89,7 @@ def test_checked_plan_and_python_have_no_inherited_connections_or_secrets(monkey
                 "OMP_NUM_THREADS": "1",
                 "OPENBLAS_NUM_THREADS": "1",
                 "MALLOC_ARENA_MAX": "1",
+                "_RJEM_MALLOC_CONF": "narenas:1,background_thread:false",
             },
         }
 
@@ -130,10 +131,56 @@ def test_working_memory_after_imports(memory: int) -> None:
     assert get_config_declaration(ANALYSIS_MEMORY_MB_KEY).default == 512
     limits = replace(LIMITS, memory_mb=memory, threads=2 if memory == 512 else 1, timeout_seconds=15)
     view = source(6).view
-    graph = check([ROOT, AGG, PY], [link(ROOT.id, n.id) for n in (AGG, PY)], view)
+    graph = check([ROOT, AGG, SQL, PY], [link(ROOT.id, n.id) for n in (AGG, SQL, PY)], view)
     result = run(Job(limits), graph, {ROOT.config.dataset_id: view}, "0" * 64, None, lambda *_: None)
     assert result[AGG.id, "output"].visible(False)["people"].sort().to_list() == [5, 6]
+    assert result[SQL.id, "output"].visible(False).height == 2
     assert result[PY.id, "output"].visible(False)["average"].to_list() == [10, 10]
+
+
+@pytest.mark.parametrize(("memory", "threads"), [(64, 2), (64, 4), (64, 8), (256, 2), (256, 8)])
+def test_working_memory_sql_and_python_across_thread_counts(memory: int, threads: int) -> None:
+    limits = replace(LIMITS, memory_mb=memory, threads=threads, timeout_seconds=15)
+    view = source(6).view
+    graph = check([ROOT, AGG, SQL, PY], [link(ROOT.id, n.id) for n in (AGG, SQL, PY)], view)
+    result = run(Job(limits), graph, {ROOT.config.dataset_id: view}, "0" * 64, None, lambda *_: None)
+    assert result[AGG.id, "output"].visible(False)["people"].sort().to_list() == [5, 6]
+    assert result[SQL.id, "output"].visible(False).height == 2
+    assert result[PY.id, "output"].visible(False)["average"].to_list() == [10, 10]
+
+
+@pytest.mark.parametrize(("memory", "alloc_mb"), [(64, 96), (256, 320)])
+def test_over_budget_allocation_fails_with_limit_exceeded(tmp_path: Path, memory: int, alloc_mb: int) -> None:
+    worker = tmp_path / "worker.py"
+    backend_root = Path(__file__).resolve().parents[2]
+    worker.write_text(
+        "\n".join(
+            [
+                "import os, sys",
+                f"sys.path.insert(0, {str(backend_root)!r})",
+                "from app.engine.analytics.isolation import Exit, restrict",
+                "pipe = restrict()",
+                "mb = int(pipe.receive().decode())",
+                "try:",
+                "    buf = bytearray(mb * 1024 * 1024)",
+                "    for idx in range(0, len(buf), 4096):",
+                "        buf[idx] = 1",
+                "    pipe.send(b'ok')",
+                "except MemoryError:",
+                "    os._exit(Exit.LIMIT)",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    job = Job(replace(LIMITS, memory_mb=memory, threads=2, timeout_seconds=15))
+
+    def _allocate() -> None:
+        with job, job.process("plan") as pipe:
+            pipe.send(str(alloc_mb).encode())
+            pipe.receive()
+
+    with patch("app.engine.analytics.isolation.__file__", str(worker)), pytest.raises(LimitExceeded):
+        _allocate()
 
 
 def test_parent_kills_over_budget_worker() -> None:
@@ -302,7 +349,7 @@ def test_parent_rejects_wrong_partition_and_values_in_hidden_result() -> None:
         Release(state.view, 6).verify(aggregate, frame.head(1))
 
 
-@pytest.mark.parametrize("exit_code", [0, Exit.INVALID, -signal.SIGKILL, 99, None])
+@pytest.mark.parametrize("exit_code", [0, Exit.INVALID, Exit.LIMIT, Exit.TIMEOUT, -signal.SIGKILL, 99, None])
 def test_monitor_preserves_pipe_result_only_after_confirmed_exit(exit_code: int | None) -> None:
     """模拟常驻记录先于退出状态消失，同时覆盖活进程监测失败和退出状态未知。"""
     job = Job(LIMITS)
@@ -321,7 +368,7 @@ def test_monitor_preserves_pipe_result_only_after_confirmed_exit(exit_code: int 
         job._watch()
     kill.assert_called_once_with(proc.pid, signal.SIGKILL)
     assert not job._groups
-    if exit_code in (0, Exit.INVALID):
+    if exit_code in (0, Exit.INVALID, Exit.LIMIT, Exit.TIMEOUT):
         job.check()
     else:
         with pytest.raises(IsolationError, match="无法监测"):

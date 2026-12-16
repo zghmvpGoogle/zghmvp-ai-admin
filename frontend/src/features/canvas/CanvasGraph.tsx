@@ -671,7 +671,13 @@ const Flow = lazy(async () => {
                   title={`耗时 ${formatNumber(data.progress.duration_ms)} 毫秒`}
                 >
                   {data.progress.state === 'failed' && <XCircle size={11} className="me-0.5 inline" aria-hidden />}
-                  {data.progress.error_code === 'ANALYSIS_TIMEOUT' ? '超时' : stateLabels[data.progress.state]}
+                  {data.progress.error_code === 'ANALYSIS_TIMEOUT'
+                    ? '超时'
+                    : data.progress.error_code === 'ANALYSIS_LIMIT'
+                      ? '超限'
+                      : data.progress.error_code === 'ANALYSIS_ISOLATION'
+                        ? '隔离异常'
+                        : stateLabels[data.progress.state]}
                 </Chip>
               )}
             </div>
@@ -1554,7 +1560,14 @@ const Flow = lazy(async () => {
             status = '正在计算…'
             statusTone = 'running'
           } else if (run.state === 'failed') {
-            status = run.error_code === 'ANALYSIS_TIMEOUT' ? '运行超时' : '运行失败'
+            status =
+              run.error_code === 'ANALYSIS_TIMEOUT'
+                ? '运行超时'
+                : run.error_code === 'ANALYSIS_LIMIT'
+                  ? '超过资源上限'
+                  : run.error_code === 'ANALYSIS_ISOLATION'
+                    ? '隔离执行异常'
+                    : '运行失败'
             statusTone = 'error'
           } else if (run.state === 'cancelled') {
             status = '运行已取消'

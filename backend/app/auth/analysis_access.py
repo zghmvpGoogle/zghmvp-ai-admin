@@ -21,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantContext
 from app.auth.field_policy import FieldPolicyLevel, cap_field_level, is_field_level_at_least
-from app.auth.object_access import _load_employee_department_sets
+from app.auth.object_access import load_employee_department_sets
 from app.db.tenant.analysis import (
     AnalysisDataset,
     AnalysisDatasetPolicy,
@@ -220,45 +220,40 @@ def _subject_matches(
     return False
 
 
-async def evaluate_project_access(
-    db: AsyncSession,
-    *,
-    ctx: TenantContext,
-    project_id: UUID,
-) -> ProjectAccessResult:
-    """判定当前运行者对指定分析项目的角色与操作边界（排障会话一律拒绝）。"""
-    empty = ProjectAccessResult(
-        exists=False,
-        archived=False,
-        role=None,
-        can_read=False,
-        can_create_assets=False,
-        can_edit_assets=False,
-        can_run=False,
-        can_manage_members=False,
-    )
-    if ctx.is_support_session:
-        return empty
+_EMPTY_PROJECT_ACCESS = ProjectAccessResult(
+    exists=False,
+    archived=False,
+    role=None,
+    can_read=False,
+    can_create_assets=False,
+    can_edit_assets=False,
+    can_run=False,
+    can_manage_members=False,
+)
 
-    project = await db.get(AnalysisProject, project_id)
+
+def _resolve_project_access(
+    project: AnalysisProject | None,
+    members: Sequence[AnalysisProjectMember],
+    *,
+    employee_id: UUID,
+    direct_depts: set[UUID],
+    ancestor_depts: set[UUID],
+) -> ProjectAccessResult:
     if project is None:
-        return empty
+        return _EMPTY_PROJECT_ACCESS
     archived = project.status == AnalysisProjectStatus.ARCHIVED.value
 
     best_role: AnalysisProjectRole | None = None
-    if project.owner_employee_id == ctx.employee_id:
+    if project.owner_employee_id == employee_id:
         best_role = AnalysisProjectRole.OWNER
 
-    direct_depts, ancestor_depts = await _load_employee_department_sets(db, employee_id=ctx.employee_id)
-    members = (
-        await db.scalars(select(AnalysisProjectMember).where(AnalysisProjectMember.project_id == project_id))
-    ).all()
     for member in members:
         if not _subject_matches(
             member.grantee_type,
             member.grantee_id,
             member.include_descendants,
-            employee_id=ctx.employee_id,
+            employee_id=employee_id,
             direct_depts=direct_depts,
             ancestor_depts=ancestor_depts,
         ):
@@ -293,11 +288,67 @@ async def evaluate_project_access(
     )
 
 
+async def evaluate_projects_access(
+    db: AsyncSession,
+    *,
+    ctx: TenantContext,
+    project_ids: Iterable[UUID],
+    department_sets: tuple[set[UUID], set[UUID]] | None = None,
+) -> dict[UUID, ProjectAccessResult]:
+    """批量判定当前运行者对多个分析项目的角色与操作边界（排障会话一律拒绝）。"""
+    unique_ids = list(dict.fromkeys(project_ids))
+    if not unique_ids:
+        return {}
+    if ctx.is_support_session:
+        return dict.fromkeys(unique_ids, _EMPTY_PROJECT_ACCESS)
+
+    projects = {
+        row.id: row
+        for row in (await db.scalars(select(AnalysisProject).where(AnalysisProject.id.in_(unique_ids)))).all()
+    }
+    if not projects:
+        return dict.fromkeys(unique_ids, _EMPTY_PROJECT_ACCESS)
+
+    direct_depts, ancestor_depts = (
+        department_sets
+        if department_sets is not None
+        else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+    )
+    members_rows = (
+        await db.scalars(select(AnalysisProjectMember).where(AnalysisProjectMember.project_id.in_(list(projects))))
+    ).all()
+    members_by_project: dict[UUID, list[AnalysisProjectMember]] = {}
+    for member in members_rows:
+        members_by_project.setdefault(member.project_id, []).append(member)
+
+    return {
+        pid: _resolve_project_access(
+            projects.get(pid),
+            members_by_project.get(pid, ()),
+            employee_id=ctx.employee_id,
+            direct_depts=direct_depts,
+            ancestor_depts=ancestor_depts,
+        )
+        for pid in unique_ids
+    }
+
+
+async def evaluate_project_access(
+    db: AsyncSession,
+    *,
+    ctx: TenantContext,
+    project_id: UUID,
+) -> ProjectAccessResult:
+    """判定当前运行者对指定分析项目的角色与操作边界（排障会话一律拒绝）。"""
+    result = await evaluate_projects_access(db, ctx=ctx, project_ids=(project_id,))
+    return result[project_id]
+
+
 async def list_accessible_project_ids(db: AsyncSession, *, ctx: TenantContext) -> set[UUID]:
     """查询当前运行者有可读成员身份的全部项目编号集合。"""
     if ctx.is_support_session:
         return set()
-    direct_depts, ancestor_depts = await _load_employee_department_sets(db, employee_id=ctx.employee_id)
+    direct_depts, ancestor_depts = await load_employee_department_sets(db, employee_id=ctx.employee_id)
     owned = set(
         (await db.scalars(select(AnalysisProject.id).where(AnalysisProject.owner_employee_id == ctx.employee_id))).all()
     )
@@ -914,6 +965,24 @@ def access_covers_baseline(
     return _grants_cover_all_with_fields(cur_grants, base_grants)
 
 
+async def load_dataset_policies_map(
+    db: AsyncSession,
+    *,
+    dataset_ids: Iterable[UUID],
+) -> dict[UUID, list[AnalysisDatasetPolicy]]:
+    """按数据集编号批量加载全部五级策略行，供列表与多源依赖批评估复用。"""
+    unique_ids = list(dict.fromkeys(dataset_ids))
+    if not unique_ids:
+        return {}
+    rows = (
+        await db.scalars(select(AnalysisDatasetPolicy).where(AnalysisDatasetPolicy.dataset_id.in_(unique_ids)))
+    ).all()
+    grouped: dict[UUID, list[AnalysisDatasetPolicy]] = {did: [] for did in unique_ids}
+    for row in rows:
+        grouped[row.dataset_id].append(row)
+    return grouped
+
+
 async def evaluate_dataset_access(
     db: AsyncSession,
     *,
@@ -941,7 +1010,7 @@ async def evaluate_dataset_access(
     policies = (
         await db.scalars(select(AnalysisDatasetPolicy).where(AnalysisDatasetPolicy.dataset_id == dataset.id))
     ).all()
-    direct_depts, ancestor_depts = await _load_employee_department_sets(db, employee_id=ctx.employee_id)
+    direct_depts, ancestor_depts = await load_employee_department_sets(db, employee_id=ctx.employee_id)
     return evaluate_policies_in_memory(
         dataset_project_id=dataset.project_id,
         scope_migration_status=dataset.scope_migration_status,
@@ -1164,8 +1233,10 @@ __all__ = [
     "evaluate_dataset_access",
     "evaluate_policies_in_memory",
     "evaluate_project_access",
+    "evaluate_projects_access",
     "expand_department_member_employee_ids",
     "intersect_dataset_access",
     "list_accessible_project_ids",
+    "load_dataset_policies_map",
     "parse_business_key_group",
 ]

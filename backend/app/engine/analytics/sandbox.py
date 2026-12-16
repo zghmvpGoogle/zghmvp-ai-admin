@@ -12,6 +12,7 @@ import duckdb
 import polars as pl
 
 from app.engine.analytics.arrow import ArrowStreamAdapter
+from app.engine.analytics.isolation import LimitExceeded
 from app.engine.analytics.privacy import suppressed
 
 # 前导下划线不属于画布公开列名，避免与任意已获批的非涉人外表列冲突。
@@ -294,7 +295,7 @@ def aggregate_with_protection(sql: str, view: View, limits: Limits) -> tuple[pl.
             if monotonic() > deadline:
                 raise TimeoutError("分析查询超时")
             if result.height > limits.max_rows:
-                raise ValueError("分析结果超过行数上限")
+                raise LimitExceeded("分析结果超过行数上限")
             if view.person_key:
                 if not result.is_empty():
                     persons = result.select(pl.col("persons").min()).item()

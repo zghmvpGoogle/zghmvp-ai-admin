@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import ColumnElement, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantContext
@@ -43,7 +43,7 @@ class ObjectGrantSpec:
     access_level: ObjectGrantAccessLevel
 
 
-async def _load_employee_department_sets(
+async def load_employee_department_sets(
     tenant_session: AsyncSession,
     *,
     employee_id: UUID,
@@ -81,36 +81,14 @@ async def _load_employee_department_sets(
     return direct_depts, set(ancestors)
 
 
-async def check_object_access(
-    tenant_session: AsyncSession,
+def _build_grant_match_clauses(
     *,
-    ctx: TenantContext,
-    object_type: ObjectGrantObjectType,
-    object_id: UUID,
-    owner_employee_id: UUID,
-    manage_permission: str | None = None,
-) -> ObjectAccessResult:
-    """判定当前租户主体对单个业务对象是否具备读/编辑权（所有者 / 全量管理码 / 员工或部门含下级协作者）。"""
-    if ctx.is_support_session:
-        return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
-
-    is_owner = ctx.employee_id == owner_employee_id
-    via_manage = bool(manage_permission and ctx.grants.has_permission_anywhere(manage_permission))
-    if is_owner or via_manage:
-        return ObjectAccessResult(
-            can_read=True,
-            can_edit=not ctx.is_support_session,
-            is_owner=is_owner,
-            via_manage_permission=via_manage,
-        )
-
-    direct_depts, ancestor_depts = await _load_employee_department_sets(
-        tenant_session,
-        employee_id=ctx.employee_id,
-    )
-    match_clauses = [
-        (ObjectGrant.grantee_type == ObjectGrantGranteeType.EMPLOYEE.value)
-        & (ObjectGrant.grantee_id == ctx.employee_id)
+    employee_id: UUID,
+    direct_depts: set[UUID],
+    ancestor_depts: set[UUID],
+) -> list[ColumnElement[bool]]:
+    match_clauses: list[ColumnElement[bool]] = [
+        (ObjectGrant.grantee_type == ObjectGrantGranteeType.EMPLOYEE.value) & (ObjectGrant.grantee_id == employee_id)
     ]
     if direct_depts:
         match_clauses.append(
@@ -124,24 +102,99 @@ async def check_object_access(
             & (ObjectGrant.include_descendants.is_(True))
             & (ObjectGrant.grantee_id.in_(ancestor_depts))
         )
+    return match_clauses
 
-    levels = set(
-        (
-            await tenant_session.execute(
-                select(ObjectGrant.access_level).where(
-                    ObjectGrant.object_type == object_type,
-                    ObjectGrant.object_id == object_id,
-                    or_(*match_clauses),
-                )
+
+async def check_objects_access(
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    object_type: ObjectGrantObjectType,
+    objects: Sequence[tuple[UUID, UUID]],
+    manage_permission: str | None = None,
+    department_sets: tuple[set[UUID], set[UUID]] | None = None,
+) -> dict[UUID, ObjectAccessResult]:
+    """批量判定当前租户主体对多个业务对象的读/编辑访问权限，与单对象判定完全等价。"""
+    if not objects:
+        return {}
+    unique_objects: dict[UUID, UUID] = dict(objects)
+    denied = ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+    if ctx.is_support_session:
+        return dict.fromkeys(unique_objects, denied)
+
+    via_manage = bool(manage_permission and ctx.grants.has_permission_anywhere(manage_permission))
+    results: dict[UUID, ObjectAccessResult] = {}
+    need_grant_ids: list[UUID] = []
+    for object_id, owner_employee_id in unique_objects.items():
+        is_owner = ctx.employee_id == owner_employee_id
+        if is_owner or via_manage:
+            results[object_id] = ObjectAccessResult(
+                can_read=True,
+                can_edit=True,
+                is_owner=is_owner,
+                via_manage_permission=via_manage,
+            )
+        else:
+            need_grant_ids.append(object_id)
+
+    if not need_grant_ids:
+        return results
+
+    direct_depts, ancestor_depts = (
+        department_sets
+        if department_sets is not None
+        else await load_employee_department_sets(tenant_session, employee_id=ctx.employee_id)
+    )
+    match_clauses = _build_grant_match_clauses(
+        employee_id=ctx.employee_id,
+        direct_depts=direct_depts,
+        ancestor_depts=ancestor_depts,
+    )
+    rows = (
+        await tenant_session.execute(
+            select(ObjectGrant.object_id, ObjectGrant.access_level).where(
+                ObjectGrant.object_type == object_type,
+                ObjectGrant.object_id.in_(need_grant_ids),
+                or_(*match_clauses),
             )
         )
-        .scalars()
-        .all()
+    ).all()
+    levels_by_id: dict[UUID, set[str]] = {}
+    for oid, level in rows:
+        levels_by_id.setdefault(oid, set()).add(level)
+
+    for oid in need_grant_ids:
+        levels = levels_by_id.get(oid)
+        if not levels:
+            results[oid] = denied
+        else:
+            results[oid] = ObjectAccessResult(
+                can_read=True,
+                can_edit=ObjectGrantAccessLevel.EDIT.value in levels,
+                is_owner=False,
+                via_manage_permission=False,
+            )
+    return results
+
+
+async def check_object_access(
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    object_type: ObjectGrantObjectType,
+    object_id: UUID,
+    owner_employee_id: UUID,
+    manage_permission: str | None = None,
+) -> ObjectAccessResult:
+    """判定当前租户主体对单个业务对象是否具备读/编辑权（所有者 / 全量管理码 / 员工或部门含下级协作者）。"""
+    result = await check_objects_access(
+        tenant_session,
+        ctx=ctx,
+        object_type=object_type,
+        objects=((object_id, owner_employee_id),),
+        manage_permission=manage_permission,
     )
-    if not levels:
-        return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
-    can_edit = (ObjectGrantAccessLevel.EDIT.value in levels) and not ctx.is_support_session
-    return ObjectAccessResult(can_read=True, can_edit=can_edit, is_owner=False, via_manage_permission=False)
+    return result[object_id]
 
 
 async def list_granted_object_ids(
@@ -157,26 +210,15 @@ async def list_granted_object_ids(
     if manage_permission and ctx.grants.has_permission_anywhere(manage_permission):
         return None
 
-    direct_depts, ancestor_depts = await _load_employee_department_sets(
+    direct_depts, ancestor_depts = await load_employee_department_sets(
         tenant_session,
         employee_id=ctx.employee_id,
     )
-    match_clauses = [
-        (ObjectGrant.grantee_type == ObjectGrantGranteeType.EMPLOYEE.value)
-        & (ObjectGrant.grantee_id == ctx.employee_id)
-    ]
-    if direct_depts:
-        match_clauses.append(
-            (ObjectGrant.grantee_type == ObjectGrantGranteeType.DEPARTMENT.value)
-            & (ObjectGrant.include_descendants.is_(False))
-            & (ObjectGrant.grantee_id.in_(direct_depts))
-        )
-    if ancestor_depts:
-        match_clauses.append(
-            (ObjectGrant.grantee_type == ObjectGrantGranteeType.DEPARTMENT.value)
-            & (ObjectGrant.include_descendants.is_(True))
-            & (ObjectGrant.grantee_id.in_(ancestor_depts))
-        )
+    match_clauses = _build_grant_match_clauses(
+        employee_id=ctx.employee_id,
+        direct_depts=direct_depts,
+        ancestor_depts=ancestor_depts,
+    )
 
     rows = (
         (
@@ -193,6 +235,33 @@ async def list_granted_object_ids(
         .all()
     )
     return set(rows)
+
+
+async def list_objects_grants(
+    tenant_session: AsyncSession,
+    *,
+    object_type: ObjectGrantObjectType,
+    object_ids: Sequence[UUID],
+) -> dict[UUID, list[ObjectGrant]]:
+    """批量列出多个业务对象的协作者授权条目，每个对象内保持 (granted_at, id) 升序。"""
+    unique_ids = list(dict.fromkeys(object_ids))
+    if not unique_ids:
+        return {}
+    rows = (
+        (
+            await tenant_session.execute(
+                select(ObjectGrant)
+                .where(ObjectGrant.object_type == object_type, ObjectGrant.object_id.in_(unique_ids))
+                .order_by(ObjectGrant.object_id.asc(), ObjectGrant.granted_at.asc(), ObjectGrant.id.asc())
+            )
+        )
+        .scalars()
+        .all()
+    )
+    grouped: dict[UUID, list[ObjectGrant]] = {oid: [] for oid in unique_ids}
+    for row in rows:
+        grouped[row.object_id].append(row)
+    return grouped
 
 
 async def list_object_grants(
@@ -280,8 +349,11 @@ __all__ = [
     "ObjectGrantObjectType",
     "ObjectGrantSpec",
     "check_object_access",
+    "check_objects_access",
     "delete_object_grants",
     "list_granted_object_ids",
     "list_object_grants",
+    "list_objects_grants",
+    "load_employee_department_sets",
     "replace_object_grants",
 ]
