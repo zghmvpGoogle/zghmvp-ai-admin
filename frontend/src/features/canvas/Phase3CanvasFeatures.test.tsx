@@ -2010,4 +2010,101 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
       '降档至「样本」档仅发送有界脱敏样本切片',
     )
   })
+
+  it('Q2-09：主备切备档位不足与中途撤权时清晰提示并阻断（零泄露隐藏列名）', async () => {
+    const runningTask = makeTask({ status: 'running', used_steps: 1, remaining_steps: 3 })
+    const pausedTask = makeTask({ status: 'paused', used_steps: 1, remaining_steps: 3 })
+    let currentTask = runningTask
+    let stepCalls = 0
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [currentTask], total: 1 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(currentTask)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/step`, () => {
+        stepCalls += 1
+        if (stepCalls === 1) {
+          return HttpResponse.json(
+            {
+              code: 'PERMISSION_DENIED',
+              message: '备选模型档位不足',
+              detail: { reason: 'fallback_model_tier_insufficient' },
+            },
+            { status: 403 },
+          )
+        }
+        return HttpResponse.json(
+          {
+            code: 'PERMISSION_DENIED',
+            message: '历史步骤曾用模型已被撤权',
+            detail: { reason: 'model_access_denied', denied_reason: 'used_model_revoked' },
+          },
+          { status: 403 },
+        )
+      }),
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/resume`, () =>
+        HttpResponse.json(
+          {
+            code: 'PERMISSION_DENIED',
+            message: '工作副本依赖字段已隐藏',
+            detail: { reason: 'working_plan_field_revoked' },
+          },
+          { status: 403 },
+        ),
+      ),
+    )
+
+    const user = userEvent.setup()
+    const client = createAppQueryClient()
+    const { rerender } = render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          presentation="side"
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+
+    const stepBtn = await screen.findByTestId('step-autonomous-task-btn')
+    await user.click(stepBtn)
+    expect(await screen.findByText(/备选模型未获得所需数据访问档位授权/)).toBeInTheDocument()
+
+    await user.click(stepBtn)
+    expect(await screen.findByText(/任务历史步骤使用的模型授权已被收回、降权或停用/)).toBeInTheDocument()
+
+    currentTask = pausedTask
+    await client.invalidateQueries()
+    rerender(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          presentation="side"
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+    const resumeBtn = await screen.findByTestId('resume-autonomous-task-btn')
+    await user.click(resumeBtn)
+    expect(await screen.findByText(/工作副本依赖的部分字段权限已被收回或隐藏/)).toBeInTheDocument()
+  })
 })

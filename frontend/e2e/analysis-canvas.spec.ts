@@ -858,6 +858,7 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
         body: chunks.join(''),
       })
     })
+    let proposalState: 'ready' | 'accepted' | 'applied_local' | 'cancelled' = 'ready'
     await page.route(`**/api/v1/tenant/analysis/proposals/${convId}`, async (route) => {
       const body = route.request().postDataJSON() as {
         action: string
@@ -869,18 +870,19 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
       if (sqlStep) {
         sqlStep.config = { sql: aiSql, code_source: 'ai_draft' }
       }
-      const stateMap: Record<string, string> = {
-        inspect: 'ready',
-        accept: 'accepted',
-        applied_local: 'applied_local',
-        cancel: 'cancelled',
+      if (body.action === 'accept' && proposalState === 'ready') {
+        proposalState = 'accepted'
+      } else if (body.action === 'applied_local' && proposalState === 'accepted') {
+        proposalState = 'applied_local'
+      } else if (body.action === 'cancel' && (proposalState === 'ready' || proposalState === 'accepted')) {
+        proposalState = 'cancelled'
       }
       await route.fulfill({
         status: 200,
         json: {
           proposal_id: propId,
-          state: stateMap[body.action] ?? 'ready',
-          candidate: def,
+          state: proposalState,
+          candidate: proposalState === 'ready' || proposalState === 'accepted' ? def : null,
           operation_count: 1,
           output_count: 1,
           column_count: 2,

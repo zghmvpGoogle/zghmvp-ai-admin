@@ -7,7 +7,11 @@ import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/a
 import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
 import { analysisBinding, useAnalysisBinding } from '@/features/ai/analysis-context'
 import { AnalysisGuide } from '@/features/ai/components/AnalysisGuide'
-import { ProposalCard, type PendingNodeProposal } from '@/features/ai/components/ProposalCard'
+import {
+  ProposalCard,
+  ProposalReceiptRejectedError,
+  type PendingNodeProposal,
+} from '@/features/ai/components/ProposalCard'
 import { isProposalQuestion } from '@/features/ai/components/AnalysisChatPanel'
 import {
   dataScopeKindLabel,
@@ -577,4 +581,249 @@ it('Q2-08：四档数据范围标签、非涉人行切片凭据准入与抽样/�
         ?.rowEvidenceApproved,
     ).toBeUndefined()
   }
+})
+
+it('Q2-09：画布提案 applied_local 回执返回 conflict/expired 时禁止静默成功，无后续编辑回滚并保护后来编辑', async () => {
+  // 场景 A：无后续编辑时，applied_local 立即返回 conflict -> 回滚未确认旧改动并清晰展示失效告警（绝不显示已应用成功）
+  const storeA = createWorkspace()
+  storeA.setState({ current, draftReady: true })
+  const editorA = {
+    store: storeA,
+    specs,
+    dataset,
+    datasets: [dataset],
+    blocked: false,
+    flush: () => Promise.resolve(null),
+  }
+  analysisBinding.setState({ tenant: 'tenant', editor: editorA }, true)
+  const baseA = await captureBase(editorA, dataset)
+  const nextNode = {
+    id: 'agg',
+    type: 'aggregate',
+    config_version: 1,
+    config: { groups: ['name'], measures: [{ op: 'count', alias: 'row_count' }], display: 'table' },
+  } as const
+  const candidate = { ...current.plan, nodes: [current.plan.nodes[0], nextNode] }
+  review
+    .mockResolvedValueOnce({ status: 200, data: { state: 'ready', candidate, proposal_id: 'p-c', operation_count: 1 } })
+    .mockResolvedValueOnce({
+      status: 200,
+      data: { state: 'accepted', candidate, proposal_id: 'p-c', operation_count: 1 },
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      data: {
+        state: 'conflict',
+        stale: true,
+        stale_reason: '当前或生成该提案的模型数据访问授权已收回或变更，旧提案已失效，请重新生成',
+        candidate: null,
+        proposal_id: 'p-c',
+        operation_count: 1,
+        field_bindings: [],
+      },
+    })
+
+  const first = render(
+    <ProposalCard editor={editorA} ticket={{ base: baseA, conversation: 'conv-a', decision: 'd-a' }} />,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: '应用到草稿' }))
+  const alertA = await screen.findByRole('alert')
+  expect(alertA).toHaveTextContent('当前或生成该提案的模型数据访问授权已收回或变更，旧提案已失效，请重新生成')
+  expect(screen.queryByText(/已应用到本地草稿/)).toBeNull()
+  expect(screen.queryByText(/已应用到工作副本/)).toBeNull()
+  // 未发生后续编辑，已自动回滚未确认旧改动并清除 proposalId 与 redo 历史
+  expect(storeA.getState().current).toBe(current)
+  expect(storeA.getState().proposalId).toBeUndefined()
+  expect(storeA.getState().future).toEqual([])
+  // ADR 0021：仍遵循先应用后回执（applied_local 为第 3 次调用）
+  expect(review.mock.calls.map((c) => (c[1] as ProposalRequest).action)).toEqual(['inspect', 'accept', 'applied_local'])
+  first.unmount()
+
+  // 场景 B：首次 applied_local 网络失败，用户随后做了新编辑，再补交回执返回 expired -> 明确告警失效且保护后来编辑不被回滚
+  review.mockReset()
+  const storeB = createWorkspace()
+  storeB.setState({ current, draftReady: true })
+  const editorB = {
+    store: storeB,
+    specs,
+    dataset,
+    datasets: [dataset],
+    blocked: false,
+    flush: () => Promise.resolve(null),
+  }
+  analysisBinding.setState({ tenant: 'tenant', editor: editorB }, true)
+  const baseB = await captureBase(editorB, dataset)
+  review
+    .mockResolvedValueOnce({ status: 200, data: { state: 'ready', candidate, proposal_id: 'p-e', operation_count: 1 } })
+    .mockResolvedValueOnce({
+      status: 200,
+      data: { state: 'accepted', candidate, proposal_id: 'p-e', operation_count: 1 },
+    })
+    .mockRejectedValueOnce(new Error('网络波动'))
+    .mockResolvedValueOnce({
+      status: 200,
+      data: {
+        state: 'expired',
+        stale: true,
+        stale_reason: '提案已超过有效期，请重新生成',
+        candidate: null,
+        proposal_id: 'p-e',
+        operation_count: 1,
+        field_bindings: [],
+      },
+    })
+
+  render(<ProposalCard editor={editorB} ticket={{ base: baseB, conversation: 'conv-b', decision: 'd-b' }} />)
+  fireEvent.click(await screen.findByRole('button', { name: '应用到草稿' }))
+  const retryBtn = await screen.findByRole('button', { name: '补交回执' })
+
+  // 模拟用户在补交回执前继续对画布进行了手动编辑
+  const laterDraft: Draft = {
+    ...storeB.getState().current,
+    plan: {
+      ...storeB.getState().current.plan,
+      nodes: [
+        ...storeB.getState().current.plan.nodes,
+        { id: 'manual_out', type: 'output', config_version: 1, config: { display: 'table' } },
+      ],
+    },
+  }
+  act(() => {
+    storeB.getState().edit(laterDraft)
+  })
+  expect(storeB.getState().current.plan.nodes.some((n) => n.id === 'manual_out')).toBe(true)
+
+  fireEvent.click(retryBtn)
+  const alertB = await screen.findByRole('alert')
+  expect(alertB).toHaveTextContent('提案已过期')
+  expect(alertB).toHaveTextContent('提案已超过有效期，请重新生成')
+  expect(screen.queryByText(/已应用到本地草稿/)).toBeNull()
+  // 后来编辑必须完整保留，严禁误撤销
+  expect(storeB.getState().current.plan.nodes.some((n) => n.id === 'manual_out')).toBe(true)
+  expect(storeB.getState().proposalId).toBeUndefined()
+})
+
+it('Q2-09：节点助手应用前只读 inspect 复核且 applied_local 返回 conflict/expired 时禁止 acknowledged()', async () => {
+  const store = createWorkspace()
+  store.setState({ current, draftReady: true })
+  const editor = { store, specs, dataset, datasets: [dataset], blocked: false, flush: () => Promise.resolve(null) }
+  analysisBinding.setState({ tenant: 'tenant', editor }, true)
+  const base = await captureBase(editor, dataset)
+  const node = {
+    id: 'agg',
+    type: 'formula',
+    config_version: 1,
+    config: { alias: 'label', expression: 'length(name)' },
+  } as const
+  const candidate = { ...current.plan, nodes: [current.plan.nodes[0], node] }
+  let staged: PendingNodeProposal | undefined
+  const apply = vi.fn((_node: Plan['nodes'][number], _proposal: string, pending?: PendingNodeProposal) => {
+    staged = pending
+  })
+  const acknowledged = vi.fn()
+  review
+    .mockResolvedValueOnce({ status: 200, data: { state: 'ready', candidate, proposal_id: 'p-n', operation_count: 1 } })
+    .mockResolvedValueOnce({
+      status: 200,
+      data: { state: 'accepted', candidate, proposal_id: 'p-n', operation_count: 1 },
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      data: {
+        state: 'expired',
+        stale: true,
+        stale_reason: '提案已超过有效期，请重新生成',
+        candidate: null,
+        proposal_id: 'p-n',
+        operation_count: 1,
+      },
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      data: {
+        state: 'conflict',
+        stale: true,
+        stale_reason: '模型授权已收回',
+        candidate: null,
+        proposal_id: 'p-n',
+        operation_count: 1,
+      },
+    })
+
+  render(
+    <ProposalCard
+      editor={editor}
+      ticket={{ base, conversation: 'conv-n', decision: 'dec-n' }}
+      nodeTarget={{ apply, acknowledged }}
+    />,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: '填入编辑器' }))
+  await waitFor(() => {
+    expect(staged).toBeDefined()
+  })
+
+  // 1) verify() 使用只读 inspect 复核，返回失效时不发送 applied_local 且不触发 acknowledged
+  let checkResult: { valid: boolean; reason?: string } | undefined
+  await act(async () => {
+    checkResult = await staged?.verify?.()
+  })
+  expect(checkResult?.valid).toBe(false)
+  expect(checkResult?.reason).toContain('提案已超过有效期')
+  expect(review.mock.calls[2]?.[1]).toEqual({ base, action: 'inspect', proposal_id: 'p-n', decision_id: undefined })
+  expect(acknowledged).not.toHaveBeenCalled()
+
+  // 2) 若应用后发送 applied_local 回执返回 conflict，必须抛出 ProposalReceiptRejectedError 且绝不调用 acknowledged()
+  let caughtErr: unknown
+  await act(async () => {
+    try {
+      await staged?.confirm()
+    } catch (err) {
+      caughtErr = err
+    }
+  })
+  expect(caughtErr).toBeInstanceOf(ProposalReceiptRejectedError)
+  expect(acknowledged).not.toHaveBeenCalled()
+  expect(review.mock.calls[3]?.[1]).toEqual({ base, action: 'applied_local', proposal_id: 'p-n', decision_id: 'dec-n' })
+
+  // 3) 真实弹窗打开态：analysisBinding.editor.blocked 为 true（因弹窗开启）但节点助手 editor.blocked 为 false 时，
+  //    合法 inspect（state === 'accepted'）必须通过核验；返回未确认态 ready 必须拒绝；期间画布切换亦必须判无效
+  analysisBinding.setState({ tenant: 'tenant', editor: { ...editor, blocked: true } }, true)
+  review.mockResolvedValueOnce({
+    status: 200,
+    data: { state: 'ready', candidate, proposal_id: 'p-n', operation_count: 1 },
+  })
+  let readyOnlyCheck: { valid: boolean; reason?: string } | undefined
+  await act(async () => {
+    readyOnlyCheck = await staged?.verify?.()
+  })
+  expect(readyOnlyCheck?.valid).toBe(false)
+
+  review.mockResolvedValueOnce({
+    status: 200,
+    data: { state: 'accepted', candidate, proposal_id: 'p-n', operation_count: 1 },
+  })
+  let modalOpenCheck: { valid: boolean; reason?: string } | undefined
+  await act(async () => {
+    modalOpenCheck = await staged?.verify?.()
+  })
+  expect(modalOpenCheck).toEqual({ valid: true })
+
+  let resolveSlowInspect!: (value: unknown) => void
+  review.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveSlowInspect = resolve
+      }),
+  )
+  const slowCheckPromise = staged?.verify?.()
+  const otherStore = createWorkspace()
+  otherStore.setState({ current, draftReady: true })
+  analysisBinding.setState({ tenant: 'tenant', editor: { ...editor, store: otherStore, blocked: true } }, true)
+  let slowCheckResult: { valid: boolean; reason?: string } | undefined
+  await act(async () => {
+    resolveSlowInspect({ status: 200, data: { state: 'accepted', candidate, proposal_id: 'p-n', operation_count: 1 } })
+    slowCheckResult = await slowCheckPromise
+  })
+  expect(slowCheckResult?.valid).toBe(false)
+  expect(slowCheckResult?.reason).toContain('画布已切换')
 })

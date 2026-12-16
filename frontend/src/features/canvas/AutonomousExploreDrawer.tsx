@@ -213,8 +213,21 @@ function resolveAutonomousError(error: unknown): string | null {
   if (error instanceof ApiError) {
     const detail = error.detail && typeof error.detail === 'object' ? (error.detail as Record<string, unknown>) : null
     const reason = typeof detail?.reason === 'string' ? detail.reason : null
+    const deniedReason = typeof detail?.denied_reason === 'string' ? detail.denied_reason : null
     switch (error.code) {
       case ErrorCode.PERMISSION_DENIED:
+        if (reason === 'fallback_model_tier_insufficient' || reason === 'fallback_model_not_authorized') {
+          return '备选模型未获得所需数据访问档位授权，已按安全策略停止切换并保留当前工作副本。'
+        }
+        if (reason === 'working_plan_field_revoked') {
+          return '工作副本依赖的部分字段权限已被收回或隐藏，旧探索任务已失效，请基于当前可见字段重新探索。'
+        }
+        if (reason === 'autonomous_authorization_changed' || reason === 'autonomous_execute_permission_revoked') {
+          return '数据访问权限、字段策略或模型授权范围已变更，旧探索任务已失效，请重新发起探索。'
+        }
+        if (deniedReason === 'used_model_revoked' || deniedReason === 'invalid_step_model_metadata') {
+          return '任务历史步骤使用的模型授权已被收回、降权或停用，已停止继续执行，请重新发起探索。'
+        }
         if (reason === 'model_not_authorized' || reason === 'model_access_denied') {
           return '当前租户尚未为分析模型授予所需数据访问档位（默认禁止外发），请先在权限与模型配置中完成逐模型授权。'
         }
@@ -281,6 +294,9 @@ function resolveAutonomousError(error: unknown): string | null {
       case ErrorCode.OBJECT_VERSION_CONFLICT:
         if (reason === 'autonomous_canvas_version_stale') {
           return '正式画布已升级新版本，当前探索任务基于旧版创建，已阻止过期工作副本覆盖个人草稿；请基于最新画布重新启动探索。'
+        }
+        if (reason === 'autonomous_source_version_stale' || reason === 'execution_context_stale') {
+          return '上游数据源版本、文件批次或中间实测范围已变更，旧探索结果已过期，请基于最新数据重试。'
         }
         if (reason === 'draft_revision_conflict') {
           return '个人草稿已在其他窗口更新，请刷新最新状态后再确认覆写。'

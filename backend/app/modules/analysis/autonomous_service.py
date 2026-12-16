@@ -21,11 +21,11 @@ from __future__ import annotations
 import copy
 import math
 import re
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal, NoReturn, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -59,7 +59,7 @@ from app.ai.gateway import GatewayModel, InnerModelBuilder, ResolvedSceneRoute, 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_dataset_access, evaluate_project_access
 from app.auth.authorization import align_read_grants_to_snapshot, refresh_tenant_grants
-from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now, verify_live_tenant_session
 from app.auth.permissions import (
     AI_ASSISTANT_USE,
     ANALYSIS_CANVAS_EXECUTE,
@@ -82,7 +82,7 @@ from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.ai_enums import AiScene
-from app.db.platform.ai import AiModel, AiPlatformSceneRoute
+from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider
 from app.db.tenant.ai import AiTenantSceneRoute
 from app.db.tenant.analysis import (
     AnalysisAutonomousMode,
@@ -123,11 +123,13 @@ from app.modules.analysis.model_access import (
     SourceAccessInput,
     build_model_candidate_from_route_target,
     ensure_model_target_authorized,
+    level_allows,
     level_rank,
     min_model_access_level,
     model_access_label_zh,
     parse_model_access_level,
     read_tenant_allowed_model_access_levels,
+    read_tenant_model_tier_grants,
     select_allowed_tier_within_ceiling,
     select_qualified_model_candidate,
 )
@@ -4208,6 +4210,267 @@ def _build_autonomous_decision_context(
     return encoded, codebook
 
 
+def _collect_working_plan_referenced_columns(working_plan: Mapping[str, Any]) -> set[str]:
+    """收集工作副本全部非源节点引用的业务列名（用于字段撤权/隐藏时的即时阻断校验）。"""
+    referenced: set[str] = set()
+    nodes = working_plan.get("nodes")
+    if not isinstance(nodes, list):
+        return referenced
+    for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        ntype = str(node.get("type") or "")
+        cfg = node.get("config")
+        if not isinstance(cfg, dict):
+            continue
+        if ntype in ("filter", "sort", "split"):
+            col = cfg.get("column")
+            if isinstance(col, str) and col.strip():
+                referenced.add(col.strip())
+        elif ntype == "deduplicate":
+            for key_name in ("keys", "columns"):
+                raw_cols = cfg.get(key_name)
+                if isinstance(raw_cols, list):
+                    referenced.update(str(c).strip() for c in raw_cols if isinstance(c, str) and c.strip())
+            order_by = cfg.get("order_by")
+            if isinstance(order_by, str) and order_by.strip():
+                referenced.add(order_by.strip())
+        elif ntype == "aggregate":
+            groups = cfg.get("groups")
+            if isinstance(groups, list):
+                referenced.update(str(c).strip() for c in groups if isinstance(c, str) and c.strip())
+            measures = cfg.get("measures")
+            if isinstance(measures, list):
+                for m in measures:
+                    if isinstance(m, dict) and isinstance(m.get("column"), str) and m["column"].strip():
+                        referenced.add(m["column"].strip())
+        elif ntype == "window_stats":
+            for single_key in ("value_column", "order_by", "column"):
+                v = cfg.get(single_key)
+                if isinstance(v, str) and v.strip():
+                    referenced.add(v.strip())
+            part = cfg.get("partition_by")
+            if isinstance(part, list):
+                referenced.update(str(c).strip() for c in part if isinstance(c, str) and c.strip())
+        elif ntype == "ts_forecast":
+            for single_key in ("time_column", "value_column"):
+                v = cfg.get(single_key)
+                if isinstance(v, str) and v.strip():
+                    referenced.add(v.strip())
+            gb = cfg.get("group_by")
+            if isinstance(gb, list):
+                referenced.update(str(c).strip() for c in gb if isinstance(c, str) and c.strip())
+        elif ntype in ("join", "lookup"):
+            for list_key in ("left_on", "right_on", "left_keys", "right_keys", "value_columns"):
+                raw_vals = cfg.get(list_key)
+                if isinstance(raw_vals, list):
+                    referenced.update(str(c).strip() for c in raw_vals if isinstance(c, str) and c.strip())
+            for single_key in ("left_key", "right_key"):
+                v = cfg.get(single_key)
+                if isinstance(v, str) and v.strip():
+                    referenced.add(v.strip())
+        elif ntype == "select_rename":
+            raw_cols = cfg.get("columns")
+            if isinstance(raw_cols, list):
+                referenced.update(str(c).strip() for c in raw_cols if isinstance(c, str) and c.strip())
+            renames = cfg.get("renames")
+            if isinstance(renames, dict):
+                referenced.update(str(k).strip() for k in renames if isinstance(k, str) and k.strip())
+        elif ntype == "chart":
+            for single_key in ("axis", "series", "x", "y"):
+                v = cfg.get(single_key)
+                if isinstance(v, str) and v.strip():
+                    referenced.add(v.strip())
+            raw_ms = cfg.get("measures")
+            if isinstance(raw_ms, list):
+                referenced.update(str(c).strip() for c in raw_ms if isinstance(c, str) and c.strip())
+        elif ntype == "post_calc":
+            for single_key in ("left", "right", "numerator", "denominator", "column"):
+                v = cfg.get(single_key)
+                if isinstance(v, str) and v.strip():
+                    referenced.add(v.strip())
+        elif ntype in ("standardize", "org_match"):
+            for single_key in ("column", "match_column"):
+                v = cfg.get(single_key)
+                if isinstance(v, str) and v.strip():
+                    referenced.add(v.strip())
+    return referenced
+
+
+def _assert_working_plan_columns_still_authorized(
+    working_plan: Mapping[str, Any],
+    canvas_ctx: _AutonomousCanvasContext,
+) -> None:
+    """若工作副本引用的任意业务列已被策略隐藏或撤权，立即 403 阻断（绝不在响应中泄露隐藏列名）。"""
+    if not canvas_ctx.hidden_columns:
+        return
+    referenced = _collect_working_plan_referenced_columns(working_plan)
+    if referenced & canvas_ctx.hidden_columns:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "工作副本依赖的部分字段权限已被收回或隐藏，旧探索任务已失效，请基于当前可见字段重新探索",
+            detail={"reason": "working_plan_field_revoked"},
+        )
+
+
+_VALID_ACTIVE_MODEL_TIERS: Final[frozenset[str]] = frozenset(
+    {
+        DatasetModelAccessLevel.SCHEMA.value,
+        DatasetModelAccessLevel.SUMMARY.value,
+        DatasetModelAccessLevel.SAMPLE.value,
+        DatasetModelAccessLevel.DETAIL.value,
+    }
+)
+
+
+def _raise_invalid_step_model_metadata() -> NoReturn:
+    raise AppError(
+        ErrorCode.PERMISSION_DENIED,
+        "任务历史步骤的模型授权元数据缺失或无效，旧探索任务已失效，请重新探索",
+        detail={"reason": "model_access_denied", "denied_reason": "invalid_step_model_metadata"},
+    )
+
+
+def _collect_completed_step_model_requirements(
+    completed_steps: Sequence[AnalysisAutonomousStep],
+) -> dict[UUID, frozenset[DatasetModelAccessLevel]]:
+    """收集任务已完成步骤实际使用过的全部模型（含主/备模型）及其逐项曾用档位集合（严禁合并为最高档或对无效元数据降级默认）。"""
+    requirements: dict[UUID, set[DatasetModelAccessLevel]] = {}
+    for step in completed_steps:
+        if not isinstance(step.evidence_json, dict):
+            _raise_invalid_step_model_metadata()
+        ev = step.evidence_json
+        raw_model_id = ev.get("model_id")
+        if not isinstance(raw_model_id, str) or not raw_model_id.strip():
+            _raise_invalid_step_model_metadata()
+        try:
+            model_id = UUID(raw_model_id.strip())
+        except ValueError:
+            _raise_invalid_step_model_metadata()
+        raw_level = ev.get("effective_model_access_level")
+        if not isinstance(raw_level, str) or raw_level not in _VALID_ACTIVE_MODEL_TIERS:
+            _raise_invalid_step_model_metadata()
+        step_levels: set[DatasetModelAccessLevel] = {DatasetModelAccessLevel(raw_level)}
+        raw_used_levels = ev.get("used_model_access_levels")
+        if raw_used_levels is not None:
+            if not isinstance(raw_used_levels, list) or not raw_used_levels:
+                _raise_invalid_step_model_metadata()
+            for item in raw_used_levels:
+                if not isinstance(item, str) or item not in _VALID_ACTIVE_MODEL_TIERS:
+                    _raise_invalid_step_model_metadata()
+                step_levels.add(DatasetModelAccessLevel(item))
+        requirements.setdefault(model_id, set()).update(step_levels)
+    return {mid: frozenset(levels) for mid, levels in requirements.items()}
+
+
+async def _assert_used_models_still_authorized(
+    platform: AsyncSession,
+    *,
+    tenant_id: UUID,
+    used_model_levels: Mapping[UUID, frozenset[DatasetModelAccessLevel]],
+) -> None:
+    """核对任务历史步骤实际使用过的全部模型（含备选与换路由前的旧模型）当前仍启用且全部历史曾用档位均未撤权或关闭。"""
+    if not used_model_levels:
+        return
+    grants = read_tenant_model_tier_grants(tenant_id)
+    allowed_levels = read_tenant_allowed_model_access_levels(tenant_id)
+    rows = (
+        await platform.execute(
+            sa.select(AiModel, AiProvider)
+            .join(AiProvider, AiProvider.provider_code == AiModel.provider_code)
+            .where(AiModel.id.in_(list(used_model_levels)))
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    model_map: dict[UUID, tuple[AiModel, AiProvider]] = {model.id: (model, provider) for model, provider in rows}
+    for model_id, required_levels in used_model_levels.items():
+        if not required_levels:
+            _raise_invalid_step_model_metadata()
+        pair = model_map.get(model_id)
+        if pair is None or not pair[0].enabled or not pair[1].enabled:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "任务历史步骤实际使用的模型或供应商已停用，旧探索任务已失效，请重新探索",
+                detail={
+                    "reason": "model_access_denied",
+                    "denied_reason": "used_model_revoked",
+                    "model_id": str(model_id),
+                },
+            )
+        granted_level = grants.get(model_id, DatasetModelAccessLevel.NONE)
+        for required_level in sorted(required_levels, key=level_rank):
+            if (
+                granted_level is DatasetModelAccessLevel.NONE
+                or required_level not in allowed_levels
+                or not level_allows(granted_level, required_level)
+            ):
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "任务历史步骤实际使用的模型数据访问授权已被收回或降权，已停止任务并禁止绕过切往其他模型",
+                    detail={
+                        "reason": "model_access_denied",
+                        "denied_reason": "used_model_revoked",
+                        "model_id": str(model_id),
+                        "required_level": required_level.value,
+                        "granted_level": granted_level.value,
+                    },
+                )
+
+
+def _assert_task_baseline_still_valid_for_resume_or_apply(
+    completed_steps: Sequence[AnalysisAutonomousStep],
+    canvas_ctx: _AutonomousCanvasContext,
+) -> None:
+    """恢复暂停任务或应用工作副本前，强制复核历史步骤的授权范围与数据新鲜度基线未失效。"""
+    has_executed_step = any(
+        isinstance(s.evidence_json, dict) and bool(s.evidence_json.get("nodes_executed", False))
+        for s in completed_steps
+    )
+    if has_executed_step and not canvas_ctx.can_reuse_execution_evidence:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前画布或数据源的执行权限已被收回，旧探索任务无法继续恢复或应用",
+            detail={"reason": "autonomous_execute_permission_revoked"},
+        )
+    for s in completed_steps:
+        if not isinstance(s.evidence_json, dict):
+            continue
+        ev = s.evidence_json
+        ex = ev.get("execution_summary") if isinstance(ev.get("execution_summary"), dict) else None
+        stored_auth_values = [
+            v
+            for v in (
+                ex.get("auth_scope_sha256") if isinstance(ex, dict) else None,
+                ev.get("step_auth_scope_sha256"),
+            )
+            if isinstance(v, str)
+        ]
+        if canvas_ctx.auth_scope_sha256 is not None and any(
+            v != canvas_ctx.auth_scope_sha256 for v in stored_auth_values
+        ):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "数据权限策略、字段策略或模型访问范围已变更，旧探索工作副本已失效，请重新探索",
+                detail={"reason": "autonomous_authorization_changed"},
+            )
+        stored_fresh_values = [
+            v
+            for v in (
+                ex.get("freshness_sha256") if isinstance(ex, dict) else None,
+                ev.get("step_freshness_sha256"),
+            )
+            if isinstance(v, str)
+        ]
+        if canvas_ctx.evidence_freshness_sha256 is not None and any(
+            v != canvas_ctx.evidence_freshness_sha256 for v in stored_fresh_values
+        ):
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "上游数据集版本或文件输入批次已升级，旧探索工作副本已过期，请基于最新数据重新探索",
+                detail={"reason": "autonomous_source_version_stale"},
+            )
+
+
 def _align_route_for_canvas(
     route: ResolvedSceneRoute,
     canvas_ctx: _AutonomousCanvasContext,
@@ -4242,6 +4505,7 @@ async def _invoke_autonomous_model_decision(
     expected_canvas_version: int | None = None,
     expected_evidence_freshness_sha256: str | None = None,
     evidence_earliest_expires_at: datetime | None = None,
+    prior_used_model_levels: Mapping[UUID, frozenset[DatasetModelAccessLevel]] | None = None,
 ) -> AutonomousDecisionResult:
     """在无数据库行锁状态下通过核准模型网关（GatewayModel）执行一次自主探索决策与每次发送前实时重验（含重试与主备切换）。"""
     requires_execution_evidence = bool(decision_context.execution_evidence)
@@ -4298,7 +4562,14 @@ async def _invoke_autonomous_model_decision(
                 now=live_now,
             ) as ts,
         ):
+            await verify_live_tenant_session(ctx, ps, now=live_now)
             await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
+            if prior_used_model_levels:
+                await _assert_used_models_still_authorized(
+                    ps,
+                    tenant_id=ctx.tenant_id,
+                    used_model_levels=prior_used_model_levels,
+                )
             current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=live_now)
             live_canvas_ctx = await _load_autonomous_canvas_context(
                 current,
@@ -4309,6 +4580,8 @@ async def _invoke_autonomous_model_decision(
                 working_plan_json=working_plan_json,
             )
             _verify_live_send_freshness(live_canvas_ctx, live_now)
+            if working_plan_json is not None:
+                _assert_working_plan_columns_still_authorized(working_plan_json, live_canvas_ctx)
             if task_id is not None:
                 live_task = await ts.get(AnalysisAutonomousTask, task_id)
                 if live_task is None or live_task.status != AnalysisAutonomousStatus.RUNNING.value:
@@ -4338,6 +4611,25 @@ async def _invoke_autonomous_model_decision(
                 now=live_now,
             ) as ts,
         ):
+            await verify_live_tenant_session(ctx, ps, now=live_now)
+            target_row = (
+                await ps.execute(
+                    sa.select(AiModel, AiProvider)
+                    .join(AiProvider, AiProvider.provider_code == AiModel.provider_code)
+                    .where(AiModel.id == model_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).one_or_none()
+            if target_row is None or not target_row[0].enabled or not target_row[1].enabled:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "目标分析模型或供应商已停用，已停止本次发送",
+                    detail={
+                        "reason": "fallback_model_not_authorized" if is_backup else "model_access_denied",
+                        "denied_reason": "model_disabled",
+                        "model_id": str(model_id),
+                    },
+                )
             await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
             current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=live_now)
             live_canvas_ctx = await _load_autonomous_canvas_context(
@@ -4349,6 +4641,8 @@ async def _invoke_autonomous_model_decision(
                 working_plan_json=working_plan_json,
             )
             _verify_live_send_freshness(live_canvas_ctx, live_now)
+            if working_plan_json is not None:
+                _assert_working_plan_columns_still_authorized(working_plan_json, live_canvas_ctx)
             live_sources = live_canvas_ctx.source_access_inputs
         if has_summary_evidence and required_tier is not DatasetModelAccessLevel.SUMMARY:
             ensure_model_target_authorized(
@@ -6478,9 +6772,15 @@ async def step_autonomous_task(
         denied_reason=canvas_ctx.model_denied_reason,
         denied_message=canvas_ctx.model_denied_message,
     )
-
     existing_steps = await _load_task_steps(db, task.id)
     completed_steps = [s for s in existing_steps if s.status == AnalysisAutonomousStepStatus.COMPLETED.value]
+    _assert_working_plan_columns_still_authorized(task.working_plan_json, canvas_ctx)
+    prior_used_model_levels = _collect_completed_step_model_requirements(completed_steps)
+    await _assert_used_models_still_authorized(
+        platform,
+        tenant_id=ctx.tenant_id,
+        used_model_levels=prior_used_model_levels,
+    )
     next_step_no = (max((int(s.step_no) for s in existing_steps), default=0)) + 1
 
     effective_max_steps = min(int(task.max_steps), limits.max_steps_limit)
@@ -6642,6 +6942,7 @@ async def step_autonomous_task(
         expected_canvas_version=expected_base_canvas_version,
         expected_evidence_freshness_sha256=phase1_freshness_sha256 if phase1_used_evidence else None,
         evidence_earliest_expires_at=earliest_evidence_expires_at if phase1_used_evidence else None,
+        prior_used_model_levels=prior_used_model_levels,
     )
 
     # --- Phase 2.5：无行锁状态下应用候选工作副本改动并经既有隔离分析引擎实际执行目标节点 ---
@@ -6667,11 +6968,21 @@ async def step_autonomous_task(
         existing_param_names=existing_param_names,
     )
     raw_added_node_id = evidence.get("added_node_id")
-    # 记录本步实际生效的模型访问档位、数据范围类型与样本/越档停档局限说明
-    evidence["effective_model_access_level"] = (
-        decision_result.effective_model_access_level or decision_context.effective_level
-    )
+    # 记录本步实际生效的模型访问档位、实际外发涉及的档位集合、数据范围类型、策略/新鲜度基线与局限说明
+    step_effective_level = decision_result.effective_model_access_level or decision_context.effective_level
+    evidence["effective_model_access_level"] = step_effective_level
+    step_used_tiers: list[str] = [step_effective_level]
+    if step_effective_level != DatasetModelAccessLevel.SUMMARY.value and any(
+        ev.scope_kind == "full" or bool(ev.groups) or ev.row_count is not None or ev.row_delta is not None
+        for ev in decision_context.execution_evidence
+    ):
+        step_used_tiers.append(DatasetModelAccessLevel.SUMMARY.value)
+    evidence["used_model_access_levels"] = step_used_tiers
     evidence["data_scope_kind"] = codebook.actual_data_scope_kind
+    if phase1_auth_scope_sha256 is not None:
+        evidence["step_auth_scope_sha256"] = phase1_auth_scope_sha256
+    if phase1_freshness_sha256 is not None:
+        evidence["step_freshness_sha256"] = phase1_freshness_sha256
     if codebook.sample_limitation:
         evidence["sample_limitation"] = codebook.sample_limitation
     if codebook.tier_downgrade_limitation:
@@ -7018,6 +7329,15 @@ async def resume_autonomous_task(
         denied_reason=canvas_ctx.model_denied_reason,
         denied_message=canvas_ctx.model_denied_message,
     )
+    steps = await _load_task_steps(db, task.id)
+    completed_steps = [s for s in steps if s.status == AnalysisAutonomousStepStatus.COMPLETED.value]
+    _assert_working_plan_columns_still_authorized(task.working_plan_json, canvas_ctx)
+    await _assert_used_models_still_authorized(
+        platform,
+        tenant_id=ctx.tenant_id,
+        used_model_levels=_collect_completed_step_model_requirements(completed_steps),
+    )
+    _assert_task_baseline_still_valid_for_resume_or_apply(completed_steps, canvas_ctx)
 
     effective_max_steps = min(int(task.max_steps), limits.max_steps_limit)
     effective_token_budget = min(int(task.token_budget), limits.token_budget_limit)
@@ -7056,7 +7376,6 @@ async def resume_autonomous_task(
         task=task,
         operation="resume",
     )
-    steps = await _load_task_steps(db, task.id)
     item = _serialize_task(
         task,
         steps=steps,
@@ -7244,6 +7563,24 @@ async def apply_task_to_draft(
         raise AppError(ErrorCode.PERMISSION_DENIED, "已归档项目不可将自主探索结果写入个人草稿")
     if not canvas_ctx.can_edit_canvas:
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权编辑该画布，无法将探索工作副本写入个人草稿")
+    _assert_model_ceiling_allows_exploration(
+        canvas_ctx.model_access_level_ceiling,
+        denied_reason=canvas_ctx.model_denied_reason,
+        denied_message=canvas_ctx.model_denied_message,
+    )
+    _assert_working_plan_columns_still_authorized(task.working_plan_json, canvas_ctx)
+    steps = await _load_task_steps(db, task.id)
+    completed_steps = [s for s in steps if s.status == AnalysisAutonomousStepStatus.COMPLETED.value]
+    await _assert_used_models_still_authorized(
+        platform,
+        tenant_id=ctx.tenant_id,
+        used_model_levels=_collect_completed_step_model_requirements(completed_steps),
+    )
+    _assert_task_canvas_version_current(
+        live_canvas_version=canvas_ctx.canvas_version,
+        base_canvas_version=int(task.base_canvas_version),
+    )
+    _assert_task_baseline_still_valid_for_resume_or_apply(completed_steps, canvas_ctx)
 
     req = payload if payload is not None else p3.ApplyAutonomousDraftRequest()
     # 行锁正式画布并重载最新版本号，消除并发保存画布与写入个人草稿之间的 TOCTOU 窗口。
@@ -7333,12 +7670,7 @@ async def apply_task_to_draft(
             },
         )
 
-    steps = await _load_task_steps(db, task.id)
-    active_step_evidences = [
-        s.evidence_json
-        for s in steps
-        if s.status == AnalysisAutonomousStepStatus.COMPLETED.value and isinstance(s.evidence_json, dict)
-    ]
+    active_step_evidences = [s.evidence_json for s in completed_steps if isinstance(s.evidence_json, dict)]
     parameters, _ = _collect_working_plan_parameters(
         locked_canvas.parameters or [],
         active_step_evidences,
@@ -7675,10 +8007,14 @@ async def generate_proactive_insights(
         existing_param_names={p.name for p in proactive_existing_params},
     )
     proactive_added_id = evidence.get("added_node_id")
-    evidence["effective_model_access_level"] = (
-        decision_result.effective_model_access_level or decision_context.effective_level
-    )
+    proactive_effective_level = decision_result.effective_model_access_level or decision_context.effective_level
+    evidence["effective_model_access_level"] = proactive_effective_level
+    evidence["used_model_access_levels"] = [proactive_effective_level]
     evidence["data_scope_kind"] = codebook.actual_data_scope_kind
+    if canvas_ctx.auth_scope_sha256 is not None:
+        evidence["step_auth_scope_sha256"] = canvas_ctx.auth_scope_sha256
+    if canvas_ctx.evidence_freshness_sha256 is not None:
+        evidence["step_freshness_sha256"] = canvas_ctx.evidence_freshness_sha256
     if codebook.sample_limitation:
         evidence["sample_limitation"] = codebook.sample_limitation
     if codebook.tier_downgrade_limitation:
@@ -8246,6 +8582,14 @@ async def prepare_autonomous_task_stream(
         denied_reason=canvas_ctx.model_denied_reason,
         denied_message=canvas_ctx.model_denied_message,
     )
+    steps = await _load_task_steps(db, task.id)
+    completed_steps = [s for s in steps if s.status == AnalysisAutonomousStepStatus.COMPLETED.value]
+    _assert_working_plan_columns_still_authorized(task.working_plan_json, canvas_ctx)
+    await _assert_used_models_still_authorized(
+        platform,
+        tenant_id=ctx.tenant_id,
+        used_model_levels=_collect_completed_step_model_requirements(completed_steps),
+    )
 
     effective_max_steps = min(int(task.max_steps), limits.max_steps_limit)
     effective_token_budget = min(int(task.token_budget), limits.token_budget_limit)
@@ -8279,7 +8623,6 @@ async def prepare_autonomous_task_stream(
             },
         )
 
-    steps = await _load_task_steps(db, task.id)
     snapshot = _serialize_task(
         task,
         steps=steps,

@@ -674,8 +674,9 @@ class GatewayModel(Model):
             return
         await self.analysis.check()
         if self.analysis.authorize_target is not None:
-            # 每次重验前先将档位重置为 none，防止备选模型重验被拒时审计残留主模型的旧档位。
+            # 每次重验前先将档位与已用模型重置，防止备选模型重验被拒时审计残留主模型的旧状态。
             self.analysis.effective_model_access_level = None
+            self.analysis.used_model_id = None
             self.analysis.audit["effective_model_access_level"] = "none"
             effective_level, used_model_id = await self.analysis.authorize_target(
                 target.model_id,

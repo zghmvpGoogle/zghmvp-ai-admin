@@ -258,8 +258,22 @@ _PASSTHROUGH_ANALYSIS_ERROR_REASONS = frozenset(
     {
         "model_access_denied",
         "fallback_model_tier_insufficient",
+        "fallback_model_not_authorized",
         "tenant_tier_not_allowed",
         "fallback_tenant_tier_not_allowed",
+    }
+)
+
+_PASSTHROUGH_ANALYSIS_ERROR_CODES = frozenset(
+    {
+        ErrorCode.PLAN_LIMIT_EXCEEDED,
+        ErrorCode.AUTH_REQUIRED,
+        ErrorCode.AUTH_SESSION_REVOKED,
+        ErrorCode.AUTH_SESSION_STALE,
+        ErrorCode.TENANT_SELECTION_REQUIRED,
+        ErrorCode.PASSWORD_CHANGE_REQUIRED,
+        ErrorCode.TENANT_UNAVAILABLE,
+        ErrorCode.OBJECT_VERSION_CONFLICT,
     }
 )
 
@@ -272,7 +286,7 @@ def _safe_analysis_error_payload(event: BaseChunk) -> AiErrorPayload:
             parsed = None
         if parsed is not None:
             reason = parsed.detail.get("reason") if isinstance(parsed.detail, dict) else None
-            if parsed.code is ErrorCode.PLAN_LIMIT_EXCEEDED or (
+            if parsed.code in _PASSTHROUGH_ANALYSIS_ERROR_CODES or (
                 parsed.code is ErrorCode.PERMISSION_DENIED and reason in _PASSTHROUGH_ANALYSIS_ERROR_REASONS
             ):
                 return parsed

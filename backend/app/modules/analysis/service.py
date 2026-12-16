@@ -2251,10 +2251,17 @@ async def _run(
             f"{lookup_key[0]}:{lookup_key[1]}": compute_frame_sha256(lookup_frame)
             for lookup_key, lookup_frame in sorted(org_lookups.items())
         }
+        cache_policy_digest, _, _, _, _, _ = await _collect_evidence_policy_scope(
+            ctx,
+            db,
+            dataset_ids=plan.dataset_ids,
+            project_id=project_id,
+        )
         cache_scope_sig = compute_scope_signature_sha256(
             {
                 "employee_id": str(ctx.employee_id),
                 "auth_policy_revision": ctx.grants.policy_version,
+                "policy_scope_digest": cache_policy_digest,
                 "project_id": str(project_id) if project_id is not None else None,
                 "dataset_versions": {str(k): v for k, v in sorted(live_dataset_versions.items())},
                 "input_versions": {str(k): v for k, v in sorted(live_input_versions.items())},
