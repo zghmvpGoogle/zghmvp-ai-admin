@@ -9,11 +9,11 @@ import hashlib
 import hmac
 import logging
 import math
-from collections.abc import AsyncIterable, Iterable, Iterator, Sequence
+from collections.abc import AsyncIterable, Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import BinaryIO, Final, Literal
+from typing import Any, BinaryIO, Final, Literal
 from uuid import UUID, uuid4
 from weakref import WeakKeyDictionary
 
@@ -574,36 +574,27 @@ async def get_file_sizes_by_ids(
     return {file_id: int(size_bytes) for file_id, size_bytes in rows}
 
 
-# 不注册为 AI 工具：流式分块校验已绑定文件的 SHA-256 并返回受控只读路径，供外存/惰性 Parquet 扫描调用。
-async def verify_and_resolve_bound_file_path(
-    tenant_session: AsyncSession,
+def _verify_bound_file_sync(
     *,
-    tenant_id: UUID,
-    file_id: UUID,
-    object_type: str,
-    object_id: str,
     storage_root: Path,
-    expected_sha256: str | None = None,
+    namespace: StorageNamespace,
+    storage_key: str,
+    file_id: UUID,
+    expected_sf_sha256: str,
+    expected_sha256: str | None,
+    check_cancelled: Callable[[], None] | None,
 ) -> VerifiedBoundFile:
-    """按租户命名空间流式分块核验已绑定文件的 SHA-256（恒定内存占用，不整文件载入内存）并返回非符号链接路径。"""
     import os
 
-    sf = await tenant_session.get(StoredFile, file_id)
-    if (
-        sf is None
-        or sf.status != FileStatus.BOUND.value
-        or sf.bound_object_type != object_type
-        or sf.bound_object_id != object_id
-    ):
-        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定文件存储状态异常")
-    namespace = StorageNamespace.tenant(tenant_id)
-    resolved_path = resolve_storage_path(storage_root, namespace, sf.storage_key, file_id=sf.id)
+    resolved_path = resolve_storage_path(storage_root, namespace, storage_key, file_id=file_id)
     hasher = hashlib.sha256()
     total_size = 0
     try:
-        with open_file_nofollow(storage_root, namespace, sf.storage_key, file_id=sf.id) as handle:
+        with open_file_nofollow(storage_root, namespace, storage_key, file_id=file_id) as handle:
             st = os.fstat(handle.fileno())
             while True:
+                if check_cancelled is not None:
+                    check_cancelled()
                 chunk = handle.read(1024 * 1024)
                 if not chunk:
                     break
@@ -613,7 +604,7 @@ async def verify_and_resolve_bound_file_path(
         raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件不可读，请联系管理员") from None
 
     digest = hasher.hexdigest()
-    if not hmac.compare_digest(digest, sf.sha256):
+    if not hmac.compare_digest(digest, expected_sf_sha256):
         raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件完整性校验失败")
     if expected_sha256 is not None and not hmac.compare_digest(digest, expected_sha256):
         raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件完整性校验失败")
@@ -631,13 +622,53 @@ async def verify_and_resolve_bound_file_path(
         raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件在校验期间发生变更")
 
     return VerifiedBoundFile(
-        file_id=sf.id,
+        file_id=file_id,
         path=resolved_path,
         sha256=digest,
         size_bytes=total_size,
         device=st.st_dev,
         inode=st.st_ino,
     )
+
+
+# 不注册为 AI 工具：流式分块校验已绑定文件的 SHA-256 并返回受控只读路径，供外存/惰性 Parquet 扫描调用。
+async def verify_and_resolve_bound_file_path(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    file_id: UUID,
+    object_type: str,
+    object_id: str,
+    storage_root: Path,
+    expected_sha256: str | None = None,
+    check_cancelled: Callable[[], None] | None = None,
+    run_sync: Callable[[Callable[[], Any]], Awaitable[Any]] | None = None,
+) -> VerifiedBoundFile:
+    """在独立工作线程中按租户命名空间流式分块核验已绑定文件 SHA-256（不阻塞事件循环）并返回非符号链接路径。"""
+    sf = await tenant_session.get(StoredFile, file_id)
+    if (
+        sf is None
+        or sf.status != FileStatus.BOUND.value
+        or sf.bound_object_type != object_type
+        or sf.bound_object_id != object_id
+    ):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定文件存储状态异常")
+    namespace = StorageNamespace.tenant(tenant_id)
+
+    def _work() -> VerifiedBoundFile:
+        return _verify_bound_file_sync(
+            storage_root=storage_root,
+            namespace=namespace,
+            storage_key=sf.storage_key,
+            file_id=sf.id,
+            expected_sf_sha256=sf.sha256,
+            expected_sha256=expected_sha256,
+            check_cancelled=check_cancelled,
+        )
+
+    if run_sync is not None:
+        return await run_sync(_work)
+    return await asyncio.to_thread(_work)
 
 
 # 不注册为 AI 工具：读取已绑定对象原始字节仅供持久文件数据集等受控业务服务内部调用。

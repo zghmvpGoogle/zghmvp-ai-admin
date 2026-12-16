@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import polars as pl
@@ -95,8 +98,12 @@ async def resolve_derived_dataset_parquet_source(
     dataset: AnalysisDataset,
     settings: Settings,
     max_rows: int,
+    check_cancelled: Callable[[], None] | None = None,
+    run_sync: Callable[[Callable[[], Any]], Awaitable[Any]] | None = None,
 ) -> tuple[Path, pl.Schema, int]:
     """重验自身与上游血缘权限并流式核验 SHA-256 后，返回派生快照受控只读 Parquet 路径、结构与行数。"""
+    if check_cancelled is not None:
+        check_cancelled()
     binding, snapshot = await _authorize_derived_snapshot(ctx, db, dataset=dataset, structure_only=False)
     verified = await files_service.verify_and_resolve_bound_file_path(
         db,
@@ -106,15 +113,24 @@ async def resolve_derived_dataset_parquet_source(
         object_id=str(dataset.id),
         storage_root=settings.file_storage_root,
         expected_sha256=snapshot.source_sha256,
+        check_cancelled=check_cancelled,
+        run_sync=run_sync,
     )
     canonical_cols = list(binding.columns)
-    try:
+
+    def _inspect_parquet() -> tuple[pl.Schema, int]:
         lf = pl.scan_parquet(verified.path)
         raw_schema = lf.collect_schema()
         missing_cols = [col for col in canonical_cols if col not in raw_schema]
         if missing_cols:
             raise AppError(ErrorCode.INTERNAL_ERROR, "派生数据集快照列结构与定义不一致")
-        row_count = int(lf.select(pl.len()).collect().item())
+        rc = int(lf.select(pl.len()).collect().item())
+        return pl.Schema({col: raw_schema[col] for col in canonical_cols}), rc
+
+    try:
+        selected_schema, row_count = await (
+            run_sync(_inspect_parquet) if run_sync is not None else asyncio.to_thread(_inspect_parquet)
+        )
     except AppError:
         raise
     except pl.exceptions.PolarsError as exc:
@@ -122,7 +138,6 @@ async def resolve_derived_dataset_parquet_source(
 
     if row_count > max_rows:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "派生数据集超过分析输入行数上限")
-    selected_schema = pl.Schema({col: raw_schema[col] for col in canonical_cols})
     return verified.path, selected_schema, row_count
 
 

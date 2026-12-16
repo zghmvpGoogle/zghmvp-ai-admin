@@ -11,12 +11,16 @@ def main() -> None:
 
     from app.engine.analytics.isolation import Exit, IsolationError, LimitExceeded, restrict
 
+    ooc_error_type: type[Exception] | None = None
     if sys.argv[1] == "python":
         from app.engine.analytics.python_sandbox import worker
     elif sys.argv[1] == "excel":
         from app.engine.analytics.excel import worker
     elif sys.argv[1] == "plan":
         from app.engine.analytics.isolated_plan import worker
+    elif sys.argv[1] == "plan_ooc":
+        from app.engine.analytics.isolated_plan import worker_ooc as worker
+        from app.engine.analytics.out_of_core import OutOfCoreError as ooc_error_type
     else:
         raise ValueError("未知计算类型")
     pipe = restrict()
@@ -29,7 +33,11 @@ def main() -> None:
         os._exit(Exit.LIMIT)
     except PermissionError, IsolationError:
         os._exit(Exit.ISOLATION)
-    except ValueError, TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
+    except ValueError as exc:
+        if ooc_error_type is not None and isinstance(exc, ooc_error_type):
+            os._exit(Exit.ISOLATION if getattr(exc, "code", None) == "sandbox_violation" else Exit.INVALID)
+        os._exit(Exit.INVALID)
+    except TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
         os._exit(Exit.INVALID)
     except Exception:
         os._exit(Exit.FAILED)

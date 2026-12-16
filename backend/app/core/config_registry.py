@@ -39,6 +39,7 @@ ANALYSIS_TIMEOUT_SECONDS_KEY: Final[str] = "analysis.timeout_seconds"
 ANALYSIS_SOURCE_MAX_ROWS_KEY: Final[str] = "analysis.source_max_rows"
 ANALYSIS_MAX_ROWS_KEY: Final[str] = "analysis.max_rows"
 ANALYSIS_MEMORY_MB_KEY: Final[str] = "analysis.memory_mb"
+ANALYSIS_SPILL_MAX_MB_KEY: Final[str] = "analysis.spill_max_mb"
 ANALYSIS_THREADS_KEY: Final[str] = "analysis.threads"
 ANALYSIS_PER_USER_KEY: Final[str] = "analysis.concurrent_per_user"
 ANALYSIS_PER_TENANT_KEY: Final[str] = "analysis.concurrent_per_tenant"
@@ -1397,7 +1398,7 @@ for _default_declaration in (
         effect=ConfigEffect.IMMEDIATE,
         unit=ConfigUnit.SECONDS,
         minimum=1,
-        maximum=60,
+        maximum=300,
     ),
     ConfigDeclaration(
         name=ANALYSIS_SOURCE_MAX_ROWS_KEY,
@@ -1411,7 +1412,7 @@ for _default_declaration in (
         effect=ConfigEffect.IMMEDIATE,
         unit=ConfigUnit.ROWS,
         minimum=1,
-        maximum=500000,
+        maximum=10000000,
     ),
     ConfigDeclaration(
         name=ANALYSIS_MAX_ROWS_KEY,
@@ -1440,6 +1441,20 @@ for _default_declaration in (
         unit=ConfigUnit.MB,
         minimum=64,
         maximum=1024,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_SPILL_MAX_MB_KEY,
+        title="分析外存溢盘上限",
+        description="单次外存分析作业独占临时目录允许使用的磁盘空间上限，租户只能收紧",
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=2048,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MB,
+        minimum=32,
+        maximum=16384,
     ),
     *(
         ConfigDeclaration(

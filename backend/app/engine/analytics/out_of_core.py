@@ -243,9 +243,32 @@ class OutOfCoreWorkspace:
         raw_job = (job_id or uuid4().hex[:12]).strip()
         self.job_id = raw_job if _SAFE_SEGMENT_RE.fullmatch(raw_job) else uuid4().hex[:12]
         self._root: Path | None = None
+        self._owned = True
         self._closed = False
         self.peak_disk_bytes = 0
         self.peak_spill_bytes = 0
+
+    @classmethod
+    def attach(cls, root: Path, config: OutOfCoreConfig) -> OutOfCoreWorkspace:
+        """在隔离工作进程中挂载父进程已创建的独占作业目录（子进程不销毁根目录，由父进程统一清理）。"""
+        if root.is_symlink():
+            raise OutOfCoreError("sandbox_violation", "外存工作目录禁止为符号链接")
+        resolved = root.resolve(strict=True)
+        if resolved.is_symlink() or not resolved.is_dir():
+            raise OutOfCoreError("sandbox_violation", "外存工作目录无效")
+        for sub_name in ("inputs", "spill", "outputs"):
+            sub = resolved / sub_name
+            if sub.is_symlink() or not sub.is_dir():
+                raise OutOfCoreError("sandbox_violation", f"外存工作子目录缺失或非法：{sub_name}")
+        ws = cls(config, job_id="attached")
+        ws._root = resolved
+        ws._owned = False
+        ws._closed = False
+        return ws
+
+    @property
+    def is_closed(self) -> bool:
+        return self._closed or self._root is None
 
     def __enter__(self) -> OutOfCoreWorkspace:
         parent = str(self._base_dir.resolve()) if self._base_dir is not None else None
@@ -395,7 +418,7 @@ class OutOfCoreWorkspace:
         if root is None:
             return
         self._root = None
-        if root.exists():
+        if self._owned and root.exists():
             shutil.rmtree(root, ignore_errors=False)
 
 
@@ -1436,6 +1459,8 @@ def execute_out_of_core_plan(
     port: str | None = None,
     full_target_rows: bool = False,
     check_cancelled: Callable[[], None] | None = None,
+    on_node_start: Callable[[Node], None] | None = None,
+    on_port_output: Callable[[Node, str, OutOfCorePortOutput], None] | None = None,
 ) -> OutOfCorePlanResult:
     """在受控外存工作空间内按拓扑序执行分析计划（支持多分支共享外存中间结果与自动溢盘）。"""
     # 1. 硬守护临时上传表格零落盘红线：任何 ExcelNode 或 local_excel 立即在写盘前拒绝
@@ -1481,6 +1506,8 @@ def execute_out_of_core_plan(
                     check_cancelled()
                 if monotonic() >= deadline:
                     raise TimeoutError("分析外存计算超时")
+                if on_node_start is not None:
+                    on_node_start(node)
 
                 for out_port in _needed_ports(node, graph, port):
                     step_seq += 1
@@ -1576,7 +1603,7 @@ def execute_out_of_core_plan(
                     frame = pl.DataFrame(
                         con.sql(f"SELECT {pub_sql} FROM {_quote_ident(meta.view_name)} LIMIT {fetch_limit}")
                     )
-                    outputs[(node.id, out_port)] = OutOfCorePortOutput(
+                    port_output = OutOfCorePortOutput(
                         frame=frame,
                         grouped=meta.grouped,
                         row_count=total_rows,
@@ -1586,6 +1613,9 @@ def execute_out_of_core_plan(
                         restricted=meta.restricted,
                         schema_only=suppress_restricted_detail,
                     )
+                    outputs[(node.id, out_port)] = port_output
+                    if on_port_output is not None:
+                        on_port_output(node, out_port, port_output)
         except duckdb.InterruptException:
             raise TimeoutError("分析外存计算超时") from None
         except duckdb.OutOfMemoryException:

@@ -1,6 +1,7 @@
 """跨 Web 进程共享名额和状态。仅发起人能查询或取消，不缓存分析结果。"""
 
 import asyncio
+import threading
 from collections.abc import Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
@@ -10,7 +11,7 @@ from types import TracebackType
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
@@ -245,6 +246,55 @@ class RunTracker:
             await self.db.rollback()
         if self.stream:
             self.stream.flush()
+
+    async def is_cancel_requested_live(self) -> bool:
+        """在不破坏当前只读快照事务的前提下，通过同租户连接池独立短连接实时探测取消标记与自主任务状态。"""
+        bind = self.db.bind
+        engine: AsyncEngine | None = (
+            bind if isinstance(bind, AsyncEngine) else bind.engine if isinstance(bind, AsyncConnection) else None
+        )
+        if engine is None:
+            return False
+        account_id = self.ctx.require_human_account_id()
+        active = (*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
+        async with engine.connect() as conn:
+            cancelled = await conn.scalar(sa.select(AnalysisRun.cancel_requested).where(*active))
+            if cancelled is not False:
+                return True
+            if self.autonomous_task_id is not None:
+                task_status = await conn.scalar(
+                    sa.select(AnalysisAutonomousTask.status).where(
+                        AnalysisAutonomousTask.id == self.autonomous_task_id,
+                        AnalysisAutonomousTask.owner_account_id == account_id,
+                        AnalysisAutonomousTask.owner_employee_id == self.ctx.employee_id,
+                    )
+                )
+                if task_status != AnalysisAutonomousStatus.RUNNING.value:
+                    return True
+        return False
+
+    async def run_cancellable[T](self, work: Callable[[Callable[[], None]], T]) -> T:
+        """在父进程分批准备（外存落盘、流式验签、只读 PG 游标抽数）期间支持实时取消与安全收尾。"""
+        if await self.is_cancel_requested_live():
+            raise Cancelled
+        cancel_event = threading.Event()
+
+        def _check_cancelled() -> None:
+            if cancel_event.is_set():
+                raise Cancelled
+
+        task = asyncio.create_task(asyncio.to_thread(work, _check_cancelled))
+        try:
+            while not task.done():
+                await asyncio.wait([task], timeout=0.08)
+                if not task.done() and await self.is_cancel_requested_live():
+                    cancel_event.set()
+                    raise Cancelled
+            return task.result()
+        finally:
+            if not task.done():
+                cancel_event.set()
+                await asyncio.gather(task, return_exceptions=True)
 
     async def supervise[T](self, job: Job, work: Callable[[Progress], T]) -> T:
         await self.checkpoint()
