@@ -6,6 +6,7 @@
  */
 import type { NodeEvidenceExecutionMode } from './nodeEvidenceExecutionMode';
 import type { NodeEvidenceInputRowCounts } from './nodeEvidenceInputRowCounts';
+import type { NodeEvidenceRuleVersions } from './nodeEvidenceRuleVersions';
 import type { SourceVersionRef } from './sourceVersionRef';
 
 /**
@@ -25,4 +26,7 @@ export interface NodeEvidence {
   truncated?: boolean;
   source_versions?: SourceVersionRef[];
   formula_or_metric_summary?: string[];
+  plan_digest?: string | null;
+  canvas_version?: number | null;
+  rule_versions?: NodeEvidenceRuleVersions;
 }

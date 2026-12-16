@@ -431,6 +431,8 @@ class AutonomousDecisionTurn:
             "payload_bytes": len((prompt.instructions + body).encode("utf-8")) + _STATIC_DECISION_SCHEMA_BYTES,
             "catalog_count": len(validated.sources),
             "fact_count": len(validated.execution_evidence),
+            "group_count": sum(len(ev.groups) for ev in validated.execution_evidence if not ev.suppressed),
+            "sample_row_count": sum(len(ev.sample_rows) for ev in validated.execution_evidence if not ev.suppressed),
             "issue_count": int(fragments[-1].get("source") == "issue_code"),
         }
         messages: list[ModelMessage] = [

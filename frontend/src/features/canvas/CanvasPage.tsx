@@ -113,6 +113,7 @@ import { VersionHistoryDrawer } from './VersionHistoryDrawer'
 
 const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
 const AutonomousExploreDrawer = lazy(() => import('./AutonomousExploreDrawer'))
+const ModelAccessRecordsModal = lazy(() => import('./ModelAccessRecordsModal'))
 const CollabPresenceBar = lazy(() => import('./CollabPresenceBar').then((m) => ({ default: m.CollabPresenceBar })))
 const CanvasConflictMergeModal = lazy(() => import('./CanvasConflictMergeModal'))
 const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
@@ -269,6 +270,11 @@ export function CanvasPage({
   const [liveMessage, setLiveMessage] = useState('')
   const [toastMessage, setToastMessage] = useState('')
   const [modal, show] = useState<ModalState | null>(null)
+  const [modelAccessModal, setModelAccessModal] = useState<{
+    canvasId?: string
+    taskId?: string
+    conversationId?: string
+  } | null>(null)
   const narrow = useRef<boolean | undefined>(undefined)
   const wideForInspector = useRef<boolean | undefined>(undefined)
 
@@ -726,6 +732,26 @@ export function CanvasPage({
   )
 
   const savedNodeIds = useMemo(() => new Set(saved?.definition.nodes.map((n) => n.id) ?? []), [saved])
+  const currentNodeIds = useMemo(() => new Set(plan.nodes.map((n) => n.id)), [plan.nodes])
+  const currentFormalPlanDigest = useMemo(() => {
+    if (dirty || lastRun?.state !== 'succeeded' || lastRun.candidate) return null
+    for (const res of Object.values(results)) {
+      const digest = (res as { node_evidence?: { plan_digest?: string | null } } | undefined)?.node_evidence
+        ?.plan_digest
+      if (typeof digest === 'string' && digest.length > 0) return digest
+    }
+    return null
+  }, [dirty, lastRun, results])
+  const openModelAccessRecords = useCallback(
+    (opts?: { taskId?: string; conversationId?: string }) => {
+      setModelAccessModal({
+        canvasId: saved?.id,
+        taskId: opts?.taskId,
+        conversationId: opts?.conversationId,
+      })
+    },
+    [saved?.id],
+  )
   const headerNodeNames = useMemo(
     () => new Map(plan.nodes.map((n) => [n.id, nodeDisplayName(plan, n.id, specs)])),
     [plan, specs],
@@ -763,7 +789,27 @@ export function CanvasPage({
     [inspectorOpen, inspectorTab, toggleAiTab],
   )
 
-  useAnalysisBinding(tenant, saved?.id, bindingEvidence, bindingEditor, bindingContext, locateNode, aiControls)
+  const lineageContext = useMemo(
+    () => ({
+      currentPlanDigest: currentFormalPlanDigest,
+      savedCanvasVersion: saved?.version ?? null,
+      isDraftDirty: dirty,
+      canvasNodeIds: currentNodeIds,
+      onOpenModelAccessRecords: openModelAccessRecords,
+    }),
+    [currentFormalPlanDigest, saved?.version, dirty, currentNodeIds, openModelAccessRecords],
+  )
+
+  useAnalysisBinding(
+    tenant,
+    saved?.id,
+    bindingEvidence,
+    bindingEditor,
+    bindingContext,
+    locateNode,
+    aiControls,
+    lineageContext,
+  )
 
   const error = formatAnalysisActionError(action.error, planSafe ? plan : undefined, catalog)
   const conflictKind = action.error instanceof ApiError ? action.error.detail?.conflict_kind : undefined
@@ -1790,6 +1836,13 @@ export function CanvasPage({
               }
             : undefined
         }
+        onOpenModelAccessRecords={
+          saved && !comparison && !session?.support
+            ? () => {
+                openModelAccessRecords()
+              }
+            : undefined
+        }
         commands={commands}
         onToggleLibrary={commands.toggleLibrary.run}
         onToggleInspector={commands.toggleInspector.run}
@@ -2488,6 +2541,15 @@ export function CanvasPage({
                   tenant={tenant}
                   canExecute={execute}
                   canApplyDraft={editable && !busy}
+                  onLocateNode={locateNode}
+                  currentPlanDigest={currentFormalPlanDigest}
+                  savedCanvasVersion={saved.version}
+                  isDraftDirty={dirty}
+                  canvasNodeIds={currentNodeIds}
+                  isWorkingPlanPreview={showAutonomousCanvasPreview}
+                  previewTaskId={showAutonomousCanvasPreview ? (autonomousLive?.task.id ?? null) : null}
+                  previewWorkingPlanJson={showAutonomousCanvasPreview ? autonomousLive?.task.working_plan_json : null}
+                  onOpenModelAccessRecords={openModelAccessRecords}
                   onPreviewStateChange={setAutonomousLive}
                   onAppliedDraft={async () => {
                     await load(saved.id, false, false, { readDraft: true })
@@ -3021,6 +3083,23 @@ export function CanvasPage({
             canSubmit={editable && manage}
             onClose={() => {
               show(null)
+            }}
+          />
+        </Suspense>
+      )}
+      {modelAccessModal && (
+        <Suspense fallback={null}>
+          <ModelAccessRecordsModal
+            key={`${tenant}:${accountId ?? ''}:${session?.employee?.employee_id ?? ''}:${String(sessionVersion)}:${modelAccessModal.canvasId ?? ''}:${modelAccessModal.taskId ?? ''}:${modelAccessModal.conversationId ?? ''}`}
+            isOpen
+            tenant={tenant}
+            actorKey={`${accountId ?? ''}:${session?.employee?.employee_id ?? ''}:${String(sessionVersion)}`}
+            canvasId={modelAccessModal.canvasId ?? saved?.id}
+            canvasName={saved?.name}
+            taskId={modelAccessModal.taskId}
+            conversationId={modelAccessModal.conversationId}
+            onClose={() => {
+              setModelAccessModal(null)
             }}
           />
         </Suspense>

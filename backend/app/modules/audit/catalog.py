@@ -705,6 +705,12 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "max_analysis_schedules": "最大后台调度任务数上限",
         "max_analysis_share_links": "最大有效外链数上限",
         "analysis_history_retention_days": "分析历史版本留存天数",
+        "access_scope": "模型访问子场景",
+        "group_count": "外发汇总分组数",
+        "sample_row_count": "外发样本或明细分片行数",
+        "recheck_result": "发送前重验与拦截结果",
+        "denied_reason": "拒绝或拦截原因码",
+        "dispatched_to_provider": "是否已实际外发至模型供应商",
     }
 )
 

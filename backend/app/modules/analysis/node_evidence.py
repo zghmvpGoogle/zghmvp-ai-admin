@@ -1,10 +1,14 @@
 """纯函数式节点结构化计算依据构造器（严格不含任何业务原始行数据，不单独注册 AI 工具）。"""
 
+import hashlib
+import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 from uuid import UUID
 
+from app.ai.protocol import CalculationEvidenceRef, CalculationSourceVersionRef
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.ml_ops import (
     AnomalyDetectNode,
@@ -37,7 +41,7 @@ from app.engine.analytics.nodes import (
     UnionNode,
     WindowStatsNode,
 )
-from app.engine.analytics.plan import Edge, State, digest, summarize_subflow_steps
+from app.engine.analytics.plan import Edge, Plan, State, digest, summarize_subflow_steps
 from app.engine.analytics.processing import (
     CleanNode,
     ConvertNode,
@@ -151,6 +155,214 @@ class EvidenceContext:
     source_refs: Mapping[UUID, SourceVersionRef] = field(default_factory=dict)
     sample_size: int | None = None
     source_full_counts: Mapping[UUID, int] = field(default_factory=dict)
+    canvas_version: int | None = None
+    plan_digest: str | None = None
+    rule_versions: Mapping[UUID, int] = field(default_factory=dict)
+
+
+def compute_plan_digest(plan: Plan) -> str:
+    """对分析画布或工作副本规范化定义计算确定性 SHA-256 摘要（防同名草稿节点错位）。"""
+    canonical = json.dumps(plan.model_dump(mode="json"), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _collect_ancestor_ports(graph: PlanGraph, target_node_id: str, target_port: str) -> dict[str, list[str]]:
+    """沿真实边 (edge.source, edge.source_port) 逆向追溯目标端口依赖的全部上游节点及其真实输出端口集合。"""
+    ports_by_node: dict[str, list[str]] = {target_node_id: [target_port]}
+    visited_nodes: set[str] = set()
+    stack: list[str] = [target_node_id]
+    while stack:
+        current = stack.pop()
+        if current in visited_nodes:
+            continue
+        visited_nodes.add(current)
+        for edge in graph.inputs.get(current, ()):
+            bucket = ports_by_node.setdefault(edge.source, [])
+            if edge.source_port not in bucket:
+                bucket.append(edge.source_port)
+            stack.append(edge.source)
+    return ports_by_node
+
+
+def trace_rule_versions(
+    graph: PlanGraph,
+    node: Node,
+    resolved_rule_versions: Mapping[UUID, int] | None = None,
+    *,
+    port: str = "output",
+) -> dict[str, int | None]:
+    """按上游血缘追溯本节点实际使用的标准化规则集版本映射（有锁定/执行版本记整数，无依据记 None 表示未锁定）。"""
+    ancestor_ports = _collect_ancestor_ports(graph, node.id, port)
+    versions: dict[str, int | None] = {}
+    resolved_map = resolved_rule_versions or {}
+    for candidate in graph.order:
+        if candidate.id not in ancestor_ports:
+            continue
+        if isinstance(candidate, StandardizeNode) and candidate.config.rule_set_id is not None:
+            rid = candidate.config.rule_set_id
+            # 执行器严格运行节点锁定的 rule_version；若未锁定再查运行期解析值；两者均无则诚实记 None（未锁定）
+            ver: int | None = (
+                int(candidate.config.rule_version)
+                if candidate.config.rule_version is not None
+                else (int(resolved_map[rid]) if rid in resolved_map else None)
+            )
+            versions[str(rid)] = ver
+        elif isinstance(candidate, SubflowNode):
+            for sub_node in candidate.config.steps:
+                if not isinstance(sub_node, dict) or sub_node.get("type") != "standardize":
+                    continue
+                sub_cfg = sub_node.get("config")
+                if not isinstance(sub_cfg, dict):
+                    continue
+                raw_rid = sub_cfg.get("rule_set_id")
+                if isinstance(raw_rid, str) and raw_rid:
+                    try:
+                        rid_uuid = UUID(raw_rid)
+                    except ValueError:
+                        continue
+                    raw_ver = sub_cfg.get("rule_version")
+                    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
+                        versions[str(rid_uuid)] = int(raw_ver)
+                    elif rid_uuid in resolved_map:
+                        versions[str(rid_uuid)] = int(resolved_map[rid_uuid])
+                    else:
+                        versions[str(rid_uuid)] = None
+    return dict(sorted(versions.items()))
+
+
+def build_lineage_caliber_summary(
+    graph: PlanGraph,
+    node: Node,
+    *,
+    port: str,
+    source_refs: Mapping[UUID, SourceVersionRef],
+    max_entries: int = 12,
+) -> list[str]:
+    """按拓扑顺序与真实边 source_port 汇总上游至本节点的去重/筛选/分流/组合/标准化/聚合口径链路（绝不含行值）。"""
+    ancestor_ports = _collect_ancestor_ports(graph, node.id, port)
+    entries: list[str] = []
+    for candidate in graph.order:
+        consumed_ports = ancestor_ports.get(candidate.id)
+        if not consumed_ports:
+            continue
+        if isinstance(candidate, SourceNode):
+            continue
+        for c_port in consumed_ports:
+            c_state = graph.states.get((candidate.id, c_port))
+            c_cols = list(c_state.shape.view.frame.columns) if c_state is not None else []
+            c_sources = trace_source_versions(graph, candidate, c_port, source_refs)
+            node_lines = summarize_node_logic(
+                candidate,
+                port=c_port,
+                incoming_edges=graph.inputs.get(candidate.id, ()),
+                output_columns=c_cols,
+                source_versions=c_sources,
+            )
+            port_suffix = f":{c_port}" if len(candidate.info.outputs) > 1 else ""
+            prefix = f"[{candidate.id}{port_suffix}] "
+            for line in node_lines:
+                cleaned = line.strip()
+                if cleaned:
+                    entries.append(f"{prefix}{cleaned}"[:220])
+    if len(entries) > max_entries:
+        return entries[-max_entries:]
+    return entries
+
+
+def build_suppression_notice(
+    *,
+    suppressed: bool,
+    small_groups: int,
+    min_group_size: int,
+) -> str | None:
+    """构造小样本保护抑制说明（严格不含任何被抑制分组名称或数值）。"""
+    if suppressed:
+        return (
+            f"已触发涉人小样本保护（最小分组阈值 {min_group_size} 人，共抑制 {small_groups} 个小样本分组），"
+            "相关分组数值已隐藏为「—」且不可推算。"
+        )
+    if small_groups > 0:
+        return (
+            f"另有 {small_groups} 个小样本分组（<{min_group_size} 人）已按涉人小样本保护规则抑制，未纳入可见汇总结果。"
+        )
+    return None
+
+
+def build_calculation_evidence_ref(
+    *,
+    run_id: UUID,
+    graph: PlanGraph,
+    node: Node,
+    port: str,
+    plan_digest: str,
+    canvas_version: int | None,
+    source_versions: Sequence[SourceVersionRef],
+    source_refs: Mapping[UUID, SourceVersionRef],
+    live_rule_versions: Mapping[UUID, int] | None = None,
+    scope_kind: Literal["full", "sample", "detail_slice"] = "full",
+    sample_limitation: str | None = None,
+    suppressed: bool = False,
+    small_groups: int = 0,
+    min_group_size: int = 5,
+    numerator: str | None = None,
+    denominator: str | None = None,
+    unit: str | None = None,
+    max_caliber_entries: int = 12,
+) -> CalculationEvidenceRef:
+    """由真实已执行分析引擎结果构造不可伪造的全链路计算证据索引。"""
+    source_items: list[CalculationSourceVersionRef] = []
+    excel_node_ids = [n.id for n in graph.order if isinstance(n, ExcelNode)]
+    excel_idx = 0
+    for ref in source_versions:
+        if ref.dataset_id is not None:
+            src_id: str | None = f"dataset:{ref.dataset_id}"
+        elif ref.kind == "excel" and excel_idx < len(excel_node_ids):
+            src_id = f"excel:{excel_node_ids[excel_idx]}"
+            excel_idx += 1
+        else:
+            src_id = None
+        source_items.append(
+            CalculationSourceVersionRef(
+                source_id=src_id,
+                name=ref.name[:200],
+                kind=ref.kind,
+                version=ref.version,
+                input_version=ref.input_version,
+                snapshot_reproducible=ref.snapshot_reproducible,
+            )
+        )
+    rule_vers = trace_rule_versions(graph, node, live_rule_versions, port=port)
+    caliber = build_lineage_caliber_summary(
+        graph,
+        node,
+        port=port,
+        source_refs=source_refs,
+        max_entries=max_caliber_entries,
+    )
+    notice = build_suppression_notice(
+        suppressed=suppressed,
+        small_groups=small_groups,
+        min_group_size=min_group_size,
+    )
+    return CalculationEvidenceRef(
+        run_id=run_id,
+        node_id=node.id,
+        port=port,
+        node_type=node.type,
+        canvas_version=canvas_version,
+        plan_digest=plan_digest,
+        source_versions=source_items,
+        rule_versions=rule_vers,
+        caliber_summary=caliber,
+        numerator=numerator,
+        denominator=denominator,
+        unit=unit,
+        scope_kind=scope_kind,
+        sample_limitation=sample_limitation[:300] if sample_limitation else None,
+        suppressed=suppressed,
+        small_groups=max(0, int(small_groups)),
+        suppression_notice=notice,
+    )
 
 
 def build_source_version_ref(
@@ -619,6 +831,7 @@ def build_node_evidence(
     """构造单节点端口的结构化计算依据（纯函数、无副作用、不落原始业务行）。"""
     incoming_edges = graph.inputs.get(node.id, ())
     source_versions = trace_source_versions(graph, node, port, context.source_refs)
+    rule_versions = trace_rule_versions(graph, node, context.rule_versions, port=port)
     summary = summarize_node_logic(
         node,
         port=port,
@@ -644,6 +857,9 @@ def build_node_evidence(
             truncated=False,
             source_versions=source_versions,
             formula_or_metric_summary=summary,
+            plan_digest=context.plan_digest,
+            canvas_version=context.canvas_version,
+            rule_versions=rule_versions,
         )
 
     if person_detail or suppressed:
@@ -667,6 +883,9 @@ def build_node_evidence(
                 truncated=False,
                 source_versions=source_versions,
                 formula_or_metric_summary=summary,
+                plan_digest=context.plan_digest,
+                canvas_version=context.canvas_version,
+                rule_versions=rule_versions,
             )
         effective_mode: ExecutionMode = "schema_only" if person_detail else "full"
         return NodeEvidence(
@@ -682,6 +901,9 @@ def build_node_evidence(
             truncated=False,
             source_versions=source_versions,
             formula_or_metric_summary=summary,
+            plan_digest=context.plan_digest,
+            canvas_version=context.canvas_version,
+            rule_versions=rule_versions,
         )
 
     if state.notes:
@@ -728,6 +950,9 @@ def build_node_evidence(
             truncated=truncated,
             source_versions=source_versions,
             formula_or_metric_summary=summary,
+            plan_digest=context.plan_digest,
+            canvas_version=context.canvas_version,
+            rule_versions=rule_versions,
         )
 
     is_sample = display_truncated
@@ -750,4 +975,7 @@ def build_node_evidence(
         truncated=display_truncated,
         source_versions=source_versions,
         formula_or_metric_summary=summary,
+        plan_digest=context.plan_digest,
+        canvas_version=context.canvas_version,
+        rule_versions=rule_versions,
     )

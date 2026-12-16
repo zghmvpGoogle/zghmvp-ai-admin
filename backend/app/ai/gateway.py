@@ -8,7 +8,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -32,7 +32,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.ai.analysis import AnalysisTurn
 from app.ai.autonomous import AutonomousDecisionTurn
 from app.ai.egress import filter_for_egress
-from app.ai.metering import calculate_cost_cny, record_model_call_and_daily_usage
+from app.ai.metering import (
+    calculate_cost_cny,
+    classify_analysis_app_error,
+    record_analysis_model_access,
+    record_model_call_and_daily_usage,
+    sanitize_denied_reason,
+    sanitize_source_ids,
+)
 from app.ai.providers import (
     APPROVED_PROVIDERS,
     EgressGuardBlockedError,
@@ -453,6 +460,10 @@ class GatewayModel(Model):
         employee_id: UUID,
         run_id: UUID,
         conversation_id: UUID | None = None,
+        canvas_id: UUID | None = None,
+        task_id: UUID | None = None,
+        access_scope: Literal["analysis_chat", "autonomous_explore", "proactive_insight"] | None = None,
+        source_ids: Sequence[str] = (),
         engine_pool: TenantEnginePool | None = None,
         clock: Callable[[], datetime] | None = None,
         inner_model_builder: InnerModelBuilder | None = None,
@@ -467,10 +478,106 @@ class GatewayModel(Model):
         self._employee_id = employee_id
         self._run_id = run_id
         self._conversation_id = conversation_id
+        self._canvas_id = canvas_id
+        self._task_id = task_id
+        self._access_scope = access_scope
+        self._source_ids: tuple[str, ...] = tuple(sanitize_source_ids(source_ids))
         self._engine_pool = engine_pool
         self._clock = clock or (lambda: datetime.now(UTC))
         self._inner_model_builder = inner_model_builder
         self._inner_transport = inner_transport
+
+    def _resolved_access_scope(self) -> Literal["analysis_chat", "autonomous_explore", "proactive_insight"]:
+        if self._access_scope is not None:
+            return self._access_scope
+        if isinstance(self.analysis, AutonomousDecisionTurn):
+            return "proactive_insight" if self.analysis.context.mode == "proactive_insight" else "autonomous_explore"
+        return "analysis_chat"
+
+    @staticmethod
+    def _audit_nonneg_int(audit: dict[str, int | str], key: str) -> int:
+        raw = audit.get(key)
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw >= 0:
+            return raw
+        return 0
+
+    async def _record_preflight_block(self, exc: AppError) -> None:
+        """平台额度预留失败等调用前拦截事件：写入统一模型访问记录与审计（零外发，不计入网关计费流水）。"""
+        if self.analysis is None:
+            return
+        now = self._clock()
+        recheck_result, denied_reason = classify_analysis_app_error(exc, is_fallback=False)
+        access_scope = self._resolved_access_scope()
+        target = self._route.primary
+        audit_detail: dict[str, int | str | bool] = {
+            "run_id": str(self._run_id),
+            "request_no": 0,
+            "attempt": "preflight",
+            "provider": target.provider_code.value,
+            "model_id": str(target.model_id),
+            "payload_bytes": 0,
+            "catalog_count": 0,
+            "fact_count": 0,
+            "group_count": 0,
+            "sample_row_count": 0,
+            "issue_count": 0,
+            "reservation_id": "",
+            "status": "blocked",
+            "effective_model_access_level": "none",
+            "access_scope": access_scope,
+            "recheck_result": recheck_result,
+            "denied_reason": denied_reason,
+            "dispatched_to_provider": False,
+        }
+        if self._canvas_id is not None:
+            audit_detail["canvas_id"] = str(self._canvas_id)
+        if self._task_id is not None:
+            audit_detail["task_id"] = str(self._task_id)
+        async with self._platform_session_factory() as p_sess:
+            async with open_tenant_session(
+                self._tenant_id,
+                platform_session=p_sess,
+                engine_pool=self._engine_pool,
+                now=now,
+            ) as t_sess:
+                await record_analysis_model_access(
+                    t_sess,
+                    run_id=self._run_id,
+                    scene=self._route.scene.value,
+                    access_scope=access_scope,
+                    canvas_id=self._canvas_id,
+                    task_id=self._task_id,
+                    conversation_id=self._conversation_id,
+                    account_id=self._account_id,
+                    employee_id=self._employee_id,
+                    attempt="preflight",
+                    request_no=0,
+                    provider_code=target.provider_code.value,
+                    model_id=target.model_id,
+                    model_name=target.model_name,
+                    key_source=self._route.key_source.value,
+                    effective_model_access_level="none",
+                    source_ids=self._source_ids,
+                    dispatched_to_provider=False,
+                    outcome="blocked",
+                    recheck_result=recheck_result,
+                    denied_reason=denied_reason,
+                    now=now,
+                )
+                await write_tenant_audit(
+                    t_sess,
+                    action=TenantAuditAction.AI_ANALYSIS_EGRESS,
+                    actor_type=TenantAuditActorType.ACCOUNT,
+                    actor_account_id=self._account_id,
+                    actor_employee_id=self._employee_id,
+                    target_type="ai_run",
+                    target_id=self._run_id,
+                    outcome=TenantAuditOutcome.DENIED,
+                    denied_reason=denied_reason,
+                    detail=audit_detail,
+                )
+                await t_sess.commit()
+            await p_sess.rollback()
 
     @property
     def route(self) -> ResolvedSceneRoute:
@@ -550,6 +657,9 @@ class GatewayModel(Model):
         release_reservation: bool,
         total_calls_for_quota: int = 1,
         fallback_count_for_quota: int = 0,
+        dispatched_to_provider: bool = True,
+        recheck_result: str | None = None,
+        denied_reason: str | None = None,
     ) -> None:
         now = self._clock()
         cost = calculate_cost_cny(
@@ -599,6 +709,101 @@ class GatewayModel(Model):
                                 cost_cny=cost,
                                 latency_ms=latency_ms,
                             )
+                        effective_recheck = recheck_result or (
+                            "passed"
+                            if ok
+                            else "cancelled"
+                            if outcome is AiModelCallOutcome.CANCELLED
+                            else "denied_auth"
+                            if outcome is AiModelCallOutcome.AUTH_FAILED and not dispatched_to_provider
+                            else "upstream_failed"
+                        )
+                        actual_dispatched = bool(dispatched_to_provider) and effective_recheck not in {
+                            "denied_auth",
+                            "denied_tier",
+                            "denied_budget",
+                            "denied_quota",
+                            "denied_stale",
+                            "fallback_denied",
+                        }
+                        safe_denied = None if ok else sanitize_denied_reason(denied_reason, default=outcome.value)
+                        raw_eff_level = self.analysis.effective_model_access_level or (
+                            str(self.analysis.audit.get("effective_model_access_level"))
+                            if isinstance(self.analysis.audit.get("effective_model_access_level"), str)
+                            else "none"
+                        )
+                        eff_level_out = raw_eff_level if actual_dispatched else "none"
+                        req_no = self._audit_nonneg_int(self.analysis.audit, "request_no")
+                        p_bytes = (
+                            self._audit_nonneg_int(self.analysis.audit, "payload_bytes") if actual_dispatched else 0
+                        )
+                        cat_cnt = (
+                            self._audit_nonneg_int(self.analysis.audit, "catalog_count") if actual_dispatched else 0
+                        )
+                        fact_cnt = self._audit_nonneg_int(self.analysis.audit, "fact_count") if actual_dispatched else 0
+                        grp_cnt = self._audit_nonneg_int(self.analysis.audit, "group_count") if actual_dispatched else 0
+                        smp_cnt = (
+                            self._audit_nonneg_int(self.analysis.audit, "sample_row_count") if actual_dispatched else 0
+                        )
+                        issue_cnt = self._audit_nonneg_int(self.analysis.audit, "issue_count")
+                        access_scope = self._resolved_access_scope()
+                        await record_analysis_model_access(
+                            t_sess,
+                            run_id=self._run_id,
+                            scene=self._route.scene.value,
+                            access_scope=access_scope,
+                            canvas_id=self._canvas_id,
+                            task_id=self._task_id,
+                            conversation_id=self._conversation_id,
+                            account_id=self._account_id,
+                            employee_id=self._employee_id,
+                            attempt=attempt.value,
+                            request_no=req_no,
+                            provider_code=target.provider_code.value,
+                            model_id=target.model_id,
+                            model_name=target.model_name,
+                            key_source=self._route.key_source.value,
+                            effective_model_access_level=eff_level_out,
+                            source_ids=self._source_ids,
+                            payload_bytes=p_bytes,
+                            catalog_count=cat_cnt,
+                            group_count=grp_cnt,
+                            sample_row_count=smp_cnt,
+                            input_tokens=input_tokens if actual_dispatched else 0,
+                            output_tokens=output_tokens if actual_dispatched else 0,
+                            cost_cny=cost if actual_dispatched else Decimal("0"),
+                            latency_ms=latency_ms if actual_dispatched else 0,
+                            dispatched_to_provider=actual_dispatched,
+                            outcome=outcome.value,
+                            recheck_result=effective_recheck,
+                            denied_reason=safe_denied,
+                            now=now,
+                        )
+                        egress_detail: dict[str, int | str | bool] = {
+                            "run_id": str(self._run_id),
+                            "request_no": req_no,
+                            "attempt": attempt.value,
+                            "provider": target.provider_code.value,
+                            "model_id": str(target.model_id),
+                            "payload_bytes": p_bytes,
+                            "catalog_count": cat_cnt,
+                            "fact_count": fact_cnt,
+                            "group_count": grp_cnt,
+                            "sample_row_count": smp_cnt,
+                            "issue_count": issue_cnt,
+                            "reservation_id": str(reservation_id) if reservation_id else "",
+                            "status": outcome.value,
+                            "effective_model_access_level": eff_level_out,
+                            "access_scope": access_scope,
+                            "recheck_result": effective_recheck,
+                            "dispatched_to_provider": actual_dispatched,
+                        }
+                        if self._canvas_id is not None:
+                            egress_detail["canvas_id"] = str(self._canvas_id)
+                        if self._task_id is not None:
+                            egress_detail["task_id"] = str(self._task_id)
+                        if safe_denied is not None:
+                            egress_detail["denied_reason"] = safe_denied
                         await write_tenant_audit(
                             t_sess,
                             action=TenantAuditAction.AI_ANALYSIS_EGRESS,
@@ -608,16 +813,8 @@ class GatewayModel(Model):
                             target_type="ai_run",
                             target_id=self._run_id,
                             outcome=TenantAuditOutcome.ALLOWED if ok else TenantAuditOutcome.DENIED,
-                            denied_reason=None if ok else outcome.value,
-                            detail={
-                                **self.analysis.audit,
-                                "run_id": str(self._run_id),
-                                "attempt": attempt.value,
-                                "provider": target.provider_code.value,
-                                "model_id": str(target.model_id),
-                                "reservation_id": str(reservation_id) if reservation_id else "",
-                                "status": outcome.value,
-                            },
+                            denied_reason=safe_denied,
+                            detail=egress_detail,
                         )
                     if reservation_id is not None:
                         if settle_reservation:
@@ -699,7 +896,11 @@ class GatewayModel(Model):
         filtered_messages, effective_settings, model_request_parameters, est_tokens = self._prepare_egress(
             messages, model_settings, model_request_parameters
         )
-        reservation_id = await self._reserve_quota_if_platform(est_tokens)
+        try:
+            reservation_id = await self._reserve_quota_if_platform(est_tokens)
+        except AppError as exc:
+            await self._record_preflight_block(exc)
+            raise
 
         attempts: list[tuple[AiModelCallAttempt, ResolvedModelTarget]] = [
             (AiModelCallAttempt.PRIMARY, self._route.primary),
@@ -711,11 +912,13 @@ class GatewayModel(Model):
             has_next = idx + 1 < len(attempts)
             start_mono = time.perf_counter()
             inner_model, http_client = self._construct_inner(target)
+            dispatched = False
             try:
                 async with AsyncExitStack() as stack:
                     if http_client is not None:
                         stack.push_async_callback(http_client.aclose)
                     await self._authorize_analysis_target(target, attempt)
+                    dispatched = True
                     response = await inner_model.request(
                         filtered_messages,
                         effective_settings,
@@ -736,6 +939,9 @@ class GatewayModel(Model):
                     release_reservation=False,
                     total_calls_for_quota=idx + 1,
                     fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    dispatched_to_provider=True,
+                    recheck_result="passed",
+                    denied_reason=None,
                 )
                 return response
             except asyncio.CancelledError:
@@ -753,11 +959,18 @@ class GatewayModel(Model):
                         release_reservation=True,
                         total_calls_for_quota=idx + 1,
                         fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                        dispatched_to_provider=dispatched,
+                        recheck_result="cancelled",
+                        denied_reason="cancelled",
                     )
                 raise
-            except AppError:
+            except AppError as exc:
                 # 权限撤销、会话失效或主备模型四档重验不通过时立即停止发送，绝不降级乱发或切备选绕过。
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                recheck_res, denied_code = classify_analysis_app_error(
+                    exc,
+                    is_fallback=(attempt is AiModelCallAttempt.FALLBACK),
+                )
                 await self._finalize_call(
                     reservation_id=reservation_id,
                     target=target,
@@ -770,6 +983,9 @@ class GatewayModel(Model):
                     release_reservation=True,
                     total_calls_for_quota=idx + 1,
                     fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    dispatched_to_provider=False,
+                    recheck_result=recheck_res,
+                    denied_reason=denied_code,
                 )
                 raise
             except Exception as exc:
@@ -800,6 +1016,9 @@ class GatewayModel(Model):
                     release_reservation=not should_fallback,
                     total_calls_for_quota=idx + 1,
                     fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    dispatched_to_provider=dispatched,
+                    recheck_result="upstream_failed",
+                    denied_reason=outcome.value,
                 )
                 if should_fallback:
                     continue
@@ -818,7 +1037,11 @@ class GatewayModel(Model):
         filtered_messages, effective_settings, model_request_parameters, est_tokens = self._prepare_egress(
             messages, model_settings, model_request_parameters
         )
-        reservation_id = await self._reserve_quota_if_platform(est_tokens)
+        try:
+            reservation_id = await self._reserve_quota_if_platform(est_tokens)
+        except AppError as exc:
+            await self._record_preflight_block(exc)
+            raise
 
         attempts: list[tuple[AiModelCallAttempt, ResolvedModelTarget]] = [
             (AiModelCallAttempt.PRIMARY, self._route.primary),
@@ -843,8 +1066,10 @@ class GatewayModel(Model):
             inner_model, http_client = self._construct_inner(target)
             if http_client is not None:
                 stack.push_async_callback(http_client.aclose)
+            dispatched = False
             try:
                 await self._authorize_analysis_target(target, attempt)
+                dispatched = True
                 inner_resp = await stack.enter_async_context(
                     inner_model.request_stream(
                         filtered_messages,
@@ -885,11 +1110,18 @@ class GatewayModel(Model):
                         release_reservation=True,
                         total_calls_for_quota=idx + 1,
                         fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                        dispatched_to_provider=dispatched,
+                        recheck_result="cancelled",
+                        denied_reason="cancelled",
                     )
                 raise
-            except AppError:
+            except AppError as exc:
                 await stack.aclose()
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
+                recheck_res, denied_code = classify_analysis_app_error(
+                    exc,
+                    is_fallback=(attempt is AiModelCallAttempt.FALLBACK),
+                )
                 await self._finalize_call(
                     reservation_id=reservation_id,
                     target=target,
@@ -902,6 +1134,9 @@ class GatewayModel(Model):
                     release_reservation=True,
                     total_calls_for_quota=idx + 1,
                     fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    dispatched_to_provider=False,
+                    recheck_result=recheck_res,
+                    denied_reason=denied_code,
                 )
                 raise
             except Exception as exc:
@@ -933,6 +1168,9 @@ class GatewayModel(Model):
                     release_reservation=not should_fallback,
                     total_calls_for_quota=idx + 1,
                     fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                    dispatched_to_provider=dispatched,
+                    recheck_result="upstream_failed",
+                    denied_reason=outcome.value,
                 )
                 if should_fallback:
                     continue

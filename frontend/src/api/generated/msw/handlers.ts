@@ -6602,6 +6602,49 @@ export const responseExamples = {
       ]
     }
   },
+  "listAnalysisModelAccessRecords": {
+    "200": {
+      "items": [
+        {
+          "id": 1,
+          "run_id": "00000000-0000-0000-0000-00000000012d",
+          "scene": "analysis_chat",
+          "access_scope": "autonomous_explore",
+          "canvas_id": "00000000-0000-0000-0000-00000000000a",
+          "task_id": "00000000-0000-0000-0000-0000000000c9",
+          "conversation_id": null,
+          "employee_id": "00000000-0000-0000-0000-000000000014",
+          "attempt": "primary",
+          "request_no": 1,
+          "provider_code": "deepseek",
+          "model_id": "00000000-0000-0000-0000-000000000191",
+          "model_name": "deepseek-chat",
+          "key_source": "platform",
+          "effective_model_access_level": "summary",
+          "source_ids": [
+            "dataset:00000000-0000-0000-0000-0000000001f5"
+          ],
+          "payload_bytes": 1240,
+          "catalog_count": 1,
+          "group_count": 4,
+          "sample_row_count": 0,
+          "input_tokens": 320,
+          "output_tokens": 180,
+          "cost_cny": "0.002080",
+          "latency_ms": 420,
+          "dispatched_to_provider": true,
+          "outcome": "ok",
+          "recheck_result": "passed",
+          "denied_reason": null,
+          "created_at": "2026-12-16T10:00:00Z"
+        }
+      ],
+      "total": 1,
+      "page": 1,
+      "page_size": 20,
+      "can_audit_tenant": false
+    }
+  },
   "listAnalysisNodeComments": {
     "200": {
       "canvas_id": "00000000-0000-4000-8000-000000000002",
@@ -18095,6 +18138,7 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["getAnalysisDraft"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/draft", () => HttpResponse.json(responseExamples["saveAnalysisDraft"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/exports", () => HttpResponse.json(responseExamples["listAnalysisExports"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/model-access-records", () => HttpResponse.json(responseExamples["listAnalysisModelAccessRecords"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/node-types", () => HttpResponse.json(responseExamples["listAnalysisNodeTypes"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["listAnalysisProjects"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["createAnalysisProject"]["200"], { status: 200 })),

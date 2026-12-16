@@ -27,6 +27,7 @@ import {
   Redo2,
   RefreshCw,
   Save,
+  ShieldCheck,
   Trash2,
   Undo2,
   Workflow,
@@ -82,6 +83,7 @@ interface CanvasHeaderProps {
   nodeNames?: ReadonlyMap<string, string>
   onCachePurged?: (purgedCount: number, releasedFileCount: number) => void
   onOpenAutonomousExplore?: () => void
+  onOpenModelAccessRecords?: () => void
   commands: CanvasCommandMap
   onToggleLibrary: () => void
   onToggleInspector: () => void
@@ -333,6 +335,7 @@ export function CanvasHeader({
   nodeNames,
   onCachePurged,
   onOpenAutonomousExplore,
+  onOpenModelAccessRecords,
   commands,
   onToggleLibrary,
   onToggleInspector,
@@ -641,6 +644,23 @@ export function CanvasHeader({
             >
               <Compass size={14} className="text-accent" aria-hidden />
               <span className="hidden lg:inline">自主探索</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {saved && onOpenModelAccessRecords && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="受权查看当前画布与任务的模型访问记录、主备切换与拦截重验依据">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="模型访问记录"
+              data-testid="open-model-access-records-btn"
+              onPress={onOpenModelAccessRecords}
+            >
+              <ShieldCheck size={14} aria-hidden />
+              <span className="hidden xl:inline">访问记录</span>
             </Button>
           </HeaderTooltipButton>
         )}

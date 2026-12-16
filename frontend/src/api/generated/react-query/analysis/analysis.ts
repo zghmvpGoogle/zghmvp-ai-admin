@@ -133,6 +133,7 @@ import type {
   ListAnalysisDatasetsParams,
   ListAnalysisDeliverableReviewsParams,
   ListAnalysisExportsParams,
+  ListAnalysisModelAccessRecordsParams,
   ListAnalysisNodeCommentsParams,
   ListAnalysisReportsParams,
   ListAnalysisRuleSetsParams,
@@ -140,6 +141,7 @@ import type {
   ListAnalysisSchedulesParams,
   ListAnalysisShareLinksParams,
   ListAnalysisSubflowsParams,
+  ModelAccessRecordListResponse,
   NodeTypes,
   PauseAnalysisScheduleParams,
   ProactiveInsightsResponse,
@@ -11034,6 +11036,132 @@ export function useGetAnalysisAutonomousBudget<TData = Awaited<ReturnType<typeof
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetAnalysisAutonomousBudgetQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type listAnalysisModelAccessRecordsResponse200 = {
+  data: ModelAccessRecordListResponse
+  status: 200
+}
+
+export type listAnalysisModelAccessRecordsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisModelAccessRecordsResponseSuccess = (listAnalysisModelAccessRecordsResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisModelAccessRecordsResponseError = (listAnalysisModelAccessRecordsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisModelAccessRecordsResponse = (listAnalysisModelAccessRecordsResponseSuccess | listAnalysisModelAccessRecordsResponseError)
+
+export const getListAnalysisModelAccessRecordsUrl = (params?: ListAnalysisModelAccessRecordsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/model-access-records?${stringifiedParams}` : `/api/v1/tenant/analysis/model-access-records`
+}
+
+/**
+ * @summary 按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文）
+ */
+export const listAnalysisModelAccessRecords = async (params?: ListAnalysisModelAccessRecordsParams, options?: RequestInit): Promise<listAnalysisModelAccessRecordsResponse> => {
+
+  return apiFetch<listAnalysisModelAccessRecordsResponse>(getListAnalysisModelAccessRecordsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisModelAccessRecordsQueryKey = (params?: ListAnalysisModelAccessRecordsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/model-access-records`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListAnalysisModelAccessRecordsQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError = ErrorResponse>(params?: ListAnalysisModelAccessRecordsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisModelAccessRecordsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>> = ({ signal }) => listAnalysisModelAccessRecords(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisModelAccessRecordsQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>>
+export type ListAnalysisModelAccessRecordsQueryError = ErrorResponse
+
+
+/** @summary 按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文） */
+export function useListAnalysisModelAccessRecords<TData = Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError = ErrorResponse>(
+ params: undefined |  ListAnalysisModelAccessRecordsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文） */
+export function useListAnalysisModelAccessRecords<TData = Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError = ErrorResponse>(
+ params?: ListAnalysisModelAccessRecordsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文） */
+export function useListAnalysisModelAccessRecords<TData = Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError = ErrorResponse>(
+ params?: ListAnalysisModelAccessRecordsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文） */
+export function useListAnalysisModelAccessRecords<TData = Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError = ErrorResponse>(
+ params?: ListAnalysisModelAccessRecordsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisModelAccessRecords>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisModelAccessRecordsQueryOptions(params,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

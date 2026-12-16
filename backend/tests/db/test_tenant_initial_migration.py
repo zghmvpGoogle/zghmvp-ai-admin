@@ -118,6 +118,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_schedule_runs",
         "analysis_autonomous_tasks",
         "analysis_autonomous_steps",
+        "analysis_model_access_records",
         "analysis_collab_presence",
         "analysis_deliverable_reviews",
         "analysis_share_links",

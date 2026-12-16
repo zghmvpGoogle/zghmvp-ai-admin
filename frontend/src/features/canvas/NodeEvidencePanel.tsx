@@ -31,6 +31,9 @@ export interface NodeEvidence {
   truncated?: boolean
   source_versions?: SourceVersionRef[]
   formula_or_metric_summary?: string[]
+  plan_digest?: string | null
+  canvas_version?: number | null
+  rule_versions?: Record<string, number | null>
 }
 
 export type PortResultWithEvidence = PortResult & {
@@ -114,6 +117,7 @@ export function NodeEvidencePanel({ evidence, displayedRows, compact = false }: 
   const inputEntries = Object.entries(evidence.input_row_counts ?? {})
   const sources = evidence.source_versions ?? []
   const summaries = evidence.formula_or_metric_summary ?? []
+  const ruleEntries = Object.entries(evidence.rule_versions ?? {})
   const showRowStats = evidence.execution_mode !== 'schema_only'
   const showSampleWarning = Boolean(evidence.sample_limitation || evidence.is_sample || evidence.truncated)
   const limitationText =
@@ -302,8 +306,31 @@ export function NodeEvidencePanel({ evidence, displayedRows, compact = false }: 
             </div>
           )}
 
+          {ruleEntries.length > 0 && (
+            <div className="flex flex-col gap-1" data-testid="node-evidence-rule-versions">
+              <span className="font-medium text-muted">标准化规则版本</span>
+              <div className="flex flex-wrap gap-1.5">
+                {ruleEntries.map(([ruleId, ver]) => (
+                  <Chip
+                    key={ruleId}
+                    size="sm"
+                    variant="soft"
+                    color={ver == null ? 'warning' : 'accent'}
+                    className="font-mono text-[11px] tabular-nums"
+                  >
+                    <Chip.Label>
+                      规则 {ruleId.slice(0, 8)} · {ver == null ? '未锁定' : `v${formatNumber(ver)}`}
+                    </Chip.Label>
+                  </Chip>
+                ))}
+              </div>
+            </div>
+          )}
+
           <p className="font-mono text-[11px] break-all text-muted">
             节点 {evidence.node_id}（{evidence.node_type}） · 运行标识 {evidence.run_id}
+            {evidence.canvas_version != null ? ` · 画布 v${formatNumber(evidence.canvas_version)}` : ''}
+            {evidence.plan_digest ? ` · 摘要 ${evidence.plan_digest.slice(0, 12)}…` : ''}
           </p>
         </Card.Content>
       </Card>

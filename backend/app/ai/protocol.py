@@ -224,12 +224,51 @@ class AnalysisFieldBinding(BaseModel):
     ] = "group_by"
 
 
+class CalculationSourceVersionRef(BaseModel):
+    """计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    source_id: str | None = Field(default=None, max_length=128)
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["employees", "departments", "external", "file", "derived", "excel"]
+    version: int | None = Field(default=None, ge=1)
+    input_version: int | None = Field(default=None, ge=1)
+    snapshot_reproducible: bool = True
+
+
+class CalculationEvidenceRef(BaseModel):
+    """不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。"""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    run_id: UUID
+    node_id: str = Field(min_length=1, max_length=64)
+    port: str = Field(default="output", min_length=1, max_length=64)
+    node_type: str = Field(min_length=1, max_length=64)
+    canvas_version: int | None = Field(default=None, ge=1)
+    plan_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    source_versions: list[CalculationSourceVersionRef] = Field(default_factory=list)
+    rule_versions: dict[str, int | None] = Field(default_factory=dict)
+    caliber_summary: list[str] = Field(default_factory=list)
+    numerator: str | None = Field(default=None, max_length=120)
+    denominator: str | None = Field(default=None, max_length=120)
+    unit: str | None = Field(default=None, max_length=32)
+    scope_kind: Literal["full", "sample", "detail_slice"] = "full"
+    sample_limitation: str | None = Field(default=None, max_length=300)
+    suppressed: bool = False
+    small_groups: int = Field(default=0, ge=0)
+    suppression_notice: str | None = Field(default=None, max_length=300)
+
+
 class AnalysisFactCitation(BaseModel):
-    """单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。"""
+    """单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与全链路计算证据索引。"""
 
     model_config = ConfigDict(extra="forbid")
 
     node_code: str
+    node_id: str | None = None
+    port: str = "output"
     source: str
     group_label: str
     metric_label: str
@@ -240,6 +279,7 @@ class AnalysisFactCitation(BaseModel):
     unit: str | None = None
     scope_kind: Literal["full", "sample", "detail_slice"] = "full"
     sample_limitation: str | None = None
+    calculation_evidence: CalculationEvidenceRef | None = None
 
 
 class AnalysisClarification(BaseModel):
@@ -329,6 +369,7 @@ class AnalysisAnswer(BaseModel):
     run_id: UUID
     text: str
     node_code: str | None = None
+    node_id: str | None = None
     suppressed: bool = False
     status: Literal["answered", "clarification_needed", "plan_confirmation_required"] = "answered"
     clarification_questions: list[str] = Field(default_factory=list)
@@ -336,6 +377,7 @@ class AnalysisAnswer(BaseModel):
     used_model_id: UUID | None = None
     data_scope_kind: Literal["schema_only", "full", "sample", "detail_slice"] | None = None
     sample_limitation: str | None = None
+    calculation_evidence: CalculationEvidenceRef | None = None
     fact_citations: list[AnalysisFactCitation] = Field(default_factory=list)
 
 
