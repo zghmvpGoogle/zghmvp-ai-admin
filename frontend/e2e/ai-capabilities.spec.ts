@@ -338,15 +338,16 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
 
 async function checkAnalysisPromptOptions(page: Page, workspace: 'platform' | 'tenant'): Promise<void> {
   const trigger = page.getByTestId(`${workspace}-route-prompt-analysis_chat`)
-  await expect(trigger).toContainText('v3')
+  await expect(trigger).toContainText('v4')
   await trigger.click()
   for (const version of ['v1', 'v2']) {
-    await expect(page.getByRole('option', { name: `${version} · 不支持代码起草` })).toBeDisabled()
+    await expect(page.getByRole('option', { name: `${version} · 不支持代码起草与自主规划` })).toBeDisabled()
   }
-  await expect(page.getByRole('option', { name: /^v3/ })).toBeEnabled()
+  await expect(page.getByRole('option', { name: 'v3 · 不支持自主规划' })).toBeDisabled()
+  await expect(page.getByRole('option', { name: /^v4/ })).toBeEnabled()
   await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `${workspace}-analysis-prompt.png`) })
   await page.keyboard.press('Escape')
-  await expect(trigger).toContainText('v3')
+  await expect(trigger).toContainText('v4')
 }
 
 async function openAiSidebarIfClosed(page: Page): Promise<void> {

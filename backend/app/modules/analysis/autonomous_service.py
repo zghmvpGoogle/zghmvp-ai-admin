@@ -21,18 +21,39 @@ from __future__ import annotations
 import copy
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import JsonValue
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.analysis import NodeKind, detect_question_clarification
+from app.ai.autonomous import (
+    AutonomousAggOp,
+    AutonomousColumnRole,
+    AutonomousDecisionResult,
+    AutonomousDecisionTurn,
+    AutonomousEncodedContext,
+    AutonomousEncodedEdge,
+    AutonomousEncodedFilterHint,
+    AutonomousEncodedNode,
+    AutonomousEncodedSource,
+    AutonomousEncodedStep,
+    AutonomousFilterOp,
+    AutonomousGoalIntentCode,
+    AutonomousModelAction,
+    AutonomousPortName,
+    AutonomousStepDecision,
+    run_autonomous_decision,
+    validate_autonomous_prompt_version,
+)
+from app.ai.gateway import GatewayModel, InnerModelBuilder, ResolvedSceneRoute, resolve_scene_route
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_dataset_access, evaluate_project_access
-from app.auth.authorization import align_read_grants_to_snapshot
+from app.auth.authorization import align_read_grants_to_snapshot, refresh_tenant_grants
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_MANAGE, ANALYSIS_CANVAS_READ
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
@@ -41,8 +62,10 @@ from app.core.config_registry import (
     ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY,
     ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY,
 )
-from app.core.config_store import ConfigStoreNotReady, get_tenant_config_value
+from app.core.config_store import ConfigStoreNotReady, ensure_tenant_config_loaded, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.core.secret_box import SecretBox
+from app.core.settings import Settings
 from app.db.ai_enums import AiScene
 from app.db.platform.ai import AiModel, AiPlatformSceneRoute
 from app.db.tenant.ai import AiTenantSceneRoute
@@ -58,14 +81,16 @@ from app.db.tenant.analysis import (
     DatasetModelAccessLevel,
 )
 from app.engine.analytics.ml_ops import TsForecastNode
-from app.engine.analytics.nodes import DatasetNode, ExcelNode
+from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode
 from app.engine.analytics.plan import Parameter, Plan
+from app.engine.analytics.processing import DeduplicateNode
 from app.modules.analysis import phase3_autonomous_schemas as p3
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.model_access import (
     ModelAccessCandidate,
     SourceAccessInput,
     build_model_candidate_from_route_target,
+    ensure_model_target_authorized,
     min_model_access_level,
     model_access_label_zh,
     parse_model_access_level,
@@ -82,26 +107,21 @@ from app.modules.analysis.validation import (
     stored_plan,
     visible_fields_for_definition,
 )
+from app.tenancy import TenantEnginePool, open_tenant_session
 
-# 估算单价：3 微美元 / Token（即 $3.00 / 1M Tokens，整数微美元避免浮点误差）
+# 估算单价：3 微美元 / Token（Q2-02 将全面切换为网关真实计量单价）
 _ESTIMATED_MICRO_USD_PER_TOKEN: Final[int] = 3
 
-# 默认自主探索动作推进序列
-_DEFAULT_ACTION_SEQUENCE: Final[tuple[p3.AutonomousActionKind, ...]] = (
-    "profile_schema",
-    "add_summary",
-    "add_anomaly_check",
-    "add_forecast",
-    "synthesize_findings",
-)
-
-# 各类探索动作的基础 Token 消耗（确定性估算，保障 1000 Token 最小预算可精确验证预算拦截）
+# 各类探索动作的基础估算 Token（Q2-01 仅用于预算预估；Q2-02 切换为网关真实计量）
 _ACTION_BASE_TOKENS: Final[dict[p3.AutonomousActionKind, int]] = {
     "profile_schema": 450,
+    "add_filter": 550,
+    "add_deduplicate": 550,
     "add_summary": 650,
     "add_anomaly_check": 750,
     "add_forecast": 850,
     "synthesize_findings": 600,
+    "complete": 400,
 }
 
 _CANVAS_UNAVAILABLE_MESSAGE: Final[str] = "画布不可用"
@@ -142,6 +162,7 @@ class _AutonomousCanvasContext:
     person_related: bool
     source_count: int
     model_access_level_ceiling: DatasetModelAccessLevel
+    source_access_inputs: tuple[SourceAccessInput, ...] = ()
     used_model_id: UUID | None = None
     used_model_name: str | None = None
     model_denied_reason: str | None = None
@@ -435,6 +456,7 @@ async def _load_autonomous_canvas_context(
         person_related=any_person_related,
         source_count=len(source_access_inputs),
         model_access_level_ceiling=ceiling,
+        source_access_inputs=tuple(source_access_inputs),
         used_model_id=used_model_id,
         used_model_name=used_model_name,
         model_denied_reason=denied_reason,
@@ -468,10 +490,40 @@ def _assert_model_ceiling_allows_exploration(
         )
 
 
+def _parse_optional_uuid(raw: object) -> UUID | None:
+    if isinstance(raw, UUID):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return UUID(raw.strip())
+        except ValueError:
+            return None
+    return None
+
+
 def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
     evidence = row.evidence_json if isinstance(row.evidence_json, dict) else {}
     nodes_executed = bool(evidence.get("nodes_executed", False))
     tokens_is_estimated = evidence.get("tokens_accounting_mode", "estimated") != "actual"
+    raw_source = evidence.get("decision_source")
+    if raw_source is None:
+        decision_source: p3.AutonomousDecisionSource | None = None
+    elif raw_source == "model":
+        decision_source = "model"
+    else:
+        raise AppError(
+            ErrorCode.INTERNAL_ERROR,
+            "自主探索步骤决策来源字段非法",
+            detail={"step_id": str(row.id), "decision_source": str(raw_source)},
+        )
+    model_id = _parse_optional_uuid(evidence.get("model_id"))
+    raw_model_name = evidence.get("model_name")
+    model_name = str(raw_model_name).strip() if isinstance(raw_model_name, str) and raw_model_name.strip() else None
+    raw_rationale = evidence.get("decision_rationale")
+    decision_rationale = (
+        str(raw_rationale).strip() if isinstance(raw_rationale, str) and raw_rationale.strip() else None
+    )
+    ai_run_id = _parse_optional_uuid(evidence.get("ai_run_id"))
     return p3.AutonomousStepItem(
         id=row.id,
         task_id=row.task_id,
@@ -485,6 +537,11 @@ def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
         tokens_used=int(row.tokens_used),
         tokens_is_estimated=tokens_is_estimated,
         nodes_executed=nodes_executed,
+        decision_source=decision_source,
+        model_id=model_id,
+        model_name=model_name,
+        decision_rationale=decision_rationale,
+        ai_run_id=ai_run_id,
         created_at=row.created_at,
     )
 
@@ -617,12 +674,11 @@ def _estimate_step_tokens(
     return base + node_count * 25 + instruction_extra
 
 
-def _choose_next_action(completed_steps: Sequence[AnalysisAutonomousStep]) -> p3.AutonomousActionKind:
-    completed_kinds = [step.action_kind for step in completed_steps]
-    for candidate in _DEFAULT_ACTION_SEQUENCE:
-        if candidate not in completed_kinds:
-            return candidate
-    return _DEFAULT_ACTION_SEQUENCE[len(completed_kinds) % len(_DEFAULT_ACTION_SEQUENCE)]
+def _min_step_preflight_tokens(working_plan: dict[str, Any], instruction: str | None) -> int:
+    """调用核准模型前的最小预算准入估算（避免已明显超预算时发出无效模型请求）。"""
+    node_count = len(working_plan.get("nodes", [])) if isinstance(working_plan.get("nodes"), list) else 0
+    instruction_extra = min(len(instruction) * 2, 400) if instruction else 0
+    return min(_ACTION_BASE_TOKENS.values()) + node_count * 25 + instruction_extra
 
 
 def _next_unique_key(existing: set[str], prefix: str, step_no: int) -> str:
@@ -1320,6 +1376,7 @@ def _raise_field_clarification(
     available_measures: Sequence[str],
     unmatched_terms: Sequence[str] = (),
     source_node_id: str | None = None,
+    clarification_question: str | None = None,
 ) -> None:
     detail: dict[str, JsonValue] = {
         "reason": "autonomous_field_clarification_required",
@@ -1330,6 +1387,8 @@ def _raise_field_clarification(
         detail["unmatched_terms"] = _jlist(unmatched_terms)
     if source_node_id is not None:
         detail["source_node_id"] = source_node_id
+    if clarification_question:
+        detail["clarification_question"] = clarification_question
     raise AppError(ErrorCode.VALIDATION_FAILED, message, detail=detail)
 
 
@@ -2551,8 +2610,6 @@ def _apply_exploration_step(
         "node_count_before": len(working_plan.get("nodes") or []),
         "node_count_after": len(nodes),
         "model_access_level_ceiling": effective_ceiling.value,
-        "used_model_id": str(canvas_ctx.used_model_id) if canvas_ctx.used_model_id is not None else None,
-        "used_model_name": canvas_ctx.used_model_name,
         "bound_source_node_id": binding.source_node_id,
         "bound_source_port": binding.source_port,
         "bound_groups": list(binding.bound_groups),
@@ -2566,6 +2623,1863 @@ def _apply_exploration_step(
         **extra_evidence,
     }
     return plan_after, summary[:500], findings, evidence
+
+
+_KEY_ASCII_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "id",
+        "uid",
+        "uuid",
+        "no",
+        "num",
+        "code",
+        "key",
+        "sn",
+        "seq",
+        "serial",
+        "batch",
+        "record",
+        "collect",
+    }
+)
+_KEY_ASCII_SUFFIXES: Final[tuple[str, ...]] = ("_id", "_no", "_code", "_key", "_sn", "_seq", "_uuid")
+_KEY_CN_SUBSTRINGS: Final[tuple[str, ...]] = ("编号", "单号", "流水号", "主键", "序号", "凭证号", "批次号")
+_GOAL_INTENT_RULES: Final[tuple[tuple[AutonomousGoalIntentCode, re.Pattern[str]], ...]] = (
+    ("deduplicate", re.compile(r"去重|判重|重复|唯一|\bdedup\b|\bdeduplicate\b", re.IGNORECASE)),
+    ("filter", re.compile(r"筛选|过滤|只看|仅看|排除|\bfilter\b", re.IGNORECASE)),
+    (
+        "summary",
+        re.compile(
+            r"汇总|聚合|分组|平均|均价|均值|总和|求和|合计|总额|计数|人数|分布|对比|比较|占比|统计"
+            r"|\bsummary\b|\bavg\b|\bsum\b|\bcount\b|\bgroup\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "anomaly",
+        re.compile(
+            r"异常|离群|峰值|波动|突增|骤降|骤增|下跌|下降|上涨|分位|排查|\banomaly\b|\boutlier\b|\bspike\b",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "forecast",
+        re.compile(
+            r"预测|趋势|走势|外推|未来\s*\d|未来[一二两三四五六七八九十]|\bhorizon\b|\bforecast\b",
+            re.IGNORECASE,
+        ),
+    ),
+    ("synthesize", re.compile(r"归纳|总结|综合|结论|\bsynthesize\b", re.IGNORECASE)),
+    ("profile", re.compile(r"盘点|巡检|结构|字段|概览|体检|分群|\bprofile\b|\bschema\b", re.IGNORECASE)),
+)
+_FILTER_OP_MAP: Final[dict[str, AutonomousFilterOp]] = {
+    "==": "eq",
+    "=": "eq",
+    "等于": "eq",
+    "为": "eq",
+    "是": "eq",
+    "!=": "ne",
+    "<>": "ne",
+    "不等于": "ne",
+    "非": "ne",
+    "排除": "ne",
+    ">=": "ge",
+    "大于等于": "ge",
+    "不少于": "ge",
+    "不低于": "ge",
+    "<=": "le",
+    "小于等于": "le",
+    "不超过": "le",
+    "不高于": "le",
+    ">": "gt",
+    "大于": "gt",
+    "高于": "gt",
+    "超过": "gt",
+    "<": "lt",
+    "小于": "lt",
+    "低于": "lt",
+    "少于": "lt",
+}
+_CODE_TOKEN_RE: Final[re.Pattern[str]] = re.compile(r"(?<![A-Za-z0-9_])([DNFMV][1-9][0-9]?)(?![A-Za-z0-9_])")
+_VALID_NODE_KINDS: Final[frozenset[str]] = frozenset(
+    {
+        "dataset",
+        "excel",
+        "trim",
+        "convert_type",
+        "missing_values",
+        "validate_unique",
+        "deduplicate",
+        "clean",
+        "standardize",
+        "window_stats",
+        "ml_cluster",
+        "ml_supervised",
+        "anomaly_detect",
+        "ts_forecast",
+        "association_rules",
+        "subflow",
+        "filter",
+        "split",
+        "join",
+        "union",
+        "lookup",
+        "org_match",
+        "aggregate",
+        "post_calc",
+        "select_rename",
+        "sort",
+        "output",
+        "chart",
+        "sql",
+        "python",
+        "formula",
+    }
+)
+_VALID_MODEL_ACTIONS: Final[frozenset[str]] = frozenset(
+    {
+        "profile_schema",
+        "add_filter",
+        "add_deduplicate",
+        "add_summary",
+        "add_anomaly_check",
+        "add_forecast",
+        "synthesize_findings",
+        "complete",
+        "clarify",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class _AutonomousCodebook:
+    """服务端本地批准代号本（仅驻留服务端内存，绝不外发真实表头、列名、节点别名或筛选字面值）。"""
+
+    dataset_code_by_source_node_id: dict[str, str]
+    dataset_name_by_code: dict[str, str]
+    node_id_to_code: dict[str, str]
+    node_code_to_id: dict[str, str]
+    col_name_to_code: dict[str, str]
+    col_code_to_name: dict[str, str]
+    value_code_to_literal: dict[str, str | int | float | bool]
+
+
+def _is_key_column_name(col: str) -> bool:
+    trimmed = col.strip()
+    if not trimmed:
+        return False
+    if any(sub in trimmed for sub in _KEY_CN_SUBSTRINGS):
+        return True
+    camel_split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", trimmed).lower()
+    if camel_split in ("id", "uid", "uuid", "sn", "seq") or camel_split.endswith(_KEY_ASCII_SUFFIXES):
+        return True
+    parts = [p for p in re.split(r"[^a-z0-9]+", camel_split) if p]
+    return len(parts) >= 2 and parts[-1] in _KEY_ASCII_TOKENS
+
+
+def _column_role_for_source(col: str, *, is_measure: bool) -> AutonomousColumnRole:
+    if is_measure:
+        return "measure"
+    if _is_time_column_name(col):
+        return "time_dimension"
+    if _is_key_column_name(col):
+        return "key_dimension"
+    return "dimension"
+
+
+def _extract_local_filter_clause(
+    text: str,
+    *,
+    known_columns: Sequence[str],
+    measures: set[str],
+) -> tuple[str, AutonomousFilterOp, str | int | float, tuple[int, int]] | None:
+    """在服务端本地提取显式筛选条件（如 `region=华东` / `price > 20`），筛选字面值仅入本地代号本。"""
+    if not text or not known_columns:
+        return None
+    op_pattern = "|".join(re.escape(op) for op in sorted(_FILTER_OP_MAP, key=len, reverse=True))
+    for col in sorted(known_columns, key=len, reverse=True):
+        is_ascii = bool(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", col))
+        flags = re.IGNORECASE if is_ascii else 0
+        prefix = r"(?<![A-Za-z0-9_])" if is_ascii else ""
+        suffix = r"(?![A-Za-z0-9_])" if is_ascii else ""
+        pat = re.compile(
+            rf"{prefix}{re.escape(col)}{suffix}\s*({op_pattern})\s*"
+            r"""(?:[「『"'`]([^「」『』"'`\r\n]+)[」』"'`]|([^\s，,。；;、)）"'`]+))""",
+            flags,
+        )
+        m = pat.search(text)
+        if m is None:
+            continue
+        raw_op = m.group(1)
+        op = _FILTER_OP_MAP.get(raw_op)
+        raw_val = (m.group(2) if m.group(2) is not None else (m.group(3) or "")).strip()
+        if op is None or not raw_val:
+            continue
+        parsed_val: str | int | float = raw_val
+        if op in ("gt", "ge", "lt", "le") or col in measures:
+            try:
+                num = float(raw_val)
+                parsed_val = int(num) if num.is_integer() and "." not in raw_val else num
+            except ValueError:
+                if op in ("gt", "ge", "lt", "le"):
+                    continue
+        return col, op, parsed_val, m.span()
+    return None
+
+
+def _render_codes_for_display(text: str, codebook: _AutonomousCodebook) -> str:
+    """仅在服务端本地将模型返回文案中的批准代号（D/N/F/M/V）还原为已授权列名或节点名用于前端展示（绝不回传模型）。"""
+    if not text:
+        return text
+
+    def _replace(match: re.Match[str]) -> str:
+        code = match.group(1)
+        if code in codebook.col_code_to_name:
+            return codebook.col_code_to_name[code]
+        if code in codebook.value_code_to_literal:
+            return str(codebook.value_code_to_literal[code])
+        if code in codebook.node_code_to_id:
+            return codebook.node_code_to_id[code]
+        if code in codebook.dataset_name_by_code:
+            return codebook.dataset_name_by_code[code]
+        return code
+
+    return _CODE_TOKEN_RE.sub(_replace, text)
+
+
+def _next_approved_code(prefix: str, seq: int) -> str:
+    if seq > 99:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "当前画布结构超过自主探索单次受控代号上限（最多 99 个节点/字段），请缩小画布范围后重试",
+            detail={"reason": "autonomous_codebook_limit_exceeded", "prefix": prefix},
+        )
+    return f"{prefix}{seq}"
+
+
+def _build_autonomous_decision_context(
+    *,
+    mode: p3.AutonomousTaskMode,
+    goal: str,
+    instruction: str | None,
+    requested_action: p3.AutonomousActionKind | None,
+    requested_source_node_id: str | None,
+    requested_source_port: str | None,
+    working_plan: dict[str, Any],
+    canvas_ctx: _AutonomousCanvasContext,
+    effective_ceiling: DatasetModelAccessLevel,
+    used_steps: int,
+    max_steps: int,
+    completed_steps: Sequence[AnalysisAutonomousStep],
+) -> tuple[AutonomousEncodedContext, _AutonomousCodebook]:
+    """在服务端本地解析字段/目标/筛选语义并构造严格批准代号上下文（零真实列名、表头、别名、摘要或自由文本外发）。"""
+    ceiling_str = effective_ceiling.value
+    if ceiling_str not in ("schema", "summary", "sample", "detail"):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前模型访问档位禁止外发，无法调用自主探索模型",
+            detail={"reason": "model_access_denied", "ceiling_level": ceiling_str},
+        )
+
+    nodes: list[dict[str, Any]] = list(working_plan.get("nodes") or [])
+    edges: list[dict[str, Any]] = list(working_plan.get("edges") or [])
+    node_by_id = {str(n["id"]): n for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    source_by_id = {s.node_id: s for s in canvas_ctx.source_nodes}
+
+    if requested_source_node_id is not None and requested_source_node_id not in node_by_id:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"指定的来源节点「{requested_source_node_id}」不存在于当前工作副本中",
+            detail={
+                "reason": "autonomous_source_not_found",
+                "source_node_id": requested_source_node_id,
+                "available_source_node_ids": _jlist([s.node_id for s in canvas_ctx.source_nodes]),
+            },
+        )
+    if requested_source_port is not None and requested_source_port not in ("output", "matched", "unmatched"):
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"不支持的输出端口「{requested_source_port}」",
+            detail={
+                "reason": "autonomous_port_invalid",
+                "source_port": requested_source_port,
+                "allowed_ports": _jlist(["output", "matched", "unmatched"]),
+            },
+        )
+
+    # 1. 为来源数据集、画布节点、来源字段与派生指标分配确定性批准代号（D/N/F/M）
+    dataset_code_by_source_node_id: dict[str, str] = {}
+    dataset_name_by_code: dict[str, str] = {}
+    node_id_to_code: dict[str, str] = {}
+    node_code_to_id: dict[str, str] = {}
+    col_name_to_code: dict[str, str] = {}
+    col_code_to_name: dict[str, str] = {}
+    value_code_to_literal: dict[str, str | int | float | bool] = {}
+
+    for idx, n in enumerate(nodes, 1):
+        if not isinstance(n, dict) or not isinstance(n.get("id"), str):
+            continue
+        nid = str(n["id"])
+        ncode = _next_approved_code("N", idx)
+        node_id_to_code[nid] = ncode
+        node_code_to_id[ncode] = nid
+
+    field_seq = 0
+    metric_seq = 0
+    encoded_sources: list[AutonomousEncodedSource] = []
+    all_source_dims: list[str] = []
+    all_source_measures: list[str] = []
+    for ds_idx, spec in enumerate(canvas_ctx.source_nodes, 1):
+        dcode = _next_approved_code("D", ds_idx)
+        dataset_code_by_source_node_id[spec.node_id] = dcode
+        dataset_name_by_code[dcode] = spec.source_name
+        root_code = node_id_to_code.get(spec.node_id)
+        if root_code is None:
+            continue
+        col_roles: dict[str, AutonomousColumnRole] = {}
+        for col in spec.dimensions:
+            if col not in col_name_to_code:
+                field_seq += 1
+                fcode = _next_approved_code("F", field_seq)
+                col_name_to_code[col] = fcode
+                col_code_to_name[fcode] = col
+            col_roles[col_name_to_code[col]] = _column_role_for_source(col, is_measure=False)
+            if col not in all_source_dims:
+                all_source_dims.append(col)
+        for col in spec.measures:
+            if col not in col_name_to_code:
+                field_seq += 1
+                fcode = _next_approved_code("F", field_seq)
+                col_name_to_code[col] = fcode
+                col_code_to_name[fcode] = col
+            col_roles[col_name_to_code[col]] = _column_role_for_source(col, is_measure=True)
+            if col not in all_source_measures:
+                all_source_measures.append(col)
+        encoded_sources.append(
+            AutonomousEncodedSource(
+                code=dcode,
+                root=root_code,
+                columns=col_roles,
+                protected=spec.person_related,
+            )
+        )
+
+    all_derived_measures: list[str] = []
+    encoded_nodes: list[AutonomousEncodedNode] = []
+    for n in nodes:
+        if not isinstance(n, dict) or not isinstance(n.get("id"), str):
+            continue
+        nid = str(n["id"])
+        ncode = node_id_to_code[nid]
+        raw_kind = str(n.get("type") or "")
+        if raw_kind not in _VALID_NODE_KINDS:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"工作副本包含不受支持的节点类型「{raw_kind}」，无法执行自主探索规划",
+                detail={"reason": "autonomous_unsupported_node_kind", "node_type": raw_kind},
+            )
+        dims, measures, _ = _trace_node_schema(nid, node_by_id=node_by_id, edges=edges, source_by_id=source_by_id)
+        enc_dims: list[str] = []
+        for col in dims:
+            if col not in col_name_to_code:
+                field_seq += 1
+                fcode = _next_approved_code("F", field_seq)
+                col_name_to_code[col] = fcode
+                col_code_to_name[fcode] = col
+            enc_dims.append(col_name_to_code[col])
+        enc_measures: list[str] = []
+        for col in measures:
+            if col not in col_name_to_code:
+                metric_seq += 1
+                mcode = _next_approved_code("M", metric_seq)
+                col_name_to_code[col] = mcode
+                col_code_to_name[mcode] = col
+            enc_measures.append(col_name_to_code[col])
+            if col not in all_source_measures and col not in all_derived_measures:
+                all_derived_measures.append(col)
+        encoded_nodes.append(
+            AutonomousEncodedNode(
+                code=ncode,
+                kind=cast(NodeKind, raw_kind),
+                dimensions=tuple(enc_dims),
+                measures=tuple(enc_measures),
+            )
+        )
+
+    encoded_edges: list[AutonomousEncodedEdge] = []
+    for e in edges:
+        if not isinstance(e, dict):
+            continue
+        src_id = str(e.get("source") or "")
+        tgt_id = str(e.get("target") or "")
+        if src_id not in node_id_to_code or tgt_id not in node_id_to_code:
+            continue
+        raw_port = str(e.get("source_port") or "output")
+        safe_port: AutonomousPortName = raw_port if raw_port in ("output", "matched", "unmatched") else "output"
+        encoded_edges.append(
+            AutonomousEncodedEdge(
+                source=node_id_to_code[src_id],
+                source_port=safe_port,
+                target=node_id_to_code[tgt_id],
+            )
+        )
+
+    encoded_steps: list[AutonomousEncodedStep] = []
+    for s in completed_steps:
+        raw_act = str(s.action_kind)
+        if raw_act not in _VALID_MODEL_ACTIONS:
+            continue
+        raw_added = (
+            str(s.evidence_json.get("added_node_id"))
+            if isinstance(s.evidence_json, dict) and isinstance(s.evidence_json.get("added_node_id"), str)
+            else None
+        )
+        added_code = node_id_to_code.get(raw_added) if raw_added is not None else None
+        encoded_steps.append(
+            AutonomousEncodedStep(
+                step_no=int(s.step_no),
+                action_kind=cast(AutonomousModelAction, raw_act),
+                added_node=added_code,
+            )
+        )
+
+    # 2. 在服务端本地解析目标与步骤指令，转换为受控意图与代号提示；无法解析或缺失分母时本地澄清（零模型调用）
+    all_known_cols = list(dict.fromkeys([*all_source_dims, *all_source_measures, *all_derived_measures]))
+    measure_set = set(all_source_measures) | set(all_derived_measures)
+    dim_set = set(all_source_dims)
+    ignored_ids = {nid.lower() for nid in node_by_id} | {s.source_name.lower() for s in canvas_ctx.source_nodes}
+
+    has_instruction = bool(instruction and instruction.strip())
+    if requested_action is None:
+        if has_instruction and instruction is not None and (clar := detect_question_clarification(instruction)):
+            _raise_field_clarification(
+                "；".join(clar.questions),
+                available_dimensions=canvas_ctx.dimensions,
+                available_measures=canvas_ctx.measures,
+                source_node_id=requested_source_node_id or canvas_ctx.source_node_id,
+                clarification_question="；".join(clar.questions),
+            )
+        if mode == "autonomous" and (clar := detect_question_clarification(goal)):
+            _raise_field_clarification(
+                "；".join(clar.questions),
+                available_dimensions=canvas_ctx.dimensions,
+                available_measures=canvas_ctx.measures,
+                source_node_id=requested_source_node_id or canvas_ctx.source_node_id,
+                clarification_question="；".join(clar.questions),
+            )
+
+    # 本地提取受控筛选语义（字面值仅写入本地 value_code_to_literal，外发仅带 V1）
+    hinted_filter: AutonomousEncodedFilterHint | None = None
+    scan_instruction = instruction or ""
+    scan_goal = goal
+    filter_clause = (
+        _extract_local_filter_clause(scan_instruction, known_columns=all_known_cols, measures=measure_set)
+        if has_instruction
+        else None
+    )
+    if filter_clause is not None:
+        flt_col, flt_op, flt_val, (start_idx, end_idx) = filter_clause
+        scan_instruction = f"{scan_instruction[:start_idx]} {flt_col} {scan_instruction[end_idx:]}"
+    else:
+        filter_clause = _extract_local_filter_clause(scan_goal, known_columns=all_known_cols, measures=measure_set)
+        if filter_clause is not None:
+            flt_col, flt_op, flt_val, (start_idx, end_idx) = filter_clause
+            scan_goal = f"{scan_goal[:start_idx]} {flt_col} {scan_goal[end_idx:]}"
+
+    if filter_clause is not None:
+        flt_col, flt_op, flt_val, _ = filter_clause
+        flt_code = col_name_to_code.get(flt_col)
+        if flt_code is not None and flt_code.startswith("F"):
+            vcode = _next_approved_code("V", len(value_code_to_literal) + 1)
+            value_code_to_literal[vcode] = flt_val
+            hinted_filter = AutonomousEncodedFilterHint(field=flt_code, op=flt_op, value_code=vcode)
+
+    mentioned_cols: list[str] = []
+    if has_instruction:
+        inst_mentioned, inst_unknown = _scan_text_for_fields(
+            scan_instruction,
+            known_columns=all_known_cols,
+            ignored_identifiers=ignored_ids,
+            strict_all_ascii=True,
+        )
+        if requested_action is None and inst_unknown:
+            for term in inst_unknown:
+                near = _find_near_synonym_candidates(term, all_known_cols)
+                if len(near) >= 2:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"步骤指令中的「{term}」同时接近多个可见字段（{', '.join(near)}），请明确指定具体列名",
+                        detail={
+                            "reason": "autonomous_field_ambiguous",
+                            "ambiguous_term": term,
+                            "candidate_fields": _jlist(near),
+                            "available_dimensions": _jlist(canvas_ctx.dimensions),
+                            "available_measures": _jlist(canvas_ctx.measures),
+                        },
+                    )
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"步骤指令包含当前可见字段中不存在的列名：{', '.join(inst_unknown)}，已停止构造错误节点",
+                detail={
+                    "reason": "autonomous_field_not_found",
+                    "unknown_fields": _jlist(inst_unknown),
+                    "available_dimensions": _jlist(canvas_ctx.dimensions),
+                    "available_measures": _jlist(canvas_ctx.measures),
+                },
+            )
+        mentioned_cols.extend(inst_mentioned)
+
+    goal_mentioned, goal_unknown = _scan_text_for_fields(
+        scan_goal,
+        known_columns=all_known_cols,
+        ignored_identifiers=ignored_ids,
+        strict_all_ascii=False,
+    )
+    if mode == "autonomous" and requested_action is None and goal_unknown:
+        for term in goal_unknown:
+            near = _find_near_synonym_candidates(term, all_known_cols)
+            if len(near) >= 2:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"探索目标中的「{term}」同时接近多个可见字段（{', '.join(near)}），请明确指定具体列名",
+                    detail={
+                        "reason": "autonomous_field_ambiguous",
+                        "ambiguous_term": term,
+                        "candidate_fields": _jlist(near),
+                        "available_dimensions": _jlist(canvas_ctx.dimensions),
+                        "available_measures": _jlist(canvas_ctx.measures),
+                    },
+                )
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"探索目标包含当前可见字段中不存在的列名：{', '.join(goal_unknown)}，请核对可见列名后重试",
+            detail={
+                "reason": "autonomous_field_not_found",
+                "unknown_fields": _jlist(goal_unknown),
+                "available_dimensions": _jlist(canvas_ctx.dimensions),
+                "available_measures": _jlist(canvas_ctx.measures),
+            },
+        )
+    for col in goal_mentioned:
+        if col not in mentioned_cols:
+            mentioned_cols.append(col)
+
+    probe_text = f"{instruction or ''} {goal}".strip()
+    intents: list[AutonomousGoalIntentCode] = []
+    for intent_code, pat in _GOAL_INTENT_RULES:
+        if (intent_code == "filter" and hinted_filter is not None) or pat.search(probe_text):
+            intents.append(intent_code)
+
+    hinted_dims: list[str] = []
+    hinted_measures: list[str] = []
+    hinted_dedup: list[str] = []
+    hinted_time: list[str] = []
+    explicit_time = _extract_explicit_time_column(instruction, all_known_cols) or _extract_explicit_time_column(
+        goal, all_known_cols
+    )
+    if (
+        explicit_time is not None
+        and explicit_time in col_name_to_code
+        and col_name_to_code[explicit_time].startswith("F")
+    ):
+        hinted_time.append(col_name_to_code[explicit_time])
+
+    for col in mentioned_cols:
+        code = col_name_to_code.get(col)
+        if code is None:
+            continue
+        if col in dim_set and code.startswith("F"):
+            if code not in hinted_dims:
+                hinted_dims.append(code)
+            if _is_key_column_name(col) and code not in hinted_dedup:
+                hinted_dedup.append(code)
+            if _is_time_column_name(col) and code not in hinted_time:
+                hinted_time.append(code)
+        elif col in measure_set and code not in hinted_measures:
+            hinted_measures.append(code)
+
+    raw_agg = _infer_agg_op_explicit(instruction) if has_instruction else None
+    if raw_agg is None:
+        raw_agg = _infer_agg_op_explicit(goal)
+    hinted_agg_op: AutonomousAggOp | None
+    if canvas_ctx.person_related and ("summary" in intents or raw_agg is not None):
+        hinted_agg_op = "distinct_person"
+    elif raw_agg in ("count", "sum", "avg"):
+        hinted_agg_op = cast(AutonomousAggOp, raw_agg)
+    else:
+        hinted_agg_op = None
+
+    raw_horizon = _extract_forecast_horizon(instruction) or _extract_forecast_horizon(goal)
+    hinted_horizon: int | None = None
+    if raw_horizon is not None:
+        if mode == "autonomous" and requested_action is None and not (1 <= raw_horizon <= 36):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"时间序列预测步长（{raw_horizon} 期）超出允许范围（1–36 期），请调整预测周期后重试",
+                detail={"reason": "autonomous_forecast_horizon_out_of_range", "horizon": raw_horizon},
+            )
+        if 1 <= raw_horizon <= 36:
+            hinted_horizon = raw_horizon
+
+    if mode == "proactive_insight" and not intents:
+        intents.append("profile")
+
+    if (
+        mode == "autonomous"
+        and requested_action is None
+        and not intents
+        and not hinted_dims
+        and not hinted_measures
+        and hinted_filter is None
+    ):
+        hint = _format_available_columns_hint(canvas_ctx.dimensions, canvas_ctx.measures)
+        _raise_field_clarification(
+            f"当前探索目标或指令无法解析为受控分析意图或可见字段，请明确分析动作（如去重、筛选、汇总、异常排查、预测）及可见列名（{hint}）",
+            available_dimensions=canvas_ctx.dimensions,
+            available_measures=canvas_ctx.measures,
+            source_node_id=requested_source_node_id or canvas_ctx.source_node_id,
+            clarification_question=(
+                f"请明确分析意图（去重、筛选、汇总、异常检测或预测）与可见字段（{hint}），系统不会将未解析自由文本外发给模型。"
+            ),
+        )
+
+    valid_port: AutonomousPortName | None = (
+        requested_source_port if requested_source_port in ("output", "matched", "unmatched") else None
+    )
+    requested_source_code = node_id_to_code[requested_source_node_id] if requested_source_node_id is not None else None
+
+    encoded = AutonomousEncodedContext(
+        mode=mode,
+        requested_action=requested_action,
+        requested_source_node=requested_source_code,
+        requested_source_port=valid_port,
+        ceiling=cast(Any, ceiling_str),
+        protected=canvas_ctx.person_related,
+        used_steps=used_steps,
+        max_steps=max_steps,
+        goal_intents=tuple(intents),
+        hinted_dimensions=tuple(hinted_dims),
+        hinted_measures=tuple(hinted_measures),
+        hinted_dedup_fields=tuple(hinted_dedup),
+        hinted_time_fields=tuple(hinted_time),
+        hinted_agg_op=hinted_agg_op,
+        hinted_filter=hinted_filter,
+        hinted_forecast_horizon=hinted_horizon,
+        sources=tuple(encoded_sources),
+        nodes=tuple(encoded_nodes),
+        edges=tuple(encoded_edges),
+        completed_steps=tuple(encoded_steps),
+    )
+    codebook = _AutonomousCodebook(
+        dataset_code_by_source_node_id=dataset_code_by_source_node_id,
+        dataset_name_by_code=dataset_name_by_code,
+        node_id_to_code=node_id_to_code,
+        node_code_to_id=node_code_to_id,
+        col_name_to_code=col_name_to_code,
+        col_code_to_name=col_code_to_name,
+        value_code_to_literal=value_code_to_literal,
+    )
+    return encoded, codebook
+
+
+def _align_route_for_canvas(
+    route: ResolvedSceneRoute,
+    canvas_ctx: _AutonomousCanvasContext,
+) -> ResolvedSceneRoute:
+    """若主模型未获当前画布访问资格而备选模型已获批，则直接对齐已获批备选模型（仍须经过网关实时重验）。"""
+    if (
+        canvas_ctx.used_model_id is not None
+        and route.primary.model_id != canvas_ctx.used_model_id
+        and route.backup is not None
+        and route.backup.model_id == canvas_ctx.used_model_id
+    ):
+        return replace(route, primary=route.backup, backup=None)
+    return route
+
+
+async def _invoke_autonomous_model_decision(
+    *,
+    ctx: TenantContext,
+    account_id: UUID,
+    employee_id: UUID,
+    canvas_id: UUID,
+    task_id: UUID | None,
+    ai_run_id: UUID,
+    route: ResolvedSceneRoute,
+    decision_context: AutonomousEncodedContext,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None,
+    clock: UtcClock,
+    inner_model_builder: InnerModelBuilder | None,
+) -> AutonomousDecisionResult:
+    """在无数据库行锁状态下通过核准模型网关（GatewayModel）执行一次自主探索决策与主备四档实时重验。"""
+
+    async def _recheck() -> None:
+        async with (
+            platform_session_factory() as ps,
+            open_tenant_session(
+                ctx.tenant_id,
+                platform_session=ps,
+                engine_pool=engine_pool,
+                now=read_clock(clock),
+            ) as ts,
+        ):
+            await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
+            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=read_clock(clock))
+            await _load_autonomous_canvas_context(current, ts, ps, canvas_id)
+            if task_id is not None:
+                live_task = await ts.get(AnalysisAutonomousTask, task_id)
+                if live_task is None or live_task.status != AnalysisAutonomousStatus.RUNNING.value:
+                    raise AppError(
+                        ErrorCode.OBJECT_VERSION_CONFLICT,
+                        "自主探索任务状态已变更，已停止发送模型请求",
+                        detail={"reason": "task_state_changed"},
+                    )
+
+    async def _authorize_target(
+        model_id: UUID,
+        model_name: str,
+        provider_code: str,
+        is_backup: bool,
+    ) -> tuple[str, UUID]:
+        async with (
+            platform_session_factory() as ps,
+            open_tenant_session(
+                ctx.tenant_id,
+                platform_session=ps,
+                engine_pool=engine_pool,
+                now=read_clock(clock),
+            ) as ts,
+        ):
+            await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
+            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=read_clock(clock))
+            live_canvas_ctx = await _load_autonomous_canvas_context(current, ts, ps, canvas_id)
+            live_sources = live_canvas_ctx.source_access_inputs
+        decision = ensure_model_target_authorized(
+            model_id=model_id,
+            model_name=model_name,
+            provider_code=provider_code,
+            is_backup=is_backup,
+            tenant_id=ctx.tenant_id,
+            sources=live_sources,
+            purpose="structure_proposal",
+            requested_level=DatasetModelAccessLevel.SCHEMA,
+        )
+        assert decision.used_model_id is not None
+        return decision.effective_level.value, decision.used_model_id
+
+    turn = AutonomousDecisionTurn(
+        context=decision_context,
+        check=_recheck,
+        authorize_target=_authorize_target,
+        retry_limit=2,
+    )
+    gateway_model = GatewayModel(
+        route=route,
+        platform_session_factory=platform_session_factory,
+        tenant_id=ctx.tenant_id,
+        account_id=account_id,
+        employee_id=employee_id,
+        run_id=ai_run_id,
+        conversation_id=None,
+        engine_pool=engine_pool,
+        clock=lambda: read_clock(clock),
+        inner_model_builder=inner_model_builder,
+    )
+    gateway_model.analysis = turn
+    return await run_autonomous_decision(gateway_model, turn=turn)
+
+
+def _resolve_model_upstream_node(
+    *,
+    requested_source_node_id: str | None,
+    requested_source_port: str | None,
+    referenced_fields: Sequence[str],
+    nodes: list[dict[str, Any]],
+    edges: list[dict[str, Any]],
+    canvas_ctx: _AutonomousCanvasContext,
+    prefer_latest_transform: bool,
+    prefer_latest_aggregate: bool,
+    goal: str,
+    instruction: str | None,
+) -> tuple[str, str, tuple[str, ...], tuple[str, ...], bool]:
+    """根据模型给出的 source_node_id 或当前工作副本拓扑确定受权上游节点与可见列，禁止越权或跨来源盲猜。"""
+    node_by_id = {str(n["id"]): n for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    source_by_id = {s.node_id: s for s in canvas_ctx.source_nodes}
+    chosen_id = requested_source_node_id
+    chosen_port = "output"
+
+    if chosen_id is not None:
+        if chosen_id not in node_by_id:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"模型指定的上游节点「{chosen_id}」不存在于当前工作副本中",
+                detail={
+                    "reason": "autonomous_source_not_found",
+                    "source_node_id": chosen_id,
+                    "available_source_node_ids": _jlist([s.node_id for s in canvas_ctx.source_nodes]),
+                },
+            )
+    else:
+        if prefer_latest_aggregate:
+            latest_agg = _find_latest_node_of_types(nodes, {"aggregate"})
+            if latest_agg is not None:
+                agg_id = str(latest_agg["id"])
+                agg_dims, agg_measures, _ = _trace_node_schema(
+                    agg_id, node_by_id=node_by_id, edges=edges, source_by_id=source_by_id
+                )
+                agg_all = set(agg_dims) | set(agg_measures)
+                if not referenced_fields or all(f in agg_all for f in referenced_fields):
+                    chosen_id = agg_id
+        if chosen_id is None and prefer_latest_transform and len(canvas_ctx.source_nodes) == 1:
+            latest_transform = _find_latest_node_of_types(nodes, {"deduplicate", "filter"})
+            if latest_transform is not None:
+                chosen_id = str(latest_transform["id"])
+        if chosen_id is None:
+            if len(canvas_ctx.source_nodes) == 1:
+                chosen_id = canvas_ctx.source_nodes[0].node_id
+            elif len(canvas_ctx.source_nodes) > 1 and referenced_fields:
+                matching = [
+                    spec
+                    for spec in canvas_ctx.source_nodes
+                    if set(referenced_fields).issubset(set(spec.dimensions) | set(spec.measures))
+                ]
+                if len(matching) == 1:
+                    chosen_id = matching[0].node_id
+                elif len(matching) > 1:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "画布包含多个拥有相同目标字段的来源节点，请通过 source_node_id 显式指定目标来源",
+                        detail={
+                            "reason": "autonomous_source_ambiguous",
+                            "candidate_source_node_ids": _jlist([spec.node_id for spec in matching]),
+                        },
+                    )
+            if chosen_id is None:
+                if len(canvas_ctx.source_nodes) > 1:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "当前画布包含多个数据来源，请明确指定目标来源节点",
+                        detail={
+                            "reason": "autonomous_source_ambiguous",
+                            "candidate_source_node_ids": _jlist([spec.node_id for spec in canvas_ctx.source_nodes]),
+                        },
+                    )
+                raise AppError(ErrorCode.VALIDATION_FAILED, "工作副本缺少可用数据来源节点，无法追加分析步骤")
+
+    node_obj = node_by_id[chosen_id]
+    if node_obj.get("type") == "split":
+        chosen_port = _resolve_split_port(
+            explicit_source_port=requested_source_port,
+            instruction=instruction,
+            goal=goal,
+            split_node_id=chosen_id,
+        )
+    elif requested_source_port is not None and requested_source_port != "output":
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"节点「{chosen_id}」仅支持 output 输出端口，不支持「{requested_source_port}」",
+            detail={
+                "reason": "autonomous_port_invalid",
+                "source_node_id": chosen_id,
+                "source_port": requested_source_port,
+                "allowed_ports": _jlist(["output"]),
+            },
+        )
+
+    dims, measures, is_person = _trace_node_schema(
+        chosen_id, node_by_id=node_by_id, edges=edges, source_by_id=source_by_id
+    )
+    return chosen_id, chosen_port, dims, measures, is_person or canvas_ctx.person_related
+
+
+def _decode_model_node_code(
+    raw_code: str | None,
+    *,
+    codebook: _AutonomousCodebook,
+    canvas_ctx: _AutonomousCanvasContext,
+) -> str | None:
+    """将模型返回的节点批准代号（N1/N2...）严格解码为工作副本真实节点 ID，未知或未编码名称一律 Fail-Fast。"""
+    if raw_code is None:
+        return None
+    cleaned = raw_code.strip()
+    if not cleaned:
+        return None
+    node_id = codebook.node_code_to_id.get(cleaned)
+    if node_id is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"模型指定的节点代号「{cleaned}」无效或不存在于当前工作副本中",
+            detail={
+                "reason": "autonomous_source_not_found",
+                "source_node_code": cleaned,
+                "available_source_node_ids": _jlist([s.node_id for s in canvas_ctx.source_nodes]),
+            },
+        )
+    return node_id
+
+
+def _decode_model_column_codes(
+    raw_codes: Sequence[str],
+    *,
+    codebook: _AutonomousCodebook,
+    allowed: Sequence[str],
+    available_dimensions: Sequence[str],
+    available_measures: Sequence[str],
+    source_node_id: str,
+) -> list[str]:
+    """将模型返回的字段/指标批准代号（F1/M1...）严格解码为当前受权可见真实列名，任意未知代号或未编码名即 Fail-Fast。"""
+    allowed_set = set(allowed)
+    cleaned: list[str] = []
+    unknown: list[str] = []
+    for raw in raw_codes:
+        code = raw.strip()
+        if not code:
+            continue
+        real_name = codebook.col_code_to_name.get(code)
+        if real_name is None or real_name not in allowed_set:
+            if code not in unknown:
+                unknown.append(code)
+        elif real_name not in cleaned:
+            cleaned.append(real_name)
+    if unknown:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"模型决策包含无效或不在当前可见列中的字段代号：{', '.join(unknown)}，已按 Fail-Fast 拦截",
+            detail={
+                "reason": "autonomous_field_not_found",
+                "source_node_id": source_node_id,
+                "unknown_fields": _jlist(unknown),
+                "available_dimensions": _jlist(available_dimensions),
+                "available_measures": _jlist(available_measures),
+            },
+        )
+    return cleaned
+
+
+def _decode_model_column_codes_best_effort(
+    raw_codes: Sequence[str],
+    *,
+    codebook: _AutonomousCodebook,
+) -> list[str]:
+    """仅用于上游来源节点消歧参考：把已登记代号解码为真实列名，未知代号保留原样交由后续严格校验拦截。"""
+    return [codebook.col_code_to_name.get(c.strip(), c.strip()) for c in raw_codes if c.strip()]
+
+
+def _convert_model_finding_drafts(
+    decision: AutonomousStepDecision,
+    *,
+    codebook: _AutonomousCodebook,
+    evidence_node_id: str | None,
+) -> list[p3.AutonomousFindingItem]:
+    return [
+        p3.AutonomousFindingItem(
+            category=draft.category,
+            title=_render_codes_for_display(draft.title, codebook)[:120],
+            detail=_render_codes_for_display(draft.detail, codebook)[:1000],
+            evidence_node_id=evidence_node_id,
+            confidence=draft.confidence,
+            execution_verified=False,
+        )
+        for draft in decision.proposed_findings
+    ]
+
+
+def _apply_model_decision_to_plan(
+    *,
+    working_plan: dict[str, Any],
+    decision: AutonomousStepDecision,
+    decision_result: AutonomousDecisionResult,
+    codebook: _AutonomousCodebook,
+    ai_run_id: UUID,
+    step_no: int,
+    goal: str,
+    instruction: str | None,
+    requested_action: p3.AutonomousActionKind | None,
+    explicit_source_node_id: str | None,
+    explicit_source_port: str | None,
+    canvas_ctx: _AutonomousCanvasContext,
+    effective_ceiling: DatasetModelAccessLevel,
+) -> tuple[
+    p3.AutonomousActionKind,
+    dict[str, Any],
+    str,
+    list[p3.AutonomousFindingItem],
+    dict[str, Any],
+    bool,
+]:
+    """严格解码并核验核准模型输出的批准代号决策（D/N/F/M/V），还原为受控工作副本节点，绝不放宽任何安全/字段红线。"""
+    rendered_rationale = _render_codes_for_display(decision.rationale, codebook)
+
+    if decision.action_kind == "clarify":
+        hint = _format_available_columns_hint(canvas_ctx.dimensions, canvas_ctx.measures)
+        rendered_question = (
+            _render_codes_for_display(decision.clarification_question, codebook)
+            if decision.clarification_question
+            else None
+        )
+        clarify_msg = rendered_question or f"当前分析目标缺少明确口径，请补充说明（{hint}）"
+        clarify_src = (
+            explicit_source_node_id
+            or (codebook.node_code_to_id.get(decision.source_node) if decision.source_node else None)
+            or canvas_ctx.source_node_id
+        )
+        _raise_field_clarification(
+            clarify_msg,
+            available_dimensions=canvas_ctx.dimensions,
+            available_measures=canvas_ctx.measures,
+            source_node_id=clarify_src,
+            clarification_question=rendered_question,
+        )
+        raise AssertionError("unreachable")
+
+    resolved_action = decision.action_kind
+    if requested_action is not None and resolved_action != requested_action:
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            f"核准模型返回的动作（{resolved_action}）与显式请求动作（{requested_action}）不一致，已拦截",
+            detail={
+                "reason": "autonomous_action_mismatch",
+                "requested_action": requested_action,
+                "model_action": resolved_action,
+            },
+        )
+
+    plan_after = copy.deepcopy(working_plan)
+    nodes: list[dict[str, Any]] = list(plan_after.get("nodes") or [])
+    edges: list[dict[str, Any]] = list(plan_after.get("edges") or [])
+    plan_after["schema_version"] = 2
+    plan_after["nodes"] = nodes
+    plan_after["edges"] = edges
+    positions = _ensure_positions(plan_after)
+    existing_node_ids = {str(n["id"]) for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)}
+    existing_edge_ids = {str(e["id"]) for e in edges if isinstance(e, dict) and isinstance(e.get("id"), str)}
+
+    decoded_model_src_id = _decode_model_node_code(decision.source_node, codebook=codebook, canvas_ctx=canvas_ctx)
+    target_src_id = explicit_source_node_id or decoded_model_src_id
+    target_src_port = explicit_source_port or decision.source_port
+    ceiling_zh = model_access_label_zh(effective_ceiling)
+
+    def _attach_model_evidence(
+        ev: dict[str, Any],
+        *,
+        action: p3.AutonomousActionKind,
+        step_findings: list[p3.AutonomousFindingItem],
+    ) -> dict[str, Any]:
+        effective_model_id = decision_result.model_id or canvas_ctx.used_model_id
+        effective_model_name = decision_result.model_name or canvas_ctx.used_model_name
+        ev.update(
+            {
+                "action_kind": action,
+                "decision_source": "model",
+                "model_id": str(effective_model_id) if effective_model_id is not None else None,
+                "model_name": effective_model_name,
+                "provider_code": decision_result.provider_code,
+                "model_attempt": decision_result.attempt,
+                "decision_rationale": rendered_rationale,
+                "ai_run_id": str(ai_run_id),
+                "gateway_input_tokens": decision_result.input_tokens,
+                "gateway_output_tokens": decision_result.output_tokens,
+                "gateway_cost_cny": str(decision_result.cost_cny),
+                "gateway_latency_ms": decision_result.latency_ms,
+                "step_findings": [item.model_dump(mode="json") for item in step_findings],
+            }
+        )
+        return ev
+
+    # 1. 模型自主判断探索完成（不新增节点，任务转入 completed）
+    if resolved_action == "complete":
+        Plan.model_validate(plan_after)
+        anchor_id = target_src_id or (str(nodes[-1]["id"]) if nodes and isinstance(nodes[-1], dict) else None)
+        step_findings = _convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=anchor_id)
+        if not any(f.category == "fact" for f in step_findings):
+            step_findings.insert(
+                0,
+                p3.AutonomousFindingItem(
+                    category="fact",
+                    title="核准模型判定本轮探索分支构建完成",
+                    detail=(
+                        f"{rendered_rationale}（当前工作副本共 {len(nodes)} 个节点、{len(edges)} 条连线，"
+                        f"正式画布仍保持第 {canvas_ctx.canvas.version} 版未改动。）"
+                    )[:1000],
+                    evidence_node_id=anchor_id,
+                    confidence="high",
+                    execution_verified=False,
+                ),
+            )
+        summary = f"核准模型判定探索完成：{rendered_rationale}"[:500]
+        evidence = _attach_model_evidence(
+            {
+                "added_node_id": None,
+                "node_count_before": len(working_plan.get("nodes") or []),
+                "node_count_after": len(nodes),
+                "model_access_level_ceiling": effective_ceiling.value,
+                "bound_source_node_id": anchor_id,
+                "bound_source_port": target_src_port or "output",
+                "bound_groups": [],
+                "bound_measures": [],
+                "bound_agg_op": None,
+                "person_related": canvas_ctx.person_related,
+                "nodes_executed": False,
+                "execution_status": "plan_only_unexecuted",
+                "tokens_accounting_mode": "estimated",
+            },
+            action="complete",
+            step_findings=step_findings,
+        )
+        return "complete", plan_after, summary, step_findings, evidence, True
+
+    # 2. 新增筛选节点（add_filter）：禁止涉人明细筛选、严格解码字段代号 F 与筛选值代号 V（或数值阈值）
+    if resolved_action == "add_filter":
+        ref_flt = (
+            _decode_model_column_codes_best_effort([decision.filter_column], codebook=codebook)
+            if decision.filter_column
+            else []
+        )
+        parent_id, parent_port, dims, measures, is_person = _resolve_model_upstream_node(
+            requested_source_node_id=target_src_id,
+            requested_source_port=target_src_port,
+            referenced_fields=ref_flt,
+            nodes=nodes,
+            edges=edges,
+            canvas_ctx=canvas_ctx,
+            prefer_latest_transform=True,
+            prefer_latest_aggregate=False,
+            goal=goal,
+            instruction=instruction,
+        )
+        if is_person:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "涉人来源禁止由自主探索追加行级筛选节点，请使用受保护汇总分支",
+                detail={"reason": "person_detail_forbidden", "source_node_id": parent_id},
+            )
+        if not decision.filter_column or decision.filter_op is None:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"筛选步骤缺少明确的筛选列或比较方式，请补充后重试（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        valid_cols = _decode_model_column_codes(
+            [decision.filter_column],
+            codebook=codebook,
+            allowed=[*dims, *measures],
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )
+        col = valid_cols[0]
+        filter_value: str | int | float | bool
+        if decision.filter_value_code is not None:
+            resolved_literal = codebook.value_code_to_literal.get(decision.filter_value_code)
+            if resolved_literal is None:
+                hint = _format_available_columns_hint(dims, measures)
+                _raise_field_clarification(
+                    f"筛选步骤引用的筛选值代号「{decision.filter_value_code}」无效，请明确具体筛选条件（{hint}）",
+                    available_dimensions=dims,
+                    available_measures=measures,
+                    source_node_id=parent_id,
+                )
+                raise AssertionError("unreachable")
+            filter_value = resolved_literal
+        elif decision.filter_number_value is not None:
+            if col not in measures:
+                hint = _format_available_columns_hint(dims, measures)
+                _raise_field_clarification(
+                    f"非数值维度列「{col}」必须引用本地解析的筛选值代号，请明确筛选条件（{hint}）",
+                    available_dimensions=dims,
+                    available_measures=measures,
+                    source_node_id=parent_id,
+                )
+                raise AssertionError("unreachable")
+            filter_value = decision.filter_number_value
+        else:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"筛选步骤缺少明确的筛选值，请在指令或目标中写明筛选条件（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+
+        added_node_id = _next_unique_key(existing_node_ids, "auto_flt", step_no)
+        edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
+        flt_node: dict[str, Any] = {
+            "id": added_node_id,
+            "type": "filter",
+            "label": f"自主筛选：{col}",
+            "config_version": 1,
+            "config": {
+                "column": col,
+                "op": decision.filter_op,
+                "value": filter_value,
+            },
+        }
+        FilterNode.model_validate(flt_node)
+        nodes.append(flt_node)
+        edges.append(
+            {
+                "id": edge_id,
+                "source": parent_id,
+                "source_port": parent_port,
+                "target": added_node_id,
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        )
+        positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 140}
+        Plan.model_validate(plan_after)
+        step_findings = [
+            p3.AutonomousFindingItem(
+                category="fact",
+                title="工作副本已按模型决策配置条件筛选节点（尚未执行）",
+                detail=(
+                    f"基于上游节点 {parent_id} 新增筛选节点 {added_node_id}（{col} {decision.filter_op} "
+                    f"{filter_value!r}）；决策理由：{rendered_rationale}"
+                )[:1000],
+                evidence_node_id=added_node_id,
+                confidence="high",
+                execution_verified=False,
+            ),
+            *_convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=added_node_id),
+        ]
+        summary = f"已在工作副本配置筛选节点 {added_node_id}（{col} {decision.filter_op} {filter_value!r}）"[:500]
+        evidence = _attach_model_evidence(
+            {
+                "added_node_id": added_node_id,
+                "node_count_before": len(working_plan.get("nodes") or []),
+                "node_count_after": len(nodes),
+                "model_access_level_ceiling": effective_ceiling.value,
+                "bound_source_node_id": parent_id,
+                "bound_source_port": parent_port,
+                "bound_groups": [col] if col in dims else [],
+                "bound_measures": [col] if col in measures else [],
+                "bound_agg_op": None,
+                "bound_filter": {"column": col, "op": decision.filter_op, "value": filter_value},
+                "person_related": canvas_ctx.person_related,
+                "nodes_executed": False,
+                "execution_status": "plan_only_unexecuted",
+                "tokens_accounting_mode": "estimated",
+            },
+            action="add_filter",
+            step_findings=step_findings,
+        )
+        return "add_filter", plan_after, summary, step_findings, evidence, False
+
+    # 3. 新增去重节点（add_deduplicate）：禁止涉人明细操作、严格解码判重键与排序列代号
+    if resolved_action == "add_deduplicate":
+        all_req_codes = [*decision.dedup_keys, *([decision.dedup_order_by] if decision.dedup_order_by else [])]
+        parent_id, parent_port, dims, measures, is_person = _resolve_model_upstream_node(
+            requested_source_node_id=target_src_id,
+            requested_source_port=target_src_port,
+            referenced_fields=_decode_model_column_codes_best_effort(all_req_codes, codebook=codebook),
+            nodes=nodes,
+            edges=edges,
+            canvas_ctx=canvas_ctx,
+            prefer_latest_transform=True,
+            prefer_latest_aggregate=False,
+            goal=goal,
+            instruction=instruction,
+        )
+        if is_person:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "涉人来源禁止由自主探索追加明细去重节点，请使用受保护汇总分支",
+                detail={"reason": "person_detail_forbidden", "source_node_id": parent_id},
+            )
+        if not decision.dedup_keys:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"去重步骤必须明确指定判重键列（如采集编号），请补充后重试（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        all_allowed = [*dims, *measures]
+        valid_keys = _decode_model_column_codes(
+            decision.dedup_keys,
+            codebook=codebook,
+            allowed=all_allowed,
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )
+        if decision.dedup_order_by is not None:
+            valid_order = _decode_model_column_codes(
+                [decision.dedup_order_by],
+                codebook=codebook,
+                allowed=all_allowed,
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )[0]
+        else:
+            valid_order = valid_keys[0]
+        added_node_id = _next_unique_key(existing_node_ids, "auto_dedup", step_no)
+        edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
+        dedup_node: dict[str, Any] = {
+            "id": added_node_id,
+            "type": "deduplicate",
+            "label": f"自主去重：{'、'.join(valid_keys)}",
+            "config_version": 1,
+            "config": {
+                "keys": valid_keys,
+                "order_by": valid_order,
+                "descending": bool(decision.dedup_descending),
+            },
+        }
+        DeduplicateNode.model_validate(dedup_node)
+        nodes.append(dedup_node)
+        edges.append(
+            {
+                "id": edge_id,
+                "source": parent_id,
+                "source_port": parent_port,
+                "target": added_node_id,
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        )
+        positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 140}
+        Plan.model_validate(plan_after)
+        step_findings = [
+            p3.AutonomousFindingItem(
+                category="fact",
+                title="工作副本已按模型决策配置去重节点（尚未执行）",
+                detail=(
+                    f"基于上游节点 {parent_id} 新增去重节点 {added_node_id}（判重键：{'、'.join(valid_keys)}，"
+                    f"排序列：{valid_order}）；决策理由：{rendered_rationale}"
+                )[:1000],
+                evidence_node_id=added_node_id,
+                confidence="high",
+                execution_verified=False,
+            ),
+            *_convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=added_node_id),
+        ]
+        summary = f"已在工作副本配置去重节点 {added_node_id}（判重键：{'、'.join(valid_keys)}）"[:500]
+        evidence = _attach_model_evidence(
+            {
+                "added_node_id": added_node_id,
+                "node_count_before": len(working_plan.get("nodes") or []),
+                "node_count_after": len(nodes),
+                "model_access_level_ceiling": effective_ceiling.value,
+                "bound_source_node_id": parent_id,
+                "bound_source_port": parent_port,
+                "bound_groups": valid_keys,
+                "bound_measures": [],
+                "bound_agg_op": None,
+                "bound_dedup_keys": valid_keys,
+                "bound_dedup_order_by": valid_order,
+                "person_related": canvas_ctx.person_related,
+                "nodes_executed": False,
+                "execution_status": "plan_only_unexecuted",
+                "tokens_accounting_mode": "estimated",
+            },
+            action="add_deduplicate",
+            step_findings=step_findings,
+        )
+        return "add_deduplicate", plan_after, summary, step_findings, evidence, False
+
+    # 4. 其余动作（profile_schema / add_summary / add_anomaly_check / add_forecast / synthesize_findings）：
+    #    - 自动决策模式（requested_action is None）：严格解码模型批准代号并构造受控节点，
+    #      校验全部解码列名属于当前可见受权列、阻断涉人越权与幻觉代号，绝不猜首维；
+    #    - 显式动作模式（requested_action is not None）：复用经严格预检的用户指令字段绑定并附加模型决策理由与发现。
+    if resolved_action == "add_forecast" and canvas_ctx.person_related:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "涉人数据（含已保护涉人汇总）禁止执行时间序列预测，请使用非涉人业务数据源",
+            detail={
+                "reason": "person_forecast_forbidden",
+                "source_node_id": target_src_id or canvas_ctx.source_node_id,
+            },
+        )
+
+    if resolved_action == "add_summary" and requested_action is None:
+        all_ref = _decode_model_column_codes_best_effort(
+            [*decision.group_by, *decision.measure_columns], codebook=codebook
+        )
+        parent_id, parent_port, dims, measures, is_person = _resolve_model_upstream_node(
+            requested_source_node_id=target_src_id,
+            requested_source_port=target_src_port,
+            referenced_fields=all_ref,
+            nodes=nodes,
+            edges=edges,
+            canvas_ctx=canvas_ctx,
+            prefer_latest_transform=True,
+            prefer_latest_aggregate=False,
+            goal=goal,
+            instruction=instruction,
+        )
+        valid_groups = _decode_model_column_codes(
+            decision.group_by,
+            codebook=codebook,
+            allowed=dims,
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )
+        valid_measures = _decode_model_column_codes(
+            decision.measure_columns,
+            codebook=codebook,
+            allowed=measures,
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )
+        if not valid_groups and not valid_measures:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"模型汇总决策未绑定明确维度或度量列，禁止猜测首个字段（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+
+        agg_op = decision.agg_op or ("distinct_person" if is_person else ("sum" if valid_measures else "count"))
+        if not is_person and not valid_measures and agg_op in ("sum", "avg"):
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"模型汇总决策指定了数值聚合（{agg_op}）但缺少度量列，请明确度量列（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+
+        added_node_id = _next_unique_key(existing_node_ids, "auto_agg", step_no)
+        edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
+        if is_person:
+            agg_measures = [{"op": "distinct_person", "column": None, "alias": "person_count"}]
+            measure_desc = "去重人数（person_count）"
+            effective_op = "distinct_person"
+        elif valid_measures and agg_op in ("sum", "avg"):
+            agg_measures = [{"op": agg_op, "column": m, "alias": f"{m}_{agg_op}"} for m in valid_measures]
+            measure_desc = "、".join(f"{m}({agg_op})" for m in valid_measures)
+            effective_op = agg_op
+        else:
+            agg_measures = [{"op": "count", "column": None, "alias": "row_count"}]
+            measure_desc = "记录计数（row_count）"
+            effective_op = "count"
+
+        nodes.append(
+            {
+                "id": added_node_id,
+                "type": "aggregate",
+                "label": "自主汇总分析",
+                "config_version": 1,
+                "config": {"groups": valid_groups, "measures": agg_measures, "display": "table"},
+            }
+        )
+        edges.append(
+            {
+                "id": edge_id,
+                "source": parent_id,
+                "source_port": parent_port,
+                "target": added_node_id,
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        )
+        positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 140}
+        Plan.model_validate(plan_after)
+        group_desc = f"按「{'、'.join(valid_groups)}」分组" if valid_groups else "全局汇总"
+        summary = f"已在工作副本配置汇总节点 {added_node_id}（尚未执行，{group_desc}，度量：{measure_desc}）"[:500]
+        step_findings = [
+            p3.AutonomousFindingItem(
+                category="fact",
+                title="工作副本已按模型决策配置分组汇总节点（尚未执行）",
+                detail=(
+                    f"基于上游节点 {parent_id} 新增汇总节点 {added_node_id}（{group_desc}，度量：{measure_desc}）；"
+                    f"决策理由：{rendered_rationale}"
+                )[:1000],
+                evidence_node_id=added_node_id,
+                confidence="high",
+                execution_verified=False,
+            ),
+            *_convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=added_node_id),
+        ]
+        if not any(f.category == "hypothesis" for f in step_findings):
+            step_findings.append(
+                p3.AutonomousFindingItem(
+                    category="hypothesis",
+                    title="待验证的业务分组差异假设",
+                    detail=(
+                        f"初步假设：{group_desc}后的核心指标在不同分组间存在结构差异；"
+                        "当前节点尚未执行，须运行节点并复核汇总事实后确认。"
+                    ),
+                    evidence_node_id=added_node_id,
+                    confidence="low",
+                    execution_verified=False,
+                )
+            )
+        evidence = _attach_model_evidence(
+            {
+                "added_node_id": added_node_id,
+                "node_count_before": len(working_plan.get("nodes") or []),
+                "node_count_after": len(nodes),
+                "model_access_level_ceiling": effective_ceiling.value,
+                "bound_source_node_id": parent_id,
+                "bound_source_port": parent_port,
+                "bound_groups": valid_groups,
+                "bound_measures": valid_measures,
+                "bound_agg_op": effective_op,
+                "person_related": canvas_ctx.person_related,
+                "nodes_executed": False,
+                "execution_status": "plan_only_unexecuted",
+                "tokens_accounting_mode": "estimated",
+            },
+            action="add_summary",
+            step_findings=step_findings,
+        )
+        return "add_summary", plan_after, summary, step_findings, evidence, False
+
+    if resolved_action == "add_anomaly_check" and requested_action is None:
+        parent_id, parent_port, dims, measures, is_person = _resolve_model_upstream_node(
+            requested_source_node_id=target_src_id,
+            requested_source_port=target_src_port,
+            referenced_fields=_decode_model_column_codes_best_effort(decision.measure_columns, codebook=codebook),
+            nodes=nodes,
+            edges=edges,
+            canvas_ctx=canvas_ctx,
+            prefer_latest_transform=True,
+            prefer_latest_aggregate=True,
+            goal=goal,
+            instruction=instruction,
+        )
+        valid_measures = _decode_model_column_codes(
+            decision.measure_columns,
+            codebook=codebook,
+            allowed=measures,
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )
+        if not valid_measures:
+            parent_type = next((n.get("type") for n in nodes if n.get("id") == parent_id), None)
+            if len(measures) == 1 and parent_type == "aggregate":
+                valid_measures = [measures[0]]
+            else:
+                hint = _format_available_columns_hint(dims, measures)
+                _raise_field_clarification(
+                    f"模型异常检测决策必须绑定明确的数值指标列（{hint}）",
+                    available_dimensions=dims,
+                    available_measures=measures,
+                    source_node_id=parent_id,
+                )
+                raise AssertionError("unreachable")
+        if is_person and next((n.get("type") for n in nodes if n.get("id") == parent_id), None) != "aggregate":
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"涉人来源禁止直接对未汇总明细字段「{valid_measures[0]}」执行窗口监测，请先追加受保护汇总步骤",
+                detail={"reason": "person_detail_forbidden", "requested_field": valid_measures[0]},
+            )
+        target_measure = valid_measures[0]
+        added_node_id = _next_unique_key(existing_node_ids, "auto_anom", step_no)
+        edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
+        nodes.append(
+            {
+                "id": added_node_id,
+                "type": "window_stats",
+                "label": "自主异常分位监测",
+                "config_version": 1,
+                "config": {
+                    "metric": "percent_rank",
+                    "value_column": target_measure,
+                    "descending": True,
+                    "output_column": f"{target_measure}_pct_rank",
+                },
+            }
+        )
+        edges.append(
+            {
+                "id": edge_id,
+                "source": parent_id,
+                "source_port": parent_port,
+                "target": added_node_id,
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        )
+        positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 220}
+        Plan.model_validate(plan_after)
+        summary = f"已在工作副本配置异常监测节点 {added_node_id}（尚未执行，目标列：{target_measure}）"[:500]
+        step_findings = [
+            p3.AutonomousFindingItem(
+                category="fact",
+                title="工作副本已按模型决策配置异常分位监测节点（尚未执行）",
+                detail=(
+                    f"基于上游节点 {parent_id} 的数值列「{target_measure}」配置异常监测节点 {added_node_id}；"
+                    f"决策理由：{rendered_rationale}"
+                )[:1000],
+                evidence_node_id=added_node_id,
+                confidence="high",
+                execution_verified=False,
+            ),
+            *_convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=added_node_id),
+        ]
+        if not any(f.category == "hypothesis" for f in step_findings):
+            step_findings.append(
+                p3.AutonomousFindingItem(
+                    category="hypothesis",
+                    title="异常峰值可能由结构性波动或口径变更导致",
+                    detail="待核实假设：运行节点后检出的高位离群点须人工核对来源与口径。",
+                    evidence_node_id=added_node_id,
+                    confidence="low",
+                    execution_verified=False,
+                )
+            )
+        evidence = _attach_model_evidence(
+            {
+                "added_node_id": added_node_id,
+                "node_count_before": len(working_plan.get("nodes") or []),
+                "node_count_after": len(nodes),
+                "model_access_level_ceiling": effective_ceiling.value,
+                "bound_source_node_id": parent_id,
+                "bound_source_port": parent_port,
+                "bound_groups": [],
+                "bound_measures": [target_measure],
+                "bound_agg_op": None,
+                "person_related": canvas_ctx.person_related,
+                "nodes_executed": False,
+                "execution_status": "plan_only_unexecuted",
+                "tokens_accounting_mode": "estimated",
+            },
+            action="add_anomaly_check",
+            step_findings=step_findings,
+        )
+        return "add_anomaly_check", plan_after, summary, step_findings, evidence, False
+
+    if resolved_action == "add_forecast" and requested_action is None:
+        ref_cols = _decode_model_column_codes_best_effort(
+            [
+                *decision.group_by,
+                *decision.measure_columns,
+                *([decision.time_column] if decision.time_column else []),
+            ],
+            codebook=codebook,
+        )
+        parent_id, parent_port, dims, measures, is_person = _resolve_model_upstream_node(
+            requested_source_node_id=target_src_id,
+            requested_source_port=target_src_port,
+            referenced_fields=ref_cols,
+            nodes=nodes,
+            edges=edges,
+            canvas_ctx=canvas_ctx,
+            prefer_latest_transform=True,
+            prefer_latest_aggregate=True,
+            goal=goal,
+            instruction=instruction,
+        )
+        if is_person:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "涉人数据（含已保护涉人汇总）禁止执行时间序列预测，请使用非涉人业务数据源",
+                detail={"reason": "person_forecast_forbidden", "source_node_id": parent_id},
+            )
+        valid_measures = _decode_model_column_codes(
+            decision.measure_columns,
+            codebook=codebook,
+            allowed=measures,
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )
+        if not valid_measures:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"模型预测决策必须绑定明确的数值指标列（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        if not decision.time_column:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"模型预测决策必须明确指定时间周期列（{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        time_col = _decode_model_column_codes(
+            [decision.time_column],
+            codebook=codebook,
+            allowed=[*dims, *measures],
+            available_dimensions=dims,
+            available_measures=measures,
+            source_node_id=parent_id,
+        )[0]
+        target_measure = valid_measures[0]
+        if time_col == target_measure:
+            _raise_field_clarification(
+                f"时间周期列「{time_col}」不能与预测指标列相同，请分别指定",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        group_by = [
+            g
+            for g in _decode_model_column_codes(
+                decision.group_by,
+                codebook=codebook,
+                allowed=dims,
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            if g != time_col
+        ]
+        if len(group_by) > 6:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"时间序列预测最多支持 6 个分组维度，当前指定了 {len(group_by)} 个",
+                detail={"reason": "autonomous_forecast_too_many_groups", "group_by": _jlist(group_by)},
+            )
+        horizon = decision.forecast_horizon
+        if horizon is None:
+            hint = _format_available_columns_hint(dims, measures)
+            _raise_field_clarification(
+                f"时间序列预测必须明确预测步长（1–36 期，{hint}）",
+                available_dimensions=dims,
+                available_measures=measures,
+                source_node_id=parent_id,
+            )
+            raise AssertionError("unreachable")
+        forecast_method = decision.forecast_method or "holt_linear"
+        added_node_id = _next_unique_key(existing_node_ids, "auto_fcst", step_no)
+        edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
+        fc_cfg: dict[str, Any] = {
+            "time_column": time_col,
+            "value_column": target_measure,
+            "group_by": group_by,
+            "method": forecast_method,
+            "horizon": horizon,
+            "confidence_level": 0.95,
+        }
+        if forecast_method == "holt_linear":
+            fc_cfg["alpha"] = 0.4
+            fc_cfg["beta"] = 0.2
+        else:
+            fc_cfg["window"] = 3
+        fc_node = {
+            "id": added_node_id,
+            "type": "ts_forecast",
+            "label": "自主时间序列预测",
+            "config_version": 1,
+            "config": fc_cfg,
+        }
+        TsForecastNode.model_validate(fc_node)
+        nodes.append(fc_node)
+        edges.append(
+            {
+                "id": edge_id,
+                "source": parent_id,
+                "source_port": parent_port,
+                "target": added_node_id,
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        )
+        positions[added_node_id] = {"x": 80 + len(nodes) * 220, "y": 300}
+        Plan.model_validate(plan_after)
+        summary = (
+            f"已在工作副本配置时间序列预测节点 {added_node_id}（尚未执行，时间列：{time_col}，"
+            f"指标：{target_measure}，未来 {horizon} 期）"
+        )[:500]
+        step_findings = [
+            p3.AutonomousFindingItem(
+                category="fact",
+                title="工作副本已按模型决策配置时间序列预测节点（尚未执行）",
+                detail=(
+                    f"基于上游节点 {parent_id} 配置预测节点 {added_node_id}（时间列：{time_col}，"
+                    f"指标：{target_measure}，未来 {horizon} 期）；决策理由：{rendered_rationale}"
+                )[:1000],
+                evidence_node_id=added_node_id,
+                confidence="high",
+                execution_verified=False,
+            ),
+            *_convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=added_node_id),
+        ]
+        if not any(f.category == "limitation" for f in step_findings):
+            step_findings.append(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title="时间序列预测适用边界与待执行说明",
+                    detail="当前仅配置预测节点尚未实际运行，执行后若独立回测点不足将置空置信区间而绝不伪造区间。",
+                    evidence_node_id=added_node_id,
+                    confidence="high",
+                    execution_verified=False,
+                )
+            )
+        evidence = _attach_model_evidence(
+            {
+                "added_node_id": added_node_id,
+                "node_count_before": len(working_plan.get("nodes") or []),
+                "node_count_after": len(nodes),
+                "model_access_level_ceiling": effective_ceiling.value,
+                "bound_source_node_id": parent_id,
+                "bound_source_port": parent_port,
+                "bound_groups": group_by,
+                "bound_measures": [target_measure],
+                "bound_agg_op": None,
+                "bound_time_column": time_col,
+                "bound_forecast_group_by": group_by,
+                "bound_forecast_horizon": horizon,
+                "bound_forecast_method": forecast_method,
+                "person_related": canvas_ctx.person_related,
+                "nodes_executed": False,
+                "execution_status": "plan_only_unexecuted",
+                "tokens_accounting_mode": "estimated",
+            },
+            action="add_forecast",
+            step_findings=step_findings,
+        )
+        return "add_forecast", plan_after, summary, step_findings, evidence, False
+
+    # 5. profile_schema / synthesize_findings 或显式动作复用严格预绑定的指令参数
+    plan_after, summary, base_findings, base_evidence = _apply_exploration_step(
+        working_plan=working_plan,
+        action_kind=resolved_action,
+        step_no=step_no,
+        goal=goal,
+        instruction=instruction,
+        canvas_ctx=canvas_ctx,
+        effective_ceiling=effective_ceiling,
+        explicit_source_node_id=explicit_source_node_id or decoded_model_src_id,
+        explicit_source_port=explicit_source_port or decision.source_port,
+    )
+    anchor_id = (
+        str(base_evidence.get("added_node_id"))
+        if isinstance(base_evidence.get("added_node_id"), str)
+        else (
+            str(base_evidence.get("bound_source_node_id"))
+            if isinstance(base_evidence.get("bound_source_node_id"), str)
+            else canvas_ctx.source_node_id
+        )
+    )
+    model_findings = _convert_model_finding_drafts(decision, codebook=codebook, evidence_node_id=anchor_id)
+    merged_findings = [*base_findings, *model_findings]
+    if not any(f.category == "limitation" for f in merged_findings) and resolved_action == "profile_schema":
+        merged_findings.append(
+            p3.AutonomousFindingItem(
+                category="limitation",
+                title="未执行实时计算前的口径边界",
+                detail=f"当前步骤仅基于受权元数据完成模型决策（访问上限：{ceiling_zh}），尚未执行真实计算。",
+                evidence_node_id=anchor_id,
+                confidence="medium",
+                execution_verified=False,
+            )
+        )
+    evidence = _attach_model_evidence(base_evidence, action=resolved_action, step_findings=merged_findings)
+    return resolved_action, plan_after, summary, merged_findings, evidence, False
 
 
 def _rebuild_findings_from_steps(steps: Sequence[AnalysisAutonomousStep]) -> list[dict[str, Any]]:
@@ -2680,7 +4594,7 @@ async def start_autonomous_task(
     return item
 
 
-# 不注册为 AI 工具：单步推进受服务端预算硬拦截、四档权限重验与工作副本快照约束。
+# 不注册为 AI 工具：单步推进受服务端预算硬拦截、四档权限重验、核准模型网关决策与工作副本快照约束。
 async def step_autonomous_task(
     ctx: TenantContext,
     db: AsyncSession,
@@ -2688,8 +4602,15 @@ async def step_autonomous_task(
     task_id: UUID,
     payload: p3.StepAutonomousTaskRequest | None = None,
     clock: UtcClock = utc_now,
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    secret_box: SecretBox,
+    engine_pool: TenantEnginePool | None = None,
+    inner_model_builder: InnerModelBuilder | None = None,
 ) -> p3.AutonomousTaskItem:
-    """推进单步自主探索：执行前硬拦截步数与 Token 预算，仅修改 working_plan_json 并留存前后快照。"""
+    """经核准模型网关推进一步自主探索（无跨 I/O 行锁）：执行前硬拦截步数/预算与显式绑定，仅修改工作副本并留存快照。"""
+    # --- Phase 1：短事务预检权限、状态、预算与显式指令绑定，并解析主备模型路由 ---
     ctx = (
         await enter_tenant_write_guard(
             ctx,
@@ -2749,20 +4670,18 @@ async def step_autonomous_task(
 
     existing_steps = await _load_task_steps(db, task.id)
     completed_steps = [s for s in existing_steps if s.status == AnalysisAutonomousStepStatus.COMPLETED.value]
-    action_kind: p3.AutonomousActionKind = (
-        req.action_kind if req.action_kind is not None else _choose_next_action(completed_steps)
-    )
-    estimated_tokens = _estimate_step_tokens(
-        action_kind,
-        working_plan=task.working_plan_json,
-        instruction=req.instruction,
-    )
+    next_step_no = (max((int(s.step_no) for s in existing_steps), default=0)) + 1
 
     effective_max_steps = min(int(task.max_steps), limits.max_steps_limit)
     effective_token_budget = min(int(task.token_budget), limits.token_budget_limit)
+    preflight_tokens = (
+        _estimate_step_tokens(req.action_kind, working_plan=task.working_plan_json, instruction=req.instruction)
+        if req.action_kind is not None
+        else _min_step_preflight_tokens(task.working_plan_json, req.instruction)
+    )
     now = read_clock(clock)
 
-    if int(task.used_steps) >= effective_max_steps or int(task.used_tokens) + estimated_tokens > effective_token_budget:
+    if int(task.used_steps) >= effective_max_steps or int(task.used_tokens) + preflight_tokens > effective_token_budget:
         task.status = AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
         task.finished_at = now
         task.updated_at = now
@@ -2785,65 +4704,236 @@ async def step_autonomous_task(
                 "used_steps": int(task.used_steps),
                 "max_steps": effective_max_steps,
                 "used_tokens": int(task.used_tokens),
-                "estimated_step_tokens": estimated_tokens,
+                "estimated_step_tokens": preflight_tokens,
                 "token_budget": effective_token_budget,
             },
         )
 
-    next_step_no = (max((int(s.step_no) for s in existing_steps), default=0)) + 1
-    plan_before = copy.deepcopy(task.working_plan_json)
-    plan_after, summary, step_findings, evidence = _apply_exploration_step(
-        working_plan=plan_before,
-        action_kind=action_kind,
-        step_no=next_step_no,
+    plan_snapshot = copy.deepcopy(task.working_plan_json)
+    # 若调用方显式指定经典动作，先在调用模型前执行严格字段/来源/涉人预校验，避免对非法指令发出无效模型请求。
+    if req.action_kind in ("profile_schema", "add_summary", "add_anomaly_check", "add_forecast", "synthesize_findings"):
+        _apply_exploration_step(
+            working_plan=copy.deepcopy(plan_snapshot),
+            action_kind=req.action_kind,
+            step_no=next_step_no,
+            goal=task.goal,
+            instruction=req.instruction,
+            canvas_ctx=canvas_ctx,
+            effective_ceiling=effective_ceiling,
+            explicit_source_node_id=req.source_node_id,
+            explicit_source_port=req.source_port,
+        )
+    elif req.action_kind in ("add_filter", "add_deduplicate") and canvas_ctx.person_related:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "涉人来源禁止由自主探索追加行级筛选或明细去重节点，请使用受保护汇总分支",
+            detail={
+                "reason": "person_detail_forbidden",
+                "source_node_id": req.source_node_id or canvas_ctx.source_node_id,
+            },
+        )
+
+    raw_route = await resolve_scene_route(
+        platform,
+        db,
+        tenant_id=ctx.tenant_id,
+        scene=AiScene.ANALYSIS_CHAT,
+        app_env=settings.app_env,
+        secret_box=secret_box,
+        allow_backup_only=True,
+    )
+    route = _align_route_for_canvas(raw_route, canvas_ctx)
+    validate_autonomous_prompt_version(route.prompt_version)
+
+    decision_context, codebook = _build_autonomous_decision_context(
+        mode=cast(p3.AutonomousTaskMode, task.mode),
         goal=task.goal,
         instruction=req.instruction,
+        requested_action=req.action_kind,
+        requested_source_node_id=req.source_node_id,
+        requested_source_port=req.source_port,
+        working_plan=plan_snapshot,
         canvas_ctx=canvas_ctx,
         effective_ceiling=effective_ceiling,
+        used_steps=int(task.used_steps),
+        max_steps=effective_max_steps,
+        completed_steps=completed_steps,
+    )
+    expected_task_version = int(task.version)
+    task_canvas_id = task.canvas_id
+    # 立即释放事务与行锁，严禁跨模型网络调用持有数据库连接。
+    await db.rollback()
+    await platform.rollback()
+
+    # --- Phase 2：无数据库行锁状态下调用核准模型网关并执行实时主备四档校验 ---
+    ai_run_id = uuid4()
+    decision_result = await _invoke_autonomous_model_decision(
+        ctx=ctx,
+        account_id=account_id,
+        employee_id=employee_id,
+        canvas_id=task_canvas_id,
+        task_id=task_id,
+        ai_run_id=ai_run_id,
+        route=route,
+        decision_context=decision_context,
+        platform_session_factory=platform_session_factory,
+        engine_pool=engine_pool,
+        clock=clock,
+        inner_model_builder=inner_model_builder,
+    )
+
+    # --- Phase 3：重新进入短事务行锁核验版本/实时权限/预算，安全落盘模型决策 ---
+    ctx = (
+        await enter_tenant_write_guard(
+            ctx,
+            platform,
+            db,
+            required_permission=AI_ASSISTANT_USE,
+            clock=clock,
+        )
+    ).ctx
+    limits = _read_autonomous_limits(ctx.tenant_id)
+    task_live = await db.scalar(
+        sa.select(AnalysisAutonomousTask)
+        .where(AnalysisAutonomousTask.id == task_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if task_live is None:
+        raise AppError(ErrorCode.NOT_FOUND, _TASK_NOT_FOUND_MESSAGE)
+    canvas_ctx_live = await _load_autonomous_canvas_context(ctx, db, platform, task_live.canvas_id)
+    if task_live.owner_employee_id != employee_id or task_live.owner_account_id != account_id:
+        raise AppError(ErrorCode.PERMISSION_DENIED, _OWNER_ONLY_MESSAGE)
+    if task_live.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value and limits.proactive_insights_disabled:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            _PROACTIVE_DISABLED_MESSAGE,
+            detail={"reason": "proactive_insights_disabled"},
+        )
+    if task_live.status != AnalysisAutonomousStatus.RUNNING.value or int(task_live.version) != expected_task_version:
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "自主探索任务在模型决策期间已被并发修改、暂停或终止，已放弃本次写入",
+            detail={
+                "reason": "task_state_changed",
+                "expected_version": expected_task_version,
+                "current_version": int(task_live.version),
+                "status": task_live.status,
+            },
+        )
+
+    effective_ceiling_live = min_model_access_level(
+        parse_model_access_level(task_live.model_access_level_ceiling),
+        canvas_ctx_live.model_access_level_ceiling,
+    )
+    _assert_model_ceiling_allows_exploration(
+        effective_ceiling_live,
+        denied_reason=canvas_ctx_live.model_denied_reason,
+        denied_message=canvas_ctx_live.model_denied_message,
+    )
+
+    existing_steps_live = await _load_task_steps(db, task_live.id)
+    next_step_no_live = (max((int(s.step_no) for s in existing_steps_live), default=0)) + 1
+    plan_before = copy.deepcopy(task_live.working_plan_json)
+
+    resolved_action, plan_after, summary, step_findings, evidence, mark_completed = _apply_model_decision_to_plan(
+        working_plan=plan_before,
+        decision=decision_result.decision,
+        decision_result=decision_result,
+        codebook=codebook,
+        ai_run_id=ai_run_id,
+        step_no=next_step_no_live,
+        goal=task_live.goal,
+        instruction=req.instruction,
+        requested_action=req.action_kind,
         explicit_source_node_id=req.source_node_id,
         explicit_source_port=req.source_port,
+        canvas_ctx=canvas_ctx_live,
+        effective_ceiling=effective_ceiling_live,
     )
+
+    estimated_tokens = _estimate_step_tokens(
+        resolved_action,
+        working_plan=plan_before,
+        instruction=req.instruction,
+    )
+    effective_max_steps_live = min(int(task_live.max_steps), limits.max_steps_limit)
+    effective_token_budget_live = min(int(task_live.token_budget), limits.token_budget_limit)
+    now_commit = read_clock(clock)
+    if (
+        int(task_live.used_steps) >= effective_max_steps_live
+        or int(task_live.used_tokens) + estimated_tokens > effective_token_budget_live
+    ):
+        task_live.status = AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
+        task_live.finished_at = now_commit
+        task_live.updated_at = now_commit
+        task_live.version = int(task_live.version) + 1
+        await db.flush()
+        await _audit_autonomous_task(
+            db,
+            account_id=account_id,
+            employee_id=employee_id,
+            task=task_live,
+            operation="budget_exhausted",
+            outcome=TenantAuditOutcome.DENIED,
+        )
+        await db.commit()
+        raise AppError(
+            ErrorCode.ANALYSIS_LIMIT,
+            "自主探索任务已达步数或令牌预算上限，已自动停止新增执行",
+            detail={
+                "reason": "budget_exhausted",
+                "used_steps": int(task_live.used_steps),
+                "max_steps": effective_max_steps_live,
+                "used_tokens": int(task_live.used_tokens),
+                "estimated_step_tokens": estimated_tokens,
+                "token_budget": effective_token_budget_live,
+            },
+        )
 
     step = AnalysisAutonomousStep(
         id=uuid4(),
-        task_id=task.id,
-        step_no=next_step_no,
-        action_kind=action_kind,
+        task_id=task_live.id,
+        step_no=next_step_no_live,
+        action_kind=resolved_action,
         status=AnalysisAutonomousStepStatus.COMPLETED.value,
         summary=summary,
         plan_before_json=plan_before,
         plan_after_json=plan_after,
         evidence_json=evidence,
         tokens_used=estimated_tokens,
-        created_at=now,
+        created_at=now_commit,
     )
     db.add(step)
 
-    all_steps = [*existing_steps, step]
-    task.working_plan_json = plan_after
-    task.model_access_level_ceiling = effective_ceiling.value
-    task.used_steps = int(task.used_steps) + 1
-    task.used_tokens = int(task.used_tokens) + estimated_tokens
-    task.estimated_cost_micro_usd = int(task.estimated_cost_micro_usd) + (
+    all_steps = [*existing_steps_live, step]
+    task_live.working_plan_json = plan_after
+    task_live.model_access_level_ceiling = effective_ceiling_live.value
+    task_live.used_steps = int(task_live.used_steps) + 1
+    task_live.used_tokens = int(task_live.used_tokens) + estimated_tokens
+    task_live.estimated_cost_micro_usd = int(task_live.estimated_cost_micro_usd) + (
         estimated_tokens * _ESTIMATED_MICRO_USD_PER_TOKEN
     )
-    task.findings_json = [
-        *(task.findings_json or []),
+    task_live.findings_json = [
+        *(task_live.findings_json or []),
         *(item.model_dump(mode="json") for item in step_findings),
     ]
-    task.applied_to_draft = False
-    task.version = int(task.version) + 1
-    task.updated_at = now
+    task_live.applied_to_draft = False
+    if mark_completed:
+        task_live.status = AnalysisAutonomousStatus.COMPLETED.value
+        task_live.finished_at = now_commit
+    task_live.version = int(task_live.version) + 1
+    task_live.updated_at = now_commit
     await db.flush()
 
     await _audit_autonomous_task(
         db,
         account_id=account_id,
         employee_id=employee_id,
-        task=task,
+        task=task_live,
         operation="step",
     )
-    item = _serialize_task(task, steps=all_steps)
+    item = _serialize_task(task_live, steps=all_steps)
     await db.commit()
     return item
 
@@ -3411,7 +5501,7 @@ async def list_autonomous_tasks(
     return p3.AutonomousTaskListResponse(items=items, total=len(items))
 
 
-# 不注册为 AI 工具：触发主动洞察受租户关闭开关（Q44）与预算上限控制。
+# 不注册为 AI 工具：触发主动洞察受租户关闭开关（Q44）、预算上限与核准模型网关约束。
 async def generate_proactive_insights(
     ctx: TenantContext,
     db: AsyncSession,
@@ -3419,8 +5509,15 @@ async def generate_proactive_insights(
     canvas_id: UUID,
     payload: p3.GenerateProactiveInsightsRequest | None = None,
     clock: UtcClock = utc_now,
+    *,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+    secret_box: SecretBox,
+    engine_pool: TenantEnginePool | None = None,
+    inner_model_builder: InnerModelBuilder | None = None,
 ) -> p3.ProactiveInsightsResponse:
-    """触发画布主动洞察：若租户关闭主动洞察（analysis.proactive_insights_disabled=True），立即 403 且不建任务。"""
+    """经核准模型网关触发画布主动洞察（无跨 I/O 行锁）：租户关闭时立即 403 且零模型调用、不建任务。"""
+    # --- Phase 1：短事务预检权限、租户开关、上限、预算与路由 ---
     ctx = (
         await enter_tenant_write_guard(
             ctx,
@@ -3465,88 +5562,162 @@ async def generate_proactive_insights(
     goal = req.goal or f"主动巡检画布「{canvas_ctx.canvas.name}」的口径、潜在异常与分析建议"
 
     working_plan = copy.deepcopy(canvas_ctx.canvas.definition)
-    step1_tokens = _estimate_step_tokens("profile_schema", working_plan=working_plan, instruction=None)
-    if step1_tokens > effective_token_budget:
+    preflight_tokens = _min_step_preflight_tokens(working_plan, None)
+    if preflight_tokens > effective_token_budget:
         raise AppError(
             ErrorCode.ANALYSIS_LIMIT,
             "当前主动洞察令牌预算不足以执行结构巡检",
-            detail={"reason": "budget_exhausted", "estimated_step_tokens": step1_tokens},
+            detail={"reason": "budget_exhausted", "estimated_step_tokens": preflight_tokens},
+        )
+
+    raw_route = await resolve_scene_route(
+        platform,
+        db,
+        tenant_id=ctx.tenant_id,
+        scene=AiScene.ANALYSIS_CHAT,
+        app_env=settings.app_env,
+        secret_box=secret_box,
+        allow_backup_only=True,
+    )
+    route = _align_route_for_canvas(raw_route, canvas_ctx)
+    validate_autonomous_prompt_version(route.prompt_version)
+    expected_canvas_version = int(canvas_ctx.canvas.version)
+    decision_context, codebook = _build_autonomous_decision_context(
+        mode="proactive_insight",
+        goal=goal,
+        instruction=None,
+        requested_action=None,
+        requested_source_node_id=None,
+        requested_source_port=None,
+        working_plan=working_plan,
+        canvas_ctx=canvas_ctx,
+        effective_ceiling=canvas_ctx.model_access_level_ceiling,
+        used_steps=0,
+        max_steps=effective_max_steps,
+        completed_steps=(),
+    )
+    await db.rollback()
+    await platform.rollback()
+
+    # --- Phase 2：无数据库锁状态下调用核准模型生成主动洞察 ---
+    ai_run_id = uuid4()
+    decision_result = await _invoke_autonomous_model_decision(
+        ctx=ctx,
+        account_id=account_id,
+        employee_id=employee_id,
+        canvas_id=canvas_id,
+        task_id=None,
+        ai_run_id=ai_run_id,
+        route=route,
+        decision_context=decision_context,
+        platform_session_factory=platform_session_factory,
+        engine_pool=engine_pool,
+        clock=clock,
+        inner_model_builder=inner_model_builder,
+    )
+
+    # --- Phase 3：短事务重验开关与权限后落盘任务、步骤与分级发现 ---
+    ctx = (
+        await enter_tenant_write_guard(
+            ctx,
+            platform,
+            db,
+            required_permission=AI_ASSISTANT_USE,
+            clock=clock,
+        )
+    ).ctx
+    limits_live = _read_autonomous_limits(ctx.tenant_id)
+    if limits_live.proactive_insights_disabled:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            _PROACTIVE_DISABLED_MESSAGE,
+            detail={"reason": "proactive_insights_disabled"},
+        )
+    canvas_ctx_live = await _load_autonomous_canvas_context(ctx, db, platform, canvas_id)
+    _assert_model_ceiling_allows_exploration(
+        canvas_ctx_live.model_access_level_ceiling,
+        denied_reason=canvas_ctx_live.model_denied_reason,
+        denied_message=canvas_ctx_live.model_denied_message,
+    )
+
+    if int(canvas_ctx_live.canvas.version) != expected_canvas_version:
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "画布在主动洞察生成期间已发生变更，已放弃写入，请重新触发主动洞察",
+            detail={
+                "reason": "canvas_version_conflict",
+                "expected_canvas_version": expected_canvas_version,
+                "current_canvas_version": int(canvas_ctx_live.canvas.version),
+            },
+        )
+
+    plan_before = copy.deepcopy(canvas_ctx_live.canvas.definition)
+    resolved_action, plan_after, summary, step_findings, evidence, _ = _apply_model_decision_to_plan(
+        working_plan=plan_before,
+        decision=decision_result.decision,
+        decision_result=decision_result,
+        codebook=codebook,
+        ai_run_id=ai_run_id,
+        step_no=1,
+        goal=goal,
+        instruction=None,
+        requested_action=None,
+        explicit_source_node_id=None,
+        explicit_source_port=None,
+        canvas_ctx=canvas_ctx_live,
+        effective_ceiling=canvas_ctx_live.model_access_level_ceiling,
+    )
+    est = _estimate_step_tokens(resolved_action, working_plan=plan_before, instruction=None)
+    if est > effective_token_budget:
+        raise AppError(
+            ErrorCode.ANALYSIS_LIMIT,
+            "当前主动洞察令牌预算不足以完成本次巡检",
+            detail={"reason": "budget_exhausted", "estimated_step_tokens": est},
         )
 
     now = read_clock(clock)
     task = AnalysisAutonomousTask(
         id=uuid4(),
-        canvas_id=canvas_ctx.canvas.id,
-        project_id=canvas_ctx.canvas.project_id,
+        canvas_id=canvas_ctx_live.canvas.id,
+        project_id=canvas_ctx_live.canvas.project_id,
         goal=goal,
         mode=AnalysisAutonomousMode.PROACTIVE_INSIGHT.value,
-        status=AnalysisAutonomousStatus.RUNNING.value,
+        status=AnalysisAutonomousStatus.COMPLETED.value,
         max_steps=effective_max_steps,
-        used_steps=0,
+        used_steps=1,
         token_budget=effective_token_budget,
-        used_tokens=0,
-        estimated_cost_micro_usd=0,
-        model_access_level_ceiling=canvas_ctx.model_access_level_ceiling.value,
-        working_plan_json=working_plan,
-        base_canvas_version=int(canvas_ctx.canvas.version),
-        findings_json=[],
+        used_tokens=est,
+        estimated_cost_micro_usd=est * _ESTIMATED_MICRO_USD_PER_TOKEN,
+        model_access_level_ceiling=canvas_ctx_live.model_access_level_ceiling.value,
+        working_plan_json=plan_after,
+        base_canvas_version=int(canvas_ctx_live.canvas.version),
+        findings_json=[item.model_dump(mode="json") for item in step_findings],
         applied_to_draft=False,
         owner_account_id=account_id,
         owner_employee_id=employee_id,
         version=1,
         created_at=now,
         updated_at=now,
-        finished_at=None,
+        finished_at=now,
     )
     db.add(task)
     await db.flush()
 
-    planned_actions: list[p3.AutonomousActionKind] = ["profile_schema"]
-    if effective_max_steps >= 2:
-        planned_actions.append("synthesize_findings")
-
-    collected_findings: list[p3.AutonomousFindingItem] = []
-    cur_plan = copy.deepcopy(working_plan)
-    for idx, action_kind in enumerate(planned_actions, start=1):
-        est = _estimate_step_tokens(action_kind, working_plan=cur_plan, instruction=None)
-        if int(task.used_tokens) + est > effective_token_budget:
-            break
-        plan_before = copy.deepcopy(cur_plan)
-        plan_after, summary, step_findings, evidence = _apply_exploration_step(
-            working_plan=plan_before,
-            action_kind=action_kind,
-            step_no=idx,
-            goal=goal,
-            instruction=None,
-            canvas_ctx=canvas_ctx,
-            effective_ceiling=canvas_ctx.model_access_level_ceiling,
+    db.add(
+        AnalysisAutonomousStep(
+            id=uuid4(),
+            task_id=task.id,
+            step_no=1,
+            action_kind=resolved_action,
+            status=AnalysisAutonomousStepStatus.COMPLETED.value,
+            summary=summary,
+            plan_before_json=plan_before,
+            plan_after_json=plan_after,
+            evidence_json=evidence,
+            tokens_used=est,
+            created_at=now,
         )
-        db.add(
-            AnalysisAutonomousStep(
-                id=uuid4(),
-                task_id=task.id,
-                step_no=idx,
-                action_kind=action_kind,
-                status=AnalysisAutonomousStepStatus.COMPLETED.value,
-                summary=summary,
-                plan_before_json=plan_before,
-                plan_after_json=plan_after,
-                evidence_json=evidence,
-                tokens_used=est,
-                created_at=now,
-            )
-        )
-        cur_plan = plan_after
-        collected_findings.extend(step_findings)
-        task.used_steps = int(task.used_steps) + 1
-        task.used_tokens = int(task.used_tokens) + est
-        task.estimated_cost_micro_usd = int(task.estimated_cost_micro_usd) + (est * _ESTIMATED_MICRO_USD_PER_TOKEN)
-
-    task.working_plan_json = cur_plan
-    task.findings_json = [item.model_dump(mode="json") for item in collected_findings]
-    task.status = AnalysisAutonomousStatus.COMPLETED.value
-    task.finished_at = now
-    task.updated_at = now
+    )
     await db.flush()
 
     await _audit_autonomous_task(
@@ -3558,8 +5729,8 @@ async def generate_proactive_insights(
     )
     resp = p3.ProactiveInsightsResponse(
         disabled=False,
-        canvas_id=canvas_ctx.canvas.id,
-        findings=collected_findings,
+        canvas_id=canvas_ctx_live.canvas.id,
+        findings=step_findings,
         task_id=task.id,
     )
     await db.commit()

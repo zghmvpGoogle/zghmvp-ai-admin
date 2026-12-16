@@ -158,19 +158,25 @@ const MODEL_ACCESS_LABELS: Readonly<Record<DatasetModelAccessLevel, string>> = {
 
 const ACTION_KIND_LABELS: Record<string, string> = {
   profile_schema: '结构与质量探查',
+  add_filter: '追加条件筛选',
+  add_deduplicate: '追加去重节点',
   add_summary: '追加分组汇总',
   add_anomaly_check: '追加异常检测',
   add_forecast: '追加时间序列预测',
   synthesize_findings: '综合归纳发现',
+  complete: '结束本轮探索',
 }
 
 const STEP_ACTION_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-  { value: '', label: '自动选择下一步（确定性默认）' },
+  { value: '', label: '核准模型自主决策（自动选择下一步）' },
   { value: 'profile_schema', label: '结构与质量探查（profile_schema）' },
+  { value: 'add_filter', label: '追加条件筛选节点（add_filter）' },
+  { value: 'add_deduplicate', label: '追加去重节点（add_deduplicate）' },
   { value: 'add_summary', label: '追加分组汇总节点（add_summary）' },
   { value: 'add_anomaly_check', label: '追加异常检测节点（add_anomaly_check）' },
   { value: 'add_forecast', label: '追加时间序列预测（add_forecast）' },
   { value: 'synthesize_findings', label: '综合归纳认识论发现（synthesize_findings）' },
+  { value: 'complete', label: '结束本轮探索（complete）' },
 ]
 
 export function formatMicroUsd(microUsd: number | null | undefined): string {
@@ -193,6 +199,10 @@ function resolveAutonomousError(error: unknown): string | null {
         return '当前账号无权执行该操作，或当前租户已关闭主动洞察功能。'
       case ErrorCode.VALIDATION_FAILED:
         if (reason === 'autonomous_field_clarification_required') {
+          const question =
+            typeof detail?.clarification_question === 'string' && detail.clarification_question.trim()
+              ? detail.clarification_question.trim()
+              : null
           const dims = Array.isArray(detail?.available_dimensions)
             ? (detail.available_dimensions as unknown[]).filter((x): x is string => typeof x === 'string')
             : []
@@ -202,6 +212,9 @@ function resolveAutonomousError(error: unknown): string | null {
           const hints: string[] = []
           if (dims.length > 0) hints.push(`可选维度：${dims.join('、')}`)
           if (measures.length > 0) hints.push(`可选度量：${measures.join('、')}`)
+          if (question) {
+            return hints.length > 0 ? `${question}（${hints.join('；')}）` : question
+          }
           return hints.length > 0
             ? `请明确指定要分析的列名（${hints.join('；')}），系统不会自动代选首个字段。`
             : '请明确指定要分析的维度列或度量列名称，系统不会自动代选首个字段。'
@@ -224,6 +237,9 @@ function resolveAutonomousError(error: unknown): string | null {
         if (reason === 'person_forecast_forbidden') {
           return '涉人数据（含已保护涉人汇总）禁止执行时间序列预测，请使用非涉人业务数据源。'
         }
+        if (reason === 'person_detail_forbidden') {
+          return '涉人来源禁止追加行级筛选或明细去重节点，请使用受保护汇总分支。'
+        }
         return '请求参数或当前任务状态不支持此操作，请核对预算上限与任务状态后重试。'
       case ErrorCode.AI_UNAVAILABLE:
         if (reason === 'route_not_configured') {
@@ -232,7 +248,10 @@ function resolveAutonomousError(error: unknown): string | null {
         if (reason === 'primary_model_unavailable') {
           return '当前分析场景主模型不可用，已按安全策略暂停执行。'
         }
-        return '租户自主探索预算策略暂未就绪，已安全暂停执行。'
+        if (reason === 'autonomous_action_mismatch') {
+          return '核准模型返回的动作与请求动作不一致，已安全拦截，请重试。'
+        }
+        return 'AI 模型服务或租户自主探索预算策略暂不可用，已安全暂停执行。'
       case ErrorCode.ANALYSIS_LIMIT:
         return '已达到任务步数或 Token 预算上限，无法继续推进。'
       case ErrorCode.OBJECT_VERSION_CONFLICT:
@@ -1249,6 +1268,17 @@ function AutonomousExploreContent({
                                       <Chip size="sm" variant="soft" color={stMeta.color}>
                                         {stMeta.label}
                                       </Chip>
+                                      {step.decision_source === 'model' && (
+                                        <Chip
+                                          size="sm"
+                                          variant="soft"
+                                          color="default"
+                                          data-testid={`autonomous-step-model-${String(step.step_no)}`}
+                                          className="font-mono text-[11px]"
+                                        >
+                                          模型：{step.model_name ?? '核准模型'}
+                                        </Chip>
+                                      )}
                                       {step.nodes_executed !== true && (
                                         <Chip
                                           size="sm"
@@ -1268,6 +1298,14 @@ function AutonomousExploreContent({
                                     </span>
                                   </div>
                                   <p className="text-foreground/90">{step.summary}</p>
+                                  {step.decision_rationale && (
+                                    <p
+                                      data-testid={`autonomous-step-rationale-${String(step.step_no)}`}
+                                      className="rounded-sm bg-surface-secondary/45 px-2 py-1 text-[11px] leading-relaxed text-muted"
+                                    >
+                                      决策理由：{step.decision_rationale}
+                                    </p>
+                                  )}
                                 </li>
                               )
                             })}

@@ -555,7 +555,11 @@ class AnalysisTurn:
             raise ModelRetry(self.final_instruction())
         return self.intent
 
-    def assemble(self, version: str) -> tuple[list[ModelMessage], ModelRequestParameters, int]:
+    def assemble(
+        self,
+        version: str,
+        _params: ModelRequestParameters | None = None,
+    ) -> tuple[list[ModelMessage], ModelRequestParameters, int]:
         # 不转发 SDK 的历史、思考、工具调用参数、错误、动态描述、元数据或输出 Schema。
         # 仅用静态签名。提案不回放工具参数或本地字段映射。
         proposing = self.intent in PROPOSAL_INTENTS

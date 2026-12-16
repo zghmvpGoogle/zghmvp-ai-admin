@@ -6,15 +6,18 @@
  */
 
 /**
- * 可选显式指定探索动作类型；留空时按任务进度确定性选择下一步
+ * 可选显式指定探索动作类型；留空时由核准模型自主决策下一步
  */
 export type StepAutonomousTaskRequestActionKind = typeof StepAutonomousTaskRequestActionKind[keyof typeof StepAutonomousTaskRequestActionKind] | null;
 
 
 export const StepAutonomousTaskRequestActionKind = {
   profile_schema: 'profile_schema',
+  add_filter: 'add_filter',
+  add_deduplicate: 'add_deduplicate',
   add_summary: 'add_summary',
   add_anomaly_check: 'add_anomaly_check',
   add_forecast: 'add_forecast',
   synthesize_findings: 'synthesize_findings',
+  complete: 'complete',
 } as const;

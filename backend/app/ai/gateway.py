@@ -30,6 +30,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.analysis import AnalysisTurn
+from app.ai.autonomous import AutonomousDecisionTurn
 from app.ai.egress import filter_for_egress
 from app.ai.metering import calculate_cost_cny, record_model_call_and_daily_usage
 from app.ai.providers import (
@@ -210,6 +211,7 @@ async def resolve_scene_route(
     scene: AiScene,
     app_env: AppEnv,
     secret_box: SecretBox,
+    allow_backup_only: bool = False,
 ) -> ResolvedSceneRoute:
     """按“租户场景覆盖 → 平台默认路由”解析主备模型、密钥与租户套餐额度上限。"""
     plan_row = (
@@ -245,12 +247,15 @@ async def resolve_scene_route(
         for m in (await platform_session.execute(select(AiModel).where(AiModel.id.in_(model_ids)))).scalars().all()
     }
     primary_model = models_by_id.get(primary_model_id)
-    if primary_model is None or not primary_model.enabled:
-        raise _unavailable_error("provider_disabled", "该场景主用 AI 模型已停用或不存在")
-
     backup_model = models_by_id.get(backup_model_id) if backup_model_id is not None else None
     if backup_model is not None and not backup_model.enabled:
         backup_model = None
+    if primary_model is None or not primary_model.enabled:
+        if allow_backup_only and backup_model is not None:
+            primary_model = backup_model
+            backup_model = None
+        else:
+            raise _unavailable_error("provider_disabled", "该场景主用 AI 模型已停用或不存在")
 
     provider_codes = {primary_model.provider_code}
     if backup_model is not None:
@@ -455,7 +460,7 @@ class GatewayModel(Model):
     ) -> None:
         super().__init__()
         self._route = route
-        self.analysis: AnalysisTurn | None = None
+        self.analysis: AnalysisTurn | AutonomousDecisionTurn | None = None
         self._platform_session_factory = platform_session_factory
         self._tenant_id = tenant_id
         self._account_id = account_id
@@ -487,7 +492,7 @@ class GatewayModel(Model):
         if scene is AiScene.ANALYSIS_CHAT:
             if self.analysis is None:
                 raise AppError(ErrorCode.AI_UNAVAILABLE, "分析缺少授权上下文")
-            messages, params, schema_chars = self.analysis.assemble(self._route.prompt_version)
+            messages, params, schema_chars = self.analysis.assemble(self._route.prompt_version, params)
             settings = None
         else:
             messages = filter_for_egress(scene, messages)
@@ -583,6 +588,17 @@ class GatewayModel(Model):
                     )
                     if self.analysis is not None:
                         ok = outcome is AiModelCallOutcome.OK
+                        if ok and isinstance(self.analysis, AutonomousDecisionTurn):
+                            self.analysis.record_call_result(
+                                model_id=target.model_id,
+                                model_name=target.model_name,
+                                provider_code=target.provider_code.value,
+                                attempt=attempt.value,
+                                input_tokens=input_tokens,
+                                output_tokens=output_tokens,
+                                cost_cny=cost,
+                                latency_ms=latency_ms,
+                            )
                         await write_tenant_audit(
                             t_sess,
                             action=TenantAuditAction.AI_ANALYSIS_EGRESS,

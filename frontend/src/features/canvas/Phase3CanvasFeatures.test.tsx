@@ -859,6 +859,11 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
               plan_after_json: {},
               evidence_json: {},
               tokens_used: 1_500,
+              decision_source: 'model',
+              model_id: '00000000-0000-4000-8000-000000000701',
+              model_name: 'deepseek-chat',
+              decision_rationale: '核准模型判定先监测 revenue 离群分位以定位华东异常。',
+              ai_run_id: '00000000-0000-4000-8000-000000000702',
               created_at: '2026-12-15T10:05:00Z',
             },
           ],
@@ -932,7 +937,9 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     expect(await screen.findByTestId('autonomous-active-task')).toBeVisible()
     expect(screen.getByTestId('undo-budget-notice')).toHaveTextContent('不会退还已消耗的步数与 Token 预算')
 
-    // 2. 选择探索动作并推进一步
+    // 2. 核验默认选项展示「核准模型自主决策」而非「确定性默认」，再选择探索动作并推进一步
+    expect(screen.getByTestId('autonomous-action-select')).toHaveTextContent('核准模型自主决策')
+    expect(screen.getByTestId('autonomous-action-select')).not.toHaveTextContent('确定性默认')
     await selectProOption(user, screen.getByTestId('autonomous-action-select'), '追加异常检测节点（add_anomaly_check）')
     await user.click(screen.getByTestId('step-autonomous-task-btn'))
 
@@ -940,6 +947,10 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
       expect(screen.getByTestId('autonomous-step-item-1')).toBeVisible()
     })
     expect(stepRequests[0]).toMatchObject({ action_kind: 'add_anomaly_check' })
+    expect(screen.getByTestId('autonomous-step-model-1')).toHaveTextContent('deepseek-chat')
+    expect(screen.getByTestId('autonomous-step-rationale-1')).toHaveTextContent(
+      '核准模型判定先监测 revenue 离群分位以定位华东异常。',
+    )
     expect(screen.getByTestId('budget-steps-progress')).toHaveTextContent('1 / 6 步')
     expect(screen.getByTestId('budget-tokens-progress')).toHaveTextContent('1,500 / 24,000 Token')
     expect(screen.getByTestId('budget-tokens-estimated-badge')).toHaveTextContent('估算值（非实际消费）')

@@ -34,7 +34,7 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
   browser,
 }, testInfo) => {
   test.setTimeout(360_000)
-  const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_p3', startWorker: true })
+  const env = await startFullstackEnv({ dbPrefix: 'zghmvp_e2e_p3', startWorker: true, startMockAiProvider: true })
   const ctx = await browser.newContext({
     baseURL: env.baseURL,
     viewport: { width: 1440, height: 900 },
@@ -114,23 +114,27 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
       const platToken = ((await enterPlat.json()) as { access_token: string }).access_token
       const platHeaders = { Authorization: `Bearer ${platToken}`, 'X-Requested-With': 'XMLHttpRequest' }
 
-      const putProv = await platApiCtx.put('/api/v1/platform/ai/providers/deepseek', {
+      const mockAiProviderURL = env.mockAiProviderURL
+      expect(mockAiProviderURL).toBeTruthy()
+      if (!mockAiProviderURL) throw new Error('mockAiProviderURL 未启动')
+
+      const putProv = await platApiCtx.put('/api/v1/platform/ai/providers/dev_local', {
         headers: platHeaders,
         data: {
           enabled: true,
-          api_key: 'sk-e2e-p3-dummy-key-123456',
+          api_key: 'sk-e2e-p3-local-mock-123456',
           clear_api_key: false,
-          dev_base_url: null,
+          dev_base_url: `${mockAiProviderURL}/v1`,
           expected_version: 0,
         },
       })
       expect(putProv.ok(), await putProv.text()).toBe(true)
 
-      const createModel = await platApiCtx.post('/api/v1/platform/ai/providers/deepseek/models', {
+      const createModel = await platApiCtx.post('/api/v1/platform/ai/providers/dev_local/models', {
         headers: platHeaders,
         data: {
-          model_name: 'deepseek-chat',
-          display_name: 'DeepSeek 主模型',
+          model_name: 'mock-chat',
+          display_name: '本地核准模拟主模型',
           input_price_per_million: 2,
           output_price_per_million: 8,
           enabled: true,
@@ -145,7 +149,7 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
         data: {
           primary_model_id: realModelId,
           backup_model_id: null,
-          prompt_version: 'v3',
+          prompt_version: 'v4',
           expected_version: 0,
         },
       })
@@ -336,14 +340,15 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
     await autoDialog.getByRole('button', { name: '启动自主探索' }).click()
     await expect(autoDialog.getByText('排查华东营收峰值异常并验证分群结构').first()).toBeVisible({ timeout: 15000 })
 
-    // 推进一步自主探索并核验认识论分级徽章
+    // 推进一步自主探索（经真实核准模型网关决策）并核验模型徽章、决策理由与认识论分级徽章
     const stepBtn = autoDialog.getByRole('button', { name: /推进一步|步进/ }).first()
-    if (await stepBtn.isVisible()) {
-      await stepBtn.click()
-      await expect(autoDialog.getByText(/客观事实|统计发现|待验假设|行动建议|方法局限/).first()).toBeVisible({
-        timeout: 15000,
-      })
-    }
+    await expect(stepBtn).toBeVisible({ timeout: 15000 })
+    await stepBtn.click()
+    await expect(autoDialog.getByTestId('autonomous-step-model-1')).toContainText('mock-chat', { timeout: 15000 })
+    await expect(autoDialog.getByTestId('autonomous-step-rationale-1')).toBeVisible({ timeout: 15000 })
+    await expect(autoDialog.getByText(/客观事实|统计发现|待验假设|行动建议|方法局限/).first()).toBeVisible({
+      timeout: 15000,
+    })
     await shot('p3-autonomous-explore-light')
 
     // 切换主动洞察标签页 -> 一键生成主动洞察

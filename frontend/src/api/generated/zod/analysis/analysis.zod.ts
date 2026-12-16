@@ -9946,6 +9946,11 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "tokens_used": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10065,6 +10070,11 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "tokens_used": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10166,6 +10176,11 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "tokens_used": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10180,7 +10195,7 @@ export const GetAnalysisAutonomousTaskDefaultResponse = zod.object({
 })
 
 /**
- * @summary 在有界步数与令牌预算内推进一步自主探索工作副本
+ * @summary 经核准模型网关在有界步数与令牌预算内推进一步自主探索工作副本
  */
 export const StepAnalysisAutonomousTaskParams = zod.object({
   "task_id": zod.uuid()
@@ -10198,7 +10213,7 @@ export const stepAnalysisAutonomousTaskBodySourcePortOneMax = 64;
 
 export const StepAnalysisAutonomousTaskBody = zod.object({
   "instruction": zod.union([zod.string().max(stepAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选补充指令（引导当前探索步骤侧重点与显式字段绑定）'),
-  "action_kind": zod.union([zod.enum(['profile_schema', 'add_summary', 'add_anomaly_check', 'add_forecast', 'synthesize_findings']),zod.null()]).optional().describe('可选显式指定探索动作类型；留空时按任务进度确定性选择下一步'),
+  "action_kind": zod.union([zod.enum(['profile_schema', 'add_filter', 'add_deduplicate', 'add_summary', 'add_anomaly_check', 'add_forecast', 'synthesize_findings', 'complete']),zod.null()]).optional().describe('可选显式指定探索动作类型；留空时由核准模型自主决策下一步'),
   "source_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTaskBodySourceNodeIdOneMin).max(stepAnalysisAutonomousTaskBodySourceNodeIdOneMax),zod.null()]).optional().describe('可选显式指定多来源画布中的目标来源或上游节点标识（消除多来源歧义）'),
   "source_port": zod.union([zod.string().min(stepAnalysisAutonomousTaskBodySourcePortOneMin).max(stepAnalysisAutonomousTaskBodySourcePortOneMax),zod.null()]).optional().describe('可选显式指定多端口上游节点的输出端口名（如 split 节点的 matched / unmatched）')
 }).describe('推进单步自主探索工作副本请求。')
@@ -10284,6 +10299,11 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "tokens_used": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10385,6 +10405,11 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "tokens_used": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10486,6 +10511,11 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "tokens_used": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10587,6 +10617,11 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "tokens_used": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10688,6 +10723,11 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "tokens_used": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10806,6 +10846,11 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "tokens_used": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
   "nodes_executed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
+  "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
+  "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10859,7 +10904,7 @@ export const GetAnalysisProactiveInsightsDefaultResponse = zod.object({
 })
 
 /**
- * @summary 为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）
+ * @summary 经核准模型网关为指定画布生成分级主动分析洞察（租户关闭时强制返回 403）
  */
 export const GenerateAnalysisProactiveInsightsParams = zod.object({
   "canvas_id": zod.uuid()
