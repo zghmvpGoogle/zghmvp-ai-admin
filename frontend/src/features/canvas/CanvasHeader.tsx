@@ -4,12 +4,14 @@ import {
   AlertTriangle,
   ArrowLeft,
   ChevronDown,
+  ClipboardCheck,
   Command,
   Compass,
   DatabaseZap,
   Eye,
   FolderOpen,
   GitCompareArrows,
+  GitMerge,
   History,
   Keyboard,
   LayoutDashboard,
@@ -72,6 +74,8 @@ interface CanvasHeaderProps {
   compareReadyCount?: number
   onOpenBranchCompare?: () => void
   onOpenVersionHistory?: () => void
+  onOpenConflictMerge?: () => void
+  onOpenDeliverableReview?: () => void
   onOpenSubflows?: () => void
   useCache?: boolean
   onUseCacheChange?: (next: boolean) => void
@@ -321,6 +325,8 @@ export function CanvasHeader({
   compareReadyCount = 0,
   onOpenBranchCompare,
   onOpenVersionHistory,
+  onOpenConflictMerge,
+  onOpenDeliverableReview,
   onOpenSubflows,
   useCache = true,
   onUseCacheChange,
@@ -547,6 +553,40 @@ export function CanvasHeader({
             >
               <History size={14} aria-hidden />
               <span className="hidden xl:inline">版本历史</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {saved && editable && manage && onOpenConflictMerge && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="基于历史基线版本预览并解决多端协作三方冲突">
+            <Button
+              size="sm"
+              variant={conflict ? 'secondary' : 'ghost'}
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="冲突合并"
+              data-testid="open-conflict-merge-btn"
+              onPress={onOpenConflictMerge}
+            >
+              <GitMerge size={14} aria-hidden />
+              <span className="hidden xl:inline">冲突合并</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {saved && onOpenDeliverableReview && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="提交或处理当前分析画布的双人成果审核">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="成果审核"
+              data-testid="open-canvas-review-btn"
+              onPress={onOpenDeliverableReview}
+            >
+              <ClipboardCheck size={14} aria-hidden />
+              <span className="hidden xl:inline">成果审核</span>
             </Button>
           </HeaderTooltipButton>
         )}

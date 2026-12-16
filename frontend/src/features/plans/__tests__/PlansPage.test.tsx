@@ -213,6 +213,7 @@ describe('PlansPage 功能套餐管理页', () => {
         '并发任务数',
         'AI 月度 Token',
         'AI 频率上限',
+        '分析配额（Q55）',
         '绑定租户数',
         '更新时间',
         '操作',
@@ -227,6 +228,7 @@ describe('PlansPage 功能套餐管理页', () => {
       expect(within(basicRow).getByText('5')).toBeInTheDocument()
       expect(within(basicRow).getByText('5,000,000')).toBeInTheDocument()
       expect(within(basicRow).getByText('10 次/分')).toBeInTheDocument()
+      expect(within(basicRow).getByText('项目 50 · 并发 6 · 调度 20 · 外链 20 · 留存 90 天')).toBeInTheDocument()
       expect(within(basicRow).getByText('2026-12-04 20:00:00')).toBeInTheDocument()
       expect(within(basicRow).getByText(formatDateTime('2026-12-04T12:00:00Z'))).toBeInTheDocument()
       expect(within(basicRow).getByRole('button', { name: '编辑' })).toBeInTheDocument()
@@ -239,6 +241,9 @@ describe('PlansPage 功能套餐管理页', () => {
       expect(within(enterpriseRow).getByText('500 GB')).toBeInTheDocument()
       expect(within(enterpriseRow).getByText('50,000,000')).toBeInTheDocument()
       expect(within(enterpriseRow).getByText('60 次/分')).toBeInTheDocument()
+      expect(
+        within(enterpriseRow).getByText('项目 200 · 并发 20 · 调度 100 · 外链 100 · 留存 365 天'),
+      ).toBeInTheDocument()
       expect(within(enterpriseRow).getByRole('button', { name: '启用' })).toBeInTheDocument()
     } finally {
       manager.dispose()
@@ -912,6 +917,223 @@ describe('PlansPage 功能套餐管理页', () => {
         within(modal).queryByText('已自动重新拉取最新套餐详情并更新表单内容，请核对后重新保存。'),
       ).not.toBeInTheDocument()
       expect(getPlanCalls).toBe(2)
+    } finally {
+      manager.dispose()
+    }
+  })
+
+  test('PlanFormModal：渲染「基础资源与 AI 配额」与「分析平台商业配额（Q55）」分区，新建与编辑均校验并提交 5 项 Q55 配额', async () => {
+    const user = userEvent.setup()
+    const createdPayloads: CreatePlanRequest[] = []
+    const updatedPayloads: UpdatePlanRequest[] = []
+
+    const editableDetail: PlanDetailResponse = {
+      ...PLAN_BASIC,
+      permission_codes: ['tenant:user:read'],
+      permission_count: 1,
+      version: 3,
+    }
+
+    server.use(
+      http.get('*/api/v1/platform/plans', () =>
+        HttpResponse.json({ items: [PLAN_BASIC], total: 1, page: 1, page_size: 20 }, { status: 200 }),
+      ),
+      http.get('*/api/v1/platform/plans/permission-options', () =>
+        HttpResponse.json(SAMPLE_PERMISSION_GROUPS, { status: 200 }),
+      ),
+      http.get('*/api/v1/platform/plans/:plan_id', () => HttpResponse.json(editableDetail, { status: 200 })),
+      http.post('*/api/v1/platform/plans', async ({ request }) => {
+        const body = (await request.json()) as CreatePlanRequest
+        createdPayloads.push(body)
+        return HttpResponse.json(
+          {
+            ...responseExamples.createPlan['201'],
+            code: body.code,
+            name: body.name,
+            quotas: {
+              max_users: body.quotas?.max_users ?? 200,
+              storage_quota_gb: body.quotas?.storage_quota_gb ?? 10,
+              max_concurrent_tasks: body.quotas?.max_concurrent_tasks ?? 5,
+              ai_monthly_token_quota: body.quotas?.ai_monthly_token_quota ?? 5000000,
+              ai_requests_per_user_per_minute: body.quotas?.ai_requests_per_user_per_minute ?? 10,
+              max_analysis_projects: body.quotas?.max_analysis_projects ?? 50,
+              max_analysis_concurrent_runs: body.quotas?.max_analysis_concurrent_runs ?? 6,
+              max_analysis_schedules: body.quotas?.max_analysis_schedules ?? 20,
+              max_analysis_share_links: body.quotas?.max_analysis_share_links ?? 20,
+              analysis_history_retention_days: body.quotas?.analysis_history_retention_days ?? 90,
+            },
+          },
+          { status: 201 },
+        )
+      }),
+      http.put('*/api/v1/platform/plans/:plan_id', async ({ request }) => {
+        const body = (await request.json()) as UpdatePlanRequest
+        updatedPayloads.push(body)
+        return HttpResponse.json(
+          {
+            ...editableDetail,
+            name: body.name,
+            quotas: {
+              max_users: body.quotas.max_users ?? 200,
+              storage_quota_gb: body.quotas.storage_quota_gb ?? 10,
+              max_concurrent_tasks: body.quotas.max_concurrent_tasks ?? 5,
+              ai_monthly_token_quota: body.quotas.ai_monthly_token_quota ?? 5000000,
+              ai_requests_per_user_per_minute: body.quotas.ai_requests_per_user_per_minute ?? 10,
+              max_analysis_projects: body.quotas.max_analysis_projects ?? 50,
+              max_analysis_concurrent_runs: body.quotas.max_analysis_concurrent_runs ?? 6,
+              max_analysis_schedules: body.quotas.max_analysis_schedules ?? 20,
+              max_analysis_share_links: body.quotas.max_analysis_share_links ?? 20,
+              analysis_history_retention_days: body.quotas.analysis_history_retention_days ?? 90,
+            },
+            permission_codes: body.permission_codes,
+            permission_count: body.permission_codes.length,
+            version: body.version + 1,
+          },
+          { status: 200 },
+        )
+      }),
+    )
+
+    const { manager } = mountPlansApp()
+
+    try {
+      const table = await screen.findByRole('grid', { name: '功能套餐列表' })
+
+      // 1. 新建弹窗：验证两个视觉分区标题、5 项 Q55 默认值与内嵌单位、越界校验拦截以及修改后提交载荷
+      await user.click(screen.getByRole('button', { name: '新建套餐' }))
+      const createModal = await screen.findByRole('dialog')
+      expect(within(createModal).getByRole('heading', { name: '基础资源与 AI 配额' })).toBeInTheDocument()
+      expect(within(createModal).getByRole('heading', { name: '分析平台商业配额（Q55）' })).toBeInTheDocument()
+
+      const analysisSection = within(createModal)
+        .getByRole('heading', { name: '分析平台商业配额（Q55）' })
+        .closest('section')
+      expect(analysisSection).not.toBeNull()
+      const q55Scope = within(analysisSection as HTMLElement)
+
+      const projectsInput = q55Scope.getByLabelText(/最大活跃分析项目数/)
+      const concurrentRunsInput = q55Scope.getByLabelText(/最大分析并发运行数/)
+      const schedulesInput = q55Scope.getByLabelText(/最大启用后台调度数/)
+      const shareLinksInput = q55Scope.getByLabelText(/最大有效外部分享链接数/)
+      const retentionInput = q55Scope.getByLabelText(/分析历史版本留存天数/)
+
+      expect(projectsInput).toHaveValue('50')
+      expect(concurrentRunsInput).toHaveValue('6')
+      expect(schedulesInput).toHaveValue('20')
+      expect(shareLinksInput).toHaveValue('20')
+      expect(retentionInput).toHaveValue('90')
+
+      for (const [inputEl, expectedUnit] of [
+        [projectsInput, '个'],
+        [concurrentRunsInput, '个'],
+        [schedulesInput, '个'],
+        [shareLinksInput, '条'],
+        [retentionInput, '天'],
+      ] as const) {
+        const group = inputEl.closest('[data-slot="input-group"]')
+        expect(group).not.toBeNull()
+        expect(group?.querySelector('[data-slot="input-group-suffix"]')).toHaveTextContent(expectedUnit)
+      }
+
+      await user.type(within(createModal).getByLabelText(/套餐编码/), 'analytics_pro')
+      await user.type(within(createModal).getByLabelText(/套餐名称/), '分析专业版')
+
+      // Q55 越界值立即拦截提交
+      await user.clear(projectsInput)
+      await user.type(projectsInput, '0')
+      expect(await q55Scope.findByText('最大活跃分析项目数须为 1 至 10,000 之间的整数')).toBeInTheDocument()
+
+      await user.clear(retentionInput)
+      await user.type(retentionInput, '3')
+      expect(await q55Scope.findByText('分析历史版本留存天数须为 7 至 3,650 之间的整数')).toBeInTheDocument()
+
+      await user.click(within(createModal).getByRole('button', { name: '确认创建' }))
+      expect(createdPayloads).toHaveLength(0)
+
+      // 填入合法 Q55 值并提交
+      await user.clear(projectsInput)
+      await user.type(projectsInput, '120')
+      await user.clear(concurrentRunsInput)
+      await user.type(concurrentRunsInput, '12')
+      await user.clear(schedulesInput)
+      await user.type(schedulesInput, '40')
+      await user.clear(shareLinksInput)
+      await user.type(shareLinksInput, '35')
+      await user.clear(retentionInput)
+      await user.type(retentionInput, '180')
+
+      await user.click(within(createModal).getByRole('button', { name: '确认创建' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      })
+      expect(createdPayloads).toHaveLength(1)
+      expect(createdPayloads[0]?.quotas).toMatchObject({
+        max_analysis_projects: 120,
+        max_analysis_concurrent_runs: 12,
+        max_analysis_schedules: 40,
+        max_analysis_share_links: 35,
+        analysis_history_retention_days: 180,
+      })
+
+      // 2. 编辑弹窗：验证分区渲染、回显 5 项 Q55 配额、校验边界（含 0 值与超上限拦截）与 PUT 载荷
+      const basicRow = within(table).getByRole('row', { name: 'basic' })
+      await user.click(within(basicRow).getByRole('button', { name: '编辑' }))
+
+      const editModal = await screen.findByRole('dialog')
+      expect(await within(editModal).findByText('版本号 v3')).toBeInTheDocument()
+      expect(within(editModal).getByRole('heading', { name: '基础资源与 AI 配额' })).toBeInTheDocument()
+      expect(within(editModal).getByRole('heading', { name: '分析平台商业配额（Q55）' })).toBeInTheDocument()
+
+      const editAnalysisSection = within(editModal)
+        .getByRole('heading', { name: '分析平台商业配额（Q55）' })
+        .closest('section')
+      expect(editAnalysisSection).not.toBeNull()
+      const editQ55 = within(editAnalysisSection as HTMLElement)
+
+      const editProjects = editQ55.getByLabelText(/最大活跃分析项目数/)
+      const editConcurrent = editQ55.getByLabelText(/最大分析并发运行数/)
+      const editSchedules = editQ55.getByLabelText(/最大启用后台调度数/)
+      const editShareLinks = editQ55.getByLabelText(/最大有效外部分享链接数/)
+      const editRetention = editQ55.getByLabelText(/分析历史版本留存天数/)
+
+      expect(editProjects).toHaveValue('50')
+      expect(editConcurrent).toHaveValue('6')
+      expect(editSchedules).toHaveValue('20')
+      expect(editShareLinks).toHaveValue('20')
+      expect(editRetention).toHaveValue('90')
+
+      await user.clear(editConcurrent)
+      await user.type(editConcurrent, '101')
+      expect(await editQ55.findByText('最大分析并发运行数须为 1 至 100 之间的整数')).toBeInTheDocument()
+      await user.click(within(editModal).getByRole('button', { name: '保存修改' }))
+      expect(updatedPayloads).toHaveLength(0)
+
+      await user.clear(editProjects)
+      await user.type(editProjects, '80')
+      await user.clear(editConcurrent)
+      await user.type(editConcurrent, '8')
+      await user.clear(editSchedules)
+      await user.type(editSchedules, '0')
+      await user.clear(editShareLinks)
+      await user.type(editShareLinks, '0')
+      await user.clear(editRetention)
+      await user.type(editRetention, '365')
+
+      await user.click(within(editModal).getByRole('button', { name: '保存修改' }))
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      })
+      expect(updatedPayloads).toHaveLength(1)
+      expect(updatedPayloads[0]).toMatchObject({
+        version: 3,
+        quotas: {
+          max_analysis_projects: 80,
+          max_analysis_concurrent_runs: 8,
+          max_analysis_schedules: 0,
+          max_analysis_share_links: 0,
+          analysis_history_retention_days: 365,
+        },
+      })
     } finally {
       manager.dispose()
     }

@@ -17,6 +17,13 @@ export const CSRF_HEADER_VALUE = 'XMLHttpRequest'
 
 const CSRF_PROTECTED_POST_PATHS = new Set<string>(['/api/v1/session/refresh', '/api/v1/session/logout'])
 const PUBLIC_NO_AUTH_PATHS = new Set<string>(['/api/v1/session/login', '/api/v1/session/refresh'])
+const PUBLIC_NO_AUTH_PATH_PREFIXES = ['/api/v1/public/analysis-shares/'] as const
+
+function isPublicNoAuthPath(pathname: string): boolean {
+  return (
+    PUBLIC_NO_AUTH_PATHS.has(pathname) || PUBLIC_NO_AUTH_PATH_PREFIXES.some((prefix) => pathname.startsWith(prefix))
+  )
+}
 
 const jsonValueSchema: z.ZodType = z.lazy(() =>
   z.union([
@@ -303,7 +310,7 @@ export function createApiFetch(contracts: OperationContractsSource, options?: Cr
     const fetchFn = options?.fetchImpl ?? globalThis.fetch
     const { skipAuth, skipErrorHandling, skipStaleErrorHandling, skipSessionVersionCheck, ...baseInit } = init ?? {}
     const method = (baseInit.method ?? 'GET').toUpperCase()
-    const isPublicNoAuth = PUBLIC_NO_AUTH_PATHS.has(requestUrl.pathname)
+    const isPublicNoAuth = isPublicNoAuthPath(requestUrl.pathname)
     const shouldCheckSessionVersion = !skipSessionVersionCheck && !isPublicNoAuth
     const runtime = resolveRuntime()
 
@@ -687,7 +694,7 @@ export function createApiStreamFetch(options?: CreateApiFetchOptions): typeof fe
 
     const fetchFn = options?.fetchImpl ?? globalThis.fetch
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase()
-    const isPublicNoAuth = PUBLIC_NO_AUTH_PATHS.has(requestUrl.pathname)
+    const isPublicNoAuth = isPublicNoAuthPath(requestUrl.pathname)
     const runtime = resolveRuntime()
 
     const executeAttempt = async (overrideToken: string | null, hasRetried: boolean): Promise<Response> => {

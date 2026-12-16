@@ -27,7 +27,11 @@ function RootLayout() {
 }
 
 export const Route = createRootRouteWithContext<AppRouterContext>()({
-  beforeLoad: async ({ context }) => {
+  beforeLoad: async ({ context, location }) => {
+    // 公开只读分享页完全匿名零登录态隔离，禁止触发会话刷新请求
+    if (location.pathname.startsWith('/share/')) {
+      return
+    }
     await context.sessionManager.initializeSession()
   },
   errorComponent: RootErrorFallback,

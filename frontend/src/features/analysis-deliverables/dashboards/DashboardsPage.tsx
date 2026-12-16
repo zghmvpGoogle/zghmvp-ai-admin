@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
   ArrowRight,
+  ClipboardCheck,
   Columns2,
   ExternalLink,
   Filter,
@@ -13,12 +14,13 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Share2,
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -74,6 +76,9 @@ import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 
+const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
+const ExternalShareModal = lazy(() => import('@/features/analysis-deliverables/ExternalShareModal'))
+
 export interface DashboardsPageProps {
   onOpenCanvas?: (canvasId: string) => void
 }
@@ -118,6 +123,8 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; target: DashboardItem | null } | null>(null)
   const [widgetModal, setWidgetModal] = useState<{ editing: DashboardWidget | null } | null>(null)
   const [filtersModalOpen, setFiltersModalOpen] = useState(false)
+  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false)
+  const [shareModalOpen, setShareModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<DashboardItem | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
 
@@ -612,6 +619,30 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                     >
                       <RefreshCw className="size-3.5" aria-hidden="true" />
                       <span>刷新数据</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="open-dashboard-review-btn"
+                      onPress={() => {
+                        setReviewDrawerOpen(true)
+                      }}
+                    >
+                      <ClipboardCheck className="size-3.5" aria-hidden="true" />
+                      <span>成果审核</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="open-dashboard-share-btn"
+                      onPress={() => {
+                        setShareModalOpen(true)
+                      }}
+                    >
+                      <Share2 className="size-3.5" aria-hidden="true" />
+                      <span>外部分享</span>
                     </Button>
                     {activeDashboard.can_edit ? (
                       <>
@@ -1207,6 +1238,38 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
             setFiltersModalOpen(false)
           }}
         />
+      ) : null}
+
+      {/* 仪表盘成果审核弹窗（按需懒加载） */}
+      {reviewDrawerOpen && activeDashboard ? (
+        <Suspense fallback={null}>
+          <DeliverableReviewsDrawer
+            isOpen
+            targetKind="dashboard"
+            targetId={activeDashboard.id}
+            targetTitle={activeDashboard.name}
+            canSubmit={activeDashboard.can_edit}
+            onClose={() => {
+              setReviewDrawerOpen(false)
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {/* 仪表盘外部只读分享与受控嵌入弹窗（按需懒加载） */}
+      {shareModalOpen && activeDashboard ? (
+        <Suspense fallback={null}>
+          <ExternalShareModal
+            isOpen
+            targetKind="dashboard"
+            targetId={activeDashboard.id}
+            targetTitle={activeDashboard.name}
+            targetVersion={activeDashboard.version}
+            onClose={() => {
+              setShareModalOpen(false)
+            }}
+          />
+        </Suspense>
       ) : null}
 
       {/* 删除仪表盘居中确认弹窗 */}

@@ -22,7 +22,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { AnalysisProjectItem, CanvasItem, DatasetItem, ListAnalysisCanvasesParams } from '@/api/generated/model'
 import {
@@ -51,6 +51,8 @@ import { CanvasThumbnail } from './CanvasThumbnail'
 import { Dialog } from './Dialogs'
 import { ShareDialog } from './Library'
 import { savedPythonPending } from './model'
+
+const AnalysisQuotasCard = lazy(() => import('@/features/analysis/AnalysisQuotasCard'))
 
 type WorkspaceMode = 'all' | 'projects' | 'standalone'
 type ScopeFilter = 'all' | 'mine' | 'shared' | 'recipes'
@@ -611,6 +613,11 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
           </div>
         )}
       </Card>
+
+      {/* 第四阶段：商业套餐分析配额与多租户公平调度治理摘要卡片（按需懒加载） */}
+      <Suspense fallback={null}>
+        <AnalysisQuotasCard compact />
+      </Suspense>
 
       {/* 未保存新建草稿恢复提示条 */}
       {unsavedDraft && (
