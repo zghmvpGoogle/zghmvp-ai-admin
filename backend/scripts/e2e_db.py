@@ -25,7 +25,7 @@ import socket
 import sys
 import time
 from collections.abc import Generator, Sequence
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
@@ -950,7 +950,7 @@ async def _seed_org_auth_golden_async(
     from app.auth.field_policy import FIELD_EMPLOYEE_PHONE, FieldPolicyLevel
     from app.auth.guard import build_cli_tenant_context
     from app.auth.permissions import ORG_DEPARTMENT_READ, USER_EMPLOYEE_EXPORT, PermissionScope, list_permission_codes
-    from app.core.config_store import ConfigStore, set_default_config_store
+    from app.core.config_store import ConfigStore, bind_config_store
     from app.core.secret_box import SecretBox, generate_encryption_key
     from app.db.tenant.departments import Department
     from app.db.tenant.rbac import TenantDataScopeType, TenantDenyRuleType
@@ -991,9 +991,10 @@ async def _seed_org_auth_golden_async(
         engine_pool=local_pool,
     )
 
+    cfg_stack = ExitStack()
     try:
         await e2e_config_store.load_platform_snapshot()
-        set_default_config_store(e2e_config_store)
+        cfg_stack.enter_context(bind_config_store(e2e_config_store))
         async with factory() as p_sess:
             admin = await create_platform_admin(
                 p_sess,
@@ -1325,6 +1326,7 @@ async def _seed_org_auth_golden_async(
             "initial_passwords": initial_passwords,
         }
     finally:
+        cfg_stack.close()
         await local_pool.dispose_all()
         await dispose_all_tenant_engines()
         await engine.dispose()

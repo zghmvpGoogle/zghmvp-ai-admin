@@ -151,6 +151,139 @@ def _has_tool_named(tools: list[dict[str, Any]] | None, name: str) -> bool:
     return False
 
 
+def _build_ops_from_nl_hints_fragments(fragments: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """当请求携带 nl_plan_hints 受控代号片段时，按批准代号（D/N/F/M/V）构造合法多步提案。"""
+    hints = next((f for f in fragments if f.get("source") == "nl_plan_hints"), None)
+    catalog = next((f for f in fragments if f.get("source") == "catalog"), None)
+    if not isinstance(hints, dict) or not isinstance(catalog, dict):
+        return None
+    raw_nodes = catalog.get("nodes")
+    node_keys = list(raw_nodes.keys()) if isinstance(raw_nodes, dict) else []
+    existing_nums = [int(k[1:]) for k in node_keys if isinstance(k, str) and k.startswith("N") and k[1:].isdigit()]
+    next_n = max(existing_nums, default=0) + 1
+
+    def alloc() -> str:
+        nonlocal next_n
+        code = f"N{next_n}"
+        next_n += 1
+        return code
+
+    ops: list[dict[str, Any]] = []
+    datasets = catalog.get("datasets") or []
+    if not datasets:
+        return None
+    d1 = datasets[0]
+    if d1.get("roots"):
+        cur = str(d1["roots"][0])
+    else:
+        cur = alloc()
+        ops.append({"op": "add_node", "node": cur, "config": {"type": "dataset", "dataset": "D1"}})
+
+    if join_hint := hints.get("join"):
+        right_ds_code = str(join_hint["right_key"]).split(".", 1)[0]
+        right_ds = next(ds for ds in datasets if ds.get("code") == right_ds_code)
+        j_id = alloc()
+        ops.append(
+            {
+                "op": "add_node",
+                "node": j_id,
+                "config": {
+                    "type": "join",
+                    "left_key": join_hint["left_key"],
+                    "right_key": join_hint["right_key"],
+                    "how": join_hint["how"],
+                },
+            }
+        )
+        ops.append({"op": "add_edge", "source": cur, "target": j_id, "target_port": "left"})
+        ops.append({"op": "add_edge", "source": str(right_ds["roots"][0]), "target": j_id, "target_port": "right"})
+        cur = j_id
+
+    def _emit_filters(upstream: str) -> str:
+        filters = hints.get("filters") or []
+        if not filters:
+            return upstream
+        if hints.get("filter_combine") == "union" and len(filters) >= 2:
+            branch_nodes: list[str] = []
+            for flt in filters:
+                nid = alloc()
+                cfg: dict[str, Any] = {
+                    "type": "filter",
+                    "column": flt["column"],
+                    "op": flt["op"],
+                    "value_code": flt["value_code"],
+                }
+                ops.append({"op": "add_node", "node": nid, "config": cfg})
+                ops.append({"op": "add_edge", "source": upstream, "target": nid})
+                branch_nodes.append(nid)
+            u_id = alloc()
+            ops.append({"op": "add_node", "node": u_id, "config": {"type": "union"}})
+            for idx, b_id in enumerate(branch_nodes):
+                ops.append({"op": "add_edge", "source": b_id, "target": u_id, "target_port": "main", "ordinal": idx})
+            return u_id
+        head = upstream
+        for flt in filters:
+            nid = alloc()
+            cfg = {"type": "filter", "column": flt["column"], "op": flt["op"], "value_code": flt["value_code"]}
+            ops.append({"op": "add_node", "node": nid, "config": cfg})
+            ops.append({"op": "add_edge", "source": head, "target": nid})
+            head = nid
+        return head
+
+    def _emit_dedup(upstream: str) -> str:
+        dedup_keys = hints.get("dedup_keys") or []
+        if not dedup_keys:
+            return upstream
+        d_id = alloc()
+        ops.append(
+            {
+                "op": "add_node",
+                "node": d_id,
+                "config": {
+                    "type": "deduplicate",
+                    "keys": dedup_keys,
+                    "order_by": hints.get("dedup_order_by") or dedup_keys[0],
+                    "descending": bool(hints.get("dedup_descending", False)),
+                },
+            }
+        )
+        ops.append({"op": "add_edge", "source": upstream, "target": d_id})
+        return d_id
+
+    if hints.get("dedup_before_filter"):
+        cur = _emit_dedup(cur)
+        cur = _emit_filters(cur)
+    else:
+        cur = _emit_filters(cur)
+        cur = _emit_dedup(cur)
+
+    if hints.get("agg_op"):
+        a_id = alloc()
+        agg_cfg: dict[str, Any] = {
+            "type": "aggregate",
+            "groups": hints.get("group_by") or [],
+            "operation": hints["agg_op"],
+        }
+        if hints.get("measure"):
+            agg_cfg["column"] = hints["measure"]
+        ops.append({"op": "add_node", "node": a_id, "config": agg_cfg})
+        ops.append({"op": "add_edge", "source": cur, "target": a_id})
+        cur = a_id
+
+    if hints.get("sort_descending") is not None:
+        s_id = alloc()
+        ops.append(
+            {
+                "op": "add_node",
+                "node": s_id,
+                "config": {"type": "sort", "column": "M1", "descending": bool(hints["sort_descending"])},
+            }
+        )
+        ops.append({"op": "add_edge", "source": cur, "target": s_id})
+        cur = s_id
+    return ops
+
+
 def _decide_response(
     state: MockAiProviderState,
     body: Mapping[str, Any],
@@ -259,6 +392,53 @@ def _decide_response(
                     "rationale": "核准模型根据当前受控意图与字段代号结构构建分组汇总基线。",
                     "proposed_findings": [],
                 }
+            elif (
+                not protected
+                and "add_filter" not in done_actions
+                and isinstance(req_ctx.get("execution_evidence"), list)
+                and any(
+                    isinstance(ev, dict) and ev.get("node_kind") == "aggregate" and ev.get("groups")
+                    for ev in req_ctx.get("execution_evidence") or ()
+                )
+                and dims
+            ):
+                agg_ev = next(
+                    ev
+                    for ev in req_ctx.get("execution_evidence") or ()
+                    if isinstance(ev, dict) and ev.get("node_kind") == "aggregate" and ev.get("groups")
+                )
+                first_grp = agg_ev["groups"][0]
+                kv = first_grp.get("key_values") if isinstance(first_grp, dict) else {}
+                target_col = next((c for c in dims if isinstance(kv, dict) and c in kv), dims[0])
+                ranked: list[tuple[float, str]] = []
+                for grp in agg_ev["groups"]:
+                    if not isinstance(grp, dict):
+                        continue
+                    g_kv = grp.get("key_values") or {}
+                    g_m = grp.get("metrics") or {}
+                    if target_col in g_kv and g_m:
+                        ranked.append((float(next(iter(g_m.values()))), str(g_kv[target_col])))
+                if len(ranked) >= 2:
+                    ranked.sort(key=lambda pair: pair[0])
+                    low_val, low_code = ranked[0]
+                    decision_payload = {
+                        "action_kind": "add_filter",
+                        "source_node": src_node_code,
+                        "filter_column": target_col,
+                        "filter_op": "eq",
+                        "filter_value_code": low_code,
+                        "rationale": (
+                            f"依据上一步实测中间汇总，{target_col}={low_code} 对应均值最低（{low_val:.2f}），"
+                            "动态构建该分组下钻筛选分支。"
+                        ),
+                        "proposed_findings": [],
+                    }
+                else:
+                    decision_payload = {
+                        "action_kind": "complete",
+                        "rationale": "核准模型判定当前工作副本分析分支已完整覆盖探索目标，结束本轮探索。",
+                        "proposed_findings": [],
+                    }
             elif not protected and "add_anomaly_check" not in done_actions and measures:
                 chosen_measure = hinted_measures[0] if hinted_measures else measures[0]
                 decision_payload = {
@@ -304,7 +484,12 @@ def _decide_response(
             }
             return 200, None, [_make_tool_call(tool, {"code": codes[intent]})]
         if _has_tool_named(tool_list, "analysis_propose"):
-            source = json.loads(user_text)[1]["datasets"][0]
+            fragments = json.loads(user_text)
+            if isinstance(fragments, list):
+                nl_ops = _build_ops_from_nl_hints_fragments([f for f in fragments if isinstance(f, dict)])
+                if nl_ops is not None:
+                    return 200, None, [_make_tool_call("analysis_propose", {"operations": nl_ops})]
+            source = fragments[1]["datasets"][0]
             operation = "distinct_person" if source["protected"] else "count"
             operations = [
                 {"op": "add_node", "node": "N1", "config": {"type": "dataset", "dataset": "D1"}},
@@ -328,6 +513,12 @@ def _decide_response(
                 )
             return 200, None, [_make_tool_call("analysis_propose", {"operations": operations})]
         name = "analysis_read_facts" if intent == "facts" else "analysis_describe"
+        if intent == "sample" and _has_tool_named(tool_list, "analysis_read_sample"):
+            name = "analysis_read_sample"
+        elif tool_list and not _has_tool_named(tool_list, name):
+            fn = tool_list[0].get("function")
+            if isinstance(fn, Mapping) and isinstance(fn.get("name"), str):
+                name = fn["name"]
         if _has_tool_named(tool_list, name):
             return 200, None, [_make_tool_call(name, {})]
         return 200, intent, None

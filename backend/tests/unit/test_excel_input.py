@@ -332,6 +332,13 @@ def test_expiry_schema_binding_and_types() -> None:
     assert consumed[0]["达成率"] == pytest.approx(0.855)
     assert consumed[0][ROW_DEPARTMENT] == LOCAL_EXCEL_DEPARTMENT
 
+    # JSONB 落库后可能按字节长度与字典序重排列定义键，consume 须按规范摘要与列名集合重排而非误判失效
+    reordered_fields: dict[str, Classification] = {"达成率": "measure", "区域": "dimension", "金额": "measure"}
+    reordered_binding = Binding(binding.run, binding.node, schema_digest(reordered_fields))
+    reordered_df = consume(ctx, reordered_binding, ticket, reordered_fields, limits, box, lambda: now)
+    assert reordered_df.columns == ["达成率", "区域", "金额", ROW_DEPARTMENT]
+    assert reordered_df.to_dicts()[0]["金额"] == 1234.5
+
     for key in (
         replace(binding, run=uuid4()),
         replace(binding, node="other"),

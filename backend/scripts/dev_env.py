@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Generator, Iterable, Mapping, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -71,7 +71,7 @@ from app.auth.permissions import (
     list_permission_codes,
 )
 from app.core.config_registry import SESSION_IDLE_TIMEOUT_SECONDS_KEY, WATERMARK_ENABLED_KEY
-from app.core.config_store import ConfigStore, set_default_config_store
+from app.core.config_store import ConfigStore, bind_config_store, set_default_config_store
 from app.core.errors import AppError
 from app.core.logging import configure_logging
 from app.core.secret_box import SecretBox, generate_encryption_key
@@ -2691,7 +2691,8 @@ async def seed_settings_sample_data(
 
     raw_enc_key = os.environ.get("CONFIG_ENCRYPTION_KEY", "").strip() or generate_encryption_key()
     config_store = ConfigStore(platform_engine=engine, secret_box=SecretBox(raw_enc_key), engine_pool=local_pool)
-    set_default_config_store(config_store)
+    cfg_stack = ExitStack()
+    cfg_stack.enter_context(bind_config_store(config_store))
 
     created_dict_types = 0
     created_dict_items = 0
@@ -2834,6 +2835,7 @@ async def seed_settings_sample_data(
                     await _reset_sessions(p_sess, t_sess)
                     created_setting_overrides += 1
     finally:
+        cfg_stack.close()
         await local_pool.dispose_all()
         await dispose_all_tenant_engines()
         await engine.dispose()

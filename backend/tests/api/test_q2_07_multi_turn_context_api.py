@@ -44,6 +44,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.config_store import bind_config_store
 from app.db.tenant.ai import AiConversation, AiMessage, AiRun, AnalysisConversationContext
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.employees import Employee
@@ -737,13 +738,14 @@ def test_q2_07_multi_turn_context_followup_preview_and_all_counterexamples(
                     eng = create_async_engine(async_t_url, poolclass=NullPool)
                     try:
                         factory = async_sessionmaker(eng, expire_on_commit=False)
-                        async with factory() as sess, sess.begin():
-                            await purge_expired_ai_data(
-                                sess,
-                                tenant_id=tenant.tenant_id,
-                                effective_audit_cutoff=datetime.now(UTC) - timedelta(days=365),
-                                now=datetime.now(UTC),
-                            )
+                        with bind_config_store(app.state.config_store):
+                            async with factory() as sess, sess.begin():
+                                await purge_expired_ai_data(
+                                    sess,
+                                    tenant_id=tenant.tenant_id,
+                                    effective_audit_cutoff=datetime.now(UTC) - timedelta(days=365),
+                                    now=datetime.now(UTC),
+                                )
                     finally:
                         await eng.dispose()
 

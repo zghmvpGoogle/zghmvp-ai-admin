@@ -322,9 +322,9 @@ def consume(
         plain = box.decrypt(base64.b64decode(ticket, validate=True), aad=binding.aad(ctx))
         expires, columns = json.loads(plain)
         schema = structure(fields).schema
-        if expires <= read_clock(clock).timestamp() or list(columns) != list(schema):
+        if expires <= read_clock(clock).timestamp() or not isinstance(columns, dict) or set(columns) != set(schema):
             raise ValueError
-        frame = pl.DataFrame(columns, schema=schema)
+        frame = pl.DataFrame({name: columns[name] for name in schema}, schema=schema)
     except ValueError, TypeError, SecretBoxDecryptError, pl.exceptions.PolarsError:
         raise AppError(ErrorCode.VALIDATION_FAILED, "Excel 输入已失效，请重新选择文件并确认") from None
     if frame.height > limits.source_max_rows:

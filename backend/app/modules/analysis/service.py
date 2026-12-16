@@ -2305,8 +2305,8 @@ async def _run(
                         src_view.lookup is not None,
                     ]
             org_lookup_digests: dict[str, str] = {
-                f"{lookup_key[0]}:{lookup_key[1]}": compute_frame_sha256(lookup_frame)
-                for lookup_key, lookup_frame in sorted(org_lookups.items())
+                str(node_id): compute_frame_sha256(lookup_frame)
+                for node_id, lookup_frame in sorted(org_lookups.items())
             }
             cache_policy_digest, _, _, _, _, _ = await _collect_evidence_policy_scope(
                 ctx,
