@@ -10,6 +10,7 @@ import pytest
 from app.ai.egress import EGRESS_WHITELIST
 from app.db.ai_enums import AiScene
 from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.isolation import LimitExceeded
 from app.engine.analytics.nodes import (
     AggregateConfig,
     AggregateNode,
@@ -289,15 +290,30 @@ def test_reject_python_capabilities(expr: str) -> None:
 
 
 def test_resource_limits() -> None:
-    for limits, error in [
-        (replace(LIMITS, timeout_seconds=1e-8), TimeoutError),
-        (replace(LIMITS, memory_mb=1), ValueError),
-        (replace(LIMITS, source_max_rows=1), ValueError),
+    for limits, frame, error in [
+        (replace(LIMITS, timeout_seconds=1e-8), pl.DataFrame({"score": [1, 2]}), TimeoutError),
+        (
+            replace(LIMITS, memory_mb=1, source_max_rows=100000),
+            pl.DataFrame({"score": list(range(60_000))}),
+            LimitExceeded,
+        ),
+        (replace(LIMITS, source_max_rows=1), pl.DataFrame({"score": [1, 2]}), LimitExceeded),
     ]:
         with pytest.raises(error):
-            compute(
-                'def compute(df): return df["score"]*2', pl.DataFrame({"score": [1, 2]}), [], {"score"}, False, limits
-            )
+            compute('def compute(df): return df["score"]*2', frame, [], {"score"}, False, limits)
+
+
+def test_sql_row_limit_raises_limit_exceeded() -> None:
+    from app.engine.analytics.sandbox import aggregate_with_protection
+
+    frame = pl.DataFrame({"region": ["东区", "西区", "南区"], "amount": [10.0, 20.0, 30.0]})
+    view = View("dataset", frame, frozenset({"amount"}), ("region",), None)
+    with pytest.raises(LimitExceeded, match="行数上限"):
+        aggregate_with_protection(
+            "select region, sum(amount) from dataset group by region",
+            view,
+            replace(LIMITS, max_rows=2),
+        )
 
 
 def test_assistant_keys() -> None:

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 import polars as pl
 from pydantic import Field
 
-from app.engine.analytics.isolation import Job, Pipe
+from app.engine.analytics.isolation import Job, LimitExceeded, Pipe
 from app.engine.analytics.registry import Strict
 
 if TYPE_CHECKING:
@@ -176,8 +176,10 @@ def compute(
     job: Job | None = None,
 ) -> pl.DataFrame:
     names = expressions(code, measures, person)
-    if set(names).intersection(groups) or frame.height > limits.source_max_rows:
+    if set(names).intersection(groups):
         raise ValueError(_ERROR)
+    if frame.height > limits.source_max_rows:
+        raise LimitExceeded("分析输入超过行数上限")
     meta = PythonRequest(
         code=code,
         groups=groups,

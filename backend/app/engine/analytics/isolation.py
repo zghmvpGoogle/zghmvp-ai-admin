@@ -161,15 +161,20 @@ class Job:
                     except IsolationError as exc:
                         if proc.poll() is not None:
                             continue
-                        # Darwin 可能先撤销常驻记录，稍后才交付退出码。监测失败仍立即停组，
-                        # 确认正常退出或校验失败后仍由管道核对结束帧或还原业务错误。
+                        # Darwin/Linux 退出竞态中常驻记录可能先于退出码消失。监测失败仍立即停组，
+                        # 确认正常退出或 worker 已知业务/限额/超时退出码后交回管道还原准确错误。
                         if not self._stop_watched_group(proc):
                             for sibling in tuple(self._groups):
                                 if sibling is not proc:
                                     self._stop_watched_group(sibling)
                             return
                         try:
-                            if proc.wait(timeout=_EXIT_WAIT_SECONDS) in (0, Exit.INVALID):
+                            if proc.wait(timeout=_EXIT_WAIT_SECONDS) in (
+                                0,
+                                Exit.INVALID,
+                                Exit.LIMIT,
+                                Exit.TIMEOUT,
+                            ):
                                 continue
                         except subprocess.TimeoutExpired, OSError:
                             # 退出状态未知时保留原始监测失败。
@@ -243,6 +248,8 @@ class Job:
                     "OMP_NUM_THREADS": "1",
                     "OPENBLAS_NUM_THREADS": "1",
                     "MALLOC_ARENA_MAX": "1",
+                    # 约束 Polars 内置 jemalloc 为单 arena 且关闭后台线程，防止 Linux RLIMIT_AS 误杀正常节点。
+                    "_RJEM_MALLOC_CONF": "narenas:1,background_thread:false",
                 },
                 cwd="/",
                 start_new_session=True,
@@ -359,6 +366,8 @@ def restrict() -> Pipe:
     budget = Budget.model_validate_json(pipe.receive())
     if os.getpgrp() != os.getpid() or pl.thread_pool_size() != budget.threads:
         raise IsolationError("分析进程组或线程数无效")
+    # 在设定 RLIMIT_AS 与采集内存基线前预热 Polars 惰性引擎线程池，避免首次执行把固定线程栈误算进工作内存。
+    pl.DataFrame({"_": [0]}).lazy().group_by("_").len().collect()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (budget.cpu, budget.cpu))
     stack_size(1024**2)

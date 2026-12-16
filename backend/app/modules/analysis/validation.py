@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace as _dc_replace
 from time import monotonic
 from typing import Any
@@ -17,16 +17,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import TenantContext
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
+    ProjectAccessResult,
     access_covers_baseline,
     apply_dataset_row_and_field_policy,
     evaluate_dataset_access,
+    evaluate_policies_in_memory,
     evaluate_project_access,
+    evaluate_projects_access,
+    load_dataset_policies_map,
 )
 from app.auth.authorization import scope_filter_all
 from app.auth.guard import UtcClock, read_clock, utc_now
 from app.auth.object_access import (
     ObjectAccessResult,
     check_object_access,
+    check_objects_access,
+    load_employee_department_sets,
 )
 from app.auth.permissions import (
     ANALYSIS_CANVAS_EXECUTE,
@@ -811,26 +817,188 @@ def require_permission(ctx: TenantContext, permission: str) -> None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "缺少分析操作权限")
 
 
+def _project_canvas_access(ctx: TenantContext, row: AnalysisCanvas, proj: ProjectAccessResult) -> ObjectAccessResult:
+    if not proj.can_read:
+        return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+    is_creator = not ctx.is_support_session and ctx.employee_id == row.created_by
+    # 项目角色为项目内资产硬上限：降级为 viewer 或项目归档后不得借原创建者或旧协作者权限继续编辑。
+    is_owner = proj.can_manage_members or (proj.can_create_assets and is_creator)
+    can_edit = proj.can_edit_assets or (proj.can_create_assets and is_creator)
+    return ObjectAccessResult(
+        can_read=True,
+        can_edit=can_edit,
+        is_owner=is_owner,
+        via_manage_permission=False,
+    )
+
+
 async def canvas_access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> ObjectAccessResult:
     if row.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-        if not proj.can_read:
-            return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
-        obj = await check_object_access(
-            db, ctx=ctx, object_type=CANVAS_OBJECT, object_id=row.id, owner_employee_id=row.created_by
-        )
-        # 项目角色为项目内资产硬上限：降级为 viewer 或项目归档后不得借原创建者或旧协作者权限继续编辑。
-        is_owner = proj.can_manage_members or (proj.can_create_assets and obj.is_owner)
-        can_edit = proj.can_edit_assets or (proj.can_create_assets and obj.is_owner)
-        return ObjectAccessResult(
-            can_read=True,
-            can_edit=can_edit,
-            is_owner=is_owner,
-            via_manage_permission=False,
-        )
+        return _project_canvas_access(ctx, row, proj)
     return await check_object_access(
         db, ctx=ctx, object_type=CANVAS_OBJECT, object_id=row.id, owner_employee_id=row.created_by
     )
+
+
+async def canvases_access_batch(
+    ctx: TenantContext,
+    db: AsyncSession,
+    rows: Sequence[AnalysisCanvas],
+    *,
+    department_sets: tuple[set[UUID], set[UUID]] | None = None,
+    prefetched_projects: Mapping[UUID, ProjectAccessResult] | None = None,
+) -> dict[UUID, ObjectAccessResult]:
+    """批量判定画布访问权限，消除列表 N+1 查询并与 canvas_access 保持完全等价。"""
+    if not rows:
+        return {}
+    denied = ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+    if ctx.is_support_session:
+        return {row.id: denied for row in rows}
+
+    dept_sets = (
+        department_sets
+        if department_sets is not None
+        else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+    )
+    proj_map: dict[UUID, ProjectAccessResult] = dict(prefetched_projects or {})
+    missing_project_ids = [
+        row.project_id for row in rows if row.project_id is not None and row.project_id not in proj_map
+    ]
+    if missing_project_ids:
+        proj_map.update(
+            await evaluate_projects_access(db, ctx=ctx, project_ids=missing_project_ids, department_sets=dept_sets)
+        )
+
+    standalone_objects = [(row.id, row.created_by) for row in rows if row.project_id is None]
+    standalone_map = (
+        await check_objects_access(
+            db,
+            ctx=ctx,
+            object_type=CANVAS_OBJECT,
+            objects=standalone_objects,
+            department_sets=dept_sets,
+        )
+        if standalone_objects
+        else {}
+    )
+
+    results: dict[UUID, ObjectAccessResult] = {}
+    for row in rows:
+        if row.project_id is not None:
+            proj = proj_map.get(row.project_id)
+            results[row.id] = _project_canvas_access(ctx, row, proj) if proj is not None else denied
+        else:
+            results[row.id] = standalone_map[row.id]
+    return results
+
+
+async def authorized_canvas_dependencies_batch(
+    ctx: TenantContext,
+    db: AsyncSession,
+    canvas_deps: Sequence[tuple[UUID, set[UUID], UUID | None]],
+    *,
+    department_sets: tuple[set[UUID], set[UUID]] | None = None,
+    required_operation: str = "read",
+) -> set[UUID]:
+    """批量校验画布依赖数据集的可见授权，返回所有依赖均已授权的画布编号集合。"""
+    if not canvas_deps:
+        return set()
+    authorized: set[UUID] = set()
+    pending: list[tuple[UUID, set[UUID], UUID | None]] = []
+    all_dataset_ids: set[UUID] = set()
+    can_read_datasets = has_permission(ctx, ANALYSIS_DATASET_READ)
+    for canvas_id, ds_ids, project_id in canvas_deps:
+        if not ds_ids:
+            authorized.add(canvas_id)
+        elif can_read_datasets:
+            pending.append((canvas_id, ds_ids, project_id))
+            all_dataset_ids.update(ds_ids)
+
+    if not pending:
+        return authorized
+
+    datasets_by_id = {
+        row.id: row
+        for row in (await db.scalars(sa.select(AnalysisDataset).where(AnalysisDataset.id.in_(all_dataset_ids)))).all()
+    }
+    if not datasets_by_id:
+        return authorized
+
+    policies_by_id = await load_dataset_policies_map(db, dataset_ids=list(datasets_by_id))
+    direct_depts, ancestor_depts = (
+        (set(), set())
+        if ctx.is_support_session
+        else (
+            department_sets
+            if department_sets is not None
+            else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+        )
+    )
+
+    definitions: dict[UUID, DatasetDefinition] = {}
+    all_cols_map: dict[UUID, list[str]] = {}
+    for ds_id, ds in datasets_by_id.items():
+        definition = DatasetDefinition.model_validate(ds.definition)
+        definitions[ds_id] = definition
+        all_cols_map[ds_id] = all_columns_for_definition(definition)
+
+    policy_results: dict[tuple[UUID, UUID | None], EffectiveDatasetAccess] = {}
+    legacy_candidate_ids: set[UUID] = set()
+    for _, ds_ids, project_id in pending:
+        for ds_id in ds_ids:
+            pair = (ds_id, project_id)
+            if pair in policy_results or ds_id not in datasets_by_id:
+                continue
+            ds = datasets_by_id[ds_id]
+            pa = evaluate_policies_in_memory(
+                dataset_project_id=ds.project_id,
+                scope_migration_status=ds.scope_migration_status,
+                policies=() if ctx.is_support_session else policies_by_id.get(ds_id, ()),
+                employee_id=ctx.employee_id,
+                direct_depts=direct_depts,
+                ancestor_depts=ancestor_depts,
+                target_project_id=project_id,
+                required_operation=required_operation,
+                all_columns=all_cols_map[ds_id],
+                is_support_session=ctx.is_support_session,
+            )
+            policy_results[pair] = pa
+            if pa.allowed and pa.uses_legacy_object_grants:
+                legacy_candidate_ids.add(ds_id)
+
+    legacy_access = (
+        await check_objects_access(
+            db,
+            ctx=ctx,
+            object_type=DATASET_OBJECT,
+            objects=[(ds_id, datasets_by_id[ds_id].owner_employee_id) for ds_id in legacy_candidate_ids],
+            manage_permission=ANALYSIS_DATASET_MANAGE,
+            department_sets=(direct_depts, ancestor_depts),
+        )
+        if legacy_candidate_ids
+        else {}
+    )
+
+    pair_authorized: dict[tuple[UUID, UUID | None], bool] = {}
+    for pair, pa in policy_results.items():
+        ds_id = pair[0]
+        if not pa.allowed:
+            pair_authorized[pair] = False
+            continue
+        if pa.uses_legacy_object_grants and not legacy_access[ds_id].can_read:
+            pair_authorized[pair] = False
+            continue
+        definition = definitions[ds_id]
+        if not readable(ctx, definition, policy_access=pa):
+            pair_authorized[pair] = False
+            continue
+        pair_authorized[pair] = bool(visible_fields_for_definition(definition, policy_access=pa))
+
+    for canvas_id, ds_ids, project_id in pending:
+        if all(pair_authorized.get((ds_id, project_id), False) for ds_id in ds_ids):
+            authorized.add(canvas_id)
+    return authorized
 
 
 async def authorized_dependencies(
@@ -1508,7 +1676,7 @@ async def evaluate(
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
     except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数、列结构或资源限制不符合要求") from exc
+        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数或列结构不符合要求") from exc
 
 
 _NODE = TypeAdapter[Node](Node)

@@ -100,7 +100,7 @@ def test_aggregate_rows_are_never_sampled_and_caps_still_apply() -> None:
     assert total.truncated is None
     with pytest.raises(AppError) as err:
         evaluate(70)
-    assert err.value.code == ErrorCode.VALIDATION_FAILED
+    assert err.value.code == ErrorCode.ANALYSIS_LIMIT
 
 
 def test_sample_and_manifest_share_one_byte_budget() -> None:

@@ -689,7 +689,14 @@ export function RunProgressList({
       <p className="text-xs font-medium text-muted">本次运行节点耗时</p>
       {progress.map((item) => {
         const name = nodeNames?.get(item.node_id) ?? item.node_id
-        const label = item.error_code === 'ANALYSIS_TIMEOUT' ? '超时' : stateLabels[item.state]
+        const label =
+          item.error_code === 'ANALYSIS_TIMEOUT'
+            ? '超时'
+            : item.error_code === 'ANALYSIS_LIMIT'
+              ? '超限'
+              : item.error_code === 'ANALYSIS_ISOLATION'
+                ? '隔离异常'
+                : stateLabels[item.state]
         const barWidth = Math.max(6, Math.round((item.duration_ms / maxMs) * 100))
         return (
           <div
@@ -1054,7 +1061,11 @@ export function ResultPanel({
     : status?.state === 'failed' || failure === 'failed'
       ? status?.error_code === 'ANALYSIS_TIMEOUT'
         ? '运行超时，请缩小范围后重试。'
-        : '运行失败，请检查节点配置后重试。'
+        : status?.error_code === 'ANALYSIS_LIMIT'
+          ? '超出分析资源限制，请减少输入列或缩小计算范围后重试。'
+          : status?.error_code === 'ANALYSIS_ISOLATION'
+            ? '分析隔离执行异常，请稍后重试。'
+            : '运行失败，请检查节点配置后重试。'
       : failure === 'cancelled'
         ? '运行已取消。'
         : waiting

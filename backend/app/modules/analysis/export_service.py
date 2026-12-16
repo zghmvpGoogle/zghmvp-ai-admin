@@ -683,7 +683,7 @@ async def _execute_target_node_full(
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析导出执行超时，请缩小范围或优化查询") from exc
     except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数、列结构或资源限制不符合要求") from exc
+        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数或列结构不符合要求") from exc
 
     target_state = outputs.get((node_id, port))
     if target_state is None:
