@@ -39259,6 +39259,142 @@
         "x-permission": "analysis:canvas:execute"
       }
     },
+    "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/stream": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "以 NDJSON 实时流式连续推进多步自主探索并即时响应暂停、终止与撤权",
+        "operationId": "streamAnalysisAutonomousTask",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamAutonomousTaskRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "NDJSON（application/x-ndjson）逐行流式推进响应：依次输出 task_snapshot、step_started、step_completed、done（或中途撤权/冲突时的 error 帧）；首帧前权限、状态或版本校验失败直接返回标准 HTTP 错误码。",
+            "content": {
+              "application/json": {
+                "schema": {},
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000004d",
+                  "canvas_id": "00000000-0000-0000-0000-000000000047",
+                  "project_id": "00000000-0000-0000-0000-000000000049",
+                  "goal": "排查近三月各品牌销售额异常波动",
+                  "mode": "autonomous",
+                  "status": "running",
+                  "max_steps": 6,
+                  "used_steps": 1,
+                  "remaining_steps": 5,
+                  "token_budget": 20000,
+                  "used_tokens": 680,
+                  "remaining_tokens": 19320,
+                  "actual_cost_cny": null,
+                  "estimated_cost_micro_usd": 2040,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
+                  "model_access_level_ceiling": "summary",
+                  "working_plan_json": {
+                    "schema_version": 2,
+                    "nodes": [],
+                    "edges": []
+                  },
+                  "base_canvas_version": 1,
+                  "findings": [],
+                  "applied_to_draft": false,
+                  "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+                  "version": 2,
+                  "steps": [
+                    {
+                      "id": "00000000-0000-0000-0000-00000000004f",
+                      "task_id": "00000000-0000-0000-0000-00000000004d",
+                      "step_no": 1,
+                      "action_kind": "add_summary",
+                      "status": "completed",
+                      "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+                      "plan_before_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "plan_after_json": {
+                        "schema_version": 2,
+                        "nodes": [],
+                        "edges": []
+                      },
+                      "evidence_json": {
+                        "action_kind": "add_summary",
+                        "decision_source": "model",
+                        "model_id": "00000000-0000-0000-0000-000000000050",
+                        "model_name": "deepseek-chat",
+                        "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                        "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                        "nodes_executed": false,
+                        "tokens_accounting_mode": "estimated"
+                      },
+                      "tokens_used": 680,
+                      "input_tokens": 0,
+                      "output_tokens": 0,
+                      "actual_cost_cny": null,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
+                      "decision_source": "model",
+                      "model_id": "00000000-0000-0000-0000-000000000050",
+                      "model_name": "deepseek-chat",
+                      "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+                      "ai_run_id": "00000000-0000-0000-0000-000000000051",
+                      "created_at": "2026-12-16T09:00:00Z"
+                    }
+                  ],
+                  "created_at": "2026-12-16T09:00:00Z",
+                  "updated_at": "2026-12-16T09:00:00Z",
+                  "finished_at": null
+                }
+              },
+              "application/x-ndjson": {}
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
     "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/pause": {
       "post": {
         "tags": [
@@ -76124,6 +76260,41 @@
           "count"
         ],
         "title": "StorageCategoryUsageItem"
+      },
+      "StreamAutonomousTaskRequest": {
+        "properties": {
+          "instruction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction",
+            "description": "可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）"
+          },
+          "max_steps_in_stream": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 20.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Steps In Stream",
+            "description": "可选本次流式推进的最大步数（留空默认持续推进至任务剩余步数上限、完成、预算耗尽或人工暂停/终止）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "StreamAutonomousTaskRequest",
+        "description": "流式多步推进自主探索工作副本请求（NDJSON 逐帧实时输出）。"
       },
       "StricterDirection": {
         "type": "string",

@@ -995,6 +995,7 @@ export * from './startAutonomousTaskRequestMode';
 export * from './stepAutonomousTaskRequest';
 export * from './stepAutonomousTaskRequestActionKind';
 export * from './storageCategoryUsageItem';
+export * from './streamAutonomousTaskRequest';
 export * from './stricterDirection';
 export * from './subflowChange';
 export * from './subflowConfig';

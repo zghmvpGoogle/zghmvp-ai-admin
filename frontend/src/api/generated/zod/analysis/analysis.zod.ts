@@ -10386,6 +10386,33 @@ export const StepAnalysisAutonomousTaskDefaultResponse = zod.object({
 })
 
 /**
+ * @summary 以 NDJSON 实时流式连续推进多步自主探索并即时响应暂停、终止与撤权
+ */
+export const StreamAnalysisAutonomousTaskParams = zod.object({
+  "task_id": zod.uuid()
+})
+
+export const streamAnalysisAutonomousTaskBodyInstructionOneMax = 500;
+
+export const streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMin = 1;
+export const streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMax = 20;
+
+
+
+export const StreamAnalysisAutonomousTaskBody = zod.object({
+  "instruction": zod.union([zod.string().max(streamAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）'),
+  "max_steps_in_stream": zod.union([zod.int().min(streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMin).max(streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMax),zod.null()]).optional().describe('可选本次流式推进的最大步数（留空默认持续推进至任务剩余步数上限、完成、预算耗尽或人工暂停/终止）')
+}).describe('流式多步推进自主探索工作副本请求（NDJSON 逐帧实时输出）。')
+
+export const StreamAnalysisAutonomousTask200Response = zod.unknown()
+
+export const StreamAnalysisAutonomousTaskDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
  * @summary 暂停进行中的自主探索任务
  */
 export const PauseAnalysisAutonomousTaskParams = zod.object({

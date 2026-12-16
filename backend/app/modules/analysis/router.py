@@ -2569,6 +2569,71 @@ async def step_autonomous_task(
     )
 
 
+def _autonomous_stream_responses() -> dict[int | str, dict[str, object]]:
+    responses = contract_examples(_SAMPLE_AUTONOMOUS_TASK)
+    responses[200]["description"] = (
+        "NDJSON（application/x-ndjson）逐行流式推进响应：依次输出 task_snapshot、"
+        "step_started、step_completed、done（或中途撤权/冲突时的 error 帧）；"
+        "首帧前权限、状态或版本校验失败直接返回标准 HTTP 错误码。"
+    )
+    responses[200]["content"] = {
+        p3a.AUTONOMOUS_STREAM_MEDIA_TYPE: {},
+        "application/json": {"example": _SAMPLE_AUTONOMOUS_TASK.model_dump(mode="json")},
+    }
+    return responses
+
+
+@router.post(
+    "/autonomous/tasks/{task_id}/stream",
+    operation_id="streamAnalysisAutonomousTask",
+    summary="以 NDJSON 实时流式连续推进多步自主探索并即时响应暂停、终止与撤权",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=_autonomous_stream_responses(),
+    response_model=None,
+)
+async def stream_autonomous_task(
+    task_id: UUID,
+    payload: p3a.StreamAutonomousTaskRequest,
+    request: Request,
+    settings: SettingsDep,
+    box: SecretBoxDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> StreamingResponse:
+    guard_ctx, initial_snapshot, stream_step_limit = await service.prepare_autonomous_task_stream(
+        ctx,
+        db,
+        platform,
+        task_id,
+        payload,
+        clock,
+    )
+    stream_iter = service.iter_autonomous_task_stream(
+        guard_ctx,
+        task_id=task_id,
+        initial_snapshot=initial_snapshot,
+        stream_step_limit=stream_step_limit,
+        payload=payload,
+        platform_session_factory=request.app.state.platform_session_factory,
+        settings=settings,
+        secret_box=box,
+        clock=clock,
+        engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
+        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        is_disconnected=request.is_disconnected,
+    )
+    return StreamingResponse(
+        stream_iter,
+        media_type=p3a.AUTONOMOUS_STREAM_MEDIA_TYPE,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
 @router.post(
     "/autonomous/tasks/{task_id}/pause",
     operation_id="pauseAnalysisAutonomousTask",

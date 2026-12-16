@@ -14433,6 +14433,85 @@ export const responseExamples = {
       }
     }
   },
+  "streamAnalysisAutonomousTask": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000004d",
+      "canvas_id": "00000000-0000-0000-0000-000000000047",
+      "project_id": "00000000-0000-0000-0000-000000000049",
+      "goal": "排查近三月各品牌销售额异常波动",
+      "mode": "autonomous",
+      "status": "running",
+      "max_steps": 6,
+      "used_steps": 1,
+      "remaining_steps": 5,
+      "token_budget": 20000,
+      "used_tokens": 680,
+      "remaining_tokens": 19320,
+      "actual_cost_cny": null,
+      "estimated_cost_micro_usd": 2040,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
+      "model_access_level_ceiling": "summary",
+      "working_plan_json": {
+        "schema_version": 2,
+        "nodes": [],
+        "edges": []
+      },
+      "base_canvas_version": 1,
+      "findings": [],
+      "applied_to_draft": false,
+      "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
+      "version": 2,
+      "steps": [
+        {
+          "id": "00000000-0000-0000-0000-00000000004f",
+          "task_id": "00000000-0000-0000-0000-00000000004d",
+          "step_no": 1,
+          "action_kind": "add_summary",
+          "status": "completed",
+          "summary": "已在工作副本配置汇总节点 auto_agg_s1（按品牌汇总销售额）",
+          "plan_before_json": {
+            "schema_version": 2,
+            "nodes": [],
+            "edges": []
+          },
+          "plan_after_json": {
+            "schema_version": 2,
+            "nodes": [],
+            "edges": []
+          },
+          "evidence_json": {
+            "action_kind": "add_summary",
+            "decision_source": "model",
+            "model_id": "00000000-0000-0000-0000-000000000050",
+            "model_name": "deepseek-chat",
+            "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+            "ai_run_id": "00000000-0000-0000-0000-000000000051",
+            "nodes_executed": false,
+            "tokens_accounting_mode": "estimated"
+          },
+          "tokens_used": 680,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "actual_cost_cny": null,
+          "tokens_is_estimated": true,
+          "nodes_executed": false,
+          "execution_status": null,
+          "execution_run_id": null,
+          "execution_summary": null,
+          "decision_source": "model",
+          "model_id": "00000000-0000-0000-0000-000000000050",
+          "model_name": "deepseek-chat",
+          "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
+          "ai_run_id": "00000000-0000-0000-0000-000000000051",
+          "created_at": "2026-12-16T09:00:00Z"
+        }
+      ],
+      "created_at": "2026-12-16T09:00:00Z",
+      "updated_at": "2026-12-16T09:00:00Z",
+      "finished_at": null
+    }
+  },
   "streamAnalysisChat": {
     "200": "data: {\"type\":\"data-analysis-progress\",\"data\":{\"stage\":\"reading\"}}\n\ndata: [DONE]\n\n",
     "403": {
@@ -17783,6 +17862,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/resume", () => HttpResponse.json(responseExamples["resumeAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/step", () => HttpResponse.json(responseExamples["stepAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/stop", () => HttpResponse.json(responseExamples["stopAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/stream", () => HttpResponse.json(responseExamples["streamAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/undo", () => HttpResponse.json(responseExamples["undoAnalysisAutonomousStep"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAnalysisConversation"]["200"], { status: 200 })),
