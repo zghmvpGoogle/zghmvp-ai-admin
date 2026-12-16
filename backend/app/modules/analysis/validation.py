@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace as _dc_replace
 from time import monotonic
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import polars as pl
@@ -62,7 +62,9 @@ from app.db.tenant.analysis import (
     AnalysisCanvas,
     AnalysisDataset,
     AnalysisDraft,
+    AnalysisRuleKind,
     AnalysisRuleSet,
+    AnalysisRuleVersion,
     AnalysisSubflow,
     DatasetRowScopeMode,
 )
@@ -85,6 +87,7 @@ from app.engine.analytics.nodes import (
     PythonNode,
     SourceNode,
     SqlNode,
+    StandardizeNode,
     SubflowNode,
     UnionNode,
     registry,
@@ -93,6 +96,7 @@ from app.engine.analytics.org_match import OrgMatchError
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import ProcessingError
 from app.engine.analytics.python_sandbox import PersonReductionError
+from app.engine.analytics.rules import StandardizationRuleItem
 from app.engine.analytics.sandbox import (
     DEPARTMENT_KEY,
     DEPARTMENT_MATCH,
@@ -1299,6 +1303,254 @@ def _extract_asset_ref_uuids(value: object) -> tuple[set[UUID], set[UUID]]:
     return rule_ids, subflow_ids
 
 
+_NormalizeOp = Literal["strip", "lower", "upper", "collapse_space"]
+_NORMALIZE_ENTRY_OP_MAP: dict[str, _NormalizeOp] = {
+    "trim": "strip",
+    "lower": "lower",
+    "upper": "upper",
+    "collapse_spaces": "collapse_space",
+}
+
+
+def convert_rule_entries_to_standardize_items(
+    entries: Sequence[Mapping[str, Any]],
+    rule_kind: AnalysisRuleKind,
+    *,
+    rule_version: int,
+) -> list[StandardizationRuleItem]:
+    """将规则集不可变版本的 StandardizationRuleEntry 列表确定性转换为 StandardizeNode 可执行规则。"""
+    result: list[StandardizationRuleItem] = []
+    exact_map: dict[str, str] = {}
+    exact_case_sensitive = True
+
+    for entry in entries:
+        raw_kind = entry.get("kind")
+        effective_kind = (
+            str(raw_kind)
+            if isinstance(raw_kind, str) and raw_kind
+            else (rule_kind.value if rule_kind is not AnalysisRuleKind.COMPOSITE else "value_mapping")
+        )
+        if effective_kind == "value_mapping":
+            target = entry.get("target")
+            if not isinstance(target, str) or not target.strip():
+                continue
+            target_clean = target.strip()
+            sources: list[str] = []
+            raw_sources = entry.get("sources")
+            if isinstance(raw_sources, list):
+                sources.extend(s for s in raw_sources if isinstance(s, str) and s)
+            raw_source = entry.get("source")
+            if isinstance(raw_source, str) and raw_source:
+                sources.append(raw_source)
+            for src in sources:
+                exact_map[src] = target_clean
+            if entry.get("case_sensitive") is False:
+                exact_case_sensitive = False
+        elif effective_kind == "regex_replace":
+            pattern = entry.get("pattern")
+            if isinstance(pattern, str) and pattern:
+                replacement = entry.get("replacement")
+                result.append(
+                    StandardizationRuleItem(
+                        kind="regex_replace",
+                        pattern=pattern,
+                        replacement=replacement if isinstance(replacement, str) else "",
+                    )
+                )
+        elif effective_kind == "normalize":
+            op = entry.get("operation")
+            if isinstance(op, str) and op:
+                mapped = _NORMALIZE_ENTRY_OP_MAP.get(op)
+                if mapped is None:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"规则集版本 v{rule_version} 包含当前标准化节点暂不支持的归一化算子（{op}），无法绑定",
+                        detail={
+                            "reason": "unsupported_rule_normalize_op",
+                            "operation": op,
+                            "rule_version": rule_version,
+                        },
+                    )
+                result.append(StandardizationRuleItem(kind="normalize", operations=[mapped]))
+
+    if exact_map:
+        result.insert(
+            0,
+            StandardizationRuleItem(
+                kind="exact_map",
+                mapping=exact_map,
+                case_sensitive=exact_case_sensitive,
+            ),
+        )
+
+    if not result:
+        result.append(StandardizationRuleItem(kind="normalize", operations=["strip"]))
+    return result
+
+
+def canonicalize_standardize_rules(rules: Sequence[StandardizationRuleItem]) -> tuple[tuple[Any, ...], ...]:
+    """将 StandardizeNode 可执行规则规约为顺序敏感、忽略展示元数据的语义签名。"""
+    canonical: list[tuple[Any, ...]] = []
+    for item in rules:
+        if item.kind == "exact_map":
+            cs = bool(item.case_sensitive)
+            if canonical and canonical[-1][0] == "exact_map" and canonical[-1][1] is cs:
+                merged = dict(canonical[-1][2])
+                merged.update(item.mapping)
+                canonical[-1] = ("exact_map", cs, tuple(sorted(merged.items())))
+            else:
+                canonical.append(("exact_map", cs, tuple(sorted(item.mapping.items()))))
+        elif item.kind == "regex_replace":
+            canonical.append(("regex_replace", item.pattern or "", item.replacement))
+        elif item.kind == "normalize":
+            ops = tuple(item.operations)
+            if canonical and canonical[-1][0] == "normalize":
+                canonical[-1] = ("normalize", (*canonical[-1][1], *ops))
+            else:
+                canonical.append(("normalize", ops))
+        else:
+            canonical.append(
+                (
+                    "fuzzy_synonym",
+                    tuple(item.canonical_values),
+                    round(float(item.threshold), 6),
+                    int(item.max_candidates),
+                )
+            )
+    return tuple(canonical)
+
+
+def _iter_bound_standardize_nodes(plan: Plan) -> list[tuple[str, UUID, int | None, Sequence[StandardizationRuleItem]]]:
+    """收集计划中所有绑定了 rule_set_id 的顶层及子流程内嵌 standardize 节点。"""
+    found: list[tuple[str, UUID, int | None, Sequence[StandardizationRuleItem]]] = []
+    for node in plan.nodes:
+        if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
+            found.append((node.id, node.config.rule_set_id, node.config.rule_version, node.config.rules))
+        elif isinstance(node, SubflowNode):
+            for step in node.config.steps:
+                if not isinstance(step, Mapping) or step.get("type") != "standardize":
+                    continue
+                cfg = step.get("config")
+                if not isinstance(cfg, Mapping) or not cfg.get("rule_set_id"):
+                    continue
+                try:
+                    parsed_step = StandardizeNode.model_validate(step)
+                except ValidationError as exc:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        f"子流程节点「{node.id}」内嵌标准化步骤配置无效",
+                        detail={"reason": "invalid_subflow_standardize_node", "node_id": node.id},
+                    ) from exc
+                if parsed_step.config.rule_set_id is not None:
+                    found.append(
+                        (
+                            f"{node.id}.{parsed_step.id}",
+                            parsed_step.config.rule_set_id,
+                            parsed_step.config.rule_version,
+                            parsed_step.config.rules,
+                        )
+                    )
+    return found
+
+
+async def verify_standardize_rule_bindings(
+    ctx: TenantContext,
+    db: AsyncSession,
+    plan: Plan,
+) -> None:
+    """严格核验所有绑定 rule_set_id 的标准化节点：规则集存在可读、版本存在、实际计算规则与快照一致。"""
+    bindings = _iter_bound_standardize_nodes(plan)
+    if not bindings:
+        return
+    await verify_standardize_rule_binding_entries(ctx, db, bindings)
+
+
+async def verify_standardize_rule_binding_entries(
+    ctx: TenantContext,
+    db: AsyncSession,
+    bindings: Sequence[tuple[str, UUID, int | None, Sequence[StandardizationRuleItem]]],
+) -> None:
+    """按 (node_id, rule_set_id, rule_version, actual_rules) 核验规则集引用与计算规则一致性。"""
+    if not bindings:
+        return
+
+    rule_set_ids = {rs_id for _, rs_id, _, _ in bindings}
+    rule_sets = {
+        row.id: row
+        for row in (await db.scalars(sa.select(AnalysisRuleSet).where(AnalysisRuleSet.id.in_(rule_set_ids)))).all()
+    }
+    project_ids = {row.project_id for row in rule_sets.values() if row.project_id is not None}
+    project_access = await evaluate_projects_access(db, ctx=ctx, project_ids=project_ids) if project_ids else {}
+
+    version_pairs = {(rs_id, ver) for _, rs_id, ver, _ in bindings if ver is not None}
+    ver_rows = (
+        (
+            await db.scalars(
+                sa.select(AnalysisRuleVersion).where(
+                    sa.tuple_(AnalysisRuleVersion.rule_set_id, AnalysisRuleVersion.version_no).in_(version_pairs)
+                )
+            )
+        ).all()
+        if version_pairs
+        else []
+    )
+    versions_by_key: dict[tuple[UUID, int], AnalysisRuleVersion] = {
+        (row.rule_set_id, int(row.version_no)): row for row in ver_rows
+    }
+
+    for node_id, rs_id, rule_ver, actual_rules in bindings:
+        if rule_ver is None or rule_ver < 1:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"节点「{node_id}」绑定规则集时必须锁定明确版本号",
+                detail={"reason": "missing_rule_version", "node_id": node_id, "rule_set_id": str(rs_id)},
+            )
+        rs_row = rule_sets.get(rs_id)
+        if rs_row is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"节点「{node_id}」引用的标准化规则集不存在或无权访问",
+                detail={"reason": "rule_set_not_found", "node_id": node_id, "rule_set_id": str(rs_id)},
+            )
+        if rs_row.project_id is not None:
+            proj_acc = project_access.get(rs_row.project_id)
+            if proj_acc is None or not proj_acc.can_read:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"节点「{node_id}」引用的标准化规则集不存在或无权访问",
+                    detail={"reason": "rule_set_not_found", "node_id": node_id, "rule_set_id": str(rs_id)},
+                )
+        ver_row = versions_by_key.get((rs_id, rule_ver))
+        if ver_row is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"节点「{node_id}」引用的规则集版本 v{rule_ver} 不存在",
+                detail={
+                    "reason": "rule_version_not_found",
+                    "node_id": node_id,
+                    "rule_set_id": str(rs_id),
+                    "rule_version": rule_ver,
+                },
+            )
+        expected_items = convert_rule_entries_to_standardize_items(
+            ver_row.rules_json or [],
+            AnalysisRuleKind(rs_row.rule_kind),
+            rule_version=rule_ver,
+        )
+        if canonicalize_standardize_rules(actual_rules) != canonicalize_standardize_rules(expected_items):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"节点「{node_id}」的实际计算规则与所引用规则集 v{rule_ver} 不一致，"
+                "请重新载入对应版本规则或解除规则集绑定",
+                detail={
+                    "reason": "rule_version_rules_mismatch",
+                    "node_id": node_id,
+                    "rule_set_id": str(rs_id),
+                    "rule_version": rule_ver,
+                },
+            )
+
+
 async def collect_verified_asset_ref_ids(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1760,6 +2012,7 @@ async def validate_candidate(
     )
     verified_refs = await collect_verified_asset_ref_ids(ctx, db, plan)
     check_constants(plan, payload.parameters, verified_ref_ids=verified_refs)
+    await verify_standardize_rule_bindings(ctx, db, plan)
     graph = PlanGraph(plan)
     views = await authorized_sources(ctx, db, graph, box, settings, project_id=target_project_id)
     limits = analysis_limits(ctx)
@@ -1935,7 +2188,8 @@ async def validate_canvas_semantics_for_write(
     box: SecretBox,
     settings: Settings,
 ) -> None:
-    """统一执行画布保存与三方合并的语义、数据源授权、组织匹配权限与结构推演校验。"""
+    """统一执行画布保存与三方合并的语义、数据源授权、规则集版本核验、组织匹配权限与结构推演校验。"""
+    await verify_standardize_rule_bindings(ctx, db, graph.plan)
     views = await authorized_sources(ctx, db, graph, box, settings, project_id=project_id)
     limits = analysis_limits(ctx)
     org_lookups, _ = await load_org_match_lookups(

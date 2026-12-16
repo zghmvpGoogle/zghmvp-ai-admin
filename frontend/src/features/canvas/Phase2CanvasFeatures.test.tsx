@@ -885,4 +885,179 @@ describe('P2-05 参数化子流程管理与二期新增算子（clean / standard
       expect(screen.getByText('主数值列')).toBeVisible()
     }
   })
+
+  it('StandardizeNodeEditor 规则列表 versions=[] 时选历史必须加载详情并防竞态，内容不符不得标该版本', async () => {
+    const user = userEvent.setup()
+
+    const ruleSetSummary: RuleSetItem = {
+      id: 'rs-city-hist',
+      name: '大区渠道规则',
+      rule_kind: 'value_mapping',
+      latest_version: 2,
+      version: 2,
+      owner_employee_id: 'emp-1',
+      can_edit: true,
+      latest_rules: [
+        { rule_id: 'r1', sources: ['TMall', 'Tmall_VIP'], target: '天猫' },
+        { rule_id: 'r2', source: 'JD', target: '京东' },
+      ],
+      versions: [],
+      created_at: '2026-12-15T08:00:00Z',
+      updated_at: '2026-12-15T09:00:00Z',
+    }
+    const ruleSetDetail: RuleSetItem = {
+      ...ruleSetSummary,
+      versions: [
+        {
+          id: 'rv-2',
+          rule_set_id: ruleSetSummary.id,
+          version_no: 2,
+          change_note: 'v2 合并 Tmall_VIP 与 JD',
+          rules: [
+            { rule_id: 'r1', sources: ['TMall', 'Tmall_VIP'], target: '天猫' },
+            { rule_id: 'r2', source: 'JD', target: '京东' },
+          ],
+          rules_sha256: 'b'.repeat(64),
+          published_by_employee_id: 'emp-1',
+          created_at: '2026-12-15T09:00:00Z',
+        },
+        {
+          id: 'rv-1',
+          rule_set_id: ruleSetSummary.id,
+          version_no: 1,
+          change_note: 'v1 仅映射 TMall',
+          rules: [{ rule_id: 'r1', source: 'TMall', target: '天猫' }],
+          rules_sha256: 'a'.repeat(64),
+          published_by_employee_id: 'emp-1',
+          created_at: '2026-12-15T08:00:00Z',
+        },
+      ],
+    }
+
+    // 1. 列表 versions=[] 时，选中历史版本 v1 必须拉取详情并回填 v1 规则条目，严禁沿用 v2 条目冒充 v1
+    let resolveDetail!: (item: RuleSetItem) => void
+    const detailPromise = new Promise<RuleSetItem>((resolve) => {
+      resolveDetail = resolve
+    })
+    const fetchRuleSetDetail = vi.fn<(id: string) => Promise<RuleSetItem>>().mockReturnValue(detailPromise)
+    const changes: Array<Record<string, unknown>> = []
+
+    const v2Rules = convertRuleEntriesToItems(ruleSetSummary.latest_rules ?? [], ruleSetSummary.rule_kind)
+    const { rerender } = render(
+      <StandardizeNodeEditor
+        config={{
+          column: 'channel',
+          rule_set_id: ruleSetSummary.id,
+          rule_version: 2,
+          rule_set_name: ruleSetSummary.name,
+          rules: v2Rules,
+        }}
+        upstream={makeStructure(['channel'], ['channel'], [])}
+        readOnly={false}
+        initialRuleSets={[ruleSetSummary]}
+        fetchRuleSetDetail={fetchRuleSetDetail}
+        onChange={(next) => {
+          changes.push(next as unknown as Record<string, unknown>)
+        }}
+      />,
+    )
+
+    // 详情返回前，不应同步写死 v1 + v2 规则
+    await waitFor(() => {
+      expect(fetchRuleSetDetail).toHaveBeenCalledWith(ruleSetSummary.id)
+    })
+    resolveDetail(ruleSetDetail)
+    await waitFor(() => {
+      expect(screen.getByTestId('standardize-rule-version-select')).toBeEnabled()
+    })
+
+    const verSelect = screen.getByRole('button', { name: /锁定规则版本/ })
+    await selectProOption(user, verSelect, /v1/)
+    await waitFor(() => {
+      expect(changes.length).toBeGreaterThanOrEqual(1)
+    })
+    const latestChange = changes.at(-1)
+    expect(latestChange).toMatchObject({
+      rule_set_id: ruleSetSummary.id,
+      rule_version: 1,
+      rules: [
+        {
+          kind: 'exact_map',
+          mapping: { TMall: '天猫' },
+          case_sensitive: true,
+        },
+      ],
+    })
+
+    // 2. 手工修改规则条目后，内容不再符合绑定版本，必须解除规则集版本绑定
+    const beforeEditLen = changes.length
+    await user.click(screen.getByRole('button', { name: '添加规则' }))
+    expect(changes.length).toBe(beforeEditLen + 1)
+    expect(changes.at(-1)).toMatchObject({
+      rule_set_id: null,
+      rule_version: null,
+      rule_set_name: null,
+    })
+
+    // 3. 当传入配置声称 rule_version=1 但规则条目仍是 v2 内容时，严禁渲染「已绑定 v1」芯片，必须显式告警
+    rerender(
+      <StandardizeNodeEditor
+        config={{
+          column: 'channel',
+          rule_set_id: ruleSetSummary.id,
+          rule_version: 1,
+          rule_set_name: ruleSetSummary.name,
+          rules: v2Rules,
+        }}
+        upstream={makeStructure(['channel'], ['channel'], [])}
+        readOnly={false}
+        initialRuleSets={[ruleSetDetail]}
+        onChange={vi.fn()}
+      />,
+    )
+    expect(screen.queryByTestId('standardize-bound-version')).toBeNull()
+    expect(screen.getByTestId('standardize-version-mismatch')).toBeVisible()
+
+    // 4. 竞态防护：切走规则集或解除绑定后，迟到的旧详情响应不得覆盖当前配置
+    let resolveSlow!: (item: RuleSetItem) => void
+    const slowFetch = vi.fn<(id: string) => Promise<RuleSetItem>>(
+      () =>
+        new Promise((resolve) => {
+          resolveSlow = resolve
+        }),
+    )
+    const raceChanges: Array<Record<string, unknown>> = []
+    rerender(
+      <StandardizeNodeEditor
+        config={{
+          column: 'channel',
+          rule_set_id: 'rs-slow-A',
+          rule_version: 2,
+          rule_set_name: '慢规则集A',
+          rules: v2Rules,
+        }}
+        upstream={makeStructure(['channel'], ['channel'], [])}
+        readOnly={false}
+        initialRuleSets={[
+          { ...ruleSetSummary, id: 'rs-slow-A', name: '慢规则集A', versions: [] },
+          { ...ruleSetDetail, id: 'rs-fast-B', name: '快规则集B' },
+        ]}
+        fetchRuleSetDetail={slowFetch}
+        onChange={(next) => {
+          raceChanges.push(next as unknown as Record<string, unknown>)
+        }}
+      />,
+    )
+    await waitFor(() => {
+      expect(slowFetch).toHaveBeenCalledWith('rs-slow-A')
+    })
+    // 在慢请求返回前切换到快规则集B
+    await selectProOption(user, screen.getByRole('button', { name: /引用规则集/ }), /快规则集B/)
+    expect(raceChanges.at(-1)).toMatchObject({ rule_set_id: 'rs-fast-B', rule_version: 2 })
+    const countAfterSwitch = raceChanges.length
+    // 迟到的 A 详情返回：不得触发额外回写或把版本号/条目改回 A
+    resolveSlow({ ...ruleSetDetail, id: 'rs-slow-A', name: '慢规则集A' })
+    await new Promise((r) => window.setTimeout(r, 20))
+    expect(raceChanges.length).toBe(countAfterSwitch)
+  })
 })

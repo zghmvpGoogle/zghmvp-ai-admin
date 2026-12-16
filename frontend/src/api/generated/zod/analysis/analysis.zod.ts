@@ -9875,6 +9875,8 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemRemainingTokensMin =
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemEstimatedCostMicroUsdMin = 0;
 
+export const listAnalysisAutonomousTasks200ResponseItemsItemTokensIsEstimatedDefault = true;
+export const listAnalysisAutonomousTasks200ResponseItemsItemNodesExecutedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemBaseCanvasVersionMin = 1;
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMin = 1;
@@ -9886,6 +9888,7 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMa
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin = 1;
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemVersionMin = 1;
 
@@ -9893,6 +9896,8 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemStepNoMin =
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin = 0;
 
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault = true;
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseTotalMin = 0;
 
 
@@ -9909,9 +9914,11 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "used_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedStepsMin),
   "remaining_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemRemainingStepsMin),
   "token_budget": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemTokenBudgetMin),
-  "used_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedTokensMin),
+  "used_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemBaseCanvasVersionMin),
@@ -9920,7 +9927,8 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "title": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -9935,7 +9943,9 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -9988,6 +9998,8 @@ export const startAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const startAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const startAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const startAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const startAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
 export const startAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
@@ -9999,6 +10011,7 @@ export const startAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const startAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const startAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10006,7 +10019,8 @@ export const startAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const StartAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10019,9 +10033,11 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(startAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(startAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(startAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(startAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(startAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(startAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
@@ -10030,7 +10046,8 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(startAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(startAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(startAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10045,7 +10062,9 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10080,6 +10099,8 @@ export const getAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const getAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const getAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const getAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const getAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
 export const getAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
@@ -10091,6 +10112,7 @@ export const getAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const getAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const getAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10098,7 +10120,8 @@ export const getAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const GetAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10111,9 +10134,11 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(getAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(getAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(getAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(getAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(getAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
@@ -10122,7 +10147,8 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(getAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(getAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(getAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10137,7 +10163,9 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10189,6 +10217,8 @@ export const stepAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const stepAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const stepAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const stepAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
 export const stepAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
@@ -10200,6 +10230,7 @@ export const stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const stepAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10207,7 +10238,8 @@ export const stepAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const StepAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10220,9 +10252,11 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(stepAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(stepAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(stepAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
@@ -10231,7 +10265,8 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10246,7 +10281,9 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10281,6 +10318,8 @@ export const pauseAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const pauseAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const pauseAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const pauseAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
@@ -10292,6 +10331,7 @@ export const pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10299,7 +10339,8 @@ export const pauseAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const PauseAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10312,9 +10353,11 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(pauseAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(pauseAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(pauseAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
@@ -10323,7 +10366,8 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10338,7 +10382,9 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10373,6 +10419,8 @@ export const resumeAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const resumeAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const resumeAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const resumeAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
@@ -10384,6 +10432,7 @@ export const resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10391,7 +10440,8 @@ export const resumeAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10404,9 +10454,11 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(resumeAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(resumeAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(resumeAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
@@ -10415,7 +10467,8 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10430,7 +10483,9 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10465,6 +10520,8 @@ export const stopAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const stopAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const stopAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const stopAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
 export const stopAnalysisAutonomousTask200ResponseFindingsItemTitleMin = 1;
@@ -10476,6 +10533,7 @@ export const stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const stopAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10483,7 +10541,8 @@ export const stopAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const StopAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10496,9 +10555,11 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(stopAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(stopAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(stopAnalysisAutonomousTask200ResponseBaseCanvasVersionMin),
@@ -10507,7 +10568,8 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10522,7 +10584,9 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10557,6 +10621,8 @@ export const undoAnalysisAutonomousStep200ResponseRemainingTokensMin = 0;
 
 export const undoAnalysisAutonomousStep200ResponseEstimatedCostMicroUsdMin = 0;
 
+export const undoAnalysisAutonomousStep200ResponseTokensIsEstimatedDefault = true;
+export const undoAnalysisAutonomousStep200ResponseNodesExecutedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseBaseCanvasVersionMin = 1;
 
 export const undoAnalysisAutonomousStep200ResponseFindingsItemTitleMin = 1;
@@ -10568,6 +10634,7 @@ export const undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax = 1000;
 export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault = false;
 export const undoAnalysisAutonomousStep200ResponseVersionMin = 1;
 
@@ -10575,7 +10642,8 @@ export const undoAnalysisAutonomousStep200ResponseStepsItemStepNoMin = 1;
 
 export const undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin = 0;
 
-
+export const undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault = false;
 
 export const UndoAnalysisAutonomousStep200Response = zod.object({
   "id": zod.uuid(),
@@ -10588,9 +10656,11 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "used_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(undoAnalysisAutonomousStep200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedTokensMin),
+  "used_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(undoAnalysisAutonomousStep200ResponseEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(undoAnalysisAutonomousStep200ResponseBaseCanvasVersionMin),
@@ -10599,7 +10669,8 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "title": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemTitleMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10614,7 +10685,9 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10660,6 +10733,8 @@ export const applyAnalysisAutonomousDraft200ResponseTaskRemainingTokensMin = 0;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskEstimatedCostMicroUsdMin = 0;
 
+export const applyAnalysisAutonomousDraft200ResponseTaskTokensIsEstimatedDefault = true;
+export const applyAnalysisAutonomousDraft200ResponseTaskNodesExecutedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskBaseCanvasVersionMin = 1;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMin = 1;
@@ -10671,6 +10746,7 @@ export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax = 
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin = 1;
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskVersionMin = 1;
 
@@ -10678,7 +10754,8 @@ export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemStepNoMin = 1;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin = 0;
 
-
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault = true;
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault = false;
 
 export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "task_id": zod.uuid(),
@@ -10697,9 +10774,11 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "used_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedStepsMin),
   "remaining_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskRemainingStepsMin),
   "token_budget": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskTokenBudgetMin),
-  "used_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedTokensMin),
+  "used_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
   "remaining_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskRemainingTokensMin),
   "estimated_cost_micro_usd": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskEstimatedCostMicroUsdMin),
+  "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "nodes_executed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
   "base_canvas_version": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskBaseCanvasVersionMin),
@@ -10708,7 +10787,8 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "title": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10723,7 +10803,9 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin),
+  "tokens_used": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "nodes_executed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "created_at": zod.iso.datetime({"offset":true})
 }).describe('单个自主探索步骤的工作副本前后快照与核查证据。')).optional(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -10754,7 +10836,7 @@ export const getAnalysisProactiveInsights200ResponseFindingsItemDetailMax = 1000
 export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
-
+export const getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault = false;
 
 export const GetAnalysisProactiveInsights200Response = zod.object({
   "disabled": zod.boolean(),
@@ -10764,7 +10846,8 @@ export const GetAnalysisProactiveInsights200Response = zod.object({
   "title": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemTitleMin).max(getAnalysisProactiveInsights200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(getAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "task_id": zod.union([zod.uuid(),zod.null()]).optional()
 }).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
@@ -10808,7 +10891,7 @@ export const generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax =
 export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
-
+export const generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault = false;
 
 export const GenerateAnalysisProactiveInsights200Response = zod.object({
   "disabled": zod.boolean(),
@@ -10818,7 +10901,8 @@ export const GenerateAnalysisProactiveInsights200Response = zod.object({
   "title": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemTitleMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
-  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low')
+  "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
+  "execution_verified": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "task_id": zod.union([zod.uuid(),zod.null()]).optional()
 }).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
@@ -10871,7 +10955,7 @@ export const getAnalysisAutonomousBudget200ResponsePersonalRunningTasksMin = 0;
 
 export const getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin = 0;
 
-
+export const getAnalysisAutonomousBudget200ResponseTokensIsEstimatedDefault = true;
 
 export const GetAnalysisAutonomousBudget200Response = zod.object({
   "max_steps_limit": zod.int().min(getAnalysisAutonomousBudget200ResponseMaxStepsLimitMin).describe('当前租户生效的单任务最大步数上限'),
@@ -10893,7 +10977,8 @@ export const GetAnalysisAutonomousBudget200Response = zod.object({
   "personal_used_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalUsedTokensMin),
   "personal_estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalEstimatedCostMicroUsdMin),
   "personal_running_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalRunningTasksMin),
-  "personal_completed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin)
+  "personal_completed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin),
+  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousBudget200ResponseTokensIsEstimatedDefault).describe('汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费）')
 }).describe('AI 自主探索与主动洞察预算看板汇总响应（Q54）。')
 
 export const GetAnalysisAutonomousBudgetDefaultResponse = zod.object({

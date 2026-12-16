@@ -6,10 +6,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.db.tenant.analysis import DatasetModelAccessLevel
 
@@ -57,6 +57,13 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
         description="关联的工作副本画布节点标识（无对应节点时可为空）",
     )
     confidence: FindingConfidence = Field(description="可信度等级：high / medium / low")
+    execution_verified: bool = Field(
+        default=False,
+        description=(
+            "是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，"
+            "严禁标记为 statistical_finding"
+        ),
+    )
 
     @field_validator("title", "detail", mode="before")
     @classmethod
@@ -72,6 +79,12 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
             cleaned = value.strip()
             return cleaned or None
         return value
+
+    @model_validator(mode="after")
+    def _validate_statistical_finding_requires_execution(self) -> Self:
+        if self.category == "statistical_finding" and not self.execution_verified:
+            raise ValueError("尚未执行验证的工作副本节点或规划步骤不得标记为统计发现（statistical_finding）")
+        return self
 
 
 class StartAutonomousTaskRequest(_StrictAutonomousSchema):
@@ -182,7 +195,18 @@ class AutonomousStepItem(_StrictAutonomousSchema):
     plan_before_json: dict[str, Any]
     plan_after_json: dict[str, Any]
     evidence_json: dict[str, Any]
-    tokens_used: int = Field(ge=0)
+    tokens_used: int = Field(
+        ge=0,
+        description="步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）",
+    )
+    tokens_is_estimated: bool = Field(
+        default=True,
+        description="tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）",
+    )
+    nodes_executed: bool = Field(
+        default=False,
+        description="该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）",
+    )
     created_at: datetime
 
 
@@ -199,9 +223,20 @@ class AutonomousTaskItem(_StrictAutonomousSchema):
     used_steps: int = Field(ge=0)
     remaining_steps: int = Field(ge=0)
     token_budget: int = Field(ge=1000)
-    used_tokens: int = Field(ge=0)
+    used_tokens: int = Field(
+        ge=0,
+        description="任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）",
+    )
     remaining_tokens: int = Field(ge=0)
     estimated_cost_micro_usd: int = Field(ge=0)
+    tokens_is_estimated: bool = Field(
+        default=True,
+        description="used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）",
+    )
+    nodes_executed: bool = Field(
+        default=False,
+        description="当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）",
+    )
     model_access_level_ceiling: DatasetModelAccessLevel
     working_plan_json: dict[str, Any]
     base_canvas_version: int = Field(ge=1)
@@ -256,6 +291,10 @@ class AutonomousBudgetSummaryResponse(_StrictAutonomousSchema):
     personal_estimated_cost_micro_usd: int = Field(ge=0)
     personal_running_tasks: int = Field(ge=0)
     personal_completed_tasks: int = Field(ge=0)
+    tokens_is_estimated: bool = Field(
+        default=True,
+        description="汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费）",
+    )
 
 
 class ProactiveInsightsResponse(_StrictAutonomousSchema):

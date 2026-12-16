@@ -470,4 +470,45 @@ describe('ReportsPage 动态与静态协作分析报告工作室', () => {
     expect(await screen.findByTestId('block-denied-secret_block')).toBeInTheDocument()
     expect(screen.getByTestId('block-suppressed-small_block')).toBeInTheDocument()
   })
+
+  it('报告指标块显式指标列失效时禁止替换为其他数值列或行数并展示明确提示', async () => {
+    setupSession()
+    const user = userEvent.setup()
+    server.use(
+      http.post(`*/api/v1/tenant/analysis/reports/${dynamicReportId}/render`, () =>
+        HttpResponse.json({
+          ...dynamicRenderResp,
+          blocks: [
+            {
+              block_id: 'broken_metric_block',
+              block_type: ReportBlockBlockType.canvas_metric,
+              title: '季度净利润',
+              status: RenderedReportBlockStatus.ok,
+              canvas_id: canvasId,
+              canvas_version: 4,
+              node_id: 'agg_q4',
+              port: 'output',
+              columns: { region: 'String', backup_sales: 'Float64' },
+              rows: [{ region: '华东', backup_sales: 7777 }],
+              row_count: 4,
+              suppressed: false,
+              metric_definition: {
+                metric_column: 'missing_profit',
+                metric_summary: { backup_sales: { sum: 7777, mean: 7777, count: 1 } },
+              },
+            },
+          ],
+        }),
+      ),
+    )
+
+    renderPage()
+    await screen.findByRole('heading', { name: 'Q4 动态经营跟踪报告' })
+    await user.click(screen.getByRole('button', { name: '实时刷新' }))
+
+    const notice = await screen.findByTestId('metric-column-invalid-notice')
+    expect(notice).toBeVisible()
+    expect(notice).toHaveTextContent('missing_profit')
+    expect(screen.queryByText('7,777')).toBeNull()
+  })
 })

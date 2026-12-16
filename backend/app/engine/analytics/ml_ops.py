@@ -449,12 +449,19 @@ def format_ml_evaluation_notes(evaluation: Mapping[str, Any]) -> tuple[str, ...]
             f"检出异常 {evaluation.get('anomaly_count')} / {evaluation.get('valid_rows')} 行（{ratio:.2f}%）"
         )
     elif op == "ts_forecast":
+        mae_val = evaluation.get("backtest_mae")
+        rmse_val = evaluation.get("backtest_rmse")
         mape = evaluation.get("backtest_mape")
-        mape_text = f"{mape * 100:.2f}%" if isinstance(mape, int | float) else "不可计算（基准含零）"
+        mae_text = f"{mae_val:.4f}" if isinstance(mae_val, int | float) else "未计算"
+        rmse_text = f"{rmse_val:.4f}" if isinstance(rmse_val, int | float) else "未计算"
+        mape_text = (
+            f"{mape * 100:.2f}%"
+            if isinstance(mape, int | float)
+            else ("未计算" if mae_val is None else "不可计算（基准含零）")
+        )
         lines.append(
             f"时间序列预测（{evaluation.get('method')}，预测 {evaluation.get('horizon')} 期）："
-            f"回测 MAE={evaluation.get('backtest_mae'):.4f}，RMSE={evaluation.get('backtest_rmse'):.4f}，"
-            f"MAPE={mape_text}"
+            f"回测 MAE={mae_text}，RMSE={rmse_text}，MAPE={mape_text}"
         )
     elif op == "association_rules":
         lines.append(
@@ -1562,16 +1569,24 @@ def _generate_future_time_values(
 def _forecast_single_series(
     values: list[float],
     config: TsForecastConfig,
-) -> tuple[list[float], list[float], list[float], list[float], list[float]]:
-    """对单条按时间升序的序列做一步滚动回测并外推未来 horizon 期与置信区间。"""
-    n = len(values)
-    if n < 2:
-        raise ValueError("时间序列有效历史观测点不足（每组至少需要 2 期），无法执行预测")
+) -> tuple[list[float], list[float | None], list[float | None], list[float], list[float], bool]:
+    """对单条按时间升序的序列做一步独立滚动回测并外推未来 horizon 期与置信区间。
 
+    不变量：
+    - Holt 线性平滑前 2 期（values[0], values[1]）仅用于初始化水平与趋势，严禁计入独立回测；
+      每组至少需要 3 期数据以保证至少 1 个独立回测点。
+    - 移动平均预测每组至少需要 2 期数据（从 t=1 起为严格向前一步回测）。
+    - 当独立回测点数 m < 2（自由度 m - 1 <= 0）时，无法可靠估计残差标准差，
+      必须将预测区间（forecast_lower / forecast_upper）置为 None 且返回 interval_available=False，
+      严禁伪造零宽或单点误差区间。
+    """
+    n = len(values)
     errors: list[float] = []
     actuals_bt: list[float] = []
 
     if config.method == "moving_avg":
+        if n < 2:
+            raise ValueError("时间序列有效历史观测点不足（移动平均预测每组至少需要 2 期），无法执行预测")
         w = min(config.window, n)
         for t in range(1, n):
             start = max(0, t - w)
@@ -1581,11 +1596,16 @@ def _forecast_single_series(
         last_avg = sum(values[n - w : n]) / w
         forecasts = [last_avg for _ in range(config.horizon)]
     else:  # holt_linear
-        level = values[0]
+        if n < 3:
+            raise ValueError(
+                "时间序列有效历史观测点不足（Holt 线性平滑预测每组至少需要 3 期以保留独立回测点），无法执行预测"
+            )
+        # 前 2 期仅用于初始化水平与趋势（level_1 = y_1, trend_1 = y_1 - y_0），从 t=2 起才计入独立回测
+        level = values[1]
         trend = values[1] - values[0]
         alpha = config.alpha
         beta = config.beta
-        for t in range(1, n):
+        for t in range(2, n):
             pred_t = level + trend
             errors.append(values[t] - pred_t)
             actuals_bt.append(values[t])
@@ -1595,16 +1615,20 @@ def _forecast_single_series(
         forecasts = [level + h * trend for h in range(1, config.horizon + 1)]
 
     m = len(errors)
-    sigma = math.sqrt(sum(e * e for e in errors) / (m - 1)) if m > 1 else abs(errors[0])
+    if m < 2:
+        lowers: list[float | None] = [None] * config.horizon
+        uppers: list[float | None] = [None] * config.horizon
+        return forecasts, lowers, uppers, errors, actuals_bt, False
 
+    sigma = math.sqrt(sum(e * e for e in errors) / (m - 1))
     z_crit = NormalDist().inv_cdf(0.5 + config.confidence_level / 2.0)
-    lowers: list[float] = []
-    uppers: list[float] = []
+    lowers = []
+    uppers = []
     for h, fc in enumerate(forecasts, start=1):
         half_width = z_crit * sigma * math.sqrt(h)
         lowers.append(fc - half_width)
         uppers.append(fc + half_width)
-    return forecasts, lowers, uppers, errors, actuals_bt
+    return forecasts, lowers, uppers, errors, actuals_bt, True
 
 
 def _apply_ts_forecast(
@@ -1661,9 +1685,10 @@ def _apply_ts_forecast(
             "group_count": 0,
             "history_points": 0,
             "backtest_points": 0,
-            "backtest_mae": 0.0,
+            "backtest_mae": None,
             "backtest_mape": None,
-            "backtest_rmse": 0.0,
+            "backtest_rmse": None,
+            "interval_available": False,
             "limitation_notice": base_notice,
         }
         derived = View(
@@ -1692,7 +1717,12 @@ def _apply_ts_forecast(
         .sort([*group_by, t_col], nulls_last=True, maintain_order=True)
         .collect()
     )
-    if cleaned.height < 2:
+    min_required = 3 if config.method == "holt_linear" else 2
+    if cleaned.height < min_required:
+        if config.method == "holt_linear":
+            raise ValueError(
+                "时间序列有效历史观测点不足（Holt 线性平滑预测至少需要 3 期以保留独立回测点），无法执行预测"
+            )
         raise ValueError("时间序列有效历史观测点不足（至少需要 2 期），无法执行预测")
 
     partitions = cleaned.partition_by(group_by, maintain_order=True) if group_by else [cleaned]
@@ -1701,6 +1731,8 @@ def _apply_ts_forecast(
     all_actuals_bt: list[float] = []
     min_group_len = cleaned.height
     total_history = 0
+    all_intervals_available = True
+    unavailable_interval_groups = 0
 
     for part_df in partitions:
         # 同一时间点若存在多条记录，先按时间顺序聚合求和？不：预测要求时间点有序，直接按排序后序列处理
@@ -1709,7 +1741,12 @@ def _apply_ts_forecast(
         min_group_len = min(min_group_len, len(vals_list))
         total_history += len(vals_list)
 
-        forecasts, lowers, uppers, errs, bt_actuals = _forecast_single_series(vals_list, config)
+        forecasts, lowers, uppers, errs, bt_actuals, part_interval_available = _forecast_single_series(
+            vals_list, config
+        )
+        if not part_interval_available:
+            all_intervals_available = False
+            unavailable_interval_groups += 1
         all_errors.extend(errs)
         all_actuals_bt.extend(bt_actuals)
 
@@ -1742,6 +1779,11 @@ def _apply_ts_forecast(
     notices = [base_notice]
     if min_group_len < 12:
         notices.append(f"短序列警示（最短分组仅 {min_group_len} 期 < 12 期），趋势与预测区间误差可能偏大。")
+    if unavailable_interval_groups > 0:
+        notices.append(
+            "独立回测点不足 2 期（残差自由度不足），无法可靠估计预测区间，"
+            "对应分组的 forecast_lower / forecast_upper 已置空。"
+        )
     if mape is None:
         notices.append("历史回测基期存在全零值，MAPE 未定义（已返回空值）。")
 
@@ -1756,6 +1798,7 @@ def _apply_ts_forecast(
         "backtest_mae": round(mae, 6),
         "backtest_mape": round(mape, 6) if mape is not None else None,
         "backtest_rmse": round(rmse, 6),
+        "interval_available": all_intervals_available,
         "limitation_notice": " ".join(notices),
     }
     derived = View(

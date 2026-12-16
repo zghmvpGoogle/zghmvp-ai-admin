@@ -29,12 +29,19 @@ export interface AutonomousTaskItem {
   remaining_steps: number;
   /** @minimum 1000 */
   token_budget: number;
-  /** @minimum 0 */
+  /**
+     * 任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）
+     * @minimum 0
+     */
   used_tokens: number;
   /** @minimum 0 */
   remaining_tokens: number;
   /** @minimum 0 */
   estimated_cost_micro_usd: number;
+  /** used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费） */
+  tokens_is_estimated?: boolean;
+  /** 当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算） */
+  nodes_executed?: boolean;
   model_access_level_ceiling: DatasetModelAccessLevel;
   working_plan_json: AutonomousTaskItemWorkingPlanJson;
   /** @minimum 1 */

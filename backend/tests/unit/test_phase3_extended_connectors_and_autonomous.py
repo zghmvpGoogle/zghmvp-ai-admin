@@ -763,8 +763,9 @@ def _create_file_dataset_http(
         "file_format": "csv",
         "selected_columns": [
             {"index": 1, "name": "collect_id", "kind": "dimension"},
-            {"index": 2, "name": "city", "kind": "dimension"},
-            {"index": 3, "name": "price", "kind": "measure"},
+            {"index": 2, "name": "month", "kind": "dimension"},
+            {"index": 3, "name": "city", "kind": "dimension"},
+            {"index": 4, "name": "price", "kind": "measure"},
         ],
         "policies": policies,
     }
@@ -812,7 +813,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                 ],
             )
 
-        csv_text = "collect_id,city,price\nR1,华东,10\nR2,华东,20\nR3,华南,35\n"
+        csv_text = "collect_id,month,city,price\nR1,2026-01,华东,10\nR2,2026-02,华东,20\nR3,2026-03,华南,35\n"
         app = create_app(settings=settings)
         try:
             with TestClient(app, base_url="https://testserver") as client:
@@ -1155,12 +1156,13 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         assert bob_step_exc.value.code is ErrorCode.PERMISSION_DENIED
                         await ts.rollback()
 
-                        # 执行全部 5 类探索动作，校验发现项覆盖全部 5 类认识论标签。
+                        # 执行全部 5 类探索动作：add_forecast 必须产出真实 ts_forecast，
+                        # 未执行节点不得冒充 statistical_finding，且估算 token 与未执行状态必须显式标注。
                         for action_kind, step_inst in (
                             ("profile_schema", "盘点画布结构"),
-                            ("add_summary", "按 city 求 price 总和"),
+                            ("add_summary", "按 month 和 city 求 price 总和"),
                             ("add_anomaly_check", "对 price_sum 做异常检测"),
-                            ("add_forecast", "对 price_sum 做趋势预测"),
+                            ("add_forecast", "对 price_sum 按 month 和 city 预测未来 3 期"),
                             ("synthesize_findings", "综合归纳探索结论"),
                         ):
                             task = await autonomous_service.step_autonomous_task(
@@ -1177,10 +1179,25 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         assert len(task.steps) == 5
                         assert task.used_tokens > 0
                         assert task.estimated_cost_micro_usd == task.used_tokens * 3
+                        assert task.tokens_is_estimated is True
+                        assert task.nodes_executed is False
+                        assert all(st.tokens_is_estimated is True and st.nodes_executed is False for st in task.steps)
+                        fcst_nodes = [
+                            n
+                            for n in task.working_plan_json["nodes"]
+                            if isinstance(n, dict) and n.get("type") == "ts_forecast"
+                        ]
+                        assert len(fcst_nodes) == 1
+                        assert fcst_nodes[0]["config"]["time_column"] == "month"
+                        assert fcst_nodes[0]["config"]["value_column"] == "price_sum"
+                        assert fcst_nodes[0]["config"]["group_by"] == ["city"]
+                        assert fcst_nodes[0]["config"]["horizon"] == 3
 
                         found_categories = {f.category for f in task.findings}
                         assert found_categories.issubset(_VALID_FINDING_CATEGORIES)
-                        assert found_categories == _VALID_FINDING_CATEGORIES
+                        assert "statistical_finding" not in found_categories
+                        assert found_categories == {"fact", "hypothesis", "recommendation", "limitation"}
+                        assert all(f.execution_verified is False for f in task.findings)
 
                         # 暂停 -> 暂停中禁止步进 -> 恢复。
                         paused = await autonomous_service.pause_autonomous_task(alice_ctx, ts, ps, task.id)
@@ -1969,7 +1986,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             # 既不丢弃 goal 精确列与聚合算子，也不放过 goal 中文业务词或缺失度量）
                             for g_text, g_action, g_inst, expect_col, expect_op in (
                                 ("检测 ad_spend 异常", "add_anomaly_check", "做异常检测", "ad_spend", None),
-                                ("预测 ad_spend 走势", "add_forecast", "做趋势预测", "ad_spend", None),
+                                ("按 month 预测 ad_spend 未来 3 期", "add_forecast", "做趋势预测", "ad_spend", None),
                                 ("按 month 汇总 ad_spend", "add_summary", "做汇总", "ad_spend", "sum"),
                                 ("按 month 求 ad_spend 平均", "add_summary", "做汇总", "ad_spend", "avg"),
                                 ("按 month 求 ad_spend 平均", "add_summary", "求总和", "ad_spend", "sum"),
@@ -2003,6 +2020,11 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                     assert last_node["config"]["groups"] == ["month"]
                                     assert last_node["config"]["measures"][0]["column"] == expect_col
                                     assert last_node["config"]["measures"][0]["op"] == expect_op
+                                elif g_action == "add_forecast":
+                                    assert last_node["type"] == "ts_forecast"
+                                    assert last_node["config"]["time_column"] == "month"
+                                    assert last_node["config"]["value_column"] == expect_col
+                                    assert last_node["config"]["horizon"] == 3
                                 else:
                                     assert last_node["config"]["value_column"] == expect_col
 
@@ -2064,7 +2086,8 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                             assert "广告花费" in unmatched_g_anom
                             await ts.rollback()
 
-                            # 对照正例：上游已有唯一汇总指标（ad_spend_avg）且指令无残余中文业务词时，允许确定性承接
+                            # 对照正例：上游已有唯一汇总指标（ad_spend_avg）且含时间维度 month，
+                            # 指定预测周期时产出真实 ts_forecast
                             s_chain_ok = await autonomous_service.step_autonomous_task(
                                 alice_ctx,
                                 ts,
@@ -2072,12 +2095,14 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 tk.id,
                                 p3.StepAutonomousTaskRequest(
                                     action_kind="add_forecast",
-                                    instruction="对汇总结果做趋势预测",
+                                    instruction="对汇总结果预测未来 3 期",
                                 ),
                             )
                             fcst_chain = s_chain_ok.working_plan_json["nodes"][-1]
-                            assert fcst_chain["type"] == "window_stats"
+                            assert fcst_chain["type"] == "ts_forecast"
+                            assert fcst_chain["config"]["time_column"] == "month"
                             assert fcst_chain["config"]["value_column"] == "ad_spend_avg"
+                            assert fcst_chain["config"]["horizon"] == 3
 
                             # 反例 2（不提字段名 / 缺度量）：add_summary 缺字段、缺度量求平均，
                             # 以及原始来源（无汇总前置）直接跑异常检测/趋势预测，均必须 422 要求澄清
@@ -2362,3 +2387,154 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                 asyncio.run(_run_r1_checks())
         finally:
             asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_autonomous_forecast_uses_real_ts_forecast_and_truthful_unexecuted_estimated_labels() -> None:
+    """验证 add_forecast 使用真实 ts_forecast，且估算 token 与未执行节点绝不冒充统计发现。"""
+    from types import SimpleNamespace
+    from typing import cast
+
+    from pydantic import ValidationError
+
+    from app.engine.analytics.plan import Plan
+
+    # 1. 契约红线：未执行验证的发现项绝不允许归类为 statistical_finding
+    with pytest.raises(ValidationError):
+        p3.AutonomousFindingItem(
+            category="statistical_finding",
+            title="未执行伪统计发现",
+            detail="尚未运行计算",
+            evidence_node_id="auto_fcst_1",
+            confidence="medium",
+            execution_verified=False,
+        )
+
+    # 2. _apply_exploration_step 直接验证 add_forecast 与认识论/未执行标注
+    src_city_only = autonomous_service._AutonomousSourceSpec(
+        node_id="src_city",
+        port="output",
+        source_name="城市销售表",
+        dimensions=("city",),
+        measures=("price",),
+        person_related=False,
+    )
+    city_plan = {
+        "schema_version": 2,
+        "nodes": [
+            {"id": "src_city", "type": "dataset", "config_version": 1, "config": {"dataset_id": str(uuid4())}},
+            {
+                "id": "agg_city",
+                "type": "aggregate",
+                "config_version": 1,
+                "config": {
+                    "groups": ["city"],
+                    "measures": [{"op": "sum", "column": "price", "alias": "price_sum"}],
+                },
+            },
+        ],
+        "edges": [
+            {
+                "id": "e1",
+                "source": "src_city",
+                "source_port": "output",
+                "target": "agg_city",
+                "target_port": "main",
+                "ordinal": 0,
+            }
+        ],
+    }
+    ctx_city = autonomous_service._AutonomousCanvasContext(
+        canvas=cast(AnalysisCanvas, SimpleNamespace(id=uuid4(), version=1, project_id=None)),
+        plan=Plan.model_validate(city_plan),
+        can_edit_canvas=True,
+        project_archived=False,
+        source_node_id="src_city",
+        source_nodes=(src_city_only,),
+        source_count=1,
+        dimensions=("city",),
+        measures=("price",),
+        person_related=False,
+        model_access_level_ceiling=DatasetModelAccessLevel.SUMMARY,
+        model_denied_reason=None,
+        model_denied_message=None,
+    )
+
+    # 无时间列（仅有 city）-> 禁止用 window_stats moving_avg 冒充预测，必须 422 澄清
+    with pytest.raises(AppError) as no_time_exc:
+        autonomous_service._apply_exploration_step(
+            working_plan=city_plan,
+            action_kind="add_forecast",
+            step_no=2,
+            goal="预测 price_sum 未来 3 期",
+            instruction="对 price_sum 预测未来 3 期",
+            canvas_ctx=ctx_city,
+            effective_ceiling=DatasetModelAccessLevel.SUMMARY,
+        )
+    assert no_time_exc.value.code is ErrorCode.VALIDATION_FAILED
+    assert (no_time_exc.value.detail or {}).get("reason") == "autonomous_field_clarification_required"
+
+    # 有时间列 month 但缺少预测周期/期数 -> 必须 422 澄清
+    src_ts = autonomous_service._AutonomousSourceSpec(
+        node_id="src_ts",
+        port="output",
+        source_name="月度销售表",
+        dimensions=("month", "city"),
+        measures=("revenue",),
+        person_related=False,
+    )
+    ts_plan = {
+        "schema_version": 2,
+        "nodes": [{"id": "src_ts", "type": "dataset", "config_version": 1, "config": {"dataset_id": str(uuid4())}}],
+        "edges": [],
+    }
+    ctx_ts = autonomous_service._AutonomousCanvasContext(
+        canvas=cast(AnalysisCanvas, SimpleNamespace(id=uuid4(), version=1, project_id=None)),
+        plan=Plan.model_validate(ts_plan),
+        can_edit_canvas=True,
+        project_archived=False,
+        source_node_id="src_ts",
+        source_nodes=(src_ts,),
+        source_count=1,
+        dimensions=("month", "city"),
+        measures=("revenue",),
+        person_related=False,
+        model_access_level_ceiling=DatasetModelAccessLevel.SUMMARY,
+        model_denied_reason=None,
+        model_denied_message=None,
+    )
+    with pytest.raises(AppError) as no_horizon_exc:
+        autonomous_service._apply_exploration_step(
+            working_plan=ts_plan,
+            action_kind="add_forecast",
+            step_no=1,
+            goal="按 month 预测 revenue 趋势",
+            instruction="按 month 预测 revenue",
+            canvas_ctx=ctx_ts,
+            effective_ceiling=DatasetModelAccessLevel.SUMMARY,
+        )
+    assert no_horizon_exc.value.code is ErrorCode.VALIDATION_FAILED
+    assert (no_horizon_exc.value.detail or {}).get("reason") == "autonomous_field_clarification_required"
+
+    # 明确时间列 month + 指标 revenue + 分组 city + 周期 未来 4 期 -> 产出真实 ts_forecast
+    # 且未执行节点不冒充 statistical_finding
+    plan_after, summary, findings, evidence = autonomous_service._apply_exploration_step(
+        working_plan=ts_plan,
+        action_kind="add_forecast",
+        step_no=1,
+        goal="按 month 和 city 预测 revenue 未来 4 期",
+        instruction="按 month 和 city 预测 revenue 未来 4 期",
+        canvas_ctx=ctx_ts,
+        effective_ceiling=DatasetModelAccessLevel.SUMMARY,
+    )
+    added = plan_after["nodes"][-1]
+    assert added["type"] == "ts_forecast"
+    assert added["config"]["time_column"] == "month"
+    assert added["config"]["value_column"] == "revenue"
+    assert added["config"]["group_by"] == ["city"]
+    assert added["config"]["horizon"] == 4
+    assert "尚未执行" in summary or "未执行" in summary
+    assert all(f.category != "statistical_finding" for f in findings)
+    assert all(f.execution_verified is False for f in findings)
+    assert evidence["nodes_executed"] is False
+    assert evidence["execution_status"] == "plan_only_unexecuted"
+    assert evidence["tokens_accounting_mode"] == "estimated"

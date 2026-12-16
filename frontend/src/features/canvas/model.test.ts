@@ -609,6 +609,85 @@ describe('端口图画布', () => {
     expect(store.getState().results['script:output']?.rows).toEqual([{ score: 1 }])
     expect(store.getState().results['split:unmatched']?.rows).toEqual([{ score: 1 }])
   })
+  it('端口运行参数快照仅在成功时绑定，失败/取消/编辑/清空/切画布均可靠失效且互不污染', () => {
+    const store = createWorkspace()
+    store.getState().edit(fork)
+    const allPorts = runPorts(fork.plan, ctx)
+    const sample = (node_id: string, port = 'output'): NodeResult => ({
+      node_id,
+      port,
+      columns: { score: 'Float64' },
+      dimensions: [],
+      rows: [{ score: 1 }],
+      suppressed: false,
+      schema_only: false,
+      protected_display: null,
+      small_groups: 0,
+      min_group_size: 5,
+    })
+
+    // 1. 全图以 华东 运行成功：全部端口各自绑定 华东 快照
+    store.getState().beginRun('r1', allPorts, false, {
+      canvasId: 'c-1',
+      canvasVersion: 2,
+      parameters: { region: '华东' },
+    })
+    // 运行中 mergePort 不应提前提交成功快照
+    store.getState().mergePort('r1', sample('total'))
+    expect(store.getState().portRuns['total:output']).toBeUndefined()
+
+    store.getState().finishRun(
+      {
+        run_id: 'r1',
+        state: 'succeeded',
+        nodes: fork.plan.nodes.map((n) => ({ node_id: n.id, state: 'succeeded', duration_ms: 1 })),
+      },
+      [sample('root'), sample('split', 'matched'), sample('split', 'unmatched'), sample('total'), sample('script')],
+    )
+    expect(store.getState().portRuns['total:output']?.parameters).toEqual({ region: '华东' })
+    expect(store.getState().portRuns['script:output']?.parameters).toEqual({ region: '华东' })
+
+    // 2. 仅预览 total 分支（华南）并成功：total 绑定 华南，script 仍绑定 华东
+    const totalPorts = runPorts(fork.plan, ctx, 'total', 'output')
+    store.getState().beginRun('r2', totalPorts, false, {
+      canvasId: 'c-1',
+      canvasVersion: 2,
+      parameters: { region: '华南' },
+    })
+    store.getState().finishRun(
+      {
+        run_id: 'r2',
+        state: 'succeeded',
+        nodes: [{ node_id: 'total', state: 'succeeded', duration_ms: 1 }],
+      },
+      [sample('root'), sample('split', 'matched'), sample('total')],
+    )
+    expect(store.getState().portRuns['total:output']?.parameters).toEqual({ region: '华南' })
+    expect(store.getState().portRuns['script:output']?.parameters).toEqual({ region: '华东' })
+
+    // 3. 预览 total 分支（西北）失败与取消：total 快照清空，绝不写入 西北，script 仍保留 华东
+    store.getState().beginRun('r3', totalPorts, false, {
+      canvasId: 'c-1',
+      canvasVersion: 2,
+      parameters: { region: '西北' },
+    })
+    store.getState().stopRun('r3', 'failed')
+    expect(store.getState().portRuns['total:output']).toBeUndefined()
+    expect(store.getState().portRuns['script:output']?.parameters).toEqual({ region: '华东' })
+
+    store.getState().beginRun('r4', totalPorts, false, {
+      canvasId: 'c-1',
+      canvasVersion: 2,
+      parameters: { region: '西南' },
+    })
+    store.getState().stopRun('r4', 'cancelled')
+    expect(store.getState().portRuns['total:output']).toBeUndefined()
+    expect(store.getState().portRuns['script:output']?.parameters).toEqual({ region: '华东' })
+
+    // 4. 切换画布 open() 彻底清空所有端口快照
+    store.getState().open(undefined)
+    expect(store.getState().portRuns).toEqual({})
+  })
   it('database_input 纳入 source 和校验流程，未知图标回退到安全默认图标', () => {
     const dbDraft = placeNode(draftOf(), specFor(specs, databaseInput))
     const dbNode = dbDraft.plan.nodes[0]

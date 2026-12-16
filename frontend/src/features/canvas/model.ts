@@ -12,6 +12,7 @@ import type {
   Parameter,
   Plan,
   Position,
+  RunParameters,
   RunStatus,
 } from '@/api/generated/model'
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
@@ -20,6 +21,7 @@ import { formatNumber } from '@/lib/format'
 import {
   allowed,
   databaseInput,
+  incompatibleInputReason,
   isOrgMatchNode,
   isPhase3MlNodeType,
   orgMatchNodeSchema,
@@ -396,41 +398,18 @@ export function canConnectReason(plan: Plan, link: Link, ctx: Context, replacing
   if (path.some((n) => n.id === target)) return '画布不允许循环连线'
   if (!path.some((n) => sourceConfigured(n))) return '请先为上游数据来源选择数据集或本地表格后再连线'
   const upstream = structure(plan, source, ctx.datasets, ctx.schema, ctx.specs, sourceHandle)
-  if (!allowed(spec, upstream, targetHandle)) {
-    if (upstream.lookupPending && spec.privacy !== 'protect') {
-      return '查维后的涉人数据必须先按主部门保护汇总'
-    }
-    if (isPhase3MlNodeType(spec.type) && upstream.personRelated) {
-      return '高级分析算子自动拒绝涉人明细及涉人汇总，请使用非涉人数据表'
-    }
-    if (spec.privacy === 'row_filter' && upstream.personRelated) {
-      return '涉人数据禁止筛选或条件分流，请先按主部门保护汇总'
-    }
-    if (spec.privacy === 'combine' && upstream.personRelated) {
-      return '涉人数据禁止关联或追加合并，汇总前仅允许左查非涉人维表'
-    }
-    if (spec.privacy === 'lookup' && targetHandle === 'right' && upstream.personRelated) {
-      return '查维右表必须是非涉人维表'
-    }
-    if (spec.privacy === 'post' && upstream.personal) {
-      return '涉人明细需先按主部门保护汇总后才能执行后续计算'
-    }
-    if (spec.requires_grouped && !upstream.grouped) {
-      return `「${spec.label}」仅支持接在分组汇总结果之后`
-    }
-    const minMeasures = spec.min_measures ?? 0
-    if (minMeasures > 0 && upstream.measures.length < minMeasures) {
-      return `「${spec.label}」需要至少 ${formatNumber(minMeasures)} 个数值度量列`
-    }
-    return `「${spec.label}」与当前上游数据结构或隐私口径不兼容`
-  }
+  const incompatible = incompatibleInputReason(spec, upstream, targetHandle)
+  if (incompatible) return incompatible
   const candidate = connect(plan, link, replacing)
-  // 改接可能令整段下游失去保护汇总。只复用上游未变化的结构。
+  // 改接可能令整段下游失去保护汇总或文本匹配列。只复用上游未变化的结构。
   for (const n of candidate.nodes) {
     if (n.id === target || !ancestors(candidate, n.id).some((a) => a.id === target)) continue
     for (const e of incoming(candidate, n.id)) {
       const state = structure(candidate, e.source, ctx.datasets, {}, ctx.specs, e.source_port)
       const next = specFor(ctx.specs, n.type)
+      if (next.type === 'org_match' && state.columns.length > 0 && state.dimensions.length === 0) {
+        return '改接后下游经办与部门匹配节点将缺少必需的文本匹配列'
+      }
       if (
         ((next.privacy === 'combine' || next.privacy === 'lookup' || state.lookupPending) &&
           !allowed(next, state, e.target_port)) ||
@@ -486,6 +465,39 @@ export function connect(plan: Plan, link: Link, replacing?: string): Plan {
 }
 function usesParameter(nodes: Step[], name: string) {
   return nodes.some((n) => 'parameter' in n.config && n.config.parameter === name)
+}
+export function requiredParametersForNode(plan: Plan, parameters: readonly Parameter[], nodeId: string): string[] {
+  if (parameters.length === 0) return []
+  const path = safeAncestors(plan, nodeId)
+  return parameters.filter((p) => usesParameter(path, p.name)).map((p) => p.name)
+}
+export function cloneRunParameters(values?: RunParameters): RunParameters {
+  if (!values) return {}
+  return Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined))
+}
+export function serializeRunParameters(values?: RunParameters): string {
+  const cloned = cloneRunParameters(values)
+  const sortedEntries = Object.entries(cloned).sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify(Object.fromEntries(sortedEntries))
+}
+export function formatRunParametersSummary(values?: RunParameters): string {
+  const entries = Object.entries(cloneRunParameters(values)).sort(([a], [b]) => a.localeCompare(b))
+  if (entries.length === 0) return '无运行参数'
+  return entries
+    .map(([key, value]) => {
+      const formatted =
+        value === null
+          ? '空'
+          : typeof value === 'boolean'
+            ? value
+              ? '是'
+              : '否'
+            : typeof value === 'number' || typeof value === 'string'
+              ? String(value)
+              : JSON.stringify(value)
+      return `${key}=${formatted}`
+    })
+    .join('，')
 }
 export function updateNode(draft: Draft, node: Step, parameter?: Parameter, connection?: Link): Draft {
   const { plan, selected } = draft
@@ -1392,10 +1404,23 @@ export function structure(
   }
   return infer(id, port)
 }
+export interface PortRunSnapshot {
+  runId: string
+  canvasId?: string
+  canvasVersion?: number
+  candidate: boolean
+  parameters: RunParameters
+  parametersSignature: string
+}
+export type PortRunSnapshots = Record<string, PortRunSnapshot | undefined>
 interface Run {
   id: string
   candidate: boolean
   started: number
+  canvasId?: string
+  canvasVersion?: number
+  parameters: RunParameters
+  parametersSignature: string
   // 只接收本次请求的输出端口。涉人明细即使误带行数据也只保留列结构。
   ports: Map<string, 'schema' | 'data'>
   state: 'running' | 'succeeded' | 'cancelled' | 'failed'
@@ -1450,10 +1475,28 @@ export interface PendingDraft {
   unavailable: boolean
 }
 
-function omitRunPorts(results: Results, ports: Run['ports']): Results {
-  const next: Results = {}
-  for (const [key, value] of Object.entries(results)) {
+function omitRunPorts<T>(record: Record<string, T | undefined>, ports: Run['ports']): Record<string, T | undefined> {
+  const next: Record<string, T | undefined> = {}
+  for (const [key, value] of Object.entries(record)) {
     if (!ports.has(key)) next[key] = value
+  }
+  return next
+}
+
+function mergePortRunSnapshots(run: Run, portRuns: PortRunSnapshots, ports: PortResult[]): PortRunSnapshots {
+  const next: PortRunSnapshots = { ...portRuns }
+  const snapshot: PortRunSnapshot = {
+    runId: run.id,
+    canvasId: run.canvasId,
+    canvasVersion: run.canvasVersion,
+    candidate: run.candidate,
+    parameters: cloneRunParameters(run.parameters),
+    parametersSignature: run.parametersSignature,
+  }
+  for (const result of ports) {
+    const key = address(result.node_id, result.port)
+    if (!run.ports.has(key)) continue
+    next[key] = snapshot
   }
   return next
 }
@@ -1489,9 +1532,15 @@ interface Workspace {
   saved?: CanvasItem
   schema: Results
   results: Results
+  portRuns: PortRunSnapshots
   stale: Set<string>
   run?: Run
-  beginRun: (id: string, ports: Run['ports'], candidate: boolean) => void
+  beginRun: (
+    id: string,
+    ports: Run['ports'],
+    candidate: boolean,
+    meta?: { canvasId?: string; canvasVersion?: number; parameters?: RunParameters },
+  ) => void
   mergePort: MergePort
   finishRun: (status: RunStatus, ports: PortResult[]) => void
   stopRun: (id: string, state: 'failed' | 'cancelled', nodes?: NodeStatus[]) => void
@@ -1532,12 +1581,15 @@ function invalidate(s: Workspace, current: Draft) {
   }
   const schema = Object.fromEntries(Object.entries(s.schema).filter(([, r]) => r && unchanged.has(r.node_id)))
   const results: Results = {}
+  const portRuns: PortRunSnapshots = {}
   const stale = new Set([...s.stale].filter((id) => next.nodes.some((n) => n.id === id)))
   for (const [key, result] of Object.entries(s.results)) {
     if (!result) continue
     // 整图凭据不能随撤销、重做复活，独立分支仍可查看本次运行的行。
-    if (unchanged.has(result.node_id) && s.run?.state !== 'running') results[key] = { ...result, evidence: null }
-    else if (next.nodes.some((n) => n.id === result.node_id)) stale.add(result.node_id)
+    if (unchanged.has(result.node_id) && s.run?.state !== 'running') {
+      results[key] = { ...result, evidence: null }
+      if (s.portRuns[key]) portRuns[key] = s.portRuns[key]
+    } else if (next.nodes.some((n) => n.id === result.node_id)) stale.add(result.node_id)
   }
   return {
     current,
@@ -1547,6 +1599,7 @@ function invalidate(s: Workspace, current: Draft) {
     sqlPending: undefined,
     issues: [],
     results,
+    portRuns,
     stale,
     run:
       s.run?.state === 'succeeded'
@@ -1576,14 +1629,28 @@ export function createWorkspace() {
     future: [],
     schema: {},
     results: {},
+    portRuns: {},
     stale: new Set(),
     issues: [],
-    beginRun: (id, ports, candidate) => {
+    beginRun: (id, ports, candidate, meta) => {
       set((s) => {
         const touched = runNodeIds(ports)
+        const parameters = cloneRunParameters(meta?.parameters)
         return {
-          run: { id, ports, candidate, started: Date.now(), state: 'running', nodes: [] },
+          run: {
+            id,
+            ports,
+            candidate,
+            canvasId: meta?.canvasId,
+            canvasVersion: meta?.canvasVersion,
+            parameters,
+            parametersSignature: serializeRunParameters(parameters),
+            started: Date.now(),
+            state: 'running',
+            nodes: [],
+          },
           results: omitRunPorts(s.results, ports),
+          portRuns: omitRunPorts(s.portRuns, ports),
           stale: new Set([...s.stale].filter((nid) => !touched.has(nid))),
         }
       })
@@ -1602,10 +1669,12 @@ export function createWorkspace() {
         if (status.state !== 'succeeded')
           return {
             results: omitRunPorts(s.results, run.ports),
+            portRuns: omitRunPorts(s.portRuns, run.ports),
             run: { ...run, nodes: status.nodes, state: status.state === 'cancelled' ? 'cancelled' : 'failed' },
           }
         return {
           results: mergeResults(run, s.results, ports, true),
+          portRuns: mergePortRunSnapshots(run, s.portRuns, ports),
           run: { ...run, nodes: status.nodes, state: 'succeeded' },
         }
       })
@@ -1613,12 +1682,16 @@ export function createWorkspace() {
     stopRun: (id, state, nodes = []) => {
       set((s) =>
         s.run?.id === id && s.run.state === 'running'
-          ? { results: omitRunPorts(s.results, s.run.ports), run: { ...s.run, state, nodes } }
+          ? {
+              results: omitRunPorts(s.results, s.run.ports),
+              portRuns: omitRunPorts(s.portRuns, s.run.ports),
+              run: { ...s.run, state, nodes },
+            }
           : s,
       )
     },
     clearRun: () => {
-      set({ run: undefined, results: {}, stale: new Set() })
+      set({ run: undefined, results: {}, portRuns: {}, stale: new Set() })
     },
     inspectInput: (inputEdge) => {
       set({ inputEdge })
@@ -1668,6 +1741,7 @@ export function createWorkspace() {
           schema: {},
           sqlPending: undefined,
           results: {},
+          portRuns: {},
           run: undefined,
           inputEdge: undefined,
           stale: new Set(),

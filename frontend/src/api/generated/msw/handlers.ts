@@ -200,6 +200,8 @@ export const responseExamples = {
         "used_tokens": 0,
         "remaining_tokens": 20000,
         "estimated_cost_micro_usd": 0,
+        "tokens_is_estimated": true,
+        "nodes_executed": false,
         "model_access_level_ceiling": "summary",
         "working_plan_json": {
           "schema_version": 2,
@@ -3958,7 +3960,8 @@ export const responseExamples = {
       "personal_used_tokens": 2400,
       "personal_estimated_cost_micro_usd": 1200,
       "personal_running_tasks": 1,
-      "personal_completed_tasks": 0
+      "personal_completed_tasks": 0,
+      "tokens_is_estimated": true
     }
   },
   "getAnalysisAutonomousTask": {
@@ -3976,6 +3979,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,
@@ -6245,6 +6250,8 @@ export const responseExamples = {
           "used_tokens": 0,
           "remaining_tokens": 20000,
           "estimated_cost_micro_usd": 0,
+          "tokens_is_estimated": true,
+          "nodes_executed": false,
           "model_access_level_ceiling": "summary",
           "working_plan_json": {
             "schema_version": 2,
@@ -12357,6 +12364,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,
@@ -13019,6 +13028,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,
@@ -13913,6 +13924,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,
@@ -13945,6 +13958,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,
@@ -13977,6 +13992,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,
@@ -14335,6 +14352,8 @@ export const responseExamples = {
       "used_tokens": 0,
       "remaining_tokens": 20000,
       "estimated_cost_micro_usd": 0,
+      "tokens_is_estimated": true,
+      "nodes_executed": false,
       "model_access_level_ceiling": "summary",
       "working_plan_json": {
         "schema_version": 2,

@@ -13,7 +13,7 @@ import { useMemo, useState } from 'react'
 import type { Scalar } from '@/api/generated/model'
 import { ProSelect } from '@/components/common/ProSelect'
 import { EMPTY_DISPLAY, formatNumber, formatPercent } from '@/lib/format'
-import type { PortResult } from './model'
+import { formatRunParametersSummary, type PortResult, type PortRunSnapshot } from './model'
 import { formatDataType } from './schema'
 
 export interface BranchCompareOption {
@@ -22,6 +22,17 @@ export interface BranchCompareOption {
   port: string
   label: string
   result: PortResult
+  runSnapshot?: Pick<PortRunSnapshot, 'runId' | 'parameters' | 'parametersSignature' | 'candidate'>
+}
+
+export function isBranchRunParameterMismatch(
+  left?: Pick<BranchCompareOption, 'runSnapshot'>,
+  right?: Pick<BranchCompareOption, 'runSnapshot'>,
+): boolean {
+  const leftSig = left?.runSnapshot?.parametersSignature
+  const rightSig = right?.runSnapshot?.parametersSignature
+  if (leftSig === undefined && rightSig === undefined) return false
+  return leftSig !== rightSig
 }
 
 export interface ColumnDiffItem {
@@ -316,18 +327,25 @@ function BranchCompareContent({ onClose, options, initialLeftKey, initialRightKe
 
   const leftOption = useMemo(() => options.find((o) => o.key === leftKey), [options, leftKey])
   const rightOption = useMemo(() => options.find((o) => o.key === rightKey), [options, rightKey])
+  const parameterMismatch = useMemo(
+    () => isBranchRunParameterMismatch(leftOption, rightOption),
+    [leftOption, rightOption],
+  )
 
   const report = useMemo(() => {
-    if (!leftOption || !rightOption) return null
+    if (!leftOption || !rightOption || parameterMismatch) return null
     return computeBranchComparison(leftOption.result, rightOption.result)
-  }, [leftOption, rightOption])
+  }, [leftOption, rightOption, parameterMismatch])
 
   const selectOptions = useMemo(
     () =>
-      options.map((opt) => ({
-        value: opt.key,
-        label: opt.label,
-      })),
+      options.map((opt) => {
+        const hasParams = opt.runSnapshot && Object.keys(opt.runSnapshot.parameters).length > 0
+        return {
+          value: opt.key,
+          label: hasParams ? `${opt.label}（${formatRunParametersSummary(opt.runSnapshot?.parameters)}）` : opt.label,
+        }
+      }),
     [options],
   )
 
@@ -403,6 +421,28 @@ function BranchCompareContent({ onClose, options, initialLeftKey, initialRightKe
                     data-testid="branch-compare-right-select"
                   />
                 </section>
+
+                {leftOption && rightOption && parameterMismatch && (
+                  <Alert status="warning" data-testid="branch-compare-param-mismatch">
+                    <Alert.Indicator />
+                    <Alert.Content>
+                      <Alert.Title>所选分支运行参数不一致，已拦截跨参数对比</Alert.Title>
+                      <Alert.Description>
+                        <div className="grid gap-1 text-xs">
+                          <span>
+                            基准分支（A）「{leftOption.label}」：
+                            {formatRunParametersSummary(leftOption.runSnapshot?.parameters)}
+                          </span>
+                          <span>
+                            对比分支（B）「{rightOption.label}」：
+                            {formatRunParametersSummary(rightOption.runSnapshot?.parameters)}
+                          </span>
+                          <span>请使用相同的运行参数重新运行画布或分别预览两个分支后，再执行并排对比。</span>
+                        </div>
+                      </Alert.Description>
+                    </Alert.Content>
+                  </Alert>
+                )}
 
                 {leftOption && rightOption && report && (
                   <>

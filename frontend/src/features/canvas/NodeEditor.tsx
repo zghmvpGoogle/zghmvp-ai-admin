@@ -13,7 +13,15 @@ import { OrgMatchNotice } from './OrgMatchNotice'
 import { StandardizeNodeEditor, SubflowNodeInspectorEditor } from './Phase2NodeEditors'
 import { isPhase3MlNode, Phase3MlNodeEditor } from './Phase3NodeEditors'
 import { SchemaForm } from './SchemaForm'
-import { allowed, createNode, databaseInput, formatDataType, isOrgMatchNode, specFor, type Catalogue } from './schema'
+import {
+  createNode,
+  databaseInput,
+  formatDataType,
+  incompatibleInputReason,
+  isOrgMatchNode,
+  specFor,
+  type Catalogue,
+} from './schema'
 import {
   canConnect,
   isDraftEqual,
@@ -98,12 +106,15 @@ function NodeForm({
   }
   const { control } = useForm<{ node: Step }>({ defaultValues: { node: initial } })
   const { field } = useController({ control, name: 'node' })
-  const waiting =
-    !missing.length &&
-    edges.some((edge) => {
-      const source = upstream(edge)
-      return !source.columns.length || !allowed(spec, source, edge.target_port)
-    })
+  const waitingReason = missing.length
+    ? null
+    : edges.reduce<string | null>((found, edge) => {
+        if (found) return found
+        const source = upstream(edge)
+        if (!source.columns.length) return '上游结构待确定，请先检查上游节点配置。'
+        return incompatibleInputReason(spec, source, edge.target_port)
+      }, null)
+  const waiting = Boolean(waitingReason)
   const ready = !missing.length && !waiting
   // 首次配置按当前端口推导默认值。手动编辑后保留输入，不让异步结构更新覆盖它。
   const n =
@@ -300,7 +311,14 @@ function NodeForm({
           可在下方选择上游节点，或返回画布连线。
         </p>
       )}
-      {waiting && <p role="status">上游结构待确定，请先检查上游节点配置。</p>}
+      {waitingReason && (
+        <p
+          role="status"
+          className="rounded-md border border-warning/40 bg-warning-soft/40 p-2 text-xs text-warning-soft-foreground"
+        >
+          {waitingReason}
+        </p>
+      )}
       {issues
         .filter((i) => !['pending_config', 'required_input', 'union_inputs'].includes(i.code))
         .map((i) => (

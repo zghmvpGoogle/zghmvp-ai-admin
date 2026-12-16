@@ -113,6 +113,7 @@ from app.modules.analysis.validation import (
     require_permission,
     stored_plan,
     subflow_contains_python,
+    verify_standardize_rule_bindings,
 )
 from app.modules.exports import service as exports_service
 from app.modules.files import service as files_service
@@ -588,6 +589,7 @@ async def _execute_target_node_full(
     target_node = next((n for n in graph.order if n.id == node_id), None)
     if target_node is None or port not in {p.name for p in target_node.info.outputs}:
         raise invalid_plan([Issue(code="unknown_output", node_id=node_id, port=port)])
+    await verify_standardize_rule_bindings(ctx, db, sub_plan)
 
     run_req = dto.Run(
         run_id=run_id,

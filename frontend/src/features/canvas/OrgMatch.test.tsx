@@ -5,10 +5,11 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DatasetItem, NodeSpec, Parameter } from '@/api/generated/model'
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
+import { NodeEditor } from './NodeEditor'
 import { NodeInspector } from './NodeInspector'
 import { NodeLibrary } from './NodeLibrary'
 import { SchemaForm } from './SchemaForm'
-import { draftOf, issueMessage, structure, validateDraft, type Draft, type Step } from './model'
+import { canConnectReason, draftOf, issueMessage, structure, validateDraft, type Draft, type Step } from './model'
 import { allowed, catalogue, createNode, orgMatchOutputColumns, specFor, type Values } from './schema'
 
 // 镜像后端 OrgMatchNode 注册目录规格（主协调者集成后将由 pnpm api:generate 同步入样例）
@@ -293,5 +294,118 @@ describe('Q56 经办与部门匹配节点（org_match）前端画布支持', () 
     expect(issueMessage({ code: 'combine_forbidden' })).toContain('组合授权')
     expect(issueMessage({ code: 'org_match_ambiguous_department' })).toContain('同名部门')
     expect(issueMessage({ code: 'org_match_column_conflict' })).toContain('覆盖历史部门')
+  })
+
+  it('纯数值上游接入 org_match 不得抛 Zod parse 异常，应友好提示所需文本列', () => {
+    const numericDataset: DatasetItem = {
+      id: '00000000-0000-4000-8000-000000000809',
+      name: '纯数值指标表',
+      kind: 'external',
+      version: 1,
+      columns: {
+        amount: 'measure',
+        quantity: 'measure',
+      },
+      group_by: [],
+      filterable: ['amount', 'quantity'],
+      person_related: false,
+      can_edit: true,
+    }
+
+    const spec = specFor(specs, 'org_match')
+    const rootNode: Step = {
+      id: 'root',
+      type: 'dataset',
+      config_version: 1,
+      config: { dataset_id: numericDataset.id },
+    }
+    const numericMain = structure(
+      { schema_version: 2, nodes: [rootNode], edges: [] },
+      'root',
+      [numericDataset],
+      {},
+      specs,
+    )
+    expect(numericMain.columns).toEqual(['amount', 'quantity'])
+    expect(numericMain.dimensions).toEqual([])
+
+    // 1. allowed 与 canConnectReason 必须拦截纯数值上游并说明需要文本列
+    expect(allowed(spec, numericMain)).toBe(false)
+    const emptyOrg = {
+      id: 'step_org',
+      type: 'org_match',
+      config_version: 1,
+      config: {},
+    } as unknown as Step
+    const disconnectedPlan = {
+      schema_version: 2 as const,
+      nodes: [rootNode, emptyOrg],
+      edges: [],
+    }
+    const reason = canConnectReason(
+      disconnectedPlan,
+      { source: 'root', sourceHandle: 'output', target: 'step_org', targetHandle: 'main' },
+      { specs, datasets: [numericDataset], schema: {} },
+    )
+    expect(reason).toContain('文本')
+    expect(reason).toContain('数值列')
+
+    // 2. 直接调用 createNode 时不得泄漏原始 ZodError，必须抛出友好中文错误说明缺少文本列
+    expect(() => createNode(spec, 'step_org', numericDataset, { main: numericMain })).toThrow(/文本/)
+    try {
+      createNode(spec, 'step_org', numericDataset, { main: numericMain })
+    } catch (err) {
+      expect((err as Error).name).not.toBe('ZodError')
+    }
+
+    // 3. 当 org_match 已连在纯数值上游时，NodeInspector 与 NodeEditor 均不得崩溃，且友好展示所需文本列提示
+    const connectedDraft: Draft = {
+      selected: 'step_org',
+      parameters: [],
+      plan: {
+        schema_version: 2,
+        nodes: [rootNode, emptyOrg],
+        edges: [
+          { id: 'e1', source: 'root', source_port: 'output', target: 'step_org', target_port: 'main', ordinal: 0 },
+        ],
+      },
+    }
+
+    const inspectorView = render(
+      <NodeInspector
+        specs={specs}
+        draft={connectedDraft}
+        datasets={[numericDataset]}
+        schema={{}}
+        results={{}}
+        issues={[]}
+        editable
+        busy={false}
+        onCommit={vi.fn()}
+        onOpenModal={vi.fn()}
+        onLocateNode={vi.fn()}
+        onCollapse={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(/文本.*数值列|数值列.*文本/)
+    inspectorView.unmount()
+
+    render(
+      <NodeEditor
+        specs={specs}
+        draft={connectedDraft}
+        initial={emptyOrg}
+        datasets={[numericDataset]}
+        schema={{}}
+        results={{}}
+        issues={[]}
+        readOnly={false}
+        pending={false}
+        apply={vi.fn()}
+        close={vi.fn()}
+      />,
+    )
+    expect(screen.getByRole('status')).toHaveTextContent(/文本.*数值列|数值列.*文本/)
+    expect(screen.getByRole('button', { name: '应用' })).toBeDisabled()
   })
 })

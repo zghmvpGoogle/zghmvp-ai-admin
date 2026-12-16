@@ -38788,6 +38788,8 @@
                       "used_tokens": 0,
                       "remaining_tokens": 20000,
                       "estimated_cost_micro_usd": 0,
+                      "tokens_is_estimated": true,
+                      "nodes_executed": false,
                       "model_access_level_ceiling": "summary",
                       "working_plan_json": {
                         "schema_version": 2,
@@ -38867,6 +38869,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -38947,6 +38951,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -39037,6 +39043,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -39117,6 +39125,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -39197,6 +39207,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -39277,6 +39289,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -39357,6 +39371,8 @@
                   "used_tokens": 0,
                   "remaining_tokens": 20000,
                   "estimated_cost_micro_usd": 0,
+                  "tokens_is_estimated": true,
+                  "nodes_executed": false,
                   "model_access_level_ceiling": "summary",
                   "working_plan_json": {
                     "schema_version": 2,
@@ -39464,6 +39480,8 @@
                     "used_tokens": 0,
                     "remaining_tokens": 20000,
                     "estimated_cost_micro_usd": 0,
+                    "tokens_is_estimated": true,
+                    "nodes_executed": false,
                     "model_access_level_ceiling": "summary",
                     "working_plan_json": {
                       "schema_version": 2,
@@ -39695,7 +39713,8 @@
                   "personal_used_tokens": 2400,
                   "personal_estimated_cost_micro_usd": 1200,
                   "personal_running_tasks": 1,
-                  "personal_completed_tasks": 0
+                  "personal_completed_tasks": 0,
+                  "tokens_is_estimated": true
                 }
               }
             }
@@ -50788,6 +50807,12 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Personal Completed Tasks"
+          },
+          "tokens_is_estimated": {
+            "type": "boolean",
+            "title": "Tokens Is Estimated",
+            "description": "汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费）",
+            "default": true
           }
         },
         "additionalProperties": false,
@@ -50866,6 +50891,12 @@
             ],
             "title": "Confidence",
             "description": "可信度等级：high / medium / low"
+          },
+          "execution_verified": {
+            "type": "boolean",
+            "title": "Execution Verified",
+            "description": "是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -50932,7 +50963,20 @@
           "tokens_used": {
             "type": "integer",
             "minimum": 0.0,
-            "title": "Tokens Used"
+            "title": "Tokens Used",
+            "description": "步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）"
+          },
+          "tokens_is_estimated": {
+            "type": "boolean",
+            "title": "Tokens Is Estimated",
+            "description": "tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）",
+            "default": true
+          },
+          "nodes_executed": {
+            "type": "boolean",
+            "title": "Nodes Executed",
+            "description": "该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）",
+            "default": false
           },
           "created_at": {
             "type": "string",
@@ -51029,7 +51073,8 @@
           "used_tokens": {
             "type": "integer",
             "minimum": 0.0,
-            "title": "Used Tokens"
+            "title": "Used Tokens",
+            "description": "任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）"
           },
           "remaining_tokens": {
             "type": "integer",
@@ -51040,6 +51085,18 @@
             "type": "integer",
             "minimum": 0.0,
             "title": "Estimated Cost Micro Usd"
+          },
+          "tokens_is_estimated": {
+            "type": "boolean",
+            "title": "Tokens Is Estimated",
+            "description": "used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）",
+            "default": true
+          },
+          "nodes_executed": {
+            "type": "boolean",
+            "title": "Nodes Executed",
+            "description": "当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）",
+            "default": false
           },
           "model_access_level_ceiling": {
             "$ref": "#/components/schemas/DatasetModelAccessLevel"

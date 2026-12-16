@@ -23,7 +23,14 @@ export interface AutonomousStepItem {
   plan_before_json: AutonomousStepItemPlanBeforeJson;
   plan_after_json: AutonomousStepItemPlanAfterJson;
   evidence_json: AutonomousStepItemEvidenceJson;
-  /** @minimum 0 */
+  /**
+     * 步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）
+     * @minimum 0
+     */
   tokens_used: number;
+  /** tokens_used 是否为确定性估算值（True 表示非真实模型实际消费） */
+  tokens_is_estimated?: boolean;
+  /** 该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行） */
+  nodes_executed?: boolean;
   created_at: string;
 }

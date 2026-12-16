@@ -69,6 +69,7 @@ import {
   placeNode,
   removeBranch,
   removeNodeOnly,
+  requiredParametersForNode,
   runPorts,
   safeAncestors,
   savedPythonPending,
@@ -78,6 +79,7 @@ import {
   updateNode,
   validateDraft,
   type CanvasDensity,
+  type PortRunSnapshot,
   type Step,
 } from './model'
 import { ExportModal } from './ExportModal'
@@ -90,7 +92,7 @@ import { codeDigest, PythonConfirmation } from './PythonConfirmation'
 import { ResultDock, Workbench } from './ResultDock'
 import { buildExecuteCanvasBody, DEFAULT_USE_CACHE, useCanvasRun } from './run'
 import { SaveDerivedModal } from './SaveDerivedModal'
-import { allowed, catalogue, type Spec } from './schema'
+import { allowed, catalogue, incompatibleInputReason, type Spec } from './schema'
 import { buildSubflowConfigFromItem, SubflowModal } from './SubflowModal'
 import { VersionHistoryDrawer } from './VersionHistoryDrawer'
 
@@ -252,7 +254,6 @@ export function CanvasPage({
   const [liveMessage, setLiveMessage] = useState('')
   const [toastMessage, setToastMessage] = useState('')
   const [modal, show] = useState<ModalState | null>(null)
-  const [lastRunParams, setLastRunParams] = useState<{ canvasId?: string; values: RunParameters }>({ values: {} })
   const narrow = useRef<boolean | undefined>(undefined)
   const wideForInspector = useRef<boolean | undefined>(undefined)
 
@@ -308,6 +309,7 @@ export function CanvasPage({
     schema: known,
     sqlPending,
     results,
+    portRuns,
     inputEdge,
     inspectInput,
     stale,
@@ -761,7 +763,11 @@ export function CanvasPage({
         target,
         (run_id, stream) => {
           id = run_id
-          snapshot.beginRun(run_id, ports, !!candidate)
+          snapshot.beginRun(run_id, ports, !!candidate, {
+            canvasId: item?.id,
+            canvasVersion: item?.version,
+            parameters: values,
+          })
           if (candidate && target && output)
             return stream.preview({
               ...contentOf(snapshot.current, candidate, item, activeProjectId),
@@ -772,7 +778,6 @@ export function CanvasPage({
               values,
             })
           if (!item) throw new Error('请先保存画布')
-          setLastRunParams({ canvasId: item.id, values })
           const expectedDatasetVersions: Record<string, number> = {}
           const expectedInputVersions: Record<string, number> = {}
           let hasMissingDataset = false
@@ -943,7 +948,13 @@ export function CanvasPage({
       const portLabel = specs[node.type]?.outputs.find((p) => p.name === port)?.label ?? port
       notice = `已添加「${addedLabel}」，并自动连接到「${parentLabel}」的「${portLabel}」端口`
     } else {
-      notice = `已添加「${addedLabel}」（未自动连线，请手动连接上游端口）`
+      const rejectReason =
+        !point && node && info && port && spec.inputs.length > 0 && plan.edges.length < 128
+          ? incompatibleInputReason(spec, info)
+          : null
+      notice = rejectReason
+        ? `已添加「${addedLabel}」（未自动连线：${rejectReason}）`
+        : `已添加「${addedLabel}」（未自动连线，请手动连接上游端口）`
     }
     showToast(notice)
     announce(notice)
@@ -1034,6 +1045,8 @@ export function CanvasPage({
     const items: BranchCompareOption[] = []
     for (const [portKey, portResult] of Object.entries(visibleResults)) {
       if (!portResult) continue
+      const runSnapshot = portRuns[portKey]
+      if (!runSnapshot) continue
       const matched = plan.nodes.find((n) => n.id === portResult.node_id)
       if (!matched) continue
       const spec = specs[matched.type]
@@ -1046,10 +1059,19 @@ export function CanvasPage({
         port: portResult.port,
         label,
         result: portResult,
+        runSnapshot,
       })
     }
     return items
-  }, [planSafe, visibleResults, plan, specs])
+  }, [planSafe, visibleResults, portRuns, plan, specs])
+
+  const resolveOfficialPortRun = (nodeId: string, portName: string): PortRunSnapshot | undefined => {
+    if (!saved || dirty) return undefined
+    const snap = portRuns[address(nodeId, portName)]
+    if (!snap || snap.candidate) return undefined
+    if (snap.canvasId !== saved.id || snap.canvasVersion !== saved.version) return undefined
+    return snap
+  }
 
   const handleInsertSubflow = (item: SubflowItem, replaceNodeId?: string) => {
     if (!editable || busy) return
@@ -2544,49 +2566,65 @@ export function CanvasPage({
           }}
         />
       )}
-      {modal?.type === 'export' && saved && (
-        <ExportModal
-          isOpen
-          onClose={() => {
-            show(null)
-          }}
-          canvasId={saved.id}
-          canvasName={saved.name}
-          canvasVersion={saved.version}
-          nodeId={modal.nodeId}
-          nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
-          port={modal.port}
-          parameters={lastRunParams.canvasId === saved.id ? lastRunParams.values : undefined}
-          plan={plan}
-          hasUnsavedChanges={dirty}
-        />
-      )}
-      {modal?.type === 'save_derived' && saved && (
-        <SaveDerivedModal
-          isOpen
-          onClose={() => {
-            show(null)
-          }}
-          canvasId={saved.id}
-          canvasName={saved.name}
-          canvasVersion={saved.version}
-          canvasProjectId={saved.project_id}
-          projects={projects}
-          nodeId={modal.nodeId}
-          nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
-          port={modal.port}
-          parameters={lastRunParams.canvasId === saved.id ? lastRunParams.values : undefined}
-          plan={plan}
-          hasUnsavedChanges={dirty}
-          onCreated={() => {
-            void queryClient.invalidateQueries({
-              predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
-            })
-            showToast('已保存为派生数据集并物化快照')
-            announce('已保存为派生数据集')
-          }}
-        />
-      )}
+      {modal?.type === 'export' &&
+        saved &&
+        (() => {
+          const portRun = resolveOfficialPortRun(modal.nodeId, modal.port)
+          const requiredParamNames = requiredParametersForNode(plan, parameters, modal.nodeId)
+          return (
+            <ExportModal
+              isOpen
+              onClose={() => {
+                show(null)
+              }}
+              canvasId={saved.id}
+              canvasName={saved.name}
+              canvasVersion={saved.version}
+              nodeId={modal.nodeId}
+              nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
+              port={modal.port}
+              parameters={portRun?.parameters}
+              missingRunParameters={requiredParamNames.length > 0 && !portRun}
+              requiredParameterNames={requiredParamNames}
+              plan={plan}
+              hasUnsavedChanges={dirty}
+            />
+          )
+        })()}
+      {modal?.type === 'save_derived' &&
+        saved &&
+        (() => {
+          const portRun = resolveOfficialPortRun(modal.nodeId, modal.port)
+          const requiredParamNames = requiredParametersForNode(plan, parameters, modal.nodeId)
+          return (
+            <SaveDerivedModal
+              isOpen
+              onClose={() => {
+                show(null)
+              }}
+              canvasId={saved.id}
+              canvasName={saved.name}
+              canvasVersion={saved.version}
+              canvasProjectId={saved.project_id}
+              projects={projects}
+              nodeId={modal.nodeId}
+              nodeLabel={nodeDisplayName(plan, modal.nodeId, specs)}
+              port={modal.port}
+              parameters={portRun?.parameters}
+              missingRunParameters={requiredParamNames.length > 0 && !portRun}
+              requiredParameterNames={requiredParamNames}
+              plan={plan}
+              hasUnsavedChanges={dirty}
+              onCreated={() => {
+                void queryClient.invalidateQueries({
+                  predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/datasets',
+                })
+                showToast('已保存为派生数据集并物化快照')
+                announce('已保存为派生数据集')
+              }}
+            />
+          )
+        })()}
       {modal?.type === 'branch_compare' && (
         <BranchCompareDrawer
           isOpen

@@ -375,10 +375,13 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 )
                 assert t_step.status_code == 200, t_step.text
                 assert t_step.json()["used_steps"] == 1
+                assert t_step.json()["tokens_is_estimated"] is True
+                assert t_step.json()["nodes_executed"] is False
                 assert t_step.json()["working_plan_json"]["nodes"][-1]["config"]["value_column"] == "revenue"
                 assert len(t_step.json()["findings"]) >= 1
                 assert all(
-                    f["category"] in {"fact", "statistical_finding", "hypothesis", "recommendation", "limitation"}
+                    f["category"] in {"fact", "hypothesis", "recommendation", "limitation"}
+                    and f["execution_verified"] is False
                     for f in t_step.json()["findings"]
                 )
 

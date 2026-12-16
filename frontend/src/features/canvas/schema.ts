@@ -33,6 +33,7 @@ import {
 import { z } from 'zod'
 import type { DatasetItem, NodeSpec } from '@/api/generated/model'
 import { SaveAnalysisCanvasBody } from '@/api/generated/zod/analysis/analysis.zod'
+import { formatNumber } from '@/lib/format'
 import type { Step, Structure } from './model'
 
 const condition = z.record(z.string(), z.union([z.string(), z.array(z.string()), z.object({ empty: z.literal(true) })]))
@@ -251,6 +252,9 @@ export function isOrgMatchNode(node: { type: string } | undefined | null): boole
   return node?.type === 'org_match'
 }
 
+export const ORG_MATCH_REQUIRES_TEXT_COLUMN_MESSAGE =
+  '经办与部门匹配需要上游至少包含 1 个文本匹配列（如经办工号或部门标识/名称），当前上游仅包含数值列，请在上游保留或新增文本列后再连接'
+
 export function orgMatchOutputColumns(config: unknown): Array<{ name: string; note?: string }> {
   if (!config || typeof config !== 'object') return []
   const raw = config as Record<string, unknown>
@@ -433,6 +437,9 @@ export function initialValues(
 export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefined, inputs: Inputs): Step {
   const config = initialValues(spec, spec.form.properties, dataset, inputs)
   if (spec.type === 'org_match') {
+    if (inputs.main.dimensions.length === 0) {
+      throw new Error(ORG_MATCH_REQUIRES_TEXT_COLUMN_MESSAGE)
+    }
     return orgMatchNodeSchema.parse({
       config,
       id,
@@ -629,6 +636,7 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
 export function allowed(spec: Spec, s: Structure, port = spec.inputs[0]?.name) {
   if (s.lookupPending && spec.privacy !== 'protect') return false
   if (isPhase3MlNodeType(spec.type) && s.personRelated) return false
+  if (spec.type === 'org_match' && s.dimensions.length === 0) return false
   if ((spec.requires_grouped && !s.grouped) || s.measures.length < (spec.min_measures ?? 0)) return false
   switch (spec.privacy) {
     case 'combine':
@@ -648,4 +656,37 @@ export function allowed(spec: Spec, s: Structure, port = spec.inputs[0]?.name) {
     case 'source':
       return false
   }
+}
+
+export function incompatibleInputReason(spec: Spec, s: Structure, port = spec.inputs[0]?.name): string | null {
+  if (allowed(spec, s, port)) return null
+  if (s.lookupPending && spec.privacy !== 'protect') {
+    return '查维后的涉人数据必须先按主部门保护汇总'
+  }
+  if (isPhase3MlNodeType(spec.type) && s.personRelated) {
+    return '高级分析算子自动拒绝涉人明细及涉人汇总，请使用非涉人数据表'
+  }
+  if (spec.privacy === 'row_filter' && s.personRelated) {
+    return '涉人数据禁止筛选或条件分流，请先按主部门保护汇总'
+  }
+  if (spec.privacy === 'combine' && s.personRelated) {
+    return '涉人数据禁止关联或追加合并，汇总前仅允许左查非涉人维表'
+  }
+  if (spec.privacy === 'lookup' && port === 'right' && s.personRelated) {
+    return '查维右表必须是非涉人维表'
+  }
+  if (spec.privacy === 'post' && s.personal) {
+    return '涉人明细需先按主部门保护汇总后才能执行后续计算'
+  }
+  if (spec.type === 'org_match' && s.columns.length > 0 && s.dimensions.length === 0) {
+    return ORG_MATCH_REQUIRES_TEXT_COLUMN_MESSAGE
+  }
+  if (spec.requires_grouped && !s.grouped) {
+    return `「${spec.label}」仅支持接在分组汇总结果之后`
+  }
+  const minMeasures = spec.min_measures ?? 0
+  if (minMeasures > 0 && s.measures.length < minMeasures) {
+    return `「${spec.label}」需要至少 ${formatNumber(minMeasures)} 个数值度量列`
+  }
+  return `「${spec.label}」与当前上游数据结构或隐私口径不兼容`
 }

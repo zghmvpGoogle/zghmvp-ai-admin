@@ -344,6 +344,8 @@ class StandardizeConfig(Strict):
     def _validate_rule_version_ref(self) -> Self:
         if self.rule_version is not None and self.rule_set_id is None:
             raise ValueError("指定规则集版本号时必须绑定规则集标识")
+        if self.rule_set_id is not None and self.rule_version is None:
+            raise ValueError("绑定规则集时必须锁定明确的规则集版本号")
         return self
 
 

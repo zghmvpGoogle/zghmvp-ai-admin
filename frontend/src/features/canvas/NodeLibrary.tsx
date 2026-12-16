@@ -6,6 +6,7 @@ import type { Structure } from './model'
 import {
   allowed,
   iconFor,
+  incompatibleInputReason,
   isPhase3MlNodeType,
   normalizeCategory,
   PHASE3_ML_NODE_LABELS,
@@ -207,10 +208,11 @@ export function NodeLibrary({
                   const description = libraryDescription(spec)
                   const enabled = !disabled && spec.can_add
                   const compatible = !activeInfo || spec.inputs.length === 0 || allowed(spec, activeInfo)
+                  const incompatibleReason = !compatible ? incompatibleInputReason(spec, activeInfo) : null
                   const iconColor = groupIconColor(group, spec.type)
                   const tooltip = compatible
                     ? `${label}：${description}`
-                    : `${label}：${description}（无法直接连至当前所选节点，可拖放至空白处连接其他分支）`
+                    : `${label}：${incompatibleReason ?? description}（可拖放至空白处连接其他分支）`
                   return (
                     <div
                       className="min-w-0"
