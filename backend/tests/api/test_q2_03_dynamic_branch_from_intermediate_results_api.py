@@ -19,17 +19,20 @@ import json
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from pydantic_ai.messages import ModelMessage, ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
+from app.ai.gateway import ResolvedModelTarget
 from app.auth.guard import get_clock
 from app.auth.permissions import (
     AI_ASSISTANT_USE,
@@ -40,6 +43,8 @@ from app.auth.permissions import (
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
+from app.db.ai_enums import AiProviderCode, AiScene
+from app.db.platform.ai import AiModel, AiPlatformSceneRoute
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.platform.tenants import Tenant
 from app.main import create_app
@@ -1331,6 +1336,863 @@ def test_q2_03_cross_step_evidence_invalidated_on_auth_version_ttl_and_toctou(
                 assert get_t1_viewer.status_code == 200, get_t1_viewer.text
                 assert get_t1_viewer.json()["nodes_executed"] is False
                 assert all(f["category"] != "statistical_finding" for f in get_t1_viewer.json()["findings"])
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+async def _add_backup_model_to_ai_chat_route(p_url: str, *, primary_model_id: UUID) -> UUID:
+    engine = create_platform_engine(p_url)
+    factory = create_platform_session_factory(engine)
+    try:
+        async with factory() as s, s.begin():
+            primary = await s.get(AiModel, primary_model_id)
+            assert primary is not None
+            backup = AiModel(
+                id=uuid4(),
+                provider_code=AiProviderCode.DEEPSEEK,
+                model_name="deepseek-backup-chat",
+                display_name="DeepSeek Backup",
+                input_price_per_million=Decimal("2.0"),
+                output_price_per_million=Decimal("8.0"),
+                enabled=True,
+                version=1,
+                updated_by_account_id=primary.updated_by_account_id,
+            )
+            s.add(backup)
+            await s.flush()
+            route = await s.scalar(
+                sa.select(AiPlatformSceneRoute).where(AiPlatformSceneRoute.scene == AiScene.ANALYSIS_CHAT)
+            )
+            assert route is not None
+            route.backup_model_id = backup.id
+            await s.flush()
+            return backup.id
+    finally:
+        await engine.dispose()
+
+
+def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_evidence(
+    platform_admin_url: str,
+) -> None:
+    """阻塞 1 回归（先红后绿）：网关每次发送前（含无效输出重试与主备切换）必须实时重验中间证据新鲜度与 TTL，
+    期间若策略收窄/降权/超 TTL，下一次请求必须在发送前即以 409 execution_context_stale 拦截，绝不再发往模型。
+    """
+    enc_key = generate_encryption_key()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            tenant_a = sample.tenants["A"]
+            member = sample.accounts["李华"]
+            member_emp_uuid = member.employee_ids_by_tenant["A"]
+            t_db_url = asyncio.run(_tenant_db_url(p_url, tenant_a.tenant_id))
+            _grant_tenant_role(
+                t_db_url,
+                employee_id=member_emp_uuid,
+                department_id=tenant_a.departments["sales_1"],
+                permission_codes=[
+                    AI_ASSISTANT_USE,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_EXECUTE,
+                ],
+            )
+            settings = _make_test_settings(p_url, enc_key)
+            app = create_app(settings=settings)
+            now_holder = [datetime.now(UTC)]
+            app.dependency_overrides[get_clock] = lambda: lambda: now_holder[0]
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_hdr = _headers(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                admin_emp_id = str(
+                    client.get("/api/v1/session/me", headers=admin_hdr).json()["employee"]["employee_id"]
+                )
+                member_hdr = _headers(_login_tenant(client, username=member.username, tenant_id=tenant_a.tenant_id))
+                member_emp_id = str(member_emp_uuid)
+
+                primary_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
+                backup_id = asyncio.run(_add_backup_model_to_ai_chat_route(p_url, primary_model_id=primary_id))
+                set_tenant_model_tier_grants(client, admin_hdr, {primary_id: "summary", backup_id: "summary"})
+
+                proj_id = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/projects",
+                        headers=admin_hdr,
+                        json={
+                            "name": "阻塞1发送前重验项目",
+                            "members": [{"grantee_type": "employee", "grantee_id": member_emp_id, "role": "analyst"}],
+                        },
+                    ).json()["id"]
+                )
+                ds_r = client.post(
+                    "/api/v1/tenant/analysis/datasets/file",
+                    headers=admin_hdr,
+                    json={
+                        "name": "阻塞1区域采价表",
+                        "project_id": proj_id,
+                        "original_filename": "b1.csv",
+                        "batch_label": "首批",
+                        "xlsx": base64.b64encode(_build_regional_price_csv(drop_region="华东").encode()).decode(
+                            "ascii"
+                        ),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "region", "kind": "dimension"},
+                            {"index": 2, "name": "period", "kind": "dimension"},
+                            {"index": 3, "name": "store_id", "kind": "dimension"},
+                            {"index": 4, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert ds_r.status_code == 200, ds_r.text
+                ds_id = str(ds_r.json()["id"])
+
+                def _set_member_scope(mode: str, values: list[str] | None = None) -> None:
+                    ds_items = client.get(
+                        "/api/v1/tenant/analysis/datasets", headers=admin_hdr, params={"project_id": proj_id}
+                    ).json()["items"]
+                    cur_ver = next(int(x["version"]) for x in ds_items if str(x["id"]) == ds_id)
+                    mem_pol: dict[str, Any] = {
+                        "project_id": proj_id,
+                        "grantee_type": "employee",
+                        "grantee_id": member_emp_id,
+                        "effect": "allow",
+                        "row_scope_mode": mode,
+                        "allowed_operations": ["read", "run"],
+                        "model_access_level": "summary",
+                    }
+                    if values is not None:
+                        mem_pol["row_scope_config"] = {"column": "region", "values": values}
+                    resp = client.put(
+                        f"/api/v1/tenant/analysis/datasets/{ds_id}/policies",
+                        headers=admin_hdr,
+                        json={
+                            "version": cur_ver,
+                            "policies": [
+                                {
+                                    "project_id": proj_id,
+                                    "grantee_type": "employee",
+                                    "grantee_id": admin_emp_id,
+                                    "effect": "allow",
+                                    "row_scope_mode": "all_rows",
+                                    "allowed_operations": ["read", "run", "edit"],
+                                    "model_access_level": "summary",
+                                },
+                                mem_pol,
+                            ],
+                        },
+                    )
+                    assert resp.status_code == 200, resp.text
+
+                _set_member_scope("all_rows")
+                cv_id = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/canvases",
+                        headers=admin_hdr,
+                        json={
+                            "name": "阻塞1画布",
+                            "project_id": proj_id,
+                            "definition": {
+                                "schema_version": 2,
+                                "nodes": [
+                                    {
+                                        "id": "src",
+                                        "type": "dataset",
+                                        "config_version": 1,
+                                        "config": {"dataset_id": ds_id},
+                                    }
+                                ],
+                                "edges": [],
+                            },
+                        },
+                    ).json()["id"]
+                )
+
+                # Step 1：正常实测汇总（ALL_ROWS）
+                def _step1_decide(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    ctx_obj = _extract_autonomous_ctx_and_assert_clean_egress(messages, info)
+                    src = ctx_obj["sources"][0]
+                    dim = next(c for c, r in src["columns"].items() if r == "dimension")
+                    meas = next(c for c, r in src["columns"].items() if r == "measure")
+                    return {
+                        "action_kind": "add_summary",
+                        "source_node": src["root"],
+                        "group_by": [dim],
+                        "measure_columns": [meas],
+                        "agg_op": "avg",
+                        "rationale": f"按 {dim} 汇总 {meas}。",
+                    }
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_step1_decide), None)
+                tid = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=member_hdr,
+                        json={"canvas_id": cv_id, "goal": "按 region 分析 price 均价", "max_steps": 5},
+                    ).json()["id"]
+                )
+                r1 = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
+                assert r1.status_code == 200, r1.text
+                assert r1.json()["steps"][0]["nodes_executed"] is True
+
+                # 1A：无效输出触发重试的窗口内收窄行级策略 -> 第 2 次重试发送前必须被拦，不得发出第 2 次请求
+                retry_send_count = 0
+
+                def _invalid_then_narrow(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+                    nonlocal retry_send_count
+                    retry_send_count += 1
+                    ctx_obj = _extract_autonomous_ctx_and_assert_clean_egress(messages, info)
+                    assert ctx_obj.get("execution_evidence"), "第 1 次发送应携带前步实测证据"
+                    _set_member_scope("business_key", ["华东"])
+                    # 返回无工具调用文本，迫使 pydantic-ai 发起重试
+                    return ModelResponse(
+                        parts=[TextPart("invalid-unstructured-output")],
+                        usage=RequestUsage(input_tokens=40, output_tokens=10),
+                    )
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (FunctionModel(_invalid_then_narrow), None)
+                r_retry = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={}
+                )
+                assert r_retry.status_code == 409, r_retry.text
+                assert r_retry.json()["detail"]["reason"] == "execution_context_stale"
+                assert retry_send_count == 1, f"重试窗口策略收窄后严禁发出第 2 次请求，实际发出 {retry_send_count} 次"
+
+                # 恢复 ALL_ROWS 并执行新一步，重新建立新鲜实测证据；再测主模型超时切备选窗口
+                _set_member_scope("all_rows")
+                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_step1_decide), None)
+                r2 = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
+                assert r2.status_code == 200, r2.text
+
+                # 1B：主模型超时切备选的窗口内收窄策略（以及超 TTL）-> 备选发送前必须被拦，备选调用数为 0
+                primary_calls = 0
+                backup_calls = 0
+
+                def _failover_builder(target: ResolvedModelTarget, _timeout: float) -> tuple[FunctionModel, None]:
+                    is_backup = str(target.model_name) == "deepseek-backup-chat"
+
+                    def _fn(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+                        nonlocal primary_calls, backup_calls
+                        if is_backup:
+                            backup_calls += 1
+                            raise AssertionError("策略收窄后严禁向备选模型发出过期中间证据")
+                        primary_calls += 1
+                        ctx_obj = _extract_autonomous_ctx_and_assert_clean_egress(messages, info)
+                        assert ctx_obj.get("execution_evidence")
+                        _set_member_scope("business_key", ["华东"])
+                        raise TimeoutError("simulated primary timeout")
+
+                    return FunctionModel(_fn), None
+
+                app.state.ai_inner_model_builder = _failover_builder
+                r_fb = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
+                assert r_fb.status_code == 409, r_fb.text
+                assert r_fb.json()["detail"]["reason"] == "execution_context_stale"
+                assert primary_calls == 1
+                assert backup_calls == 0
+
+                # 1C：无效输出重试窗口内超过 5 分钟 TTL -> 第 2 次重试发送前必须被拦
+                _set_member_scope("all_rows")
+                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_step1_decide), None)
+                r3 = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
+                assert r3.status_code == 200, r3.text
+
+                ttl_send_count = 0
+
+                def _invalid_then_expire_ttl(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+                    nonlocal ttl_send_count
+                    ttl_send_count += 1
+                    _extract_autonomous_ctx_and_assert_clean_egress(messages, info)
+                    now_holder[0] = now_holder[0] + timedelta(minutes=6)
+                    return ModelResponse(
+                        parts=[TextPart("invalid-ttl-retry")],
+                        usage=RequestUsage(input_tokens=40, output_tokens=10),
+                    )
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (FunctionModel(_invalid_then_expire_ttl), None)
+                r_ttl = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
+                assert r_ttl.status_code == 409, r_ttl.text
+                assert r_ttl.json()["detail"]["reason"] == "execution_context_stale"
+                assert ttl_send_count == 1
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_q2_03_blocker2_readback_redacts_consuming_steps_rationale_findings_and_row_counts(
+    platform_admin_url: str,
+) -> None:
+    """阻塞 2 回归（先红后绿）：历史回读撤权时必须同时覆盖消费了前步结果的非执行/执行步骤、
+    decision_rationale、模型生成发现、bound_filter 字面量、scope_summary 及含实测行数的局限发现。
+    """
+    enc_key = generate_encryption_key()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            tenant_a = sample.tenants["A"]
+            member = sample.accounts["李华"]
+            member_emp_uuid = member.employee_ids_by_tenant["A"]
+            t_db_url = asyncio.run(_tenant_db_url(p_url, tenant_a.tenant_id))
+            _grant_tenant_role(
+                t_db_url,
+                employee_id=member_emp_uuid,
+                department_id=tenant_a.departments["sales_1"],
+                permission_codes=[
+                    AI_ASSISTANT_USE,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_EXECUTE,
+                ],
+            )
+            settings = _make_test_settings(p_url, enc_key)
+            app = create_app(settings=settings)
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_hdr = _headers(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                admin_emp_id = str(
+                    client.get("/api/v1/session/me", headers=admin_hdr).json()["employee"]["employee_id"]
+                )
+                member_hdr = _headers(_login_tenant(client, username=member.username, tenant_id=tenant_a.tenant_id))
+                member_emp_id = str(member_emp_uuid)
+
+                model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
+                set_tenant_model_tier_grants(client, admin_hdr, {model_id: "summary"})
+
+                proj_id = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/projects",
+                        headers=admin_hdr,
+                        json={
+                            "name": "阻塞2回读脱敏项目",
+                            "members": [{"grantee_type": "employee", "grantee_id": member_emp_id, "role": "analyst"}],
+                        },
+                    ).json()["id"]
+                )
+                ds_r = client.post(
+                    "/api/v1/tenant/analysis/datasets/file",
+                    headers=admin_hdr,
+                    json={
+                        "name": "阻塞2采价表",
+                        "project_id": proj_id,
+                        "original_filename": "b2.csv",
+                        "batch_label": "首批",
+                        "xlsx": base64.b64encode(_build_regional_price_csv(drop_region="华南").encode()).decode(
+                            "ascii"
+                        ),
+                        "sheet": "CSV",
+                        "file_format": "csv",
+                        "selected_columns": [
+                            {"index": 1, "name": "region", "kind": "dimension"},
+                            {"index": 2, "name": "period", "kind": "dimension"},
+                            {"index": 3, "name": "store_id", "kind": "dimension"},
+                            {"index": 4, "name": "price", "kind": "measure"},
+                        ],
+                    },
+                )
+                assert ds_r.status_code == 200, ds_r.text
+                ds_id = str(ds_r.json()["id"])
+
+                def _set_scope(mode: str, values: list[str] | None = None) -> None:
+                    ds_items = client.get(
+                        "/api/v1/tenant/analysis/datasets", headers=admin_hdr, params={"project_id": proj_id}
+                    ).json()["items"]
+                    cur_ver = next(int(x["version"]) for x in ds_items if str(x["id"]) == ds_id)
+                    mem_pol: dict[str, Any] = {
+                        "project_id": proj_id,
+                        "grantee_type": "employee",
+                        "grantee_id": member_emp_id,
+                        "effect": "allow",
+                        "row_scope_mode": mode,
+                        "allowed_operations": ["read", "run"],
+                        "model_access_level": "summary",
+                    }
+                    if values is not None:
+                        mem_pol["row_scope_config"] = {"column": "region", "values": values}
+                    resp = client.put(
+                        f"/api/v1/tenant/analysis/datasets/{ds_id}/policies",
+                        headers=admin_hdr,
+                        json={
+                            "version": cur_ver,
+                            "policies": [
+                                {
+                                    "project_id": proj_id,
+                                    "grantee_type": "employee",
+                                    "grantee_id": admin_emp_id,
+                                    "effect": "allow",
+                                    "row_scope_mode": "all_rows",
+                                    "allowed_operations": ["read", "run", "edit"],
+                                    "model_access_level": "summary",
+                                },
+                                mem_pol,
+                            ],
+                        },
+                    )
+                    assert resp.status_code == 200, resp.text
+
+                _set_scope("all_rows")
+                cv_id = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/canvases",
+                        headers=admin_hdr,
+                        json={
+                            "name": "阻塞2画布",
+                            "project_id": proj_id,
+                            "definition": {
+                                "schema_version": 2,
+                                "nodes": [
+                                    {
+                                        "id": "src",
+                                        "type": "dataset",
+                                        "config_version": 1,
+                                        "config": {"dataset_id": ds_id},
+                                    }
+                                ],
+                                "edges": [],
+                            },
+                        },
+                    ).json()["id"]
+                )
+
+                def _rich_model_decide(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    ctx_obj = _extract_autonomous_ctx_and_assert_clean_egress(messages, info)
+                    src = ctx_obj["sources"][0]
+                    dims = [c for c, r in src["columns"].items() if r == "dimension"]
+                    meas = next(c for c, r in src["columns"].items() if r == "measure")
+                    completed = ctx_obj.get("completed_steps") or []
+                    if not completed:
+                        return {
+                            "action_kind": "add_summary",
+                            "source_node": src["root"],
+                            "group_by": [dims[0]],
+                            "measure_columns": [meas],
+                            "agg_op": "avg",
+                            "rationale": f"按 {dims[0]} 计算 {meas} 均价。",
+                        }
+                    ev = ctx_obj["execution_evidence"][0]
+                    lowest_group = min(ev["groups"], key=lambda g: next(iter(g["metrics"].values())))
+                    low_v = lowest_group["key_values"][dims[0]]
+                    low_m_code, low_m_val = next(iter(lowest_group["metrics"].items()))
+                    if len(completed) == 1:
+                        return {
+                            "action_kind": "add_filter",
+                            "source_node": src["root"],
+                            "filter_column": dims[0],
+                            "filter_op": "eq",
+                            "filter_value_code": low_v,
+                            "rationale": f"实测发现 {low_v} 的 {low_m_code} 均值 {low_m_val} 最低，建立筛选分支。",
+                            "proposed_findings": [
+                                {
+                                    "category": "hypothesis",
+                                    "title": f"{low_v} 价格异常下降假设",
+                                    "detail": f"前步实测 {low_v} 的 {low_m_code} 为 {low_m_val}，需下钻排查。",
+                                }
+                            ],
+                        }
+                    if len(completed) == 2:
+                        # Step 3：直接将前步实测均值写入数值筛选字面量（落入 FilterNode.config.value）
+                        return {
+                            "action_kind": "add_filter",
+                            "source_node": src["root"],
+                            "filter_column": meas,
+                            "filter_op": "le",
+                            "filter_number_value": float(low_m_val),
+                            "rationale": f"按 {low_v} 实测均价 {low_m_val} 筛出低价记录。",
+                        }
+                    # Step 4：不新增节点的 complete 步骤，消费前步实测并在 rationale 与 proposed_findings 引用 V/M
+                    return {
+                        "action_kind": "complete",
+                        "rationale": f"核查结论：{low_v} 的 {low_m_code} 实测均值 {low_m_val} 显著低于其他区域。",
+                        "proposed_findings": [
+                            {
+                                "category": "hypothesis",
+                                "title": f"{low_v} 下钻核查摘要",
+                                "detail": f"综合实测，{low_v} 的 {low_m_code} 均值为 {low_m_val}。",
+                            }
+                        ],
+                    }
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_rich_model_decide), None)
+                tid = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=member_hdr,
+                        json={"canvas_id": cv_id, "goal": "按 region 分析 price 均价并定位下降区域", "max_steps": 4},
+                    ).json()["id"]
+                )
+                for _ in range(4):
+                    sr = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={}
+                    )
+                    assert sr.status_code == 200, sr.text
+
+                # 同时在 ALL_ROWS 下生成一条主动洞察（含实测汇总发现），验证 GET proactive-insights 撤权脱敏
+                pro_r = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{cv_id}/proactive-insights",
+                    headers=member_hdr,
+                    json={"goal": "按 region 分析 price 均价"},
+                )
+                assert pro_r.status_code == 200, pro_r.text
+                pro_before_dump = json.dumps(
+                    client.get(
+                        f"/api/v1/tenant/analysis/canvases/{cv_id}/proactive-insights", headers=member_hdr
+                    ).json(),
+                    ensure_ascii=False,
+                )
+                assert "华南" in pro_before_dump
+                assert "19.2" in pro_before_dump
+
+                # 撤权前确认：Step 2/3/4 确实把 V 代号还原成了「华南」并将 19.2 均价写入 rationale/工作副本筛选字面量
+                before_dump = json.dumps(
+                    client.get(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}", headers=member_hdr).json(),
+                    ensure_ascii=False,
+                )
+                assert "华南" in before_dump
+                assert "19.2" in before_dump
+
+                # 管理员收窄 member 策略为仅限「华东」
+                _set_scope("business_key", ["华东"])
+
+                # 检查 GET 单任务与 GET 列表回读：已撤权区域名「华南」「华北」、均价 19.2（含 working_plan
+                # 与 plan_after 数值筛选字面量）、实测行数与 scope_summary 必须全部清除
+                for label, payload in [
+                    (
+                        "GET task",
+                        client.get(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}", headers=member_hdr).json(),
+                    ),
+                    (
+                        "LIST tasks",
+                        next(
+                            item
+                            for item in client.get(
+                                "/api/v1/tenant/analysis/autonomous/tasks",
+                                headers=member_hdr,
+                                params={"canvas_id": cv_id},
+                            ).json()["items"]
+                            if str(item["id"]) == tid
+                        ),
+                    ),
+                ]:
+                    dumped = json.dumps(payload, ensure_ascii=False)
+                    assert "华南" not in dumped, f"{label} 仍泄露已撤权区域「华南」"
+                    assert "华北" not in dumped, f"{label} 仍泄露已撤权区域「华北」"
+                    assert "19.2" not in dumped, f"{label} 仍泄露已撤权区域均价 19.2"
+                    assert "输入 " not in dumped, f"{label} 仍泄露撤权前实测输入行数"
+                    assert "输出 3 行" not in dumped, f"{label} 仍泄露撤权前实测输出行数"
+                    assert payload["nodes_executed"] is False
+                    for st in payload["steps"]:
+                        assert st["decision_rationale"] is None, (
+                            f"{label} step {st['step_no']} 未隐藏 decision_rationale"
+                        )
+                        assert st["execution_summary"] is None
+                    for finding in payload["findings"]:
+                        assert finding["category"] != "statistical_finding"
+                        assert finding["scope_summary"] is None
+                        assert finding["execution_verified"] is False
+
+                # 检查 GET proactive-insights 历史回读：同样不得泄露已撤权区域名、均价、行数或 scope_summary
+                pro_after = client.get(
+                    f"/api/v1/tenant/analysis/canvases/{cv_id}/proactive-insights", headers=member_hdr
+                )
+                assert pro_after.status_code == 200, pro_after.text
+                pro_after_body = pro_after.json()
+                pro_after_dump = json.dumps(pro_after_body, ensure_ascii=False)
+                assert "华南" not in pro_after_dump
+                assert "华北" not in pro_after_dump
+                assert "19.2" not in pro_after_dump
+                assert "输入 " not in pro_after_dump
+                assert "输出 3 行" not in pro_after_dump
+                for finding in pro_after_body["findings"]:
+                    assert finding["category"] != "statistical_finding"
+                    assert finding["scope_summary"] is None
+                    assert finding["execution_verified"] is False
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
+
+
+def test_q2_03_blocker3_canvas_version_upgrade_and_working_plan_source_binding(
+    platform_admin_url: str,
+) -> None:
+    """阻塞 3 回归（先红后绿）：
+    1. 画布从 v1（数据集 A）升级为 v2（数据集 B）后，旧任务调用 step / resume
+       必须返回 409 autonomous_canvas_version_stale；
+    2. 即使正式画布已切到 v2（数据集 B），对旧任务的 GET 回读与授权指纹仍绑定实际工作副本来源（数据集 A）：
+       收窄数据集 A 行级策略后，旧任务历史实测结果必须立即脱敏，即使数据集 B 仍为 ALL_ROWS；
+    3. 任务推进期间画布并发升版（Phase 1 -> Phase 3），Phase 3 必须以 409 autonomous_canvas_version_stale 拒绝落盘。
+    """
+    enc_key = generate_encryption_key()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+        sample = asyncio.run(build_golden_sample(p_url))
+        try:
+            tenant_a = sample.tenants["A"]
+            member = sample.accounts["李华"]
+            member_emp_uuid = member.employee_ids_by_tenant["A"]
+            t_db_url = asyncio.run(_tenant_db_url(p_url, tenant_a.tenant_id))
+            _grant_tenant_role(
+                t_db_url,
+                employee_id=member_emp_uuid,
+                department_id=tenant_a.departments["sales_1"],
+                permission_codes=[
+                    AI_ASSISTANT_USE,
+                    ANALYSIS_DATASET_READ,
+                    ANALYSIS_CANVAS_READ,
+                    ANALYSIS_CANVAS_EXECUTE,
+                ],
+            )
+            settings = _make_test_settings(p_url, enc_key)
+            app = create_app(settings=settings)
+            with TestClient(app, base_url="https://testserver") as client:
+                admin_hdr = _headers(
+                    _login_tenant(client, username=tenant_a.initial_admin_username, tenant_id=tenant_a.tenant_id)
+                )
+                admin_emp_id = str(
+                    client.get("/api/v1/session/me", headers=admin_hdr).json()["employee"]["employee_id"]
+                )
+                member_hdr = _headers(_login_tenant(client, username=member.username, tenant_id=tenant_a.tenant_id))
+                member_emp_id = str(member_emp_uuid)
+
+                model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
+                set_tenant_model_tier_grants(client, admin_hdr, {model_id: "summary"})
+
+                proj_id = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/projects",
+                        headers=admin_hdr,
+                        json={
+                            "name": "阻塞3画布版本绑定项目",
+                            "members": [{"grantee_type": "employee", "grantee_id": member_emp_id, "role": "analyst"}],
+                        },
+                    ).json()["id"]
+                )
+
+                def _create_ds(name: str, drop_region: str) -> str:
+                    r = client.post(
+                        "/api/v1/tenant/analysis/datasets/file",
+                        headers=admin_hdr,
+                        json={
+                            "name": name,
+                            "project_id": proj_id,
+                            "original_filename": f"{name}.csv",
+                            "batch_label": "首批",
+                            "xlsx": base64.b64encode(
+                                _build_regional_price_csv(drop_region=drop_region).encode()
+                            ).decode("ascii"),
+                            "sheet": "CSV",
+                            "file_format": "csv",
+                            "selected_columns": [
+                                {"index": 1, "name": "region", "kind": "dimension"},
+                                {"index": 2, "name": "period", "kind": "dimension"},
+                                {"index": 3, "name": "store_id", "kind": "dimension"},
+                                {"index": 4, "name": "price", "kind": "measure"},
+                            ],
+                        },
+                    )
+                    assert r.status_code == 200, r.text
+                    return str(r.json()["id"])
+
+                ds_a_id = _create_ds("数据集A", "华东")
+                ds_b_id = _create_ds("数据集B", "华南")
+
+                def _set_ds_policy(
+                    ds_id: str, mode: str, values: list[str] | None = None, tier: str = "summary"
+                ) -> None:
+                    ds_items = client.get(
+                        "/api/v1/tenant/analysis/datasets", headers=admin_hdr, params={"project_id": proj_id}
+                    ).json()["items"]
+                    cur_ver = next(int(x["version"]) for x in ds_items if str(x["id"]) == ds_id)
+                    mem_pol: dict[str, Any] = {
+                        "project_id": proj_id,
+                        "grantee_type": "employee",
+                        "grantee_id": member_emp_id,
+                        "effect": "allow",
+                        "row_scope_mode": mode,
+                        "allowed_operations": ["read", "run"],
+                        "model_access_level": tier,
+                    }
+                    if values is not None:
+                        mem_pol["row_scope_config"] = {"column": "region", "values": values}
+                    resp = client.put(
+                        f"/api/v1/tenant/analysis/datasets/{ds_id}/policies",
+                        headers=admin_hdr,
+                        json={
+                            "version": cur_ver,
+                            "policies": [
+                                {
+                                    "project_id": proj_id,
+                                    "grantee_type": "employee",
+                                    "grantee_id": admin_emp_id,
+                                    "effect": "allow",
+                                    "row_scope_mode": "all_rows",
+                                    "allowed_operations": ["read", "run", "edit"],
+                                    "model_access_level": "summary",
+                                },
+                                mem_pol,
+                            ],
+                        },
+                    )
+                    assert resp.status_code == 200, resp.text
+
+                _set_ds_policy(ds_a_id, "all_rows", tier="summary")
+                _set_ds_policy(ds_b_id, "all_rows", tier="summary")
+
+                cv_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_hdr,
+                    json={
+                        "name": "阻塞3画布",
+                        "project_id": proj_id,
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_a_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert cv_r.status_code == 200, cv_r.text
+                cv_id = str(cv_r.json()["id"])
+
+                model_calls = 0
+                midflight_upgrade: list[Callable[[], None] | None] = [None]
+
+                def _decide(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    nonlocal model_calls
+                    model_calls += 1
+                    ctx_obj = _extract_autonomous_ctx_and_assert_clean_egress(messages, info)
+                    if midflight_upgrade[0] is not None:
+                        fn = midflight_upgrade[0]
+                        midflight_upgrade[0] = None
+                        fn()
+                    src = ctx_obj["sources"][0]
+                    dim = next(c for c, r in src["columns"].items() if r == "dimension")
+                    meas = next(c for c, r in src["columns"].items() if r == "measure")
+                    return {
+                        "action_kind": "add_summary",
+                        "source_node": src["root"],
+                        "group_by": [dim],
+                        "measure_columns": [meas],
+                        "agg_op": "avg",
+                        "rationale": f"按 {dim} 汇总 {meas}。",
+                    }
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_decide), None)
+
+                t_v1 = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=member_hdr,
+                        json={"canvas_id": cv_id, "goal": "按 region 分析 price 均价", "max_steps": 4},
+                    ).json()["id"]
+                )
+                s1 = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{t_v1}/step", headers=member_hdr, json={})
+                assert s1.status_code == 200, s1.text
+                assert s1.json()["steps"][0]["nodes_executed"] is True
+                assert "华南" in json.dumps(s1.json(), ensure_ascii=False)
+
+                # 管理员把正式画布从 v1（数据集 A）升级为 v2（数据集 B）
+                upd_v2 = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_hdr,
+                    json={
+                        "id": cv_id,
+                        "version": 1,
+                        "name": "阻塞3画布",
+                        "project_id": proj_id,
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "src",
+                                    "type": "dataset",
+                                    "config_version": 1,
+                                    "config": {"dataset_id": ds_b_id},
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert upd_v2.status_code == 200, upd_v2.text
+                assert int(upd_v2.json()["version"]) == 2
+
+                # 3A：旧任务调用 step 必须被 409 autonomous_canvas_version_stale 拦截，且零模型调用
+                calls_before = model_calls
+                stale_step = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{t_v1}/step", headers=member_hdr, json={}
+                )
+                assert stale_step.status_code == 409, stale_step.text
+                assert stale_step.json()["detail"]["reason"] == "autonomous_canvas_version_stale"
+                assert model_calls == calls_before
+
+                # 暂停后尝试 resume 也必须返回 409 autonomous_canvas_version_stale
+                pause_r = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{t_v1}/pause", headers=member_hdr)
+                assert pause_r.status_code == 200, pause_r.text
+                stale_resume = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{t_v1}/resume", headers=member_hdr
+                )
+                assert stale_resume.status_code == 409, stale_resume.text
+                assert stale_resume.json()["detail"]["reason"] == "autonomous_canvas_version_stale"
+
+                # 3B：正式画布已是 v2（数据集 B 仍为 ALL_ROWS），此时收窄工作副本来源数据集 A 为仅限「华东」
+                # -> 回读旧任务 t_v1 必须按数据集 A 脱敏，不得泄露「华南」「华北」
+                _set_ds_policy(ds_a_id, "business_key", ["华东"], tier="summary")
+                get_v1 = client.get(f"/api/v1/tenant/analysis/autonomous/tasks/{t_v1}", headers=member_hdr)
+                assert get_v1.status_code == 200, get_v1.text
+                v1_dump = json.dumps(get_v1.json(), ensure_ascii=False)
+                assert "华南" not in v1_dump
+                assert "华北" not in v1_dump
+                assert get_v1.json()["steps"][0]["nodes_executed"] is False
+
+                # 3C：在 v2 新任务推进期间并发将正式画布升为 v3 ->
+                # Phase 3 必须以 409 autonomous_canvas_version_stale 拒绝落盘
+                t_v2 = str(
+                    client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=member_hdr,
+                        json={"canvas_id": cv_id, "goal": "按 region 分析 price 均价", "max_steps": 3},
+                    ).json()["id"]
+                )
+
+                def _upgrade_to_v3() -> None:
+                    r_v3 = client.post(
+                        "/api/v1/tenant/analysis/canvases",
+                        headers=admin_hdr,
+                        json={
+                            "id": cv_id,
+                            "version": 2,
+                            "name": "阻塞3画布-v3",
+                            "project_id": proj_id,
+                            "definition": {
+                                "schema_version": 2,
+                                "nodes": [
+                                    {
+                                        "id": "src",
+                                        "type": "dataset",
+                                        "config_version": 1,
+                                        "config": {"dataset_id": ds_b_id},
+                                    }
+                                ],
+                                "edges": [],
+                            },
+                        },
+                    )
+                    assert r_v3.status_code == 200, r_v3.text
+
+                midflight_upgrade[0] = _upgrade_to_v3
+                s_mid = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{t_v2}/step", headers=member_hdr, json={}
+                )
+                assert s_mid.status_code == 409, s_mid.text
+                assert s_mid.json()["detail"]["reason"] == "autonomous_canvas_version_stale"
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
