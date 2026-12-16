@@ -784,7 +784,7 @@ async def release_all_dataset_file_batches(
     return released
 
 
-async def load_file_dataset_frame(
+async def resolve_file_dataset_parquet_sources(
     ctx: TenantContext,
     db: AsyncSession,
     *,
@@ -792,13 +792,9 @@ async def load_file_dataset_frame(
     binding: dto.FileBinding,
     settings: Settings,
     max_rows: int,
-    structure_only: bool = False,
-) -> pl.DataFrame:
-    """从租户隔离存储按批次序号读取全部活跃 Parquet 批次，核验 SHA-256 并按规范列序合并。"""
+) -> tuple[tuple[Path, ...], pl.Schema, int]:
+    """流式校验活跃批次 Parquet 文件的绑定关系与 SHA-256，核验列结构与总行数上限后返回受控只读路径。"""
     schema = pl.Schema({k: pl.Float64 if v == "measure" else pl.String for k, v in binding.columns.items()})
-    if structure_only:
-        return pl.DataFrame(schema=schema)
-
     batches = (
         await db.scalars(
             sa.select(AnalysisFileBatch)
@@ -812,12 +808,12 @@ async def load_file_dataset_frame(
     if not batches:
         raise AppError(ErrorCode.VALIDATION_FAILED, "文件数据集缺少可用活跃批次")
 
-    frames: list[pl.DataFrame] = []
-    total_rows = 0
     canonical_cols = list(binding.columns)
+    verified_paths: list[Path] = []
+    total_rows = 0
 
     for batch in batches:
-        raw_parquet = await files_service.read_bound_file_bytes(
+        verified = await files_service.verify_and_resolve_bound_file_path(
             db,
             tenant_id=ctx.tenant_id,
             file_id=batch.stored_file_id,
@@ -825,15 +821,74 @@ async def load_file_dataset_frame(
             object_id=str(batch.id),
             storage_root=settings.file_storage_root,
         )
-
         try:
-            part = pl.read_parquet(io.BytesIO(raw_parquet))
+            lf = pl.scan_parquet(verified.path)
+            part_schema = lf.collect_schema()
+            if any(col not in part_schema for col in canonical_cols):
+                raise AppError(ErrorCode.INTERNAL_ERROR, "文件数据集批次列结构与定义不一致")
+            part_rows = int(lf.select(pl.len()).collect().item())
+        except AppError:
+            raise
         except pl.exceptions.PolarsError as exc:
             raise AppError(ErrorCode.INTERNAL_ERROR, "文件数据集批次数据格式损坏") from exc
 
-        total_rows += part.height
+        total_rows += part_rows
         if total_rows > max_rows:
             raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析输入超过行数上限")
-        frames.append(part.select(canonical_cols).cast(schema))
+        verified_paths.append(verified.path)
 
-    return pl.concat(frames, how="vertical") if len(frames) > 1 else frames[0]
+    return tuple(verified_paths), schema, total_rows
+
+
+async def scan_file_dataset_lazy(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    dataset_id: UUID,
+    binding: dto.FileBinding,
+    settings: Settings,
+    max_rows: int,
+    structure_only: bool = False,
+) -> pl.LazyFrame:
+    """以 Polars LazyFrame 惰性扫描持久化文件数据集的全部活跃 Parquet 批次（不整表物化入内存）。"""
+    schema = pl.Schema({k: pl.Float64 if v == "measure" else pl.String for k, v in binding.columns.items()})
+    if structure_only:
+        return pl.DataFrame(schema=schema).lazy()
+
+    paths, canonical_schema, _ = await resolve_file_dataset_parquet_sources(
+        ctx,
+        db,
+        dataset_id=dataset_id,
+        binding=binding,
+        settings=settings,
+        max_rows=max_rows,
+    )
+    canonical_cols = list(binding.columns)
+    scans = [pl.scan_parquet(p).select(canonical_cols).cast(canonical_schema) for p in paths]
+    return pl.concat(scans, how="vertical") if len(scans) > 1 else scans[0]
+
+
+async def load_file_dataset_frame(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    dataset_id: UUID,
+    binding: dto.FileBinding,
+    settings: Settings,
+    max_rows: int,
+    structure_only: bool = False,
+) -> pl.DataFrame:
+    """从租户隔离存储按批次序号流式校验 SHA-256 并以流式惰性扫描读入规范 DataFrame。"""
+    lazy = await scan_file_dataset_lazy(
+        ctx,
+        db,
+        dataset_id=dataset_id,
+        binding=binding,
+        settings=settings,
+        max_rows=max_rows,
+        structure_only=structure_only,
+    )
+    try:
+        return lazy.collect(engine="streaming")
+    except pl.exceptions.PolarsError as exc:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "文件数据集批次数据格式损坏") from exc

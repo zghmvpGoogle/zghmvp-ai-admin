@@ -109,6 +109,18 @@ INLINE_IMAGE_EXTENSIONS: Final[frozenset[str]] = frozenset({"jpg", "jpeg", "png"
 
 
 @dataclass(frozen=True, slots=True)
+class VerifiedBoundFile:
+    """经过流式 SHA-256 与非符号链接校验的已绑定租户存储文件句柄元信息。"""
+
+    file_id: UUID
+    path: Path
+    sha256: str
+    size_bytes: int
+    device: int
+    inode: int
+
+
+@dataclass(frozen=True, slots=True)
 class StorageCalibrationResult:
     """存储用量校准结果。"""
 
@@ -560,6 +572,72 @@ async def get_file_sizes_by_ids(
         await tenant_session.execute(select(StoredFile.id, StoredFile.size_bytes).where(StoredFile.id.in_(unique_ids)))
     ).all()
     return {file_id: int(size_bytes) for file_id, size_bytes in rows}
+
+
+# 不注册为 AI 工具：流式分块校验已绑定文件的 SHA-256 并返回受控只读路径，供外存/惰性 Parquet 扫描调用。
+async def verify_and_resolve_bound_file_path(
+    tenant_session: AsyncSession,
+    *,
+    tenant_id: UUID,
+    file_id: UUID,
+    object_type: str,
+    object_id: str,
+    storage_root: Path,
+    expected_sha256: str | None = None,
+) -> VerifiedBoundFile:
+    """按租户命名空间流式分块核验已绑定文件的 SHA-256（恒定内存占用，不整文件载入内存）并返回非符号链接路径。"""
+    import os
+
+    sf = await tenant_session.get(StoredFile, file_id)
+    if (
+        sf is None
+        or sf.status != FileStatus.BOUND.value
+        or sf.bound_object_type != object_type
+        or sf.bound_object_id != object_id
+    ):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定文件存储状态异常")
+    namespace = StorageNamespace.tenant(tenant_id)
+    resolved_path = resolve_storage_path(storage_root, namespace, sf.storage_key, file_id=sf.id)
+    hasher = hashlib.sha256()
+    total_size = 0
+    try:
+        with open_file_nofollow(storage_root, namespace, sf.storage_key, file_id=sf.id) as handle:
+            st = os.fstat(handle.fileno())
+            while True:
+                chunk = handle.read(1024 * 1024)
+                if not chunk:
+                    break
+                hasher.update(chunk)
+                total_size += len(chunk)
+    except OSError:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件不可读，请联系管理员") from None
+
+    digest = hasher.hexdigest()
+    if not hmac.compare_digest(digest, sf.sha256):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件完整性校验失败")
+    if expected_sha256 is not None and not hmac.compare_digest(digest, expected_sha256):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件完整性校验失败")
+
+    # 二次核验路径未被符号链接或外部替换（防 TOCTOU）
+    try:
+        after_st = os.lstat(resolved_path)
+    except OSError:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件不可读，请联系管理员") from None
+    if resolved_path.is_symlink() or (after_st.st_dev, after_st.st_ino, after_st.st_size) != (
+        st.st_dev,
+        st.st_ino,
+        total_size,
+    ):
+        raise AppError(ErrorCode.INTERNAL_ERROR, "绑定存储文件在校验期间发生变更")
+
+    return VerifiedBoundFile(
+        file_id=sf.id,
+        path=resolved_path,
+        sha256=digest,
+        size_bytes=total_size,
+        device=st.st_dev,
+        inode=st.st_ino,
+    )
 
 
 # 不注册为 AI 工具：读取已绑定对象原始字节仅供持久文件数据集等受控业务服务内部调用。

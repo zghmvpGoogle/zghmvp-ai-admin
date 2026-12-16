@@ -1088,22 +1088,23 @@ def _or_exprs(exprs: Sequence[pl.Expr]) -> pl.Expr:
     return combined
 
 
-def apply_dataset_row_and_field_policy(
-    frame: pl.DataFrame,
+def apply_dataset_row_and_field_policy_lazy(
+    lazy: pl.LazyFrame,
     access: EffectiveDatasetAccess,
     *,
     allowed_department_ids: frozenset[str] | None = None,
     department_id_column: str | None = None,
     preserve_internal_columns: Iterable[str] = (),
-) -> pl.DataFrame:
-    """使用纯 Polars 向量化表达式执行行级范围裁剪与逐行绑定字段级 hide/mask 策略（严禁跨授权拉宽字段）。"""
+) -> pl.LazyFrame:
+    """在 Polars LazyFrame 上向量化构建行级范围裁剪与逐行绑定字段级 hide/mask 策略（零物化，供外存/流式执行）。"""
     if not access.allowed:
         raise ValueError(f"数据集访问被拒绝：{access.denied_reason or 'denied'}")
     if access.row_scope_mode is DatasetRowScopeMode.NONE:
         raise ValueError("未知行级范围，拒绝读取")
 
-    available = set(frame.columns)
-    lazy = frame.lazy()
+    schema = lazy.collect_schema()
+    columns = list(schema.names())
+    available = set(columns)
     dept_col = access.department_column or department_id_column
     grants = access.effective_grants
     if not grants:
@@ -1137,7 +1138,7 @@ def apply_dataset_row_and_field_policy(
     protected_internals = set(preserve_internal_columns)
     col_exprs: list[pl.Expr] = []
     hide_cols: list[str] = []
-    for col in frame.columns:
+    for col in columns:
         if col in protected_internals:
             continue
         col_levels = [g.field_levels.get(col, FieldPolicyLevel.PLAIN) for g in grants]
@@ -1148,7 +1149,7 @@ def apply_dataset_row_and_field_policy(
         if distinct == {FieldPolicyLevel.PLAIN}:
             continue
         if distinct == {FieldPolicyLevel.MASK}:
-            col_exprs.append(_mask_column_expr(col, frame.schema[col]))
+            col_exprs.append(_mask_column_expr(col, schema[col]))
             continue
 
         plain_exprs = [grant_exprs[i] for i, lvl in enumerate(col_levels) if lvl is FieldPolicyLevel.PLAIN]
@@ -1156,15 +1157,12 @@ def apply_dataset_row_and_field_policy(
         if plain_exprs and not mask_exprs_for_col:
             # 部分行明文、部分行隐藏：保留原始数值/文本类型，隐藏行严格置空（null），杜绝跨区泄露原值
             col_exprs.append(
-                pl.when(_or_exprs(plain_exprs))
-                .then(pl.col(col))
-                .otherwise(pl.lit(None, dtype=frame.schema[col]))
-                .alias(col)
+                pl.when(_or_exprs(plain_exprs)).then(pl.col(col)).otherwise(pl.lit(None, dtype=schema[col])).alias(col)
             )
         elif mask_exprs_for_col and not plain_exprs:
             col_exprs.append(
                 pl.when(_or_exprs(mask_exprs_for_col))
-                .then(_mask_column_expr(col, frame.schema[col]))
+                .then(_mask_column_expr(col, schema[col]))
                 .otherwise(pl.lit(None, dtype=pl.String))
                 .alias(col)
             )
@@ -1174,7 +1172,7 @@ def apply_dataset_row_and_field_policy(
                 pl.when(_or_exprs(plain_exprs))
                 .then(pl.col(col).cast(pl.String))
                 .when(_or_exprs(mask_exprs_for_col))
-                .then(_mask_column_expr(col, frame.schema[col]))
+                .then(_mask_column_expr(col, schema[col]))
                 .otherwise(pl.lit(None, dtype=pl.String))
                 .alias(col)
             )
@@ -1184,7 +1182,25 @@ def apply_dataset_row_and_field_policy(
     if hide_cols:
         lazy = lazy.drop(hide_cols)
 
-    return lazy.collect()
+    return lazy
+
+
+def apply_dataset_row_and_field_policy(
+    frame: pl.DataFrame,
+    access: EffectiveDatasetAccess,
+    *,
+    allowed_department_ids: frozenset[str] | None = None,
+    department_id_column: str | None = None,
+    preserve_internal_columns: Iterable[str] = (),
+) -> pl.DataFrame:
+    """使用纯 Polars 向量化表达式执行行级范围裁剪与逐行绑定字段级 hide/mask 策略（严禁跨授权拉宽字段）。"""
+    return apply_dataset_row_and_field_policy_lazy(
+        frame.lazy(),
+        access,
+        allowed_department_ids=allowed_department_ids,
+        department_id_column=department_id_column,
+        preserve_internal_columns=preserve_internal_columns,
+    ).collect()
 
 
 async def expand_department_member_employee_ids(
@@ -1230,6 +1246,7 @@ __all__ = [
     "RowScopeFilterGroup",
     "access_covers_baseline",
     "apply_dataset_row_and_field_policy",
+    "apply_dataset_row_and_field_policy_lazy",
     "evaluate_dataset_access",
     "evaluate_policies_in_memory",
     "evaluate_project_access",
