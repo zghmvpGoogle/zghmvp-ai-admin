@@ -149,7 +149,7 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
         data: {
           primary_model_id: realModelId,
           backup_model_id: null,
-          prompt_version: 'v3',
+          prompt_version: 'v4',
           expected_version: 0,
         },
       })

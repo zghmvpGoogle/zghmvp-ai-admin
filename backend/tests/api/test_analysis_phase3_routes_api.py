@@ -55,8 +55,10 @@ def _build_phase3_autonomous_model_builder() -> InnerModelBuilder:
         for msg in reversed(messages):
             for part in getattr(msg, "parts", ()):
                 content = getattr(part, "content", None)
-                if isinstance(content, str) and content.startswith('{"kind":"autonomous_decision"'):
-                    raw_ctx = json.loads(content)
+                if isinstance(content, str) and content.startswith('[{"source":"autonomous_context"'):
+                    fragments = json.loads(content)
+                    if isinstance(fragments, list) and fragments and isinstance(fragments[0], dict):
+                        raw_ctx = fragments[0]
                     break
         requested = raw_ctx.get("requested_action")
         mode = raw_ctx.get("mode")

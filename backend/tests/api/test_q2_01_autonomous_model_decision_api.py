@@ -1,8 +1,9 @@
 """Q2-01（#376）首个纵向切片 TDD 验收测试：自主探索与主动洞察接入真实核准模型网关自主决策。
 
 严格使用真实 PG18 + FastAPI TestClient + app.state.ai_inner_model_builder 注入 FunctionModel，
-验证完整生产路径（路由解析 -> GatewayModel -> 额度预留结算 -> AiModelCall 计量 -> AI_ANALYSIS_EGRESS 审计 ->
-受控 Plan 校验 -> 隔离工作副本），禁止真实外发与跳过安全门禁。
+验证完整生产路径（路由解析 -> 版本化受锁 v4 提示词 -> 批准代号 D/N/F/M/V 白名单外发 -> GatewayModel ->
+额度预留结算 -> AiModelCall 计量 -> AI_ANALYSIS_EGRESS 审计 -> 受控 Plan 校验 -> 隔离工作副本），
+禁止真实外发与跳过安全门禁。
 """
 
 from __future__ import annotations
@@ -24,9 +25,11 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 from sqlalchemy.engine import make_url
 
+from app.ai.prompts import get_prompt_version
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.ai_enums import AiModelCallOutcome, AiScene
+from app.db.platform.ai import AiPlatformSceneRoute
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.ai import AiModelCall
 from app.db.tenant.analysis import (
@@ -92,6 +95,19 @@ def _make_structured_function_model(
     return FunctionModel(_responder)
 
 
+def _extract_system_and_user_texts(messages: list[ModelMessage]) -> tuple[str, str]:
+    sys_text = ""
+    user_text = ""
+    for msg in messages:
+        for part in getattr(msg, "parts", ()):
+            kind = getattr(part, "part_kind", "")
+            if kind == "system-prompt":
+                sys_text = str(getattr(part, "content", ""))
+            elif kind == "user-prompt":
+                user_text = str(getattr(part, "content", ""))
+    return sys_text, user_text
+
+
 def _build_market_csv() -> str:
     return (
         "collect_id,region,brand,month,price\n"
@@ -127,6 +143,20 @@ async def _fetch_model_calls_and_egress_audits(
             return calls, audits
     finally:
         await pool.dispose_all()
+        await engine.dispose()
+
+
+async def _set_analysis_chat_prompt_version(platform_url: str, version: str) -> None:
+    engine = create_platform_engine(platform_url)
+    factory = create_platform_session_factory(engine)
+    try:
+        async with factory() as ps, ps.begin():
+            await ps.execute(
+                sa.update(AiPlatformSceneRoute)
+                .where(AiPlatformSceneRoute.scene == AiScene.ANALYSIS_CHAT)
+                .values(prompt_version=version)
+            )
+    finally:
         await engine.dispose()
 
 
@@ -215,7 +245,7 @@ async def _insert_legacy_pre_q2_01_task(
 def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_sequence(
     platform_admin_url: str,
 ) -> None:
-    """核心纵向切片验收：不指定 action_kind 时，自主探索真正经核准模型网关决策不同动作并落盘真实计量与审计。"""
+    """核心纵向切片验收：批准代号外发 + 版本化 v4 提示词 + 不同模型同目标决策不同分支 + 存量旧任务共存。"""
     enc_key = generate_encryption_key()
     with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
         sample = asyncio.run(build_golden_sample(p_url))
@@ -238,12 +268,14 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 )
                 hdr = _headers(tok)
 
-                # 准备持久化市场采集文件集与基线画布
+                # 准备带敏感识别名称的持久化市场采集文件集与含业务别名 label 的基线画布
+                secret_dataset_name = "绝密市场门店采价原表"
+                secret_node_alias = "华东VIP客户绝密别名节点"
                 ds_resp = client.post(
                     "/api/v1/tenant/analysis/datasets/file",
                     headers=hdr,
                     json={
-                        "name": "Q2-01 市场门店采集表",
+                        "name": secret_dataset_name,
                         "original_filename": "q2_01_market.csv",
                         "batch_label": "首批",
                         "xlsx": base64.b64encode(_build_market_csv().encode("utf-8")).decode("ascii"),
@@ -272,6 +304,7 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                                 {
                                     "id": "src",
                                     "type": "dataset",
+                                    "label": secret_node_alias,
                                     "config_version": 1,
                                     "config": {"dataset_id": dataset_id},
                                 }
@@ -284,54 +317,97 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 canvas_id = canvas_resp.json()["id"]
                 before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
 
-                # 配置真实 analysis_chat 路由并授权该模型访问 summary 档位
+                # 配置真实 analysis_chat 路由（默认 v4）并授权该模型访问 summary 档位
                 real_model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
                 set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
 
-                # 场景 1：Model A 在未传 action_kind 时首步直接决定 add_deduplicate（而非固定序列的 profile_schema），
-                # 第二步决定 add_summary（按 brand 求 price 均值），第三步决定 complete。
-                captured_outbound_payloads: list[dict[str, Any]] = []
-                model_a_decisions = iter(
-                    [
-                        {
-                            "action_kind": "add_deduplicate",
-                            "source_node_id": "src",
-                            "dedup_keys": ["collect_id"],
-                            "rationale": "检测到存在采集编号列 collect_id，应先按采集编号去重消除重复上报。",
-                        },
-                        {
-                            "action_kind": "add_summary",
-                            "group_by": ["brand"],
-                            "measure_columns": ["price"],
-                            "agg_op": "avg",
-                            "rationale": "去重后按品牌 brand 计算平均价格 price，对比各品牌均价口径。",
-                        },
-                        {
-                            "action_kind": "complete",
-                            "rationale": "去重与按品牌均价汇总分支已构建完整，可交由分析师核查并应用至个人草稿。",
-                        },
-                    ]
+                v4_instructions = get_prompt_version(AiScene.ANALYSIS_CHAT, "v4").instructions
+                forbidden_wire_tokens = (
+                    secret_dataset_name,
+                    secret_node_alias,
+                    "src",
+                    "auto_dedup",
+                    "auto_agg",
+                    "collect_id",
+                    "region",
+                    "brand",
+                    "month",
+                    "price",
+                    "华东",
+                    "华南",
+                    "BrandA",
+                    "BrandB",
+                    "R1",
+                    "R2",
+                    "R3",
+                    "已在工作副本配置",
+                    "排查采集去重",
                 )
 
-                def _decide_a(messages: list[ModelMessage], _info: AgentInfo) -> dict[str, Any]:
-                    # 校验发往模型的消息严格为受控 JSON 且不含原始业务行值（如 R1 / R2 / R3）
-                    user_text = ""
-                    for msg in messages:
-                        for part in getattr(msg, "parts", ()):
-                            if getattr(part, "part_kind", "") == "user-prompt":
-                                user_text = str(getattr(part, "content", ""))
-                    assert "R1" not in user_text
-                    assert "R2" not in user_text
-                    assert "BrandA" not in user_text
-                    captured_outbound_payloads.append(json.loads(user_text))
-                    return next(model_a_decisions)
+                # 场景 1：Model A 仅收到批准代号上下文（D1/N1/F1..F5/V1），仅凭字段角色与受控意图输出批准代号决策：
+                # 第 1 步 add_deduplicate -> 第 2 步 add_summary（brand/price 对应 F 代号, avg）-> 第 3 步 complete
+                captured_outbound_payloads: list[dict[str, Any]] = []
+
+                def _assert_clean_egress(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    sys_text, user_text = _extract_system_and_user_texts(messages)
+                    assert sys_text == v4_instructions
+                    wire_dump = repr((sys_text, user_text, info.function_tools, info.output_tools, info.model_settings))
+                    for forbidden in forbidden_wire_tokens:
+                        assert forbidden not in wire_dump, f"外发负载泄露敏感词: {forbidden}"
+                    parsed_fragments = json.loads(user_text)
+                    assert isinstance(parsed_fragments, list)
+                    assert len(parsed_fragments) == 1
+                    ctx_obj = parsed_fragments[0]
+                    assert ctx_obj["source"] == "autonomous_context"
+                    assert ctx_obj["sources"][0]["code"] == "D1"
+                    assert ctx_obj["sources"][0]["root"] == "N1"
+                    cols: dict[str, str] = ctx_obj["sources"][0]["columns"]
+                    assert sorted(cols.values()) == sorted(
+                        ["key_dimension", "dimension", "dimension", "time_dimension", "measure"]
+                    )
+                    flt_hint = ctx_obj["hinted_filter"]
+                    assert flt_hint is not None
+                    assert flt_hint["op"] == "eq"
+                    assert flt_hint["value_code"] == "V1"
+                    assert cols[flt_hint["field"]] == "dimension"
+                    return ctx_obj
+
+                def _decide_a(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    ctx_obj = _assert_clean_egress(messages, info)
+                    captured_outbound_payloads.append(ctx_obj)
+                    cols: dict[str, str] = ctx_obj["sources"][0]["columns"]
+                    root_code: str = ctx_obj["sources"][0]["root"]
+                    key_col = next(code for code, role in cols.items() if role == "key_dimension")
+                    flt_field: str = ctx_obj["hinted_filter"]["field"]
+                    group_col = next(d for d in ctx_obj["hinted_dimensions"] if d != flt_field)
+                    measure_col: str = ctx_obj["hinted_measures"][0]
+                    step_idx = len(captured_outbound_payloads)
+                    if step_idx == 1:
+                        return {
+                            "action_kind": "add_deduplicate",
+                            "source_node": root_code,
+                            "dedup_keys": [key_col],
+                            "rationale": f"检测到关键编号列 {key_col}，应先按 {key_col} 去重消除重复上报。",
+                        }
+                    if step_idx == 2:
+                        return {
+                            "action_kind": "add_summary",
+                            "group_by": [group_col],
+                            "measure_columns": [measure_col],
+                            "agg_op": "avg",
+                            "rationale": f"去重后按 {group_col} 计算 {measure_col} 均值，对比不同分组均价口径。",
+                        }
+                    return {
+                        "action_kind": "complete",
+                        "rationale": "去重与分组均价汇总分支已构建完整，可交由分析师核查并应用至个人草稿。",
+                    }
 
                 app.state.ai_inner_model_builder = lambda _target, _timeout: (
                     _make_structured_function_model(_decide_a),
                     None,
                 )
 
-                shared_goal = "排查市场采价均价与区域波动特征"
+                shared_goal = "聚焦 region=华东 排查采集去重与按 brand 求 price 均价波动"
                 start_a = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
                     headers=hdr,
@@ -340,7 +416,7 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 assert start_a.status_code == 200, start_a.text
                 task_a_id = start_a.json()["id"]
 
-                # 第 1 步（不指定 action_kind）：必须由模型自主选择 add_deduplicate，绝非固定 profile_schema
+                # 第 1 步（不指定 action_kind）：模型自主选择 add_deduplicate（F1 -> collect_id）
                 s1 = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{task_a_id}/step",
                     headers=hdr,
@@ -352,13 +428,14 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 assert step1["decision_source"] == "model"
                 assert step1["model_id"] == str(real_model_id)
                 assert step1["model_name"]
+                # 服务端本地渲染后对已授权用户展示真实列名 collect_id（但网关外发从未含 collect_id）
                 assert "collect_id" in (step1["decision_rationale"] or "")
                 assert step1["ai_run_id"] is not None
                 dedup_nodes = [n for n in s1.json()["working_plan_json"]["nodes"] if n["type"] == "deduplicate"]
                 assert len(dedup_nodes) == 1
                 assert dedup_nodes[0]["config"]["keys"] == ["collect_id"]
 
-                # 第 2 步：模型自主选择 add_summary 并自动接在去重节点之后
+                # 第 2 步：模型自主选择 add_summary 并自动接在去重节点之后（且第 2 步外发仍不含第 1 步摘要/节点 ID）
                 s2 = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{task_a_id}/step",
                     headers=hdr,
@@ -367,6 +444,9 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 assert s2.status_code == 200, s2.text
                 step2 = s2.json()["steps"][-1]
                 assert step2["action_kind"] == "add_summary"
+                assert captured_outbound_payloads[1]["completed_steps"] == [
+                    {"step_no": 1, "action_kind": "add_deduplicate", "added_node": "N2"}
+                ]
                 agg_nodes = [n for n in s2.json()["working_plan_json"]["nodes"] if n["type"] == "aggregate"]
                 assert len(agg_nodes) == 1
                 assert agg_nodes[0]["config"]["groups"] == ["brand"]
@@ -385,16 +465,21 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 assert s3.json()["steps"][-1]["action_kind"] == "complete"
                 assert len(s3.json()["working_plan_json"]["nodes"]) == len(s2.json()["working_plan_json"]["nodes"])
 
-                # 场景 2：同一基线画布、完全相同的 goal 下换 Model B，首步自主决定 add_filter（region == 华东），
-                # 严格证明分支行为由核准模型决定而非固定序列或目标关键词匹配。
-                def _decide_b(_messages: list[ModelMessage], _info: AgentInfo) -> dict[str, Any]:
+                # 场景 2：同一基线画布、完全相同的 shared_goal 下换 Model B，首步自主决定 add_filter（F2 eq V1），
+                # 服务端将 V1 本地还原为 "华东"（"华东" 从未离开服务端），证明分支完全由核准模型决定。
+                def _decide_b(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    ctx_obj = _assert_clean_egress(messages, info)
+                    root_code: str = ctx_obj["sources"][0]["root"]
+                    flt_hint = ctx_obj["hinted_filter"]
+                    flt_col: str = flt_hint["field"]
+                    flt_val_code: str = flt_hint["value_code"]
                     return {
                         "action_kind": "add_filter",
-                        "source_node_id": "src",
-                        "filter_column": "region",
-                        "filter_op": "eq",
-                        "filter_value": "华东",
-                        "rationale": "聚焦华东区域价格异常波动，先筛选 region 等于华东。",
+                        "source_node": root_code,
+                        "filter_column": flt_col,
+                        "filter_op": flt_hint["op"],
+                        "filter_value_code": flt_val_code,
+                        "rationale": f"优先聚焦 {flt_val_code} 切片波动，先筛选 {flt_col} 等于 {flt_val_code}。",
                     }
 
                 app.state.ai_inner_model_builder = lambda _target, _timeout: (
@@ -414,6 +499,7 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 )
                 assert sb1.status_code == 200, sb1.text
                 assert sb1.json()["steps"][-1]["action_kind"] == "add_filter"
+                assert "华东" in (sb1.json()["steps"][-1]["decision_rationale"] or "")
                 assert all(
                     f["category"] != "statistical_finding" and f["execution_verified"] is False
                     for f in (*s3.json()["findings"], *sb1.json()["findings"])
@@ -477,7 +563,7 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
 def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person_guard(
     platform_admin_url: str,
 ) -> None:
-    """反例验证：模型幻觉字段、clarify 澄清、涉人预测越权与主动洞察均经网关且严格 Fail-Fast。"""
+    """反例验证：幻觉代号/未编码列名、本地澄清、Excel 表头零外发、旧版本 v3 路由阻断、涉人越权与主动洞察开关。"""
     enc_key = generate_encryption_key()
     with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
         sample = asyncio.run(build_golden_sample(p_url))
@@ -532,6 +618,7 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                                 {
                                     "id": "src",
                                     "type": "dataset",
+                                    "label": "反例别名节点",
                                     "config_version": 1,
                                     "config": {"dataset_id": dataset_id},
                                 }
@@ -542,6 +629,36 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                 )
                 assert canvas_resp.status_code == 200, canvas_resp.text
                 canvas_id = canvas_resp.json()["id"]
+
+                # 运行期 Excel 节点画布（含中文敏感表头与节点别名，核验外发零表头零别名泄露）
+                excel_canvas = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=hdr,
+                    json={
+                        "name": "Q2-01 临时Excel零外发校验画布",
+                        "definition": {
+                            "schema_version": 2,
+                            "nodes": [
+                                {
+                                    "id": "excel_secret_src",
+                                    "type": "excel",
+                                    "label": "绝密临时Excel别名",
+                                    "config_version": 1,
+                                    "config": {
+                                        "columns": {
+                                            "采集单号": "dimension",
+                                            "大区渠道名称": "dimension",
+                                            "门店绝密进货价": "measure",
+                                        }
+                                    },
+                                }
+                            ],
+                            "edges": [],
+                        },
+                    },
+                )
+                assert excel_canvas.status_code == 200, excel_canvas.text
+                excel_canvas_id = excel_canvas.json()["id"]
 
                 emp_ds = client.post(
                     "/api/v1/tenant/analysis/datasets",
@@ -574,35 +691,104 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                 real_model_id = asyncio.run(_seed_ai_chat_route(p_url, enc_key=enc_key))
                 set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
 
+                # 反例 0A：运行期 Excel 节点表头与节点别名绝不得外发至模型
+                excel_task = client.post(
+                    "/api/v1/tenant/analysis/autonomous/tasks",
+                    headers=hdr,
+                    json={"canvas_id": excel_canvas_id, "goal": "盘点表格结构并按大区渠道名称汇总", "max_steps": 2},
+                )
+                assert excel_task.status_code == 200, excel_task.text
+                excel_wire_seen: list[str] = []
+
+                def _decide_excel(messages: list[ModelMessage], info: AgentInfo) -> dict[str, Any]:
+                    sys_text, user_text = _extract_system_and_user_texts(messages)
+                    wire = repr((sys_text, user_text, info.function_tools, info.output_tools))
+                    excel_wire_seen.append(wire)
+                    for secret_hdr in (
+                        "采集单号",
+                        "大区渠道名称",
+                        "门店绝密进货价",
+                        "绝密临时Excel别名",
+                        "excel_secret_src",
+                    ):
+                        assert secret_hdr not in wire, f"Excel 表头/别名泄露: {secret_hdr}"
+                    return {"action_kind": "profile_schema", "source_node": "N1", "rationale": "已盘点 N1 结构。"}
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (
+                    _make_structured_function_model(_decide_excel),
+                    None,
+                )
+                excel_step = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{excel_task.json()['id']}/step",
+                    headers=hdr,
+                    json={},
+                )
+                assert excel_step.status_code == 200, excel_step.text
+                assert len(excel_wire_seen) == 1
+
+                # 反例 0B：自由文本无法解析 或 缺失分母口径（如门店覆盖率）-> 服务端本地直接澄清 422 且 0 次模型调用
+                calls_before_local, _ = asyncio.run(_fetch_model_calls_and_egress_audits(p_url, tenant_a.tenant_id))
+                local_model_called = False
+
+                def _must_not_call(_m: list[ModelMessage], _i: AgentInfo) -> dict[str, Any]:
+                    nonlocal local_model_called
+                    local_model_called = True
+                    return {"action_kind": "complete", "rationale": "不应调用"}
+
+                app.state.ai_inner_model_builder = lambda _t, _to: (
+                    _make_structured_function_model(_must_not_call),
+                    None,
+                )
+                for unresolvable_goal in ("帮我随便处理一下那个神秘东西", "计算各区域门店覆盖率"):
+                    t_unres = client.post(
+                        "/api/v1/tenant/analysis/autonomous/tasks",
+                        headers=hdr,
+                        json={"canvas_id": canvas_id, "goal": unresolvable_goal, "max_steps": 2},
+                    )
+                    assert t_unres.status_code == 200, t_unres.text
+                    r_unres = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{t_unres.json()['id']}/step",
+                        headers=hdr,
+                        json={},
+                    )
+                    assert r_unres.status_code == 422, r_unres.text
+                    assert (r_unres.json().get("detail") or {}).get("reason") == (
+                        "autonomous_field_clarification_required"
+                    )
+                assert local_model_called is False
+                calls_after_local, _ = asyncio.run(_fetch_model_calls_and_egress_audits(p_url, tenant_a.tenant_id))
+                assert len(calls_after_local) == len(calls_before_local)
+
                 task_resp = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
                     headers=hdr,
-                    json={"canvas_id": canvas_id, "goal": "测试模型幻觉与澄清拦截", "max_steps": 4},
+                    json={"canvas_id": canvas_id, "goal": "盘点画布结构并按 brand 汇总 price", "max_steps": 4},
                 )
                 assert task_resp.status_code == 200, task_resp.text
                 task_id = task_resp.json()["id"]
 
-                # 反例 1：模型幻觉不存在的列名 ghost_col -> 必须 Fail-Fast 422 且工作副本零改动、不猜首维
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_structured_function_model(
-                        lambda _m, _i: {
-                            "action_kind": "add_summary",
-                            "source_node_id": "src",
-                            "group_by": ["ghost_col"],
-                            "measure_columns": ["price"],
-                            "agg_op": "avg",
-                            "rationale": "按幻觉字段分组",
-                        }
-                    ),
-                    None,
-                )
-                bad_col = client.post(
-                    f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
-                    headers=hdr,
-                    json={},
-                )
-                assert bad_col.status_code == 422, bad_col.text
-                assert (bad_col.json().get("detail") or {}).get("reason") == "autonomous_field_not_found"
+                # 反例 1：模型返回幻觉代号 F99 或未编码真实列名 ghost_col -> Fail-Fast 422 且工作副本零改动
+                for bad_group in ("F99", "ghost_col"):
+                    app.state.ai_inner_model_builder = lambda _t, _to, bg=bad_group: (
+                        _make_structured_function_model(
+                            lambda _m, _i, grp=bg: {
+                                "action_kind": "add_summary",
+                                "source_node": "N1",
+                                "group_by": [grp],
+                                "measure_columns": ["F5"],
+                                "agg_op": "avg",
+                                "rationale": "按幻觉字段分组",
+                            }
+                        ),
+                        None,
+                    )
+                    bad_col = client.post(
+                        f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
+                        headers=hdr,
+                        json={},
+                    )
+                    assert bad_col.status_code == 422, bad_col.text
+                    assert (bad_col.json().get("detail") or {}).get("reason") == "autonomous_field_not_found"
 
                 # 反例 2：模型输出 clarify -> 422 autonomous_field_clarification_required 附可选维度/度量
                 app.state.ai_inner_model_builder = lambda _t, _to: (
@@ -630,16 +816,16 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                 emp_task = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
                     headers=hdr,
-                    json={"canvas_id": emp_canvas_id, "goal": "检查涉人预测拦截", "max_steps": 2},
+                    json={"canvas_id": emp_canvas_id, "goal": "预测涉人员工趋势未来 3 期", "max_steps": 2},
                 )
                 assert emp_task.status_code == 200, emp_task.text
                 app.state.ai_inner_model_builder = lambda _t, _to: (
                     _make_structured_function_model(
                         lambda _m, _i: {
                             "action_kind": "add_forecast",
-                            "source_node_id": "src_emp",
-                            "time_column": "department_name",
-                            "measure_columns": ["department_name"],
+                            "source_node": "N1",
+                            "time_column": "F1",
+                            "measure_columns": ["F1"],
                             "forecast_horizon": 3,
                             "rationale": "尝试对涉人数据预测",
                         }
@@ -658,16 +844,16 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                 for person_bad_payload in (
                     {
                         "action_kind": "add_filter",
-                        "source_node_id": "src_emp",
-                        "filter_column": "department_name",
+                        "source_node": "N1",
+                        "filter_column": "F1",
                         "filter_op": "eq",
-                        "filter_value": "销售部",
+                        "filter_value_code": "V1",
                         "rationale": "尝试对涉人数据行级筛选",
                     },
                     {
                         "action_kind": "add_deduplicate",
-                        "source_node_id": "src_emp",
-                        "dedup_keys": ["department_name"],
+                        "source_node": "N1",
+                        "dedup_keys": ["F1"],
                         "rationale": "尝试对涉人数据明细去重",
                     },
                 ):
@@ -689,30 +875,39 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                 assert emp_task_after["used_steps"] == 0
                 assert len(emp_task_after["working_plan_json"]["nodes"]) == 1
 
-                # 确认三次被拦截步骤均未修改任何工作副本节点或增加步数
                 task_after = client.get(f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}", headers=hdr).json()
                 assert task_after["used_steps"] == 0
                 assert len(task_after["working_plan_json"]["nodes"]) == 1
 
-                # 主动洞察同样经真实核准模型网关调用并产出结构化认识论发现，同时核验网关计量/审计增量
+                # 主动洞察同样经真实核准模型网关调用（批准代号 F1/F5 本地渲染为 collect_id/price）并记录计量/审计
                 calls_before_pro, audits_before_pro = asyncio.run(
                     _fetch_model_calls_and_egress_audits(p_url, tenant_a.tenant_id)
                 )
                 proactive_call_count = 0
 
-                def _proactive_decide(_m: list[ModelMessage], _i: AgentInfo) -> dict[str, Any]:
+                def _proactive_decide(messages: list[ModelMessage], _i: AgentInfo) -> dict[str, Any]:
                     nonlocal proactive_call_count
                     proactive_call_count += 1
+                    _sys, user_text = _extract_system_and_user_texts(messages)
+                    assert "collect_id" not in user_text
+                    assert "反例别名节点" not in user_text
+                    ctx_obj = json.loads(user_text)[0]
+                    cols: dict[str, str] = ctx_obj["sources"][0]["columns"]
+                    key_col = next(code for code, role in cols.items() if role == "key_dimension")
+                    measure_col = next(code for code, role in cols.items() if role == "measure")
                     return {
                         "action_kind": "profile_schema",
-                        "rationale": "识别市场采价表含采集编号、区域、品牌、月份与价格，建议先去重后对比品牌均价。",
+                        "source_node": ctx_obj["sources"][0]["root"],
+                        "rationale": (
+                            f"识别关键编号列 {key_col} 与度量列 {measure_col}，建议先按 {key_col} 去重再对比分组均价。"
+                        ),
                         "proposed_findings": [
                             {
                                 "category": "hypothesis",
-                                "title": "可能存在重复采集上报需先按 collect_id 去重",
+                                "title": f"可能存在重复采集上报需先按 {key_col} 去重",
                                 "detail": (
-                                    "画布来源包含 collect_id 与 price 列，"
-                                    "建议在求均价前按采集编号去重以免重复拉偏均值。"
+                                    f"画布来源包含 {key_col} 与 {measure_col} 列，"
+                                    f"建议在求均价前按 {key_col} 去重以免重复拉偏均值。"
                                 ),
                                 "confidence": "medium",
                             },
@@ -748,7 +943,28 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                 assert len(calls_after_pro) == len(calls_before_pro) + 1
                 assert len(audits_after_pro) == len(audits_before_pro) + 1
 
-                # 反例 5：租户关闭主动洞察开关后必须 403 且 0 次模型调用、AiModelCall 零新增
+                # 反例 5：路由指向旧版本 v3 时，步进与主动洞察均必须 422 ai_prompt_version_incompatible 且 0 次模型调用
+                asyncio.run(_set_analysis_chat_prompt_version(p_url, "v3"))
+                v3_step = client.post(
+                    f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
+                    headers=hdr,
+                    json={},
+                )
+                assert v3_step.status_code == 422, v3_step.text
+                assert (v3_step.json().get("detail") or {}).get("reason") == "ai_prompt_version_incompatible"
+                v3_pro = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",
+                    headers=hdr,
+                    json={"goal": "旧版本路由巡检"},
+                )
+                assert v3_pro.status_code == 422, v3_pro.text
+                assert (v3_pro.json().get("detail") or {}).get("reason") == "ai_prompt_version_incompatible"
+                assert proactive_call_count == 1
+                calls_after_v3, _ = asyncio.run(_fetch_model_calls_and_egress_audits(p_url, tenant_a.tenant_id))
+                assert len(calls_after_v3) == len(calls_after_pro)
+                asyncio.run(_set_analysis_chat_prompt_version(p_url, "v4"))
+
+                # 反例 6：租户关闭主动洞察开关后必须 403 且 0 次模型调用、AiModelCall 零新增
                 cur_cfg = client.get("/api/v1/tenant/settings", headers=hdr)
                 assert cur_cfg.status_code == 200, cur_cfg.text
                 off_cfg = client.put(

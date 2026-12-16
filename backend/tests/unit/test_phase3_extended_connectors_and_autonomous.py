@@ -731,8 +731,10 @@ def _make_test_autonomous_model_builder() -> InnerModelBuilder:
         for msg in reversed(messages):
             for part in getattr(msg, "parts", ()):
                 content = getattr(part, "content", None)
-                if isinstance(content, str) and content.startswith('{"kind":"autonomous_decision"'):
-                    raw_ctx = json.loads(content)
+                if isinstance(content, str) and content.startswith('[{"source":"autonomous_context"'):
+                    fragments = json.loads(content)
+                    if isinstance(fragments, list) and fragments and isinstance(fragments[0], dict):
+                        raw_ctx = fragments[0]
                     break
         requested = raw_ctx.get("requested_action")
         mode = raw_ctx.get("mode")
@@ -1150,7 +1152,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                                 scene=AiScene.ANALYSIS_CHAT,
                                 primary_model_id=real_model_id,
                                 backup_model_id=None,
-                                prompt_version="v3",
+                                prompt_version="v4",
                             )
                         )
                         await ps.commit()
@@ -1376,7 +1378,7 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                             ts,
                             ps,
                             p3.StartAutonomousTaskRequest(
-                                canvas_id=canvas_id, goal="验证步数上限拦截", max_steps=1, token_budget=5000
+                                canvas_id=canvas_id, goal="盘点画布结构并验证步数上限", max_steps=1, token_budget=5000
                             ),
                         )
                         step_cap_task = await _step_auto(alice_ctx, ts, ps, step_cap_task.id)
@@ -1888,7 +1890,7 @@ def test_p3_astra_r1_autonomous_model_access_field_binding_and_stale_draft_guard
                                 scene=AiScene.ANALYSIS_CHAT,
                                 primary_model_id=primary_id,
                                 backup_model_id=backup_id,
-                                prompt_version="v1",
+                                prompt_version="v4",
                             )
                         )
                         await ps.commit()

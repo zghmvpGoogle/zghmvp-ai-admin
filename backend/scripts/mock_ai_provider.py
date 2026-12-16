@@ -165,29 +165,39 @@ def _decide_response(
     tool_results = _extract_tool_messages(msg_list)
     output_tool = _find_structured_output_tool(tool_list)
 
-    if user_text.startswith('{"kind":"autonomous_decision",'):
-        req_ctx = json.loads(user_text)
+    if user_text.startswith('[{"source":"autonomous_context",'):
+        fragments = json.loads(user_text)
+        req_ctx = fragments[0] if isinstance(fragments, list) and fragments and isinstance(fragments[0], dict) else {}
         requested_action = req_ctx.get("requested_action")
         mode = str(req_ctx.get("mode") or "autonomous")
-        sources = req_ctx.get("sources") if isinstance(req_ctx.get("sources"), list) else []
-        completed_steps = req_ctx.get("completed_steps") if isinstance(req_ctx.get("completed_steps"), list) else []
-        first_src = sources[0] if sources and isinstance(sources[0], dict) else {}
-        src_node_id = str(first_src.get("node_id") or "") or None
-        dims = [str(d) for d in (first_src.get("dimensions") or []) if isinstance(d, str)]
-        measures = [str(m) for m in (first_src.get("measures") or []) if isinstance(m, str)]
-        person_related = bool(req_ctx.get("person_related", False))
-        goal_text = str(req_ctx.get("goal") or "")
+        raw_sources = req_ctx.get("sources")
+        sources: list[Any] = raw_sources if isinstance(raw_sources, list) else []
+        raw_steps = req_ctx.get("completed_steps")
+        completed_steps: list[Any] = raw_steps if isinstance(raw_steps, list) else []
+        first_src: dict[str, Any] = sources[0] if sources and isinstance(sources[0], dict) else {}
+        src_node_code = str(first_src.get("root") or "") or None
+        raw_cols_obj = first_src.get("columns")
+        raw_cols: dict[str, Any] = raw_cols_obj if isinstance(raw_cols_obj, dict) else {}
+        key_dims = [str(k) for k, role in raw_cols.items() if role == "key_dimension"]
+        dims = [str(k) for k, role in raw_cols.items() if role in ("dimension", "key_dimension", "time_dimension")]
+        measures = [str(k) for k, role in raw_cols.items() if role == "measure"]
+        protected = bool(req_ctx.get("protected", False))
+        hinted_dims = [str(d) for d in (req_ctx.get("hinted_dimensions") or []) if isinstance(d, str)]
+        hinted_measures = [str(m) for m in (req_ctx.get("hinted_measures") or []) if isinstance(m, str)]
+        hinted_dedup = [str(d) for d in (req_ctx.get("hinted_dedup_fields") or []) if isinstance(d, str)]
+        hinted_agg_op = req_ctx.get("hinted_agg_op")
+        hinted_filter = req_ctx.get("hinted_filter") if isinstance(req_ctx.get("hinted_filter"), dict) else None
 
         if mode == "proactive_insight":
             decision_payload: dict[str, Any] = {
                 "action_kind": "profile_schema",
-                "source_node_id": src_node_id,
+                "source_node": src_node_code,
                 "rationale": f"核准模型完成画布主动结构巡检，共识别 {len(dims)} 个维度与 {len(measures)} 个度量。",
                 "proposed_findings": [
                     {
                         "category": "hypothesis",
                         "title": "各业务维度之间可能存在显著指标分化",
-                        "detail": "基于当前可见结构提出初步假设，建议在工作副本汇总并执行节点后核实。",
+                        "detail": "基于当前可见受控结构提出初步假设，建议在工作副本汇总并执行节点后核实。",
                         "confidence": "medium",
                     },
                     {
@@ -201,49 +211,60 @@ def _decide_response(
         elif isinstance(requested_action, str) and requested_action:
             decision_payload = {
                 "action_kind": requested_action,
-                "source_node_id": req_ctx.get("requested_source_node_id") or src_node_id,
+                "source_node": req_ctx.get("requested_source_node") or src_node_code,
                 "source_port": req_ctx.get("requested_source_port"),
                 "rationale": f"核准模型已按显式请求执行「{requested_action}」步骤并保留受权字段边界。",
                 "proposed_findings": [],
             }
-            if requested_action == "add_filter" and dims:
-                decision_payload["filter_column"] = dims[0]
-                decision_payload["filter_op"] = "ne"
-                decision_payload["filter_value"] = ""
-            elif requested_action == "add_deduplicate" and dims:
-                decision_payload["dedup_keys"] = [dims[0]]
-                decision_payload["dedup_order_by"] = dims[0]
+            if requested_action == "add_filter":
+                if hinted_filter:
+                    decision_payload["filter_column"] = hinted_filter.get("field")
+                    decision_payload["filter_op"] = hinted_filter.get("op")
+                    decision_payload["filter_value_code"] = hinted_filter.get("value_code")
+                elif measures:
+                    decision_payload["filter_column"] = measures[0]
+                    decision_payload["filter_op"] = "ge"
+                    decision_payload["filter_number_value"] = 0
+            elif requested_action == "add_deduplicate" and (hinted_dedup or key_dims or dims):
+                dedup_col = (hinted_dedup or key_dims or dims)[0]
+                decision_payload["dedup_keys"] = [dedup_col]
+                decision_payload["dedup_order_by"] = dedup_col
                 decision_payload["dedup_descending"] = False
         else:
             done_actions = {str(s.get("action_kind") or "") for s in completed_steps if isinstance(s, dict)}
-            if not person_related and "collect_id" in dims and "add_deduplicate" not in done_actions:
+            dedup_candidates = hinted_dedup or key_dims
+            if not protected and dedup_candidates and "add_deduplicate" not in done_actions:
+                dedup_col = dedup_candidates[0]
                 decision_payload = {
                     "action_kind": "add_deduplicate",
-                    "source_node_id": src_node_id,
-                    "dedup_keys": ["collect_id"],
-                    "dedup_order_by": "collect_id",
+                    "source_node": src_node_code,
+                    "dedup_keys": [dedup_col],
+                    "dedup_order_by": dedup_col,
                     "dedup_descending": False,
-                    "rationale": "检测到采集编号列 collect_id，先按采集编号去重以避免重复上报扭曲均值。",
+                    "rationale": f"检测到主键编号列 {dedup_col}，先按 {dedup_col} 去重以避免重复记录扭曲均值。",
                     "proposed_findings": [],
                 }
             elif "add_summary" not in done_actions and (dims or measures):
-                chosen_dim = next((d for d in dims if d in goal_text), dims[0] if dims else None)
-                chosen_measure = next((m for m in measures if m in goal_text), measures[0] if measures else None)
+                chosen_dim = hinted_dims[0] if hinted_dims else (dims[0] if dims else None)
+                chosen_measure = hinted_measures[0] if hinted_measures else (measures[0] if measures else None)
+                agg_op = (
+                    "distinct_person" if protected else (hinted_agg_op if isinstance(hinted_agg_op, str) else "sum")
+                )
                 decision_payload = {
                     "action_kind": "add_summary",
-                    "source_node_id": src_node_id,
+                    "source_node": src_node_code,
                     "group_by": [chosen_dim] if chosen_dim else [],
-                    "measure_columns": [] if person_related else ([chosen_measure] if chosen_measure else []),
-                    "agg_op": "distinct_person" if person_related else ("avg" if "均" in goal_text else "sum"),
-                    "rationale": "核准模型根据当前探索目标与可见字段结构构建分组汇总基线。",
+                    "measure_columns": [] if protected else ([chosen_measure] if chosen_measure else []),
+                    "agg_op": agg_op,
+                    "rationale": "核准模型根据当前受控意图与字段代号结构构建分组汇总基线。",
                     "proposed_findings": [],
                 }
-            elif not person_related and "add_anomaly_check" not in done_actions and measures:
-                chosen_measure = next((m for m in measures if m in goal_text), measures[0])
+            elif not protected and "add_anomaly_check" not in done_actions and measures:
+                chosen_measure = hinted_measures[0] if hinted_measures else measures[0]
                 decision_payload = {
                     "action_kind": "add_anomaly_check",
                     "measure_columns": [chosen_measure],
-                    "rationale": f"基于前置汇总结构对「{chosen_measure}」追加异常分位监测节点。",
+                    "rationale": f"基于前置汇总结构对 {chosen_measure} 追加异常分位监测节点。",
                     "proposed_findings": [],
                 }
             else:

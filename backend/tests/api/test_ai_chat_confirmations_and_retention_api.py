@@ -158,13 +158,15 @@ async def _seed_ai_chat_route(db_url: str, *, enc_key: str) -> UUID:
             )
             s.add(model)
             await s.flush()
+            from app.ai.prompts import get_default_prompt_version
+
             for scene in AiScene:
                 s.add(
                     AiPlatformSceneRoute(
                         scene=scene,
                         primary_model_id=model.id,
                         backup_model_id=None,
-                        prompt_version="v1",
+                        prompt_version=get_default_prompt_version(scene),
                         version=1,
                         updated_by_account_id=adm.id,
                     )

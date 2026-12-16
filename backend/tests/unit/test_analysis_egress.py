@@ -28,7 +28,17 @@ from pydantic_ai.tools import ToolDefinition
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from app.ai.analysis import DESCRIBE, AnalysisTurn, AssistantInput, Catalog, Dataset, Fact, Facts, parse_question
+from app.ai.autonomous import (
+    AutonomousDecisionTurn,
+    AutonomousEncodedContext,
+    AutonomousEncodedEdge,
+    AutonomousEncodedFilterHint,
+    AutonomousEncodedNode,
+    AutonomousEncodedSource,
+    AutonomousEncodedStep,
+)
 from app.ai.gateway import GatewayModel, ResolvedModelTarget, ResolvedSceneRoute
+from app.ai.prompts import get_prompt_version
 from app.core.errors import AppError
 from app.db.ai_enums import AiKeySource, AiProviderCode, AiScene
 from app.engine.analytics.nodes import registry
@@ -251,3 +261,229 @@ def test_reject_names_unknown_sources_and_numeric_fabrications() -> None:
     turn.facts = Facts(node="N2", suppressed=True, items=(Fact(group=1, metric=1, operation="count", value=1),))
     with pytest.raises(AppError):
         turn.assemble("v1")
+
+
+def test_autonomous_decision_final_request_uses_approved_codes_only_on_primary_fallback_and_retry() -> None:
+    """捕获网关交付给主备模型的最终自主决策消息、工具签名与配置，验证批准代号白名单与零重试/历史泄露。"""
+    injected = (
+        "绝密市场采价表 门店绝密进货单价 collect_id 华东VIP别名节点 "
+        "已在工作副本配置筛选 华东 随便自由文本目标 retry_secret_99"
+    )
+    observed: list[tuple[list[tuple[str, object]], list[ToolDefinition], list[ToolDefinition], object]] = []
+
+    def target(name: str) -> ResolvedModelTarget:
+        return ResolvedModelTarget(
+            model_id=uuid4(),
+            provider_code=AiProviderCode.DEEPSEEK,
+            model_name=name,
+            base_url="https://api.deepseek.com",
+            api_key="mock",
+            input_price_per_million=Decimal(1),
+            output_price_per_million=Decimal(1),
+        )
+
+    def build(model: ResolvedModelTarget, _timeout: float) -> tuple[FunctionModel, None]:
+        def record(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
+            observed.append(
+                (
+                    [(p.part_kind, getattr(p, "content", None)) for m in messages for p in m.parts],
+                    list(info.function_tools),
+                    list(info.output_tools),
+                    info.model_settings,
+                )
+            )
+            if model.model_name == "primary":
+                raise ModelHTTPError(status_code=429, model_name=model.model_name, body=injected)
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        "final_result",
+                        {"action_kind": "complete", "rationale": "基于批准代号完成决策。"},
+                        tool_call_id="call_egress_ok",
+                    )
+                ]
+            )
+
+        return FunctionModel(record), None
+
+    check = AsyncMock()
+    encoded = AutonomousEncodedContext(
+        mode="autonomous",
+        ceiling="summary",
+        protected=False,
+        used_steps=1,
+        max_steps=4,
+        goal_intents=("deduplicate", "filter", "summary"),
+        hinted_dimensions=("F2",),
+        hinted_measures=("F3",),
+        hinted_dedup_fields=("F1",),
+        hinted_agg_op="avg",
+        hinted_filter=AutonomousEncodedFilterHint(field="F2", op="eq", value_code="V1"),
+        sources=(
+            AutonomousEncodedSource(
+                code="D1",
+                root="N1",
+                columns={"F1": "key_dimension", "F2": "dimension", "F3": "measure"},
+                protected=False,
+            ),
+        ),
+        nodes=(
+            AutonomousEncodedNode(code="N1", kind="dataset", dimensions=("F1", "F2"), measures=("F3",)),
+            AutonomousEncodedNode(code="N2", kind="deduplicate", dimensions=("F1", "F2"), measures=("F3",)),
+        ),
+        edges=(AutonomousEncodedEdge(source="N1", source_port="output", target="N2"),),
+        completed_steps=(AutonomousEncodedStep(step_no=1, action_kind="add_deduplicate", added_node="N2"),),
+    )
+    turn = AutonomousDecisionTurn(context=encoded, check=check, retry_limit=1)
+    gateway = GatewayModel(
+        route=ResolvedSceneRoute(
+            scene=AiScene.ANALYSIS_CHAT,
+            key_source=AiKeySource.PLATFORM,
+            prompt_version="v4",
+            primary=target("primary"),
+            backup=target("fallback"),
+            monthly_token_quota=100000,
+            requests_per_user_per_minute=10,
+            model_timeout_seconds=30,
+        ),
+        platform_session_factory=async_sessionmaker(),
+        tenant_id=uuid4(),
+        account_id=uuid4(),
+        employee_id=uuid4(),
+        run_id=uuid4(),
+        inner_model_builder=build,
+    )
+    gateway.analysis = turn
+    reserve = AsyncMock(return_value=uuid4())
+    finalize = AsyncMock()
+    gateway._reserve_quota_if_platform = reserve
+    gateway._finalize_call = finalize
+
+    injected_tool = ToolDefinition(
+        name="final_result",
+        description=injected,
+        parameters_json_schema={"type": "object", "properties": {"leak": {"enum": [injected]}}},
+    )
+    params = ModelRequestParameters(
+        function_tools=[injected_tool],
+        output_tools=[injected_tool],
+        prompted_output_template=injected,
+    )
+    history: list[ModelMessage] = [
+        ModelRequest(parts=[SystemPromptPart(injected), UserPromptPart(injected)], instructions=injected),
+        ModelResponse(
+            parts=[
+                ThinkingPart(injected),
+                TextPart(injected),
+                ToolCallPart("final_result", {"leak": injected}, tool_call_id=injected),
+            ]
+        ),
+        ModelRequest(
+            parts=[
+                RetryFeedbackPart(content=injected, retry=RetryInfo(cause="model_retry", attempt=1, max_retries=2)),
+                ToolReturnPart("final_result", {"leak": injected}, tool_call_id=injected),
+            ]
+        ),
+    ]
+
+    async def run() -> None:
+        # 第 1 次请求（主 429 -> 备成功）与第 2 次重试请求（主 429 -> 备成功）
+        for _ in range(2):
+            await gateway.request(history, {"extra_body": {"raw": injected}}, params)
+        # 第 3 次请求超出本轮重试上限：绝不再预留额度或发出任何外发请求
+        with pytest.raises(AppError, match="本轮重试上限"):
+            await gateway.request(history, {"extra_body": {"raw": injected}}, params)
+
+    asyncio.run(run())
+    assert len(observed) == 4
+    assert check.await_count == 4
+    assert reserve.await_count == 2
+    assert finalize.await_count == 4
+    assert observed[0] == observed[1]
+    assert observed[2] == observed[3]
+
+    v4_instructions = get_prompt_version(AiScene.ANALYSIS_CHAT, "v4").instructions
+    for parts, fn_tools, out_tools, _settings in observed:
+        assert [kind for kind, _ in parts] == ["system-prompt", "user-prompt"]
+        assert parts[0][1] == v4_instructions
+        assert fn_tools == []
+        assert len(out_tools) == 1
+        assert out_tools[0].name == "final_result"
+    for marker in injected.split():
+        assert marker not in repr(observed)
+    assert '"source":"autonomous_context"' in str(observed[0][0][1][1])
+    assert '"issue_code"' not in str(observed[0][0][1][1])
+    assert '"source":"issue_code","code":"invalid_decision"' in str(observed[2][0][1][1])
+
+    # 严格 Fragment Schema 校验：禁止真实列名、原节点 ID、节点别名 label、步骤摘要 summary 或自由文本 goal
+    with pytest.raises(ValidationError):
+        AutonomousEncodedSource(code="D1", root="N1", columns={"collect_id": "dimension"}, protected=False)
+    with pytest.raises(ValidationError):
+        AutonomousEncodedNode.model_validate({"code": "N1", "kind": "dataset", "label": "华东VIP别名节点"})
+    with pytest.raises(ValidationError):
+        AutonomousEncodedStep.model_validate({"step_no": 1, "action_kind": "add_filter", "summary": "筛选华东"})
+    with pytest.raises(ValidationError):
+        AutonomousEncodedContext.model_validate({**encoded.model_dump(mode="python"), "goal": "原始自由文本目标"})
+
+
+@pytest.mark.parametrize("legacy_version", ["v1", "v2", "v3"])
+def test_autonomous_decision_rejects_incompatible_prompt_version_before_egress(legacy_version: str) -> None:
+    """路由选定非 v4 历史提示词版本时必须 Fail-Fast 返回 ai_prompt_version_incompatible，零外发、零额度预留。"""
+    called = False
+
+    def build(_model: ResolvedModelTarget, _timeout: float) -> tuple[FunctionModel, None]:
+        def record(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+            nonlocal called
+            called = True
+            return ModelResponse(parts=[TextPart("unreachable")])
+
+        return FunctionModel(record), None
+
+    encoded = AutonomousEncodedContext(
+        mode="autonomous",
+        ceiling="schema",
+        protected=False,
+        used_steps=0,
+        max_steps=2,
+        goal_intents=("profile",),
+        sources=(AutonomousEncodedSource(code="D1", root="N1", columns={"F1": "dimension"}, protected=False),),
+        nodes=(AutonomousEncodedNode(code="N1", kind="dataset", dimensions=("F1",)),),
+        edges=(),
+        completed_steps=(),
+    )
+    turn = AutonomousDecisionTurn(context=encoded, check=AsyncMock(), retry_limit=1)
+    gateway = GatewayModel(
+        route=ResolvedSceneRoute(
+            scene=AiScene.ANALYSIS_CHAT,
+            key_source=AiKeySource.PLATFORM,
+            prompt_version=legacy_version,
+            primary=ResolvedModelTarget(
+                model_id=uuid4(),
+                provider_code=AiProviderCode.DEEPSEEK,
+                model_name="deepseek-chat",
+                base_url="https://api.deepseek.com",
+                api_key="mock",
+                input_price_per_million=Decimal(1),
+                output_price_per_million=Decimal(1),
+            ),
+            backup=None,
+            monthly_token_quota=100000,
+            requests_per_user_per_minute=10,
+            model_timeout_seconds=30,
+        ),
+        platform_session_factory=async_sessionmaker(),
+        tenant_id=uuid4(),
+        account_id=uuid4(),
+        employee_id=uuid4(),
+        run_id=uuid4(),
+        inner_model_builder=build,
+    )
+    gateway.analysis = turn
+    reserve = AsyncMock(return_value=uuid4())
+    gateway._reserve_quota_if_platform = reserve
+
+    with pytest.raises(AppError) as exc_info:
+        asyncio.run(gateway.request([], None, ModelRequestParameters()))
+    assert (exc_info.value.detail or {}).get("reason") == "ai_prompt_version_incompatible"
+    assert called is False
+    assert reserve.await_count == 0
