@@ -477,11 +477,26 @@ async def relay_all_ready_tenants_once(
     paused_tenants = 0
     failed_tenants = 0
 
-    from app.tasks.exports import reconcile_interrupted_exports
+    from app.tasks.exports import prune_stalled_workers, reconcile_interrupted_exports
+
+    # 每轮转交前先按保守阈值清理一次失联 worker（O(1)），确保快速重启或多 worker 单点崩溃后的死进程能进入对账回收。
+    try:
+        await prune_stalled_workers(platform_session_factory)
+    except Exception as exc:
+        logger.error(
+            "清理失联任务 worker 失败，下轮重试，继续转交发件箱",
+            extra={"exception_type": type(exc).__qualname__},
+            exc_info=True,
+        )
 
     for tenant_id in tenant_ids:
         try:
-            await reconcile_interrupted_exports(tenant_id, platform_session_factory, engine_pool=engine_pool)
+            await reconcile_interrupted_exports(
+                tenant_id,
+                platform_session_factory,
+                engine_pool=engine_pool,
+                prune_stalled=False,
+            )
         except Exception as exc:
             logger.error(
                 "导出任务对账失败，下轮重试，继续转交发件箱",

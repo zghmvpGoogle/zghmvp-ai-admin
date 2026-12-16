@@ -608,10 +608,11 @@ def test_export_worker_recovery(
                             async with factory() as ps, ps.begin():
                                 assert (await ps.execute(dispatch_query)).scalar_one().status == "running"
                                 if fault == "heartbeat":
+                                    # 先模拟 150 秒心跳抖动（超过 120 秒并发统计阈值但低于 300 秒保守清理阈值）
                                     await ps.execute(
                                         text(
                                             "UPDATE procrastinate_workers SET last_heartbeat="
-                                            "now()-interval '10 minutes' WHERE id=:w"
+                                            "now()-interval '150 seconds' WHERE id=:w"
                                         ),
                                         {"w": worker_id},
                                     )
@@ -620,6 +621,26 @@ def test_export_worker_recovery(
                                         text("SELECT procrastinate_finish_job_v1(:j, 'failed', false)"), {"j": job_id}
                                     )
                         if fault == "heartbeat":
+                            # 低于 300s 保守阈值的瞬时抖动不得清理 worker，也不得抢先结束 doing 作业（#267 第 2 项）。
+                            await relay_all_ready_tenants_once(factory, engine_pool=pool)
+                            async with factory() as ps:
+                                assert (await ps.execute(dispatch_query)).scalar_one().status == "running"
+                                assert (
+                                    await ps.scalar(
+                                        text("SELECT status FROM procrastinate_jobs WHERE id=:j"),
+                                        {"j": job_id},
+                                    )
+                                    == "doing"
+                                )
+                            # 超过 300 秒保守阈值后，转交轮次自动周期清理失联 worker；持行锁期间仍跳过，释锁后再回收。
+                            async with factory() as ps, ps.begin():
+                                await ps.execute(
+                                    text(
+                                        "UPDATE procrastinate_workers SET last_heartbeat="
+                                        "now()-interval '10 minutes' WHERE id=:w"
+                                    ),
+                                    {"w": worker_id},
+                                )
                             async with (
                                 factory() as ps,
                                 open_tenant_session(tenant_id, platform_session=ps, engine_pool=pool) as ts,
@@ -627,6 +648,13 @@ def test_export_worker_recovery(
                                 await ts.get(ExportJob, export_id, with_for_update=True)
                                 await asyncio.wait_for(relay_all_ready_tenants_once(factory, engine_pool=pool), 5)
                                 assert (await ps.execute(dispatch_query)).scalar_one().status == "running"
+                                assert (
+                                    await ps.scalar(
+                                        text("SELECT worker_id FROM procrastinate_jobs WHERE id=:j"),
+                                        {"j": job_id},
+                                    )
+                                    is None
+                                )
                         await relay_all_ready_tenants_once(factory, engine_pool=pool)
                         async with factory() as ps:
                             dispatch = (await ps.execute(dispatch_query)).scalar_one()
