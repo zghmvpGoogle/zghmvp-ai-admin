@@ -66,7 +66,21 @@ class Summary(Closed):
     groups: list[Column] = Field(max_length=16)
     operation: Literal["distinct_person", "count", "sum", "avg"]
     column: Column | None = None
+    second_operation: Literal["count", "sum", "avg"] | None = None
+    second_column: Column | None = None
     display: Literal["table", "chart", "pivot"] = "table"
+
+    @model_validator(mode="after")
+    def _validate_second_measure(self) -> Self:
+        if self.second_operation is None:
+            if self.second_column is not None:
+                raise ValueError("未指定第二汇总算子时禁止提供 second_column")
+        elif self.second_operation == "count":
+            if self.second_column is not None:
+                raise ValueError("第二汇总算子为 count 时不应指定 second_column")
+        elif self.second_column is None:
+            raise ValueError("第二汇总算子为 sum/avg 时必须指定 second_column")
+        return self
 
 
 class Chart(Closed):

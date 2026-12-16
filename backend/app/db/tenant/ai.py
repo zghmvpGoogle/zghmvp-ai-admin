@@ -319,6 +319,45 @@ class AnalysisPlanConfirmation(TenantBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class AnalysisConversationContext(TenantBase):
+    """Q2-07 (#382) 分析会话级结构化多轮上下文（严禁原始行、PII 与旧汇总数值；删除/留存清理同步物理清除）。"""
+
+    __tablename__ = "analysis_conversation_contexts"
+    __table_args__ = (
+        CheckConstraint("turn_count >= 0", name="turn_count_non_negative"),
+        Index("ix_analysis_conv_contexts_owner_canvas", "account_id", "employee_id", "canvas_id"),
+    )
+
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_conversations.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    account_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    canvas_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    base_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    base_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    catalog_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_versions: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False, default=dict)
+    policy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    context_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    last_run_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_runs.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    last_plan_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    last_proposal_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    turn_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AiConfirmation(TenantBase):
     """ADR 0008 一次性写入确认凭证（决定仅可从 pending 写一次，状态单向前进）。"""
 

@@ -856,4 +856,184 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     expect(await within(card409).findByText('当前权限策略已变更，待确认分析方案已失效，请重新规划')).toBeVisible()
     expect(within(card409).getByRole('button', { name: '确认方案并生成提案' })).toBeDisabled()
   })
+
+  it('Q2-07：支持多轮澄清续接、增量追问上下文展示、新对话重置以及字段撤权失效告警', async () => {
+    const user = userEvent.setup()
+    const marketPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [{ id: 'root', type: 'dataset', config_version: 1, config: { dataset_id: marketDataset.id } }],
+      edges: [],
+    }
+    mountPanel(false, {
+      dataset: marketDataset,
+      datasets: [marketDataset],
+      plan: marketPlan,
+      selected: 'root',
+    })
+
+    // 1. 第 1 轮问「门店覆盖率」-> 返回 missing_denominator 澄清 + data-analysis-context（带可选维度与分母度量）
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-clarification',
+        data: {
+          status: 'clarification_needed',
+          reason_code: 'missing_denominator',
+          missing_items: ['分组维度', '比率分母全集字段'],
+          clarification_questions: ['请明确分组维度与目标门店分母字段。'],
+          available_dimensions: [
+            {
+              source_node_id: 'root',
+              dataset_id: marketDataset.id,
+              source_kind: 'external',
+              port: 'output',
+              field_id: 'city',
+              column: 'city',
+              label: '城市',
+              role: 'dimension',
+              usage: 'available_dimension',
+            },
+          ],
+          available_measures: [
+            {
+              source_node_id: 'root',
+              dataset_id: marketDataset.id,
+              source_kind: 'external',
+              port: 'output',
+              field_id: 'target_stores',
+              column: 'target_stores',
+              label: '目标门店数',
+              role: 'measure',
+              usage: 'available_measure',
+            },
+          ],
+        },
+      })
+      chatHooks.onData?.({
+        type: 'data-analysis-context',
+        data: {
+          turn_count: 1,
+          inherited_from_previous: false,
+          active_summary: ['待澄清口径：门店覆盖率', '待补充：分组维度、比率分母全集字段'],
+          pending_clarification_reason: 'missing_denominator',
+          context_invalidated_reason: null,
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-q207-1', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '门店覆盖率')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+
+    const clarCard = await screen.findByRole('region', { name: '口径澄清' })
+    expect(clarCard).toHaveTextContent('待确认项：分组维度、比率分母全集字段')
+    const ctxBanner = await screen.findByRole('region', { name: '多轮分析上下文' })
+    expect(ctxBanner).toHaveTextContent('待补充口径')
+    expect(ctxBanner).toHaveTextContent('待澄清口径：门店覆盖率')
+
+    // 点击可选维度与可选分母度量按钮，自动组合成续接补全句
+    await user.click(within(clarCard).getByRole('button', { name: '城市' }))
+    expect(input).toHaveValue('按 city 统计')
+    await user.click(within(clarCard).getByRole('button', { name: '目标门店数' }))
+    expect(input).toHaveValue('按 city 统计，分母用 target_stores')
+
+    // 2. 第 2 轮发送续接补全 -> 自动携带 proposal 基线，返回待确认方案大纲与「已承接上轮」上下文摘要
+    chatHooks.sendMessage.mockImplementationOnce((_msg, opts?: { body?: { proposal?: { turn_id?: string } } }) => {
+      const tid = opts?.body?.proposal?.turn_id ?? 'turn-q207-2'
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: {
+          plan_id: 'plan-q207-ratio',
+          turn_id: tid,
+          status: 'pending',
+          expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+          base_version: null,
+          plan_revision: null,
+          source_versions: { [`dataset:${marketDataset.id}`]: marketDataset.version },
+          complexity_reasons: ['包含比率后计算步骤，需先确认分子、分母口径及重复采集风险'],
+          steps: [
+            {
+              step_no: 1,
+              node_type: 'aggregate',
+              action_label: '分组汇总',
+              summary: '按城市统计记录数与目标门店数求和',
+            },
+            { step_no: 2, node_type: 'post_calc', action_label: '比率计算', summary: '计算分子与分母比值' },
+          ],
+          sources: [
+            {
+              source_code: 'D1',
+              label: '门店市场采集表',
+              source_kind: 'external',
+              protected: false,
+              version: 1,
+            },
+          ],
+          field_bindings: [],
+          methodology_notes: ['分子采用记录计数，分母采用目标门店数求和。'],
+          required_model_access_level: 'schema',
+          risk_warnings: ['如存在重复采集可能导致分子虚高，请核对是否需先去重。'],
+        },
+      })
+      chatHooks.onData?.({
+        type: 'data-analysis-context',
+        data: {
+          turn_count: 2,
+          inherited_from_previous: true,
+          active_summary: ['分组：城市', '比值：记录计数 / 目标门店数'],
+          pending_clarification_reason: null,
+          context_invalidated_reason: null,
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-q207-2', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(2)
+    })
+    const turn2Body = chatHooks.sendMessage.mock.calls[1]?.[1] as {
+      body: { proposal?: { dataset_id?: string | null; turn_id?: string } }
+    }
+    expect(turn2Body.body.proposal?.dataset_id).toBe(marketDataset.id)
+    expect(await screen.findByRole('region', { name: '分析方案确认卡片' })).toHaveTextContent('比率计算')
+    expect(ctxBanner).toHaveTextContent('已承接上轮')
+    expect(ctxBanner).toHaveTextContent('第 2 轮')
+    expect(ctxBanner).toHaveTextContent('比值：记录计数 / 目标门店数')
+
+    // 3. 字段被撤权时服务端返回 403，上下文条转为「上下文已失效」且不泄露隐藏列名
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onError?.(
+        new ApiError(403, {
+          code: ErrorCode.PERMISSION_DENIED,
+          message: '上一轮分析依赖的部分字段权限已变更，旧上下文已自动作废，请基于当前可见字段重新提问',
+        }),
+      )
+      return Promise.resolve()
+    })
+    await user.type(input, '把华南区加一条对比分支')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(ctxBanner).toHaveTextContent('上下文已失效')
+    })
+    expect(ctxBanner).toHaveTextContent('字段权限已变化，多轮上下文已失效')
+
+    // 4. 点击「新对话」清空多轮上下文状态条
+    await user.click(screen.getByRole('button', { name: '新对话' }))
+    await waitFor(() => {
+      expect(screen.queryByRole('region', { name: '多轮分析上下文' })).toBeNull()
+    })
+  })
 })

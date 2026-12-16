@@ -97,7 +97,15 @@ from app.db.ai_enums import (
     AiScene,
 )
 from app.db.platform.ai import AiQuotaMonth
-from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun, AnalysisPlanConfirmation
+from app.db.tenant.ai import (
+    AiConfirmation,
+    AiConversation,
+    AiMessage,
+    AiModelCall,
+    AiRun,
+    AnalysisConversationContext,
+    AnalysisPlanConfirmation,
+)
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.admin_service import (
     SeedDevAiResult,
@@ -119,7 +127,13 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_key,
     update_tenant_ai_scene_route,
 )
-from app.modules.ai.analysis_chat import AnalysisChat, prepare_analysis_chat, write_plan_audit
+from app.modules.ai.analysis_chat import (
+    AnalysisChat,
+    PendingContextWrite,
+    prepare_analysis_chat,
+    upsert_conversation_context_in_tx,
+    write_plan_audit,
+)
 from app.modules.ai.chat_settlement import ChatRunSettlement
 from app.modules.ai.chat_stream import ChatStreamingResponse, analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
@@ -452,6 +466,9 @@ async def _purge_conversation_body_in_tx(
     purged_messages = int(getattr(del_res, "rowcount", 0) or 0)
     if conv.scene == AiScene.ANALYSIS_CHAT:
         await analysis_service.purge_proposals(tenant_session, conv.id)
+        await tenant_session.execute(
+            delete(AnalysisConversationContext).where(AnalysisConversationContext.conversation_id == conv.id)
+        )
         plans = list(
             (
                 await tenant_session.execute(
@@ -963,6 +980,7 @@ async def _complete_chat_turn(
     total_elapsed = settlement.elapsed_ms()
     answer = None
     proposal_event = None
+    context_event = None
     if analysis is not None:
         answer, turn_new_messages = await analysis.reply(run_id, result.output)
     else:
@@ -1047,6 +1065,69 @@ async def _complete_chat_turn(
                 used_model_id=turn.used_model_id,
                 field_bindings=list(checked.field_bindings),
             )
+            if analysis is not None and initial.employee_id is not None:
+                active_spec = analysis_service.build_active_spec_from_hints(
+                    intent=turn.intent,
+                    nl_hints=turn.nl_hints,
+                    value_literals=turn.value_literals,
+                    vocabulary=checked.vocabulary,
+                    target_group_ref=turn.target_group_ref,
+                    target_measure_ref=turn.target_measure_ref,
+                    target_operation=turn.target_operation,  # type: ignore[arg-type]
+                )
+                prior_active = analysis.prior_context.active_spec if analysis.prior_context is not None else None
+                effective_active = active_spec if active_spec is not None else prior_active
+                ref_node_codes = tuple(sorted(turn.catalog.nodes.keys()))[:32]
+                last_proposal_summary = analysis_service.LastProposalSummary(
+                    proposal_id=proposal_id,
+                    base_version=base.draft.version,
+                    candidate_digest=checked.digest,
+                    referenced_node_codes=ref_node_codes,
+                    bound_fields=analysis_service.build_bound_context_fields(checked.field_bindings),
+                )
+                last_plan_summary = (
+                    analysis_service.LastPlanSummary(
+                        plan_id=analysis.confirmed_plan_id,
+                        state="confirmed",
+                        step_labels=(),
+                    )
+                    if analysis.confirmed_plan_id is not None
+                    else (analysis.prior_context.last_plan if analysis.prior_context is not None else None)
+                )
+                src_versions = dict(checked.source_versions or checked.vocabulary.source_versions)
+                ctx_payload = analysis_service.AnalysisConversationContextPayload(
+                    active_spec=effective_active,
+                    pending_clarification=None,
+                    last_plan=last_plan_summary,
+                    last_proposal=last_proposal_summary,
+                    bound_sources=src_versions,
+                )
+                context_event = await upsert_conversation_context_in_tx(
+                    t_s,
+                    secret_box=secret_box,
+                    tenant_id=ctx.tenant_id,
+                    conversation_id=conversation_id,
+                    account_id=guard.ctx.require_human_account_id("分析对话仅供员工使用"),
+                    employee_id=initial.employee_id,
+                    run_id=run_id,
+                    now=end_now,
+                    write_plan=PendingContextWrite(
+                        payload=ctx_payload,
+                        canvas_id=base.draft.canvas_id,
+                        base_version=base.draft.version,
+                        base_digest=analysis_service.context_base_digest(base),
+                        catalog_digest=analysis_service.plan_catalog_digest(
+                            turn.catalog, turn.anchor, checked.vocabulary
+                        ),
+                        source_versions=src_versions,
+                        policy_version=guard.ctx.grants.policy_version,
+                        last_plan_id=analysis.confirmed_plan_id,
+                        last_proposal_id=proposal_id,
+                        turn_count=analysis.prior_turn_count + 1,
+                        inherited=analysis.inherited_context,
+                        invalidated_reason=analysis.invalidated_context_reason,
+                    ),
+                )
         await _append_messages_in_tx(
             t_s,
             conversation_id=conversation_id,
@@ -1069,6 +1150,8 @@ async def _complete_chat_turn(
 
     if proposal_event is not None:
         yield DataChunk(type="data-analysis-proposal", data=proposal_event.model_dump(mode="json"))
+    if context_event is not None:
+        yield DataChunk(type="data-analysis-context", data=context_event.model_dump(mode="json"))
     if answer is not None:
         yield DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json"))
     for card in emitted_cards:
@@ -1185,7 +1268,7 @@ async def stream_ai_chat(
         # 缺失业务维度/分母/时间口径/跨表匹配关系时零模型调用短路，直接返回结构化澄清响应。
         if analysis is not None and analysis.clarification is not None:
             answer, turn_new_messages = analysis.clarification_reply(run_id)
-            await enter_tenant_write_guard(
+            guard = await enter_tenant_write_guard(
                 ctx,
                 p_sess,
                 t_sess,
@@ -1206,6 +1289,20 @@ async def stream_ai_chat(
                     finished_at=now,
                 )
             )
+            await t_sess.flush()
+            clar_context_summary = None
+            if analysis.context_write is not None:
+                clar_context_summary = await upsert_conversation_context_in_tx(
+                    t_sess,
+                    secret_box=secret_box,
+                    tenant_id=ctx.tenant_id,
+                    conversation_id=conversation_id,
+                    account_id=guard.ctx.require_human_account_id("分析对话仅供员工使用"),
+                    employee_id=employee_id,
+                    run_id=run_id,
+                    now=now,
+                    write_plan=analysis.context_write,
+                )
             await _append_messages_in_tx(
                 t_sess,
                 conversation_id=conversation_id,
@@ -1221,6 +1318,11 @@ async def stream_ai_chat(
                 DataChunk(
                     type="data-analysis-clarification",
                     data=analysis.clarification.model_dump(mode="json"),
+                ),
+                *(
+                    [DataChunk(type="data-analysis-context", data=clar_context_summary.model_dump(mode="json"))]
+                    if clar_context_summary is not None
+                    else []
                 ),
                 TextStartChunk(id=str(run_id)),
                 *[TextDeltaChunk(id=str(run_id), delta=line) for line in answer.text.splitlines(keepends=True)],
@@ -1352,6 +1454,19 @@ async def stream_ai_chat(
                 run_id=run_id,
                 outcome=TenantAuditOutcome.ALLOWED,
             )
+            plan_context_summary = None
+            if analysis.context_write is not None:
+                plan_context_summary = await upsert_conversation_context_in_tx(
+                    t_sess,
+                    secret_box=secret_box,
+                    tenant_id=ctx.tenant_id,
+                    conversation_id=conversation_id,
+                    account_id=guard.ctx.require_human_account_id("分析对话仅供员工使用"),
+                    employee_id=employee_id,
+                    run_id=run_id,
+                    now=now,
+                    write_plan=analysis.context_write,
+                )
             await _append_messages_in_tx(
                 t_sess,
                 conversation_id=conversation_id,
@@ -1368,6 +1483,11 @@ async def stream_ai_chat(
                 DataChunk(
                     type="data-analysis-plan-outline",
                     data=pending.outline.model_dump(mode="json"),
+                ),
+                *(
+                    [DataChunk(type="data-analysis-context", data=plan_context_summary.model_dump(mode="json"))]
+                    if plan_context_summary is not None
+                    else []
                 ),
                 TextStartChunk(id=str(run_id)),
                 *[TextDeltaChunk(id=str(run_id), delta=line) for line in answer.text.splitlines(keepends=True)],

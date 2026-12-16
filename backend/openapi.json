@@ -83226,6 +83226,76 @@
         "title": "AnalysisClarificationPart",
         "type": "object"
       },
+      "AnalysisContextPart": {
+        "properties": {
+          "type": {
+            "const": "data-analysis-context",
+            "default": "data-analysis-context",
+            "title": "Type",
+            "type": "string"
+          },
+          "data": {
+            "$ref": "#/components/schemas/AnalysisContextSummary"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "AnalysisContextPart",
+        "type": "object"
+      },
+      "AnalysisContextSummary": {
+        "additionalProperties": false,
+        "description": "会话级结构化多轮上下文脱敏展示摘要（绝不含原始行、PII、筛选明文常量或旧汇总数值）。",
+        "properties": {
+          "turn_count": {
+            "minimum": 0,
+            "title": "Turn Count",
+            "type": "integer"
+          },
+          "inherited_from_previous": {
+            "default": false,
+            "title": "Inherited From Previous",
+            "type": "boolean"
+          },
+          "active_summary": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Active Summary",
+            "type": "array"
+          },
+          "pending_clarification_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Pending Clarification Reason"
+          },
+          "context_invalidated_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Invalidated Reason"
+          }
+        },
+        "required": [
+          "turn_count"
+        ],
+        "title": "AnalysisContextSummary",
+        "type": "object"
+      },
       "AnalysisPlanOutline": {
         "additionalProperties": false,
         "description": "Q18 复杂分析任务前置待确认方案大纲载荷。",
@@ -83593,6 +83663,7 @@
             "data-ai-error": "#/components/schemas/AiErrorDataPart",
             "data-analysis-answer": "#/components/schemas/AnalysisAnswerPart",
             "data-analysis-clarification": "#/components/schemas/AnalysisClarificationPart",
+            "data-analysis-context": "#/components/schemas/AnalysisContextPart",
             "data-analysis-plan-outline": "#/components/schemas/AnalysisPlanOutlinePart",
             "data-analysis-progress": "#/components/schemas/AnalysisProgressPart",
             "data-analysis-proposal": "#/components/schemas/AnalysisProposalPart"
@@ -83620,6 +83691,9 @@
           },
           {
             "$ref": "#/components/schemas/AnalysisProposalPart"
+          },
+          {
+            "$ref": "#/components/schemas/AnalysisContextPart"
           },
           {
             "$ref": "#/components/schemas/AnalysisAnswerPart"

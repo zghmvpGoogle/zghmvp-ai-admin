@@ -195,6 +195,9 @@ class NlPlanHints(Fragment):
     group_by: tuple[ScopedFieldCode, ...] = ()
     agg_op: Literal["distinct_person", "count", "sum", "avg"] | None = None
     measure: ScopedFieldCode | None = None
+    second_agg_op: Literal["count", "sum", "avg"] | None = None
+    second_measure: ScopedFieldCode | None = None
+    wants_ratio: bool = False
     sort_descending: bool | None = None
     sort_column: SortTargetCode | None = None
     chart_type: Literal["bar", "line", "pie", "table"] | None = None
@@ -681,6 +684,12 @@ class AnalysisTurn:
             if self.nl_hints.filter_combine == "union" and len(self.nl_hints.filters) >= 2:
                 instruction += (
                     "filter_combine 为 union：从来源节点分别连出各 filter 节点，再以 union 合并后接下游节点。"
+                )
+            if self.nl_hints.wants_ratio:
+                instruction += (
+                    "wants_ratio 为 true：aggregate 必须同时声明 second_operation 与 second_column"
+                    "（产出 M1 与 M2），并在其后紧接一个 post_calc 节点（numerator=M1, denominator=M2，产出 M3）；"
+                    "后续若有排序或图表须引用 M3。"
                 )
         return instruction
 

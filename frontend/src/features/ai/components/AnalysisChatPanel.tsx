@@ -1,7 +1,12 @@
 import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { AnalysisPlanOutline, DatasetModelAccessLevel, ProposalBase } from '@/api/generated/model'
+import type {
+  AnalysisContextSummary,
+  AnalysisPlanOutline,
+  DatasetModelAccessLevel,
+  ProposalBase,
+} from '@/api/generated/model'
 import { contentOf } from '@/features/canvas/drafts'
 import { createWorkspace, type Draft } from '@/features/canvas/model'
 import {
@@ -20,6 +25,7 @@ import {
   isDepartmentProposalQuestion,
   isFieldProposalQuestion,
   isNaturalLanguageProposalQuestion,
+  isReadOnlyAnalysisQuestion,
   modelAccessLevelLabel,
   type AssistantContext,
 } from '@/features/canvas/assistant'
@@ -41,7 +47,7 @@ import {
 } from '@/api/generated/react-query/ai/ai'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ApiError } from '@/lib/api-client'
-import { formatDateTimeMinute } from '@/lib/format'
+import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import type { SessionManager } from '@/lib/session-manager'
 import { analysisBinding } from '@/features/ai/analysis-context'
@@ -194,6 +200,31 @@ function parsePlanOutlineData(raw: unknown): AnalysisPlanOutline | undefined {
   return obj as unknown as AnalysisPlanOutline
 }
 
+function parseAnalysisContextData(raw: unknown): AnalysisContextSummary | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const obj = raw as Record<string, unknown>
+  if (typeof obj.turn_count !== 'number' || !Number.isFinite(obj.turn_count)) return undefined
+  return {
+    turn_count: Math.max(0, Math.floor(obj.turn_count)),
+    inherited_from_previous: Boolean(obj.inherited_from_previous),
+    active_summary: Array.isArray(obj.active_summary)
+      ? obj.active_summary.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [],
+    pending_clarification_reason:
+      typeof obj.pending_clarification_reason === 'string' ? obj.pending_clarification_reason : null,
+    context_invalidated_reason:
+      typeof obj.context_invalidated_reason === 'string' ? obj.context_invalidated_reason : null,
+  }
+}
+
+const CONTEXT_INVALIDATED_LABELS: Record<string, string> = {
+  revoked_field: '字段权限已变化，多轮上下文已失效',
+  policy_changed: '权限策略已更新，多轮上下文已失效',
+  source_version_changed: '数据版本已更新，多轮上下文已失效',
+  baseline_drifted: '画布草稿或正式版本已变化，多轮上下文已失效',
+  canvas_changed: '画布对象已切换，多轮上下文已失效',
+}
+
 function Conversation({
   target,
   tenant,
@@ -233,6 +264,7 @@ function Conversation({
   const [ticket, setTicket] = useState<Ticket>()
   const [clarification, setClarification] = useState<ClarificationState>()
   const [pendingPlan, setPendingPlan] = useState<PendingPlanState>()
+  const [analysisContext, setAnalysisContext] = useState<AnalysisContextSummary>()
   const [planBusy, setPlanBusy] = useState(false)
   const [answerMeta, setAnswerMeta] = useState<AnswerMetadata>()
   const sending = useRef<Ticket | undefined>(undefined)
@@ -278,6 +310,13 @@ function Conversation({
   const { messages, status, sendMessage, setMessages, stop, clearError, error } = useChat({
     transport,
     onData: (part) => {
+      if (part.type === 'data-analysis-context') {
+        const parsed = parseAnalysisContextData(part.data)
+        if (parsed) {
+          setAnalysisContext(parsed)
+        }
+        return
+      }
       if (part.type === 'data-analysis-clarification') {
         const parsed = parseClarificationData(part.data)
         if (parsed) {
@@ -360,6 +399,10 @@ function Conversation({
         setPendingPlan((prev) =>
           prev && prev.outline.plan_id === confirmedId ? { ...prev, status: 'expired', conflictMessage: msg } : prev,
         )
+      }
+      if (err instanceof ApiError && (err.status === 403 || err.status === 409)) {
+        const reason = err.status === 403 ? 'revoked_field' : 'baseline_drifted'
+        setAnalysisContext((prev) => (prev ? { ...prev, context_invalidated_reason: reason } : prev))
       }
     },
     onFinish: ({ message, isAbort, isDisconnect, isError }) => {
@@ -499,6 +542,7 @@ function Conversation({
       setTicket(undefined)
       setClarification(undefined)
       setPendingPlan(undefined)
+      setAnalysisContext(undefined)
       setAnswerMeta(undefined)
       editor?.store.setState({ comparison: undefined })
       setInput('')
@@ -528,7 +572,12 @@ function Conversation({
       return
     }
     const wantsClarification = !target && isClarificationCandidateQuestion(text)
-    const wantsProposal = Boolean(target) || isProposalQuestion(text)
+    const hasActiveFollowupContext =
+      !target && Boolean(clarification || (analysisContext && !analysisContext.context_invalidated_reason))
+    const wantsProposal =
+      Boolean(target) ||
+      isProposalQuestion(text) ||
+      (hasActiveFollowupContext && !wantsClarification && !isReadOnlyAnalysisQuestion(text))
     if (wantsProposal && editor?.blocked) {
       clearError()
       setFailure('草稿同步未完成或页面正在处理操作，暂不能发起改图提案，但可继续只读问答。')
@@ -843,6 +892,60 @@ function Conversation({
           onChange={setDatasetId}
         />
       )}
+      {analysisContext &&
+        ((analysisContext.active_summary?.length ?? 0) > 0 ||
+          analysisContext.pending_clarification_reason ||
+          analysisContext.context_invalidated_reason) && (
+          <section
+            aria-label="多轮分析上下文"
+            className="flex flex-col gap-1.5 rounded-lg border border-separator bg-surface-secondary px-2.5 py-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="font-medium text-foreground">
+                多轮分析上下文
+                {analysisContext.turn_count > 0 && (
+                  <span className="ml-1.5 font-normal text-muted tabular-nums">
+                    第 {formatNumber(analysisContext.turn_count)} 轮
+                  </span>
+                )}
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {analysisContext.context_invalidated_reason ? (
+                  <span className="rounded-sm border border-warning-border bg-warning-soft px-1.5 py-0.5 text-[11px] text-warning-soft-foreground">
+                    上下文已失效
+                  </span>
+                ) : analysisContext.pending_clarification_reason ? (
+                  <span className="rounded-sm border border-warning-border bg-warning-soft px-1.5 py-0.5 text-[11px] text-warning-soft-foreground">
+                    待补充口径
+                  </span>
+                ) : analysisContext.inherited_from_previous ? (
+                  <span className="rounded-sm border border-accent-border bg-accent-soft px-1.5 py-0.5 text-[11px] text-accent-soft-foreground">
+                    已承接上轮
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            {analysisContext.context_invalidated_reason ? (
+              <p className="text-[11px] leading-relaxed text-warning-soft-foreground">
+                {CONTEXT_INVALIDATED_LABELS[analysisContext.context_invalidated_reason] ??
+                  '上下文基线已变更，请重新发起完整提问。'}
+              </p>
+            ) : (
+              (analysisContext.active_summary?.length ?? 0) > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {analysisContext.active_summary?.map((tag) => (
+                    <span
+                      key={tag}
+                      className="rounded-sm border border-separator bg-surface px-1.5 py-0.5 text-[11px] text-foreground"
+                    >
+                      {tag}
+                    </span>
+                  ))}
+                </div>
+              )
+            )}
+          </section>
+        )}
       <div
         ref={log}
         role="log"
@@ -928,6 +1031,12 @@ function Conversation({
                 <li key={item}>{item}</li>
               ))}
             </ol>
+            {clarification.missing_items.length > 0 && (
+              <p className="text-[11px] text-muted">
+                待确认项：{clarification.missing_items.join('、')}
+                。可直接回复补充缺失口径，本会话将自动承接上轮问题继续规划。
+              </p>
+            )}
             {clarification.available_dimensions.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 pt-1">
                 <span className="text-muted">可选维度：</span>
@@ -937,10 +1046,53 @@ function Conversation({
                     size="sm"
                     variant="outline"
                     onPress={() => {
+                      if (
+                        clarification.reason_code === 'missing_denominator' &&
+                        clarification.available_measures.length > 0
+                      ) {
+                        setInput((prev) => {
+                          const trimmed = prev.trim()
+                          if (trimmed.includes('分母用')) {
+                            return `按 ${dim.column} 统计，${trimmed.replace(/^按\s*\S+\s*统计[，,]?\s*/, '')}`
+                          }
+                          return `按 ${dim.column} 统计`
+                        })
+                        return
+                      }
                       setInput(`按 ${dim.column} 统计数量并画柱状图`)
                     }}
                   >
                     {dim.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {clarification.available_measures.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 pt-1">
+                <span className="text-muted">
+                  {clarification.reason_code === 'missing_denominator' ? '可选分母度量：' : '可选度量：'}
+                </span>
+                {clarification.available_measures.map((measure) => (
+                  <Button
+                    key={`${measure.source_node_id ?? measure.dataset_id ?? ''}-${measure.field_id}`}
+                    size="sm"
+                    variant="outline"
+                    onPress={() => {
+                      if (clarification.reason_code === 'missing_denominator') {
+                        setInput((prev) => {
+                          const trimmed = prev.trim()
+                          if (!trimmed) return `分母用 ${measure.column}`
+                          if (trimmed.includes('分母用')) {
+                            return trimmed.replace(/分母用\s*\S+/, `分母用 ${measure.column}`)
+                          }
+                          return `${trimmed}，分母用 ${measure.column}`
+                        })
+                        return
+                      }
+                      setInput(`统计 ${measure.column} 平均值`)
+                    }}
+                  >
+                    {measure.label}
                   </Button>
                 ))}
               </div>
