@@ -42,6 +42,7 @@ from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError
 from app.core.settings import Settings
+from app.db.platform.ai import AiModel, AiProvider
 from app.db.tenant.ai import AnalysisConversationContext, AnalysisPlanConfirmation, AnalysisProposal
 from app.db.tenant.analysis import DatasetModelAccessLevel
 from app.engine.analytics.facts import compare_groups, format_percentage, format_value
@@ -1588,6 +1589,24 @@ async def prepare_analysis_chat(
                 ctx.tenant_id, platform_session=ps, engine_pool=deps.engine_pool, now=deps.clock()
             ) as ts,
         ):
+            target_row = (
+                await ps.execute(
+                    select(AiModel, AiProvider)
+                    .join(AiProvider, AiProvider.provider_code == AiModel.provider_code)
+                    .where(AiModel.id == model_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).one_or_none()
+            if target_row is None or not target_row[0].enabled or not target_row[1].enabled:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "目标分析模型或供应商已停用，已停止本次发送",
+                    detail={
+                        "reason": "fallback_model_not_authorized" if is_backup else "model_access_denied",
+                        "denied_reason": "model_disabled",
+                        "model_id": str(model_id),
+                    },
+                )
             await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
             current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=deps.clock())
             if base is not None:

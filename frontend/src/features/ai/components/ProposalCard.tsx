@@ -1,5 +1,5 @@
 import { Button } from '@heroui/react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type { DatasetModelAccessLevel, Plan, ProposalRequestAction } from '@/api/generated/model'
 import { reviewAnalysisProposal } from '@/api/generated/react-query/analysis/analysis'
@@ -178,8 +178,24 @@ async function decide(
   return result.data
 }
 
+export class ProposalReceiptRejectedError extends Error {
+  readonly review: CollaborativeProposalReview
+
+  constructor(review: CollaborativeProposalReview) {
+    super(
+      review.stale_reason ??
+        (review.state === 'expired'
+          ? '提案已超过有效期，未确认为有效应用，请重新生成。'
+          : '确认回执被拒绝：上游授权、字段或模型访问策略已变更，旧提案已失效，请重新生成。'),
+    )
+    this.name = 'ProposalReceiptRejectedError'
+    this.review = review
+  }
+}
+
 export interface PendingNodeProposal {
   proposalId: string
+  verify?: (signal?: AbortSignal) => Promise<{ valid: boolean; reason?: string }>
   confirm: () => Promise<void>
   cancel: () => Promise<void>
 }
@@ -205,6 +221,11 @@ export function ProposalCard({
   const [retry, reload] = useState(0)
   const [applied, setApplied] = useState(false)
   const [staged, setStaged] = useState(false)
+  const appliedRevisionRef = useRef<string | undefined>(undefined)
+  const editorRef = useRef(editor)
+  useLayoutEffect(() => {
+    editorRef.current = editor
+  }, [editor])
   const controller = useRef(new AbortController())
   // 订阅画布 revision、saved 与 current，确保上游变更时立即把旧提案标为已过期。
   const { comparison, branch, proposalId, current: currentDraft } = useStore(editor.store)
@@ -253,8 +274,13 @@ export function ProposalCard({
     )
 
   const { state, proposal_id: id, candidate } = review
-  const accessLevel = review.effective_model_access_level ?? ticket.effectiveModelAccessLevel
-  const fieldBindings = review.field_bindings?.length ? review.field_bindings : (ticket.fieldBindings ?? [])
+  const isStaleState = state === 'conflict' || state === 'expired' || Boolean(review.stale)
+  const accessLevel = isStaleState ? null : (review.effective_model_access_level ?? ticket.effectiveModelAccessLevel)
+  const fieldBindings = isStaleState
+    ? []
+    : review.field_bindings?.length
+      ? review.field_bindings
+      : (ticket.fieldBindings ?? [])
 
   if (state === 'applied_local')
     return (
@@ -278,7 +304,17 @@ export function ProposalCard({
       </div>
     )
   if (state === 'rejected' || state === 'cancelled') return <p>已放弃提案。</p>
-  if (state === 'expired') return <p>提案已过期，请重新提问。</p>
+  if (state === 'expired')
+    return (
+      <section
+        aria-label="已过期提案"
+        role="alert"
+        className="flex flex-col gap-1.5 rounded-lg border border-separator bg-warning-soft p-3 text-xs leading-relaxed text-warning-soft-foreground"
+      >
+        <p className="font-semibold">提案已过期，请重新提问。</p>
+        {review.stale_reason && <p>{review.stale_reason}</p>}
+      </section>
+    )
 
   async function act(action: 'accept' | 'reject' | 'applied_local') {
     if (busy) return
@@ -310,14 +346,53 @@ export function ProposalCard({
             setReview(await decide(ticket, 'cancel', id, signal))
             return
           }
-          // 节点助手仅在用户点击「应用」将修改真正写入草稿后才发送 applied_local；取消时回传 cancel。
+          // 节点助手严格遵循 ADR 0021：应用前仅用只读 inspect 复核，点击「应用」写入草稿后才发送 applied_local 回执；取消时回传 cancel。
           const pendingProposal: PendingNodeProposal = {
             proposalId: id,
+            verify: async (verifySignal?: AbortSignal) => {
+              const isEditorBlocked = () => editorRef.current.blocked
+              const latestBefore = analysisBinding.getState().editor
+              if (!latestBefore || latestBefore.store !== editor.store || isEditorBlocked()) {
+                return { valid: false, reason: '当前画布已切换或处于不可编辑状态，已阻止旧提案写入。' }
+              }
+              const localReasonBefore = getProposalStaleReason(latestBefore, base, effectiveSourceVersions)
+              if (localReasonBefore) {
+                return { valid: false, reason: localReasonBefore }
+              }
+              const inspected = await decide(ticket, 'inspect', id, verifySignal)
+              if (controller.current.signal.aborted || verifySignal?.aborted) {
+                return { valid: false, reason: '提案核验已取消，请重新确认后再应用。' }
+              }
+              const latestAfter = analysisBinding.getState().editor
+              if (!latestAfter || latestAfter.store !== editor.store || isEditorBlocked()) {
+                setStaged(false)
+                return { valid: false, reason: '当前画布已切换或处于不可编辑状态，已阻止迟到的旧提案写入。' }
+              }
+              const localReasonAfter = getProposalStaleReason(latestAfter, base, effectiveSourceVersions)
+              if (localReasonAfter) {
+                setStaged(false)
+                return { valid: false, reason: localReasonAfter }
+              }
+              if (inspected.state !== 'accepted' || inspected.stale || !inspected.candidate) {
+                setStaged(false)
+                setReview(inspected)
+                const reason =
+                  inspected.stale_reason ??
+                  (inspected.state === 'expired'
+                    ? '提案已超过有效期，未应用为有效确认，请重新生成。'
+                    : '上游授权、字段或模型访问策略已变更，旧提案已失效，请重新生成。')
+                return { valid: false, reason }
+              }
+              return { valid: true }
+            },
             confirm: async () => {
               const confirmed = await decide(ticket, 'applied_local', id)
               if (!controller.current.signal.aborted) {
                 setStaged(false)
                 setReview(confirmed)
+              }
+              if (confirmed.state !== 'applied_local') {
+                throw new ProposalReceiptRejectedError(confirmed)
               }
               nodeTarget.acknowledged()
             },
@@ -338,11 +413,35 @@ export function ProposalCard({
           setReview(await decide(ticket, 'cancel', id, signal))
           return
         }
+        appliedRevisionRef.current = latest.store.getState().revision
         setApplied(true)
         result = await decide(ticket, 'applied_local', id)
         signal.throwIfAborted()
       } else if (editor.store.getState().comparison?.proposalId === id) {
         editor.store.setState({ comparison: undefined })
+      }
+      if (
+        result.state !== 'applied_local' &&
+        (action === 'applied_local' || result.state === 'conflict' || result.state === 'expired' || result.stale)
+      ) {
+        const latestEditor = analysisBinding.getState().editor ?? editor
+        const latestState = latestEditor.store.getState()
+        if (
+          appliedRevisionRef.current &&
+          latestState.proposalId === id &&
+          latestState.revision === appliedRevisionRef.current &&
+          !latestState.comparison
+        ) {
+          latestState.undo()
+          latestEditor.store.setState({ future: [] })
+        } else if (latestState.proposalId === id) {
+          latestEditor.store.setState({ proposalId: undefined })
+        }
+        appliedRevisionRef.current = undefined
+        setApplied(false)
+        setFailed(false)
+      } else if (result.state === 'applied_local') {
+        appliedRevisionRef.current = undefined
       }
       setReview(result)
       if (result.state === 'applied_local') nodeTarget?.acknowledged()

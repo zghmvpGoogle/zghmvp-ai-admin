@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AssistantProps } from '@/features/ai/components/AnalysisChatPanel'
-import type { PendingNodeProposal } from '@/features/ai/components/ProposalCard'
+import { ProposalReceiptRejectedError, type PendingNodeProposal } from '@/features/ai/components/ProposalCard'
 import { Button, Input } from '@heroui/react'
 import { useController, useForm } from 'react-hook-form'
 import { formatNumber } from '@/lib/format'
@@ -156,20 +156,30 @@ function NodeForm({
   const [confirmingReceipt, setConfirmingReceipt] = useState(false)
   const pendingProposalRef = useRef<PendingNodeProposal | undefined>(undefined)
   const committedProposalRef = useRef(false)
+  const appliedRevisionRef = useRef<string | undefined>(undefined)
+  const mountedRef = useRef(true)
+  const verifyAbortRef = useRef<AbortController | undefined>(undefined)
+  const latestStoreRef = useRef(assistant?.editor.store)
   useLayoutEffect(() => {
     pendingProposalRef.current = pendingProposal
-  }, [pendingProposal])
+    latestStoreRef.current = assistant?.editor.store
+  }, [pendingProposal, assistant?.editor.store])
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      verifyAbortRef.current?.abort()
+      verifyAbortRef.current = undefined
       if (pendingProposalRef.current && !committedProposalRef.current) {
         void pendingProposalRef.current.cancel().catch(() => undefined)
       }
-    },
-    [],
-  )
+    }
+  }, [])
 
   const handleClose = () => {
+    verifyAbortRef.current?.abort()
+    verifyAbortRef.current = undefined
     const active = pendingProposalRef.current
     if (active && !committedProposalRef.current) {
       pendingProposalRef.current = undefined
@@ -192,11 +202,37 @@ function NodeForm({
     try {
       await proposal.confirm()
       pendingProposalRef.current = undefined
+      appliedRevisionRef.current = undefined
       setPendingProposal(undefined)
       close()
-    } catch {
-      setReceiptFailed(true)
-      fail('配置已写入草稿，但确认回执发送失败，请点击「补交回执」重试。')
+    } catch (caught) {
+      if (caught instanceof ProposalReceiptRejectedError) {
+        const store = assistant?.editor.store
+        if (store) {
+          const state = store.getState()
+          if (
+            appliedRevisionRef.current &&
+            state.proposalId === proposal.proposalId &&
+            state.revision === appliedRevisionRef.current &&
+            !state.comparison
+          ) {
+            state.undo()
+            store.setState({ future: [] })
+          } else if (state.proposalId === proposal.proposalId) {
+            store.setState({ proposalId: undefined })
+          }
+        }
+        pendingProposalRef.current = undefined
+        appliedRevisionRef.current = undefined
+        committedProposalRef.current = false
+        setPendingProposal(undefined)
+        setProposalId(undefined)
+        setReceiptFailed(false)
+        fail(caught.message)
+      } else {
+        setReceiptFailed(true)
+        fail('配置已写入草稿，但确认回执发送失败，请点击「补交回执」重试。')
+      }
     } finally {
       setConfirmingReceipt(false)
     }
@@ -248,9 +284,88 @@ function NodeForm({
       return
     }
     if (pendingProposal) {
-      committedProposalRef.current = true
-      apply(next, proposalId, { keepOpen: true })
-      void sendProposalReceipt(pendingProposal)
+      const activeProposal = pendingProposal
+      const commitAndSendReceipt = () => {
+        committedProposalRef.current = true
+        apply(next, proposalId, { keepOpen: true })
+        appliedRevisionRef.current = assistant?.editor.store.getState().revision
+        void sendProposalReceipt(activeProposal)
+      }
+      const verifyProposal = activeProposal.verify
+      if (verifyProposal) {
+        verifyAbortRef.current?.abort()
+        const verifyController = new AbortController()
+        verifyAbortRef.current = verifyController
+        const preVerifyStore = latestStoreRef.current
+        const preVerifyRevision = preVerifyStore?.getState().revision
+        void (async () => {
+          setConfirmingReceipt(true)
+          fail('')
+          let check: { valid: boolean; reason?: string }
+          try {
+            check = await verifyProposal(verifyController.signal)
+          } catch {
+            if (
+              !mountedRef.current ||
+              verifyController.signal.aborted ||
+              pendingProposalRef.current !== activeProposal
+            ) {
+              return
+            }
+            setConfirmingReceipt(false)
+            fail('应用前复核提案状态失败，请稍后重试。')
+            return
+          }
+          if (verifyAbortRef.current === verifyController) {
+            verifyAbortRef.current = undefined
+          }
+          if (!mountedRef.current || verifyController.signal.aborted || pendingProposalRef.current !== activeProposal) {
+            return
+          }
+          const liveStore = latestStoreRef.current
+          if (preVerifyStore && liveStore !== preVerifyStore) {
+            pendingProposalRef.current = undefined
+            appliedRevisionRef.current = undefined
+            committedProposalRef.current = false
+            setPendingProposal(undefined)
+            setProposalId(undefined)
+            setReceiptFailed(false)
+            setConfirmingReceipt(false)
+            fail('当前画布已切换，已阻止迟到的旧提案写入。')
+            return
+          }
+          if (
+            preVerifyStore &&
+            preVerifyRevision !== undefined &&
+            preVerifyStore.getState().revision !== preVerifyRevision
+          ) {
+            pendingProposalRef.current = undefined
+            appliedRevisionRef.current = undefined
+            committedProposalRef.current = false
+            setPendingProposal(undefined)
+            setProposalId(undefined)
+            setReceiptFailed(false)
+            setConfirmingReceipt(false)
+            fail('等待核验期间画布草稿已发生新编辑，已阻止旧提案覆盖后来编辑，请重新核对。')
+            return
+          }
+          if (!check.valid) {
+            pendingProposalRef.current = undefined
+            appliedRevisionRef.current = undefined
+            committedProposalRef.current = false
+            setPendingProposal(undefined)
+            setProposalId(undefined)
+            setReceiptFailed(false)
+            setConfirmingReceipt(false)
+            fail(check.reason ?? '原 AI 提案已失效或授权已变更，未应用为有效确认，请重新起草。')
+            return
+          }
+          setConfirmingReceipt(false)
+          commitAndSendReceipt()
+        })()
+        return
+      }
+      commitAndSendReceipt()
       return
     }
     apply(next, proposalId)
@@ -375,6 +490,8 @@ function NodeForm({
               value={edge ? address(edge.source, edge.source_port) : ''}
               options={edge ? [{ value: '', label: '断开连线' }, ...options] : options}
               onChange={(value) => {
+                verifyAbortRef.current?.abort()
+                verifyAbortRef.current = undefined
                 if (pendingProposal && !receiptFailed) {
                   setPendingProposal(undefined)
                   void pendingProposal.cancel().catch(() => undefined)
@@ -432,10 +549,13 @@ function NodeForm({
                 kind: n.type,
                 snapshot,
                 apply: (node, id, staged) => {
+                  verifyAbortRef.current?.abort()
+                  verifyAbortRef.current = undefined
                   if (pendingProposalRef.current && pendingProposalRef.current.proposalId !== id) {
                     void pendingProposalRef.current.cancel().catch(() => undefined)
                   }
                   committedProposalRef.current = false
+                  appliedRevisionRef.current = undefined
                   setReceiptFailed(false)
                   setPendingProposal(staged)
                   field.onChange(node)

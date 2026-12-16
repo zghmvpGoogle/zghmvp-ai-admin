@@ -132,6 +132,9 @@ function failureMessage(error: Error | undefined) {
         serverMessage ||
         '可询问画布结构、字段、节点类型、汇总结果，或直接用自然语言提出带筛选、去重、分组、排序与图表的业务问题。改图前请选择数据源或本地文件。'
       )
+    if (error.status === 401) {
+      return serverMessage || '当前会话已失效或权限状态已变更，请刷新会话或重新登录后继续。'
+    }
     if (error.status === 403 || error.status === 404)
       return serverMessage || '无法访问这段对话，请检查画布、数据集权限或模型访问授权档位。'
     if (error.status === 429) return serverMessage || '已达到问答使用上限，请稍后再试或联系管理员。'

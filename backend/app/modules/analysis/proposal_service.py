@@ -13,21 +13,21 @@ from app.ai.gateway import resolve_scene_route
 from app.ai.proposal import DraftCode, ProposalBatch, Proposed
 from app.ai.quota import shanghai_month_start
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
-from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, verify_live_tenant_session
 from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_MANAGE, ANALYSIS_DATASET_READ, ANALYSIS_PYTHON_AUTHOR
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.ai_enums import AiKeySource, AiScene
-from app.db.platform.ai import AiQuotaMonth
-from app.db.tenant.ai import AiConversation, AiRun, AnalysisProposal
+from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider, AiQuotaMonth
+from app.db.tenant.ai import AiConversation, AiRun, AiTenantSceneRoute, AnalysisProposal
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, DatasetModelAccessLevel
 from app.engine.analytics.nodes import DatasetNode, ExcelConfig, ExcelNode, PythonNode, SqlNode
 from app.engine.analytics.plan import Plan
 from app.modules.analysis import excel, proposal, runs, validation
 from app.modules.analysis import schemas as dto
-from app.modules.analysis.model_access import SourceAccessInput
+from app.modules.analysis.model_access import SourceAccessInput, ensure_model_target_authorized
 
 
 async def known_drafts(ctx: TenantContext, db: AsyncSession, plan: Plan, *, sql_only: bool = False) -> set[str]:
@@ -628,6 +628,181 @@ def _owner(ctx: TenantContext) -> tuple[sa.ColumnElement[bool], ...]:
     )
 
 
+def _proposal_query(ctx: TenantContext, conversation_id: UUID, turn_id: UUID) -> sa.Select[AnalysisProposal]:
+    return (
+        sa.select(AnalysisProposal)
+        .join(AiConversation)
+        .where(
+            *_owner(ctx),
+            AnalysisProposal.conversation_id == conversation_id,
+            AnalysisProposal.turn_id == turn_id,
+            AiConversation.scene == AiScene.ANALYSIS_CHAT,
+            AiConversation.deleted_at.is_(None),
+            AiConversation.account_id == ctx.account_id,
+            AiConversation.employee_id == ctx.employee_id,
+        )
+    )
+
+
+_VALID_PROPOSAL_MODEL_TIERS = frozenset(
+    {
+        DatasetModelAccessLevel.SCHEMA.value,
+        DatasetModelAccessLevel.SUMMARY.value,
+        DatasetModelAccessLevel.SAMPLE.value,
+        DatasetModelAccessLevel.DETAIL.value,
+    }
+)
+
+
+def _parse_proposal_model_metadata(
+    metadata: dict[str, Any],
+) -> tuple[UUID | None, DatasetModelAccessLevel | None, bool]:
+    """严格解析提案模型元数据；缺失或损坏时严禁默认降为低档，返回 invalid=True 强制拒绝。"""
+    if not metadata:
+        return None, None, True
+    raw_model_id = metadata.get("used_model_id")
+    if not isinstance(raw_model_id, str) or not raw_model_id.strip():
+        return None, None, True
+    try:
+        used_model_id = UUID(raw_model_id.strip())
+    except ValueError:
+        return None, None, True
+    raw_level = metadata.get("effective_model_access_level")
+    if not isinstance(raw_level, str) or raw_level not in _VALID_PROPOSAL_MODEL_TIERS:
+        return used_model_id, None, True
+    return used_model_id, DatasetModelAccessLevel(raw_level), False
+
+
+async def _verify_proposal_model_authorized(
+    platform: AsyncSession,
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    sources: list[SourceAccessInput] | tuple[SourceAccessInput, ...],
+    used_model_id: UUID | None,
+    required_level: DatasetModelAccessLevel | None,
+    metadata_invalid: bool = False,
+) -> None:
+    """复核提案实际生成模型（含备选与换路由前的旧模型）及当前场景主模型的实时启用与四档授权。"""
+    if metadata_invalid or used_model_id is None or required_level is None:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "提案的模型授权元数据缺失或无效，旧提案已失效，请重新生成",
+            detail={"reason": "proposal_model_metadata_invalid"},
+        )
+    checked_ids: set[UUID] = set()
+    used_row = (
+        await platform.execute(
+            sa.select(AiModel, AiProvider)
+            .join(AiProvider, AiProvider.provider_code == AiModel.provider_code)
+            .where(AiModel.id == used_model_id)
+            .execution_options(populate_existing=True)
+        )
+    ).one_or_none()
+    if used_row is None:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "生成该提案的模型已不可用，旧提案已失效，请重新生成",
+            detail={"reason": "proposal_model_revoked"},
+        )
+    used_model, used_provider = used_row
+    if not used_model.enabled or not used_provider.enabled:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "生成该提案的模型或供应商已停用，旧提案已失效，请重新生成",
+            detail={"reason": "proposal_model_revoked"},
+        )
+    ensure_model_target_authorized(
+        model_id=used_model.id,
+        model_name=used_model.model_name,
+        provider_code=used_provider.provider_code.value,
+        is_backup=False,
+        tenant_id=tenant_id,
+        sources=sources,
+        purpose="structure_proposal",
+        requested_level=required_level,
+    )
+    checked_ids.add(used_model.id)
+
+    tenant_route = await db.scalar(
+        sa.select(AiTenantSceneRoute)
+        .where(AiTenantSceneRoute.scene == AiScene.ANALYSIS_CHAT)
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    primary_model_id: UUID | None = tenant_route.primary_model_id if tenant_route is not None else None
+    if primary_model_id is None:
+        platform_route = await platform.scalar(
+            sa.select(AiPlatformSceneRoute)
+            .where(AiPlatformSceneRoute.scene == AiScene.ANALYSIS_CHAT)
+            .limit(1)
+            .execution_options(populate_existing=True)
+        )
+        if platform_route is not None:
+            primary_model_id = platform_route.primary_model_id
+
+    if primary_model_id is not None and primary_model_id not in checked_ids:
+        primary_row = (
+            await platform.execute(
+                sa.select(AiModel, AiProvider)
+                .join(AiProvider, AiProvider.provider_code == AiModel.provider_code)
+                .where(AiModel.id == primary_model_id)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        if primary_row is not None:
+            pm, pp = primary_row
+            if pm.enabled and pp.enabled:
+                ensure_model_target_authorized(
+                    model_id=pm.id,
+                    model_name=pm.model_name,
+                    provider_code=pp.provider_code.value,
+                    is_backup=False,
+                    tenant_id=tenant_id,
+                    sources=sources,
+                    purpose="structure_proposal",
+                    requested_level=DatasetModelAccessLevel.SCHEMA,
+                )
+            elif used_model_id is None:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前分析场景主模型已停用，旧提案已失效，请重新生成",
+                    detail={"reason": "proposal_model_revoked"},
+                )
+        elif used_model_id is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "当前分析场景主模型不可用，旧提案已失效，请重新生成",
+                detail={"reason": "proposal_model_revoked"},
+            )
+
+
+def _assert_bindings_still_visible(
+    raw_bindings: object,
+    live_vocab: proposal.Vocabulary,
+) -> None:
+    """确认提案绑定的全部业务列在当前实时词表中仍可见，杜绝隐藏列绕过 applied_local。"""
+    if not isinstance(raw_bindings, list):
+        return
+    visible_by_node: dict[str, set[str]] = {}
+    for binding in live_vocab.bindings.values():
+        if binding.source_node_id is not None:
+            visible_by_node.setdefault(binding.source_node_id, set()).add(binding.column)
+    all_visible = {binding.column for binding in live_vocab.bindings.values()}
+    for entry in raw_bindings:
+        if not isinstance(entry, dict):
+            continue
+        col = entry.get("column")
+        if not isinstance(col, str) or not col:
+            continue
+        src_node_id = entry.get("source_node_id")
+        if isinstance(src_node_id, str) and src_node_id in visible_by_node:
+            if col not in visible_by_node[src_node_id]:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "提案引用的部分字段已被隐藏或撤权")
+        elif col not in all_visible:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "提案引用的部分字段已被隐藏或撤权")
+
+
 async def review_proposal(
     ctx: TenantContext,
     db: AsyncSession,
@@ -639,22 +814,11 @@ async def review_proposal(
     clock: UtcClock,
 ) -> dto.ProposalReview:
     base, action = payload.base, payload.action
-    query = (
-        sa.select(AnalysisProposal)
-        .join(AiConversation)
-        .where(
-            *_owner(ctx),
-            AnalysisProposal.conversation_id == conversation_id,
-            AnalysisProposal.turn_id == base.turn_id,
-            AiConversation.scene == AiScene.ANALYSIS_CHAT,
-            AiConversation.deleted_at.is_(None),
-            AiConversation.account_id == ctx.account_id,
-            AiConversation.employee_id == ctx.employee_id,
-        )
-    )
     checked = None
     if action in {"inspect", "accept"}:
-        snapshot = await db.scalar(query)
+        # 预执行隔离校验前先核验会话实时状态，避免过期/撤权会话触发隔离进程。
+        await verify_live_tenant_session(ctx, platform, now=read_clock(clock))
+        snapshot = await db.scalar(_proposal_query(ctx, conversation_id, base.turn_id))
         if (
             snapshot
             and snapshot.state in {"ready", "accepted"}
@@ -676,7 +840,9 @@ async def review_proposal(
                     raise
         await db.rollback()
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=AI_ASSISTANT_USE, clock=clock)).ctx
-    row = await db.scalar(query.with_for_update().execution_options(populate_existing=True))
+    row = await db.scalar(
+        _proposal_query(ctx, conversation_id, base.turn_id).with_for_update().execution_options(populate_existing=True)
+    )
     if not row or ctx.is_support_session or (payload.proposal_id and payload.proposal_id != row.id):
         raise AppError(ErrorCode.NOT_FOUND, "未找到本人提案")
     if action != "inspect" and row.decision_id and row.decision_id != payload.decision_id:
@@ -689,7 +855,10 @@ async def review_proposal(
     saved_source_versions = (
         metadata.get("source_versions") if isinstance(metadata.get("source_versions"), dict) else None
     )
+    used_model_id, effective_level, model_metadata_invalid = _parse_proposal_model_metadata(metadata)
+    required_model_level = effective_level
     stale_reason: str | None = None
+    live_bindings_verified = False
     if previous in {"ready", "accepted"} and row.expires_at <= read_clock(clock):
         row.state, failure = "expired", "expired"
         stale_reason = "提案已超过有效期，请重新生成"
@@ -701,7 +870,38 @@ async def review_proposal(
     elif action == "applied_local":
         if previous not in {"accepted", "applied_local"} or proposal.base_digest(base) != row.base_digest:
             raise _conflict()
-        row.state = "applied_local"
+        if previous == "accepted":
+            # 确认本地应用前再次校验策略版本、实时依赖权限、可见列、来源版本及实际生成模型授权。
+            try:
+                if row.policy_version != ctx.grants.policy_version:
+                    stale_reason = "当前运行者权限策略已变更，旧提案已失效，请重新生成"
+                    raise _conflict()
+                _, _, live_vocab = await proposal_input(ctx, db, row.canvas_id, base, lock=True)
+                if saved_source_versions is not None and live_vocab.source_versions != saved_source_versions:
+                    stale_reason = "上游数据集版本或文件输入批次已变更，旧提案已过期，请重新生成"
+                    raise _conflict()
+                _assert_bindings_still_visible(metadata.get("field_bindings"), live_vocab)
+                await _verify_proposal_model_authorized(
+                    platform,
+                    db,
+                    tenant_id=ctx.tenant_id,
+                    sources=live_vocab.source_access_inputs,
+                    used_model_id=used_model_id,
+                    required_level=required_model_level,
+                    metadata_invalid=model_metadata_invalid,
+                )
+            except (AppError, ValueError, KeyError) as exc:
+                row.state, failure = "conflict", exc.code.value if isinstance(exc, AppError) else "invalid_operation"
+                if stale_reason is None:
+                    if isinstance(exc, AppError) and exc.code is ErrorCode.PERMISSION_DENIED:
+                        stale_reason = "当前或生成该提案的模型或字段数据访问授权已收回或变更，旧提案已失效，请重新生成"
+                    else:
+                        stale_reason = "上游画布字段、输入版本或授权已变更，提案已过期，请重新生成"
+            else:
+                row.state = "applied_local"
+                live_bindings_verified = True
+        else:
+            row.state = "applied_local"
     elif previous in {"ready", "accepted"}:
         try:
             if row.base_digest != proposal.base_digest(base):
@@ -724,6 +924,16 @@ async def review_proposal(
             if row.candidate_digest != checked.digest:
                 stale_reason = "候选画布摘要不匹配，旧提案已过期，请重新生成"
                 raise _conflict()
+            await _verify_proposal_model_authorized(
+                platform,
+                db,
+                tenant_id=ctx.tenant_id,
+                sources=vocabulary.source_access_inputs,
+                used_model_id=used_model_id,
+                required_level=required_model_level,
+                metadata_invalid=model_metadata_invalid,
+            )
+            live_bindings_verified = True
         except (AppError, ValueError, KeyError) as exc:
             # 隔离进程或资源暂不可用不代表基线已变更，原样返回错误，允许重新复核。
             if isinstance(exc, AppError) and exc.code in {
@@ -734,8 +944,13 @@ async def review_proposal(
             }:
                 raise
             row.state, failure = "conflict", exc.code.value if isinstance(exc, AppError) else "invalid_operation"
-            stale_reason = stale_reason or "上游画布字段、输入版本或授权已变更，提案已过期，请重新生成"
+            if stale_reason is None:
+                if isinstance(exc, AppError) and exc.code is ErrorCode.PERMISSION_DENIED:
+                    stale_reason = "当前或生成该提案的模型或字段数据访问授权已收回或变更，旧提案已失效，请重新生成"
+                else:
+                    stale_reason = "上游画布字段、输入版本或授权已变更，提案已过期，请重新生成"
             plan = stats = None
+            live_bindings_verified = False
         else:
             # 路由或额度暂时不可用时直接返回原错误，保留提案与决定供重试。
             if action == "accept":
@@ -747,26 +962,45 @@ async def review_proposal(
                     app_env=settings.app_env,
                     secret_box=box,
                 )
-                if route.requests_per_user_per_minute <= 0:
-                    raise AppError(ErrorCode.PLAN_LIMIT_EXCEEDED, "分析问答额度不可用，已保留当前画布草稿与审计记录")
-                if route.key_source == AiKeySource.PLATFORM:
-                    consumed = await platform.scalar(
-                        sa.select(AiQuotaMonth.used_tokens + AiQuotaMonth.reserved_tokens).where(
-                            AiQuotaMonth.tenant_id == ctx.tenant_id,
-                            AiQuotaMonth.month == shanghai_month_start(read_clock(clock)),
-                        )
+                try:
+                    ensure_model_target_authorized(
+                        model_id=route.primary.model_id,
+                        model_name=route.primary.model_name,
+                        provider_code=route.primary.provider_code.value,
+                        is_backup=False,
+                        tenant_id=ctx.tenant_id,
+                        sources=vocabulary.source_access_inputs,
+                        purpose="structure_proposal",
+                        requested_level=DatasetModelAccessLevel.SCHEMA,
                     )
-                    if (consumed or 0) >= route.monthly_token_quota:
+                except AppError as exc:
+                    row.state, failure = "conflict", exc.code.value
+                    stale_reason = "当前模型数据访问授权已收回或变更，旧提案已失效，请重新生成"
+                    plan = stats = None
+                    live_bindings_verified = False
+                else:
+                    if route.requests_per_user_per_minute <= 0:
                         raise AppError(
-                            ErrorCode.PLAN_LIMIT_EXCEEDED,
-                            "本月平台 AI 配额已用尽，已停止新增调用并保留当前画布与审计记录",
-                            detail={
-                                "quota": "ai_monthly_tokens",
-                                "limit": route.monthly_token_quota,
-                                "used": int(consumed or 0),
-                            },
+                            ErrorCode.PLAN_LIMIT_EXCEEDED, "分析问答额度不可用，已保留当前画布草稿与审计记录"
                         )
-                row.state = "accepted"
+                    if route.key_source == AiKeySource.PLATFORM:
+                        consumed = await platform.scalar(
+                            sa.select(AiQuotaMonth.used_tokens + AiQuotaMonth.reserved_tokens).where(
+                                AiQuotaMonth.tenant_id == ctx.tenant_id,
+                                AiQuotaMonth.month == shanghai_month_start(read_clock(clock)),
+                            )
+                        )
+                        if (consumed or 0) >= route.monthly_token_quota:
+                            raise AppError(
+                                ErrorCode.PLAN_LIMIT_EXCEEDED,
+                                "本月平台 AI 配额已用尽，已停止新增调用并保留当前画布与审计记录",
+                                detail={
+                                    "quota": "ai_monthly_tokens",
+                                    "limit": route.monthly_token_quota,
+                                    "used": int(consumed or 0),
+                                },
+                            )
+                    row.state = "accepted"
     elif action != "inspect" and previous != "applied_local":
         raise _conflict()
     if row.state != previous:
@@ -779,22 +1013,33 @@ async def review_proposal(
             if row.state == "expired"
             else "上游画布字段、输入版本或授权已变更，提案已过期，请重新生成"
         )
-    raw_bindings = metadata.get("field_bindings")
-    field_bindings = (
-        [dto.FieldBindingItem.model_validate(item) for item in raw_bindings]
-        if isinstance(raw_bindings, list)
-        else list(checked.field_bindings)
-        if checked
-        else []
-    )
-    raw_level = metadata.get("effective_model_access_level")
-    effective_level = (
-        DatasetModelAccessLevel(raw_level)
-        if isinstance(raw_level, str) and raw_level in {m.value for m in DatasetModelAccessLevel}
-        else None
-    )
-    raw_model_id = metadata.get("used_model_id")
-    used_model_id = UUID(raw_model_id) if isinstance(raw_model_id, str) and raw_model_id else None
+    # 失效、冲突或未做实时词表校验的终态提案严禁回传 field_bindings 等旧元数据，杜绝隐藏列名泄露。
+    expose_metadata = live_bindings_verified and row.state in {"ready", "accepted", "applied_local"}
+    if expose_metadata:
+        raw_bindings = metadata.get("field_bindings")
+        field_bindings = (
+            [dto.FieldBindingItem.model_validate(item) for item in raw_bindings]
+            if isinstance(raw_bindings, list)
+            else list(checked.field_bindings)
+            if checked
+            else []
+        )
+        out_source_versions = (
+            saved_source_versions
+            if saved_source_versions is not None
+            else dict(checked.source_versions or {})
+            if checked
+            else {}
+        )
+        out_effective_level = effective_level
+        out_used_model_id = used_model_id
+    else:
+        plan = None
+        stats = None
+        field_bindings = []
+        out_source_versions = {}
+        out_effective_level = None
+        out_used_model_id = None
     raw_plan_rev = metadata.get("plan_revision")
     plan_revision = UUID(raw_plan_rev) if isinstance(raw_plan_rev, str) and raw_plan_rev else base.revision
     response = dto.ProposalReview.model_validate(
@@ -808,15 +1053,9 @@ async def review_proposal(
             "stale": is_stale,
             "stale_reason": stale_reason,
             "plan_revision": plan_revision,
-            "source_versions": (
-                saved_source_versions
-                if saved_source_versions is not None
-                else dict(checked.source_versions or {})
-                if checked
-                else {}
-            ),
-            "effective_model_access_level": effective_level,
-            "used_model_id": used_model_id,
+            "source_versions": out_source_versions,
+            "effective_model_access_level": out_effective_level,
+            "used_model_id": out_used_model_id,
             "field_bindings": field_bindings,
             "fact_citations": [],
         }

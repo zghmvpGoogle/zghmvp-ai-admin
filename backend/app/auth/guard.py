@@ -1209,6 +1209,105 @@ async def require_csrf_header(request: Request) -> None:
         raise AppError(ErrorCode.AUTH_REQUIRED, "缺少或无效的请求校验头")
 
 
+async def verify_live_tenant_session(
+    ctx: TenantContext,
+    platform_session: AsyncSession,
+    *,
+    now: datetime,
+) -> None:
+    """无行锁实时校验租户人类会话的活性、会话版本号、账号状态、工作区归属与成员关系。
+
+    供无长事务运行中的 AI 网关（主模型发送、重试与主备切换前）实时重验使用。
+    """
+    if ctx.is_support_session or ctx.is_service_account:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "仅限本租户员工人类会话执行该操作")
+
+    tenant = (
+        await platform_session.execute(
+            select(Tenant).where(Tenant.id == ctx.tenant_id).execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if tenant is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "租户不存在或不可用",
+            detail={"reason": TenantUnavailableReason.NOT_FOUND.value},
+        )
+    decision = evaluate_tenant_access(
+        exists=True,
+        lifecycle_status=tenant.lifecycle_status,
+        schema_revision=tenant.schema_revision,
+        expected_schema_head=get_tenant_schema_head(),
+        expires_at=tenant.expires_at,
+        now=now,
+    )
+    if not decision.allowed:
+        raise decision_to_app_error(decision)
+
+    membership: TenantMembership | None
+    account: PlatformAccount | None
+    if ctx.session_id is not None:
+        actor_row = (
+            await platform_session.execute(
+                select(ServerSession, PlatformAccount, TenantMembership)
+                .outerjoin(PlatformAccount, PlatformAccount.id == ServerSession.account_id)
+                .outerjoin(
+                    TenantMembership,
+                    (TenantMembership.tenant_id == ctx.tenant_id) & (TenantMembership.account_id == ctx.account_id),
+                )
+                .where(ServerSession.id == ctx.session_id)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        if actor_row is None:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        server_session, account, membership = actor_row
+        if server_session.account_id != ctx.account_id:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话不存在或已失效，请重新登录")
+        if now >= server_session.idle_expires_at or now >= server_session.absolute_expires_at:
+            raise AppError(ErrorCode.AUTH_REQUIRED, "会话已过期，请重新登录")
+        if server_session.status is not SessionStatus.ACTIVE:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "当前会话已失效，请重新登录")
+        if server_session.session_version != ctx.session_version:
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话状态已变更，请刷新会话")
+        if server_session.session_type is not SessionType.TENANT or server_session.current_tenant_id != ctx.tenant_id:
+            raise AppError(ErrorCode.TENANT_SELECTION_REQUIRED, "当前工作区已切换，请重新发起请求")
+        if server_session.support_grant_id is not None:
+            raise AppError(ErrorCode.AUTH_SESSION_STALE, "会话模式已变更，请刷新会话")
+    else:
+        if ctx.account_id is None:
+            raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+        cli_row = (
+            await platform_session.execute(
+                select(PlatformAccount, TenantMembership)
+                .outerjoin(
+                    TenantMembership,
+                    (TenantMembership.tenant_id == ctx.tenant_id) & (TenantMembership.account_id == PlatformAccount.id),
+                )
+                .where(PlatformAccount.id == ctx.account_id)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        account, membership = cli_row if cli_row is not None else (None, None)
+
+    if account is None or account.status is not PlatformAccountStatus.ACTIVE:
+        raise AppError(ErrorCode.AUTH_SESSION_REVOKED, "账号状态异常，当前会话已失效")
+    if account.password_change_required:
+        raise AppError(ErrorCode.PASSWORD_CHANGE_REQUIRED, "请先修改初始密码后再继续操作")
+    if membership is None:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "您不是该租户的成员",
+            detail={"reason": TenantUnavailableReason.NOT_MEMBER.value},
+        )
+    if membership.status is not TenantMembershipStatus.ACTIVE:
+        raise AppError(
+            ErrorCode.TENANT_UNAVAILABLE,
+            "您在该租户的成员资格已停用",
+            detail={"reason": TenantUnavailableReason.MEMBERSHIP_DISABLED.value},
+        )
+
+
 def csrf_and_refresh_cookie_openapi_parameters(
     *,
     cookie_description: str | None = None,
@@ -1266,5 +1365,6 @@ __all__ = [
     "read_clock",
     "require_csrf_header",
     "utc_now",
+    "verify_live_tenant_session",
     "verify_locked_platform_actor",
 ]
