@@ -13,6 +13,12 @@ map $effective_share_frame_ancestors $effective_share_xfo {
     "'none'" "DENY";
 }
 
+# 将查询参数 embed 归一化为固定字面量 true/false，防止任何外部字符进入内部子请求头
+map $arg_embed $req_share_embed_flag {
+    default              "false";
+    "~^(?i:1|true|yes)$" "true";
+}
+
 upstream zghmvp_web {
     server web:8000;
     keepalive 32;
@@ -167,8 +173,15 @@ server {
         proxy_pass http://zghmvp_web;
     }
 
-    # 禁止外部直调内部嵌入策略评估端点（仅允许 Nginx 内部 auth_request 经 /_internal/share_embed_policy 转发）
+    # 禁止外部直调内部嵌入策略评估端点（含尾部斜杠变体，均优先于 ^~ 前缀匹配直接返回 404）
     location = /api/v1/public/analysis-shares/embed-policy {
+        error_log /dev/null emerg;
+        include /etc/nginx/security_headers.conf;
+        add_header Cache-Control "no-store" always;
+        return 404;
+    }
+
+    location = /api/v1/public/analysis-shares/embed-policy/ {
         error_log /dev/null emerg;
         include /etc/nginx/security_headers.conf;
         add_header Cache-Control "no-store" always;
@@ -267,9 +280,9 @@ server {
         try_files $uri =404;
     }
 
-    # 公开只读分析外链 HTML 导航页：按链接实时经 auth_request 设置受控 CSP frame-ancestors、no-referrer 与 no-store，
-    # 严禁重复/冲突安全头，且抑制含明文令牌的 Nginx error_log（白名单嵌入自动省略 X-Frame-Options，其余一律 DENY）
-    location ~ ^/share/(?<share_tenant>[^/]+)/(?<share_token>[^/]+)/?$ {
+    # 公开只读分析外链 HTML 导航页：严格限定租户编码与令牌字符集/长度（防解码后 $uri 触发 CRLF 头注入），
+    # 经内部 auth_request 实时设置受控 CSP frame-ancestors、no-referrer 与 no-store（不符合字符集自动落入 /share/ 兜底 DENY）
+    location ~ "^/share/(?<share_tenant>[A-Za-z0-9_-]{1,32})/(?<share_token>[A-Za-z0-9_-]{1,256})/?$" {
         error_log /dev/null emerg;
         if (-f /etc/nginx/runtime/maintenance.on) {
             return 503;
@@ -280,7 +293,7 @@ server {
         error_page 401 403 500 502 504 = @share_html_deny;
         set $req_share_tenant $share_tenant;
         set $req_share_token $share_token;
-        set $req_share_embed $arg_embed;
+        set $req_share_embed $req_share_embed_flag;
         auth_request /_internal/share_embed_policy;
         auth_request_set $share_frame_ancestors $upstream_http_x_share_frame_ancestors;
         add_header Strict-Transport-Security "max-age=31536000" always;

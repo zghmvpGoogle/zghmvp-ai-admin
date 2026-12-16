@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import logging
 import math
 import secrets
 import threading
@@ -102,6 +103,8 @@ from app.modules.analysis.validation import (
 from app.tenancy.routing import TenantEnginePool, open_tenant_session
 from app.tenancy.schema_version import get_tenant_schema_head
 from app.tenancy.status import evaluate_tenant_access
+
+logger = logging.getLogger(__name__)
 
 _SHARE_TOKEN_PREFIX = "shr_"
 _SHARE_TOKEN_DISPLAY_PREFIX_LEN = 8
@@ -2150,7 +2153,7 @@ async def evaluate_public_share_embed_policy(
     client_ip_hash = compute_client_ip_hash(client_ip, settings=settings, box=box)
     try:
         _check_public_share_rate_limit(
-            tenant_code=clean_tenant_code,
+            tenant_code=f"embed-policy:{clean_tenant_code}",
             client_ip_hash=client_ip_hash,
             now=now,
             headers=deny_headers,
@@ -2258,16 +2261,14 @@ async def evaluate_public_share_embed_policy(
             ):
                 return deny_headers
 
-            # 校验目标对象仍存在且创建者仍具备只读访问权
+            # 校验目标对象仍存在且创建者仍具备只读访问权（独立报告已由上方 ANALYSIS_CANVAS_MANAGE 校验覆盖）
             if link_target_kind is AnalysisShareTargetKind.REPORT_SNAPSHOT:
                 report = await db.get(AnalysisReport, link_target_id)
                 if report is None:
                     return deny_headers
-                if report.project_id is not None:
-                    if not (await evaluate_project_access(db, ctx=creator_ctx, project_id=report.project_id)).can_read:
-                        return deny_headers
-                elif report.owner_employee_id != creator_ctx.employee_id and not has_permission(
-                    creator_ctx, ANALYSIS_CANVAS_MANAGE
+                if (
+                    report.project_id is not None
+                    and not (await evaluate_project_access(db, ctx=creator_ctx, project_id=report.project_id)).can_read
                 ):
                     return deny_headers
                 snap_exists = await db.scalar(
@@ -2293,7 +2294,11 @@ async def evaluate_public_share_embed_policy(
                 "Referrer-Policy": "no-referrer",
                 "X-Content-Type-Options": "nosniff",
             }
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "公开外链嵌入策略评估异常，已按 fail-closed 降级拒嵌",
+            extra={"error_type": type(exc).__name__},
+        )
         return deny_headers
 
 

@@ -941,7 +941,7 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                 )
                 creator_hdr = _auth(creator_tok)
 
-                _set_tenant_sharing_modes(client, admin_hdr, "link")
+                _set_tenant_sharing_modes(client, admin_hdr, "link,embed")
 
                 # 管理员创建共享项目并邀请赵磊作为 editor，同时创建持久化文件数据集并授予赵磊 read + run + export
                 proj_resp = client.post(
@@ -1033,7 +1033,7 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                     project_id=project_id,
                 )
 
-                # 赵磊分别创建静态报告外链与仪表盘外链
+                # 赵磊分别创建静态报告外链（开启受控嵌入以验证降权同步关闭 embed-policy）与仪表盘外链
                 r_link = client.post(
                     _SHARE_LINKS_URL,
                     headers=creator_hdr,
@@ -1042,6 +1042,8 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                         "target_id": report_id,
                         "target_version": publish_ver,
                         "expires_at": (now_box[0] + timedelta(days=5)).isoformat(),
+                        "allow_embed": True,
+                        "frame_ancestors": ["https://portal.example.com"],
                     },
                 )
                 assert r_link.status_code == 200, r_link.text
@@ -1108,10 +1110,21 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                 ]
                 assert len([x for x in r_logs if x["outcome"] == "denied"]) >= 2
 
-                # 恢复全部权限，验证外链恢复；再单独撤销创建者 analysis:canvas:manage -> 两类外链均立即 403 且记拒绝台账
+                # 恢复全部权限，验证外链与 embed-policy 正常；再单撤 analysis:canvas:manage -> 403 且 DENY
                 ds_ver = _replace_creator_ops(ds_id, ds_ver, ["read", "run", "export"])
                 assert client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{report_token}").status_code == 200
                 assert client.get(f"{_PUBLIC_SHARE_PREFIX}/{tenant_a.code}/{dash_token}").status_code == 200
+                pre_manage_policy = client.get(
+                    f"{_PUBLIC_SHARE_PREFIX}/embed-policy",
+                    headers={
+                        "X-Share-Tenant": tenant_a.code,
+                        "X-Share-Token": report_token,
+                        "X-Share-Embed": "true",
+                    },
+                )
+                assert pre_manage_policy.status_code == 204
+                assert pre_manage_policy.headers["x-share-frame-ancestors"] == "https://portal.example.com"
+                assert pre_manage_policy.headers["x-share-frame-options"] == "ALLOW_CSP_ONLY"
 
                 # 回归（R1 阻塞 3）：仅移除创建者角色的 analysis:canvas:manage，保留 read/execute/来源 read+run+export
                 t_eng = create_engine(tenant_a_db_url, poolclass=NullPool)
@@ -1151,6 +1164,18 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                             item["outcome"] == "denied" and item["denied_reason"] == "canvas_manage_revoked"
                             for item in logs_after
                         )
+
+                    revoked_embed_policy = client.get(
+                        f"{_PUBLIC_SHARE_PREFIX}/embed-policy",
+                        headers={
+                            "X-Share-Tenant": tenant_a.code,
+                            "X-Share-Token": report_token,
+                            "X-Share-Embed": "true",
+                        },
+                    )
+                    assert revoked_embed_policy.status_code == 204
+                    assert revoked_embed_policy.headers["x-share-frame-ancestors"] == "'none'"
+                    assert revoked_embed_policy.headers["x-share-frame-options"] == "DENY"
                 finally:
                     with t_eng.begin() as conn:
                         for role_id_val in removed_manage_role_ids:

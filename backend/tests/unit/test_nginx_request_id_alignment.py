@@ -108,12 +108,15 @@ def test_nginx_site_template_protects_share_error_logs_and_dynamic_embed_headers
     for required in (
         "map $share_frame_ancestors $effective_share_frame_ancestors {",
         "map $effective_share_frame_ancestors $effective_share_xfo {",
+        "map $arg_embed $req_share_embed_flag {",
         "location = /api/v1/public/analysis-shares/embed-policy {",
+        "location = /api/v1/public/analysis-shares/embed-policy/ {",
         "location = /_internal/share_embed_policy {",
         "location ^~ /api/v1/public/analysis-shares/ {",
-        "location ~ ^/share/(?<share_tenant>[^/]+)/(?<share_token>[^/]+)/?$ {",
+        'location ~ "^/share/(?<share_tenant>[A-Za-z0-9_-]{1,32})/(?<share_token>[A-Za-z0-9_-]{1,256})/?$" {',
         "location /share/ {",
         "location @share_html_deny {",
+        "set $req_share_embed $req_share_embed_flag;",
         "auth_request /_internal/share_embed_policy;",
         "auth_request_set $share_frame_ancestors $upstream_http_x_share_frame_ancestors;",
         "add_header X-Frame-Options $effective_share_xfo always;",
@@ -205,8 +208,9 @@ def test_nginx_container_share_log_redaction_and_dynamic_embed_headers() -> None
         )
         assert min_check.returncode == 0, min_check.stderr
 
-        # 2. 启动本机模拟上游（同时承载 /embed-policy 与公开 API）
+        # 2. 启动本机模拟上游（同时承载 /embed-policy 与公开 API，并记录全部子请求原始头用于反 CRLF 注入断言）
         upstream_mode = {"mode": "ok"}
+        embed_policy_requests: list[list[tuple[str, str]]] = []
 
         class _MockUpstream(http.server.BaseHTTPRequestHandler):
             def log_message(self, format: str, *args: object) -> None:
@@ -214,6 +218,7 @@ def test_nginx_container_share_log_redaction_and_dynamic_embed_headers() -> None
 
             def do_GET(self) -> None:
                 if self.path.startswith("/api/v1/public/analysis-shares/embed-policy"):
+                    embed_policy_requests.append(list(self.headers.items()))
                     if upstream_mode["mode"] == "down":
                         self.send_response(502)
                         self.end_headers()
@@ -329,11 +334,37 @@ def test_nginx_container_share_log_redaction_and_dynamic_embed_headers() -> None
             except Exception:
                 time.sleep(0.2)
         else:
-            pytest.fail("nginx:1.28.3-alpine 未能在预期时间内就绪")
+            proc.terminate()
+            out, err = proc.communicate(timeout=5)
+            proc = None
+            pytest.fail(f"nginx:1.28.3-alpine 未能在预期时间内就绪：\nSTDOUT={out}\nSTDERR={err}")
 
-        # 外部直调 embed-policy 必须 404
-        st, _, _ = _fetch("/api/v1/public/analysis-shares/embed-policy")
-        assert st == 404
+        # 外部直调 embed-policy（含尾部斜杠变体）均必须 404
+        for blocked_path in (
+            "/api/v1/public/analysis-shares/embed-policy",
+            "/api/v1/public/analysis-shares/embed-policy/",
+        ):
+            st, _, _ = _fetch(blocked_path)
+            assert st == 404
+
+        # 反 CRLF / 空字节 / 空格头注入回归：解码后含 %0d%0a、%00、%20 的 /share/ 路径不得触发 auth_request 且一律 DENY
+        policy_count_before_crlf = len(embed_policy_requests)
+        for malicious_path in (
+            f"/share/abc/{token}%0d%0aX-Forwarded-For:%201.2.3.4%0d%0aX-Injected:%20yes?embed=true",
+            f"/share/abc%0d%0aX-Injected:%20yes/{token}?embed=true",
+            f"/share/abc/{token}%00injected?embed=true",
+            f"/share/abc/{token}%20extra?embed=true",
+        ):
+            st, hdrs, _ = _fetch(malicious_path)
+            assert st in {200, 400}
+            if st == 200:
+                assert [v for k, v in hdrs if k.lower() == "x-frame-options"] == ["DENY"]
+                csp = [v for k, v in hdrs if k.lower() == "content-security-policy"]
+                assert len(csp) == 1
+                assert "frame-ancestors 'none'" in csp[0]
+        assert len(embed_policy_requests) == policy_count_before_crlf, "含非法字符的 /share/ 请求不得触发 auth_request"
+        for req_hdr_list in embed_policy_requests:
+            assert all(k.lower() != "x-injected" for k, _ in req_hdr_list)
 
         # 允许白名单嵌入的 HTML 导航页：唯一 CSP 含白名单、无 X-Frame-Options、no-referrer、no-store
         st, hdrs, body = _fetch(f"/share/abc/{token}?embed=true", {"Referer": "https://portal.example.com/page"})
