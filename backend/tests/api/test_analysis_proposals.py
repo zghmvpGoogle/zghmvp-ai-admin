@@ -142,7 +142,20 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                 path = f"{ANALYSIS}/proposals/{cid}"
                 query = {"question": question, "proposal": base}
                 inspect = {"action": "inspect", "base": base}
-                response = client.post(chat, headers=headers, json=query)
+                outline_resp = client.post(chat, headers=headers, json=query)
+                assert outline_resp.status_code == 200, outline_resp.text
+                outline_events = _parse_sse_events(outline_resp.text)
+                outline_ev = next(
+                    (e["data"] for e in outline_events if e.get("type") == "data-analysis-plan-outline"),
+                    None,
+                )
+                assert outline_ev is not None, outline_events
+                assert requests == [], "跨来源复杂任务确认方案前不得提前调用模型"
+                response = client.post(
+                    chat,
+                    headers=headers,
+                    json={**query, "confirmed_plan_id": outline_ev["plan_id"]},
+                )
                 assert "data-analysis-proposal" in response.text, response.text
                 assert all(key not in repr(requests) for key in [*sources, "保密来源", "department_name"])
                 with patch.object(validation, "run", wraps=validation.run) as isolated:
@@ -197,7 +210,18 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
                 base["turn_id"] = str(uuid4())
                 base["draft"]["dataset_versions"][sources[1]] = 2
                 operations.pop(2)
-                invalid = client.post(chat, headers=headers, json=query)
+                invalid_outline = client.post(chat, headers=headers, json=query)
+                assert invalid_outline.status_code == 200, invalid_outline.text
+                invalid_plan = next(
+                    e["data"]
+                    for e in _parse_sse_events(invalid_outline.text)
+                    if e.get("type") == "data-analysis-plan-outline"
+                )
+                invalid = client.post(
+                    chat,
+                    headers=headers,
+                    json={**query, "confirmed_plan_id": invalid_plan["plan_id"]},
+                )
                 assert invalid.status_code == 200, invalid.text
                 assert "data-analysis-proposal" not in invalid.text
                 assert client.post(path, headers=headers, json=inspect).status_code == 404

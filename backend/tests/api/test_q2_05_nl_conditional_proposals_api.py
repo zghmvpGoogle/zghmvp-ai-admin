@@ -615,16 +615,49 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                         },
                     }
 
+                def send_and_confirm_if_complex(
+                    url_chat: str,
+                    *,
+                    question: str,
+                    base: dict[str, Any],
+                    expect_plan_outline: bool = True,
+                ) -> tuple[Any, list[dict[str, Any]]]:
+                    resp_initial = client.post(
+                        url_chat,
+                        headers=wf_hdr,
+                        json={"question": question, "proposal": base},
+                    )
+                    assert resp_initial.status_code == 200, resp_initial.text
+                    evs_initial = _parse_sse_events(resp_initial.text)
+                    outline_ev = next(
+                        (e["data"] for e in evs_initial if e.get("type") == "data-analysis-plan-outline"),
+                        None,
+                    )
+                    if expect_plan_outline:
+                        assert outline_ev is not None, (question, evs_initial)
+                        assert not any(e.get("type") == "data-analysis-proposal" for e in evs_initial)
+                        resp_final = client.post(
+                            url_chat,
+                            headers=wf_hdr,
+                            json={
+                                "question": question,
+                                "proposal": base,
+                                "confirmed_plan_id": outline_ev["plan_id"],
+                            },
+                        )
+                        assert resp_final.status_code == 200, resp_final.text
+                        return resp_final, _parse_sse_events(resp_final.text)
+                    assert outline_ev is None, (question, evs_initial)
+                    return resp_initial, evs_initial
+
                 # --- 场景 1：「只看华东区按采集编号去重后统计各品牌平均价格并降序」---
                 captured_wire.clear()
                 b1 = make_ds_base(ds_a_id, target_canvas=canvas_id, ver=1)
-                r1 = client.post(
+                _r1, ev1 = send_and_confirm_if_complex(
                     chat_url,
-                    headers=wf_hdr,
-                    json={"question": "只看华东区按采集编号去重后统计各品牌平均价格并降序", "proposal": b1},
+                    question="只看华东区按采集编号去重后统计各品牌平均价格并降序",
+                    base=b1,
                 )
-                assert r1.status_code == 200, r1.text
-                ev1 = _parse_sse_events(r1.text)
                 assert any(e.get("type") == "data-analysis-proposal" for e in ev1), ev1
                 # 实发给模型的报文零泄露真实列名、表名、字面值「华东区」与隐藏列
                 for forbidden in ("保密市场采价表A", "华东区", "collect_id", "region", "brand", "price", "secret_cost"):
@@ -696,12 +729,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                 for target_ds in (ds_a_id, ds_b_swapped_id):
                     captured_wire.clear()
                     base_ab = make_ds_base(target_ds)
-                    resp_ab = client.post(
+                    _resp_ab, _ = send_and_confirm_if_complex(
                         chat_blank,
-                        headers=wf_hdr,
-                        json={"question": "排除价格大于 500 的记录后按城市和品牌画柱状图", "proposal": base_ab},
+                        question="排除价格大于 500 的记录后按城市和品牌画柱状图",
+                        base=base_ab,
                     )
-                    assert resp_ab.status_code == 200, resp_ab.text
                     # 数值筛选字面量 500 同样必须以 V1 代号隔离，绝不出现在外发给模型的请求体中
                     assert "V1" in str(captured_wire)
                     assert "500" not in str(captured_wire)
@@ -721,12 +753,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
 
                 # --- 场景 3：「对比门店甲和门店乙的均价」---
                 b3 = make_ds_base(ds_a_id)
-                r3 = client.post(
+                _r3, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={"question": "对比门店甲和门店乙的均价", "proposal": b3},
+                    question="对比门店甲和门店乙的均价",
+                    base=b3,
                 )
-                assert r3.status_code == 200, r3.text
                 rev3 = client.post(review_blank, headers=wf_hdr, json={"action": "inspect", "base": b3}).json()
                 assert rev3["state"] == "ready"
                 cand3 = rev3["candidate"]
@@ -772,12 +803,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                         },
                     },
                 }
-                r_excel = client.post(
+                r_excel, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={"question": "只看华东区统计各品牌平均价格并降序", "proposal": excel_base},
+                    question="只看华东区统计各品牌平均价格并降序",
+                    base=excel_base,
                 )
-                assert r_excel.status_code == 200, r_excel.text
                 assert "data-analysis-proposal" in r_excel.text
                 assert ds_a_id not in str(captured_wire)
                 rev_excel = client.post(
@@ -790,12 +820,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                 # --- 场景 4B：互斥多条件 OR（price > 500 或 price < 100 按品牌统计数量）经 union 合并而非静默 and ---
                 captured_wire.clear()
                 b_or = make_ds_base(ds_a_id)
-                r_or = client.post(
+                r_or, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={"question": "price > 500 或 price < 100 按品牌统计数量", "proposal": b_or},
+                    question="price > 500 或 price < 100 按品牌统计数量",
+                    base=b_or,
                 )
-                assert r_or.status_code == 200, r_or.text
                 assert "data-analysis-proposal" in r_or.text
                 # 数值筛选字面量 500、100 均仅以 V 代号外发，绝不泄露原始常量与真实列名
                 assert "V1" in str(captured_wire)
@@ -821,15 +850,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
 
                 # --- 场景 4C（Codex R1 阻塞 #1/#2 端到端实测）：保留最新绑定真实时间列，且先去重再筛选绝不倒置 ---
                 b_f_then_d = make_ds_base(ds_timed_id)
-                r_ftd = client.post(
+                _r_ftd, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={
-                        "question": "只看华东区按采集编号去重保留最新按品牌统计平均价格",
-                        "proposal": b_f_then_d,
-                    },
+                    question="只看华东区按采集编号去重保留最新按品牌统计平均价格",
+                    base=b_f_then_d,
                 )
-                assert r_ftd.status_code == 200, r_ftd.text
                 rev_ftd = client.post(
                     review_blank, headers=wf_hdr, json={"action": "inspect", "base": b_f_then_d}
                 ).json()
@@ -854,15 +879,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                 assert ftd_avgs == {"品牌甲": 20.0, "品牌乙": 60.0}
 
                 b_d_then_f = make_ds_base(ds_timed_id)
-                r_dtf = client.post(
+                _r_dtf, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={
-                        "question": "先按采集编号去重保留最新，再只看华东区按品牌统计平均价格",
-                        "proposal": b_d_then_f,
-                    },
+                    question="先按采集编号去重保留最新，再只看华东区按品牌统计平均价格",
+                    base=b_d_then_f,
                 )
-                assert r_dtf.status_code == 200, r_dtf.text
                 rev_dtf = client.post(
                     review_blank, headers=wf_hdr, json={"action": "inspect", "base": b_d_then_f}
                 ).json()
@@ -945,25 +966,20 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                 assert clar_3x["reason_code"] == "missing_join_key"
 
                 force_wrong_right_source = True
-                r_3x_bad = client.post(
+                r_3x_bad, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={
-                        "question": "按 store_id 左关联门店主表按 brand 统计数量",
-                        "proposal": make_three_excel_base(),
-                    },
+                    question="按 store_id 左关联门店主表按 brand 统计数量",
+                    base=make_three_excel_base(),
                 )
-                assert r_3x_bad.status_code == 200, r_3x_bad.text
                 assert "data-analysis-proposal" not in r_3x_bad.text
                 force_wrong_right_source = False
 
                 b_3x_ok = make_three_excel_base()
-                r_3x_ok = client.post(
+                r_3x_ok, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={"question": "按 store_id 左关联门店主表按 brand 统计数量", "proposal": b_3x_ok},
+                    question="按 store_id 左关联门店主表按 brand 统计数量",
+                    base=b_3x_ok,
                 )
-                assert r_3x_ok.status_code == 200, r_3x_ok.text
                 assert "data-analysis-proposal" in r_3x_ok.text
                 rev_3x = client.post(review_blank, headers=wf_hdr, json={"action": "inspect", "base": b_3x_ok}).json()
                 assert rev_3x["state"] == "ready"
@@ -1049,15 +1065,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
 
                 # 反例：模型试图孤立筛选/绕过去重直接从源节点汇总，服务端拓扑核验必须拦截不发布提案
                 force_bypass_dedup_topology = True
-                r_bad_topo = client.post(
+                r_bad_topo, _ = send_and_confirm_if_complex(
                     chat_blank,
-                    headers=wf_hdr,
-                    json={
-                        "question": "只看华东区按采集编号去重后统计各品牌平均价格并降序",
-                        "proposal": make_ds_base(ds_a_id),
-                    },
+                    question="只看华东区按采集编号去重后统计各品牌平均价格并降序",
+                    base=make_ds_base(ds_a_id),
                 )
-                assert r_bad_topo.status_code == 200, r_bad_topo.text
                 assert "data-analysis-proposal" not in r_bad_topo.text
                 force_bypass_dedup_topology = False
 

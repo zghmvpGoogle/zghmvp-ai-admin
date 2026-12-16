@@ -97,7 +97,7 @@ from app.db.ai_enums import (
     AiScene,
 )
 from app.db.platform.ai import AiQuotaMonth
-from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun
+from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiModelCall, AiRun, AnalysisPlanConfirmation
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
 from app.modules.ai.admin_service import (
     SeedDevAiResult,
@@ -119,7 +119,7 @@ from app.modules.ai.admin_service import (
     update_tenant_ai_key,
     update_tenant_ai_scene_route,
 )
-from app.modules.ai.analysis_chat import AnalysisChat, prepare_analysis_chat
+from app.modules.ai.analysis_chat import AnalysisChat, prepare_analysis_chat, write_plan_audit
 from app.modules.ai.chat_settlement import ChatRunSettlement
 from app.modules.ai.chat_stream import ChatStreamingResponse, analysis_event_stream, guarded_event_stream
 from app.modules.ai.confirmations import (
@@ -142,6 +142,7 @@ from app.modules.ai.schemas import (
     AiWritingAssistRequest,
     AiWritingAssistResponse,
     AnalysisChatRequest,
+    CancelAnalysisPlanResponse,
     CreateAiConversationResponse,
     SaveAiConfirmationDecisionRequest,
     SaveAiConfirmationDecisionResponse,
@@ -451,6 +452,21 @@ async def _purge_conversation_body_in_tx(
     purged_messages = int(getattr(del_res, "rowcount", 0) or 0)
     if conv.scene == AiScene.ANALYSIS_CHAT:
         await analysis_service.purge_proposals(tenant_session, conv.id)
+        plans = list(
+            (
+                await tenant_session.execute(
+                    select(AnalysisPlanConfirmation).where(AnalysisPlanConfirmation.conversation_id == conv.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        for plan_row in plans:
+            plan_row.spec_ciphertext = None
+            plan_row.outline_payload = {}
+            if plan_row.state == "pending":
+                plan_row.state = "cancelled"
+                plan_row.decided_at = now
 
     void_reason = "conversation_deleted" if reason is AiConversationPurgeReason.USER_DELETED else "retention_purged"
     confs = list(
@@ -979,6 +995,43 @@ async def _complete_chat_turn(
                 )
             except KeyError, ValueError:
                 raise AppError(ErrorCode.VALIDATION_FAILED, "提案未通过画布校验") from None
+            if analysis is not None and analysis.confirmed_plan_id is not None:
+                locked_plan = (
+                    await t_s.execute(
+                        select(AnalysisPlanConfirmation)
+                        .where(AnalysisPlanConfirmation.id == analysis.confirmed_plan_id)
+                        .with_for_update()
+                    )
+                ).scalar_one_or_none()
+                expected_sources = dict(checked.source_versions or checked.vocabulary.source_versions)
+                expected_catalog = analysis_service.plan_catalog_digest(turn.catalog, turn.anchor, checked.vocabulary)
+                if (
+                    locked_plan is None
+                    or locked_plan.conversation_id != conversation_id
+                    or locked_plan.account_id != guard.ctx.account_id
+                    or locked_plan.employee_id != guard.ctx.employee_id
+                    or locked_plan.session_id != deps.session_id
+                    or locked_plan.session_version != deps.session_version
+                    or locked_plan.state != "pending"
+                    or end_now >= locked_plan.expires_at
+                    or locked_plan.policy_version != guard.ctx.grants.policy_version
+                    or locked_plan.base_digest != analysis_service.plan_base_digest(base)
+                    or dict(locked_plan.source_versions) != expected_sources
+                    or locked_plan.catalog_digest != expected_catalog
+                ):
+                    raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "待确认分析方案已失效或已被处理，请重新规划")
+                locked_plan.state = "confirmed"
+                locked_plan.decided_at = end_now
+                locked_plan.confirmed_run_id = run_id
+                locked_plan.proposal_id = proposal_id
+                locked_plan.spec_ciphertext = None
+                await t_s.flush()
+                await write_plan_audit(
+                    t_s,
+                    row=locked_plan,
+                    run_id=run_id,
+                    outcome=TenantAuditOutcome.ALLOWED,
+                )
             effective_level = (
                 analysis_service.parse_model_access_level(turn.effective_model_access_level)
                 if turn.effective_model_access_level
@@ -1183,6 +1236,153 @@ async def stream_ai_chat(
 
             return StreamingResponse(
                 _clarification_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "x-vercel-ai-ui-message-stream": "v1",
+                    "X-Accel-Buffering": "no",
+                    "Cache-Control": "no-cache, no-transform",
+                },
+            )
+
+        # Q18：复杂分析任务默认先返回结构化方案大纲，零模型调用、不写入可执行提案，待人工确认后再执行。
+        if analysis is not None and analysis.pending_plan is not None:
+            pending = analysis.pending_plan
+            answer, turn_new_messages = analysis.plan_outline_reply(run_id)
+            guard = await enter_tenant_write_guard(
+                ctx,
+                p_sess,
+                t_sess,
+                required_permission=AI_ASSISTANT_USE,
+                clock=lambda: now,
+            )
+            locked_conv = (
+                await t_sess.execute(
+                    select(AiConversation).where(AiConversation.id == conversation_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if (
+                locked_conv is None
+                or locked_conv.scene != scene
+                or locked_conv.account_id != guard.ctx.account_id
+                or locked_conv.employee_id != employee_id
+                or locked_conv.deleted_at is not None
+            ):
+                raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+            if (
+                locked_conv.active_run_id is not None
+                and locked_conv.active_run_lease_until is not None
+                and locked_conv.active_run_lease_until > now
+            ):
+                raise AppError(ErrorCode.AI_CONVERSATION_BUSY, "该会话已有回复正在进行中")
+
+            older_pending = list(
+                (
+                    await t_sess.execute(
+                        select(AnalysisPlanConfirmation)
+                        .where(
+                            AnalysisPlanConfirmation.conversation_id == conversation_id,
+                            AnalysisPlanConfirmation.state == "pending",
+                        )
+                        .with_for_update()
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for old_plan in older_pending:
+                old_plan.state = "superseded"
+                old_plan.decided_at = now
+                old_plan.spec_ciphertext = None
+                await write_plan_audit(
+                    t_sess,
+                    row=old_plan,
+                    run_id=run_id,
+                    outcome=TenantAuditOutcome.ALLOWED,
+                )
+
+            t_sess.add(
+                AiRun(
+                    id=run_id,
+                    conversation_id=conversation_id,
+                    scene=scene,
+                    run_type=AiRunType.CHAT,
+                    parent_run_id=None,
+                    status=AiRunStatus.COMPLETED,
+                    elapsed_ms=0,
+                    finish_reason="plan_confirmation_required",
+                    started_at=now,
+                    finished_at=now,
+                )
+            )
+            await t_sess.flush()
+
+            encrypted_spec = analysis_service.encrypt_plan_spec(
+                secret_box,
+                pending.spec,
+                tenant_id=ctx.tenant_id,
+                conversation_id=conversation_id,
+                plan_id=pending.plan_id,
+            )
+            plan_row = AnalysisPlanConfirmation(
+                id=pending.plan_id,
+                run_id=run_id,
+                conversation_id=conversation_id,
+                turn_id=pending.base.turn_id,
+                account_id=actor_account_id,
+                employee_id=employee_id,
+                session_id=session_id,
+                session_version=session_version,
+                policy_version=pending.policy_version,
+                canvas_id=locked_conv.canvas_id,
+                base_version=pending.base.draft.version,
+                base_digest=pending.base_digest,
+                catalog_digest=pending.catalog_digest,
+                source_versions=dict(pending.source_versions),
+                intent=pending.intent,
+                outline_payload=pending.outline.model_dump(mode="json"),
+                spec_ciphertext=encrypted_spec,
+                state="pending",
+                expires_at=pending.expires_at,
+            )
+            t_sess.add(plan_row)
+            await t_sess.flush()
+            await write_plan_audit(
+                t_sess,
+                row=plan_row,
+                run_id=run_id,
+                outcome=TenantAuditOutcome.ALLOWED,
+            )
+            await _append_messages_in_tx(
+                t_sess,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                new_messages=turn_new_messages,
+                user_title_candidate=user_title_candidate,
+                now=now,
+            )
+            await t_sess.commit()
+            await p_sess.rollback()
+
+            plan_chunks: list[BaseChunk] = [
+                StartChunk(message_id=str(run_id)),
+                DataChunk(
+                    type="data-analysis-plan-outline",
+                    data=pending.outline.model_dump(mode="json"),
+                ),
+                TextStartChunk(id=str(run_id)),
+                *[TextDeltaChunk(id=str(run_id), delta=line) for line in answer.text.splitlines(keepends=True)],
+                TextEndChunk(id=str(run_id)),
+                DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json")),
+                FinishChunk(),
+                DoneChunk(),
+            ]
+
+            async def _plan_outline_stream() -> AsyncIterator[str]:
+                for chunk in plan_chunks:
+                    yield f"data: {chunk.encode(7)}\n\n"
+
+            return StreamingResponse(
+                _plan_outline_stream(),
                 media_type="text/event-stream",
                 headers={
                     "x-vercel-ai-ui-message-stream": "v1",
@@ -1920,9 +2120,106 @@ async def run_ai_writing_assist(
     )
 
 
+async def cancel_analysis_plan(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    session_id: UUID,
+    session_version: int,
+    conversation_id: UUID,
+    plan_id: UUID,
+    now: datetime | None = None,
+) -> CancelAnalysisPlanResponse:
+    """主动取消本人当前会话中的待确认复杂分析方案（仅作废方案凭证，不触碰 ADR 0008 写入凭证或正式画布）。"""
+    ctx.require_human_account_id("服务账号不支持操作分析方案确认")
+    _require_employee_id(ctx)
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_ASSISTANT_USE,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
+    employee_id = _require_employee_id(fresh_ctx)
+
+    conv = await tenant_session.get(AiConversation, conversation_id)
+    if (
+        conv is None
+        or conv.scene != AiScene.ANALYSIS_CHAT
+        or conv.account_id != fresh_ctx.account_id
+        or conv.employee_id != employee_id
+        or conv.deleted_at is not None
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "分析会话不存在")
+
+    plan_row = (
+        await tenant_session.execute(
+            select(AnalysisPlanConfirmation)
+            .where(
+                AnalysisPlanConfirmation.id == plan_id,
+                AnalysisPlanConfirmation.conversation_id == conversation_id,
+                AnalysisPlanConfirmation.account_id == fresh_ctx.account_id,
+                AnalysisPlanConfirmation.employee_id == employee_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if plan_row is None:
+        raise AppError(ErrorCode.NOT_FOUND, "待确认分析方案不存在或无权访问")
+
+    if plan_row.session_id != session_id or plan_row.session_version != session_version:
+        await write_plan_audit(
+            tenant_session,
+            row=plan_row,
+            run_id=plan_row.run_id,
+            outcome=TenantAuditOutcome.DENIED,
+            failure_code="plan_session_changed",
+        )
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "当前登录会话已变更，无法操作原会话的待确认分析方案",
+            detail={"reason": "plan_session_changed", "plan_id": str(plan_id)},
+        )
+
+    if plan_row.state == "cancelled":
+        return CancelAnalysisPlanResponse(plan_id=plan_row.id, state="cancelled")
+    if plan_row.state == "pending":
+        if effective_now >= plan_row.expires_at:
+            plan_row.state = "expired"
+            plan_row.decided_at = effective_now
+            plan_row.spec_ciphertext = None
+            await write_plan_audit(
+                tenant_session,
+                row=plan_row,
+                run_id=plan_row.run_id,
+                outcome=TenantAuditOutcome.ALLOWED,
+            )
+            return CancelAnalysisPlanResponse(plan_id=plan_row.id, state="expired")
+        plan_row.state = "cancelled"
+        plan_row.decided_at = effective_now
+        plan_row.spec_ciphertext = None
+        await write_plan_audit(
+            tenant_session,
+            row=plan_row,
+            run_id=plan_row.run_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+        )
+        return CancelAnalysisPlanResponse(plan_id=plan_row.id, state="cancelled")
+
+    raise AppError(
+        ErrorCode.OBJECT_VERSION_CONFLICT,
+        "该分析方案当前状态不可取消",
+        detail={"reason": f"plan_{plan_row.state}", "state": plan_row.state},
+    )
+
+
 __all__ = [
     "SeedDevAiResult",
     "build_chat_stream_example",
+    "cancel_analysis_plan",
     "create_ai_conversation",
     "create_platform_ai_model",
     "delete_ai_conversation",

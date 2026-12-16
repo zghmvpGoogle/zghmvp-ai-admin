@@ -11,4 +11,5 @@ export type AnalysisAnswerStatus = typeof AnalysisAnswerStatus[keyof typeof Anal
 export const AnalysisAnswerStatus = {
   answered: 'answered',
   clarification_needed: 'clarification_needed',
+  plan_confirmation_required: 'plan_confirmation_required',
 } as const;

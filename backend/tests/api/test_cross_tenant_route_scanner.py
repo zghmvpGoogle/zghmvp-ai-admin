@@ -24,6 +24,9 @@ from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.pool import NullPool
 
 from app.auth.routes import RouteCategory, parse_route_policy
 from app.core.errors import ErrorCode
@@ -85,6 +88,7 @@ KNOWN_TENANT_PATH_PARAMS = frozenset(
         "item_id",
         "key_id",
         "part_number",
+        "plan_id",
         "project_id",
         "provider_code",
         "publish_version",
@@ -823,6 +827,60 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 assert export_resp.status_code == 200, export_resp.text
                 tb_export_id = export_resp.json()["id"]
 
+                # 租户 B 真实分析会话 + 真实待确认分析方案（零模型调用短路落库，state=pending）
+                r_analysis_conv = client.post(
+                    "/api/v1/tenant/ai/analysis/conversations",
+                    headers=tb_headers,
+                    json={"canvas_id": tb_file_canvas_id},
+                )
+                assert r_analysis_conv.status_code == 201, r_analysis_conv.text
+                tb_analysis_conv_id = str(r_analysis_conv.json()["conversation_id"])
+                r_plan_chat = client.post(
+                    f"/api/v1/tenant/ai/analysis/conversations/{tb_analysis_conv_id}/chat",
+                    headers=tb_headers,
+                    json={
+                        "question": "city=华南按city统计平均price并降序",
+                        "proposal": {
+                            "dataset_id": tb_file_ds_id,
+                            "workspace_id": "00000000-0000-4000-8000-000000000099",
+                            "revision": "00000000-0000-4000-8000-000000000088",
+                            "turn_id": str(uuid4()),
+                            "anchor": "root",
+                            "anchor_port": "output",
+                            "draft": {
+                                "canvas_id": tb_file_canvas_id,
+                                "version": 1,
+                                "dataset_versions": {tb_file_ds_id: 1},
+                                "definition": {
+                                    "schema_version": 2,
+                                    "nodes": [
+                                        {
+                                            "id": "root",
+                                            "type": "dataset",
+                                            "config_version": 1,
+                                            "config": {"dataset_id": tb_file_ds_id},
+                                        }
+                                    ],
+                                    "edges": [],
+                                },
+                            },
+                        },
+                    },
+                )
+                assert r_plan_chat.status_code == 200, r_plan_chat.text
+                tb_plan_id = ""
+                for raw_line in r_plan_chat.text.splitlines():
+                    if not raw_line.startswith("data: "):
+                        continue
+                    chunk_text = raw_line[6:].strip()
+                    if not chunk_text or chunk_text == "[DONE]":
+                        continue
+                    chunk_obj = json.loads(chunk_text)
+                    if chunk_obj.get("type") == "data-analysis-plan-outline":
+                        tb_plan_id = str(chunk_obj["data"]["plan_id"])
+                        break
+                assert tb_plan_id, f"未生成租户 B 真实待确认分析方案：{r_plan_chat.text[:300]}"
+
                 canary_rule_set = f"CANARY_TB_RULE_{uuid4().hex[:8]}"
                 rule_resp = client.post(
                     "/api/v1/tenant/analysis/rules",
@@ -1003,6 +1061,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     "item_id": tb_item_id,
                     "key_id": tb_key_id,
                     "part_number": "1",
+                    "plan_id": tb_plan_id,
                     "project_id": tb_project_id,
                     "provider_code": "deepseek",
                     "publish_version": "1",
@@ -1076,6 +1135,8 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     tb_item_id,
                     tb_ann_id,
                     tb_conv_id,
+                    tb_analysis_conv_id,
+                    tb_plan_id,
                     tb_tpl_id,
                     tb_sa_id,
                     tb_key_id,
@@ -1121,7 +1182,12 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                         params = _PATH_PARAM_RE.findall(path_tpl)
                         concrete_path = path_tpl
                         for p in params:
-                            concrete_path = concrete_path.replace(f"{{{p}}}", tenant_b_ids[p])
+                            param_val = (
+                                tb_analysis_conv_id
+                                if p == "conversation_id" and "/tenant/ai/analysis/conversations/" in path_tpl
+                                else tenant_b_ids[p]
+                            )
+                            concrete_path = concrete_path.replace(f"{{{p}}}", param_val)
 
                         # 区分：按 UUID 访问租户 B 具体对象 vs 集合接口/租户配置键接口
                         has_object_id_param = bool(set(params) - _TENANT_SCOPED_KEY_PARAMS)
@@ -1227,6 +1293,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "applyAnalysisAutonomousDraft",
                             "getAnalysisProactiveInsights",
                             "generateAnalysisProactiveInsights",
+                            "cancelAnalysisPlan",
                         }:
                             assert resp.status_code == 404, resp.text
                             assert resp.json()["code"] == ErrorCode.NOT_FOUND.value
@@ -1320,6 +1387,26 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     client.get(f"/api/v1/tenant/data-sources/{tb_ds_id}", headers=tb_headers2).json()["name"]
                     == canary_ds
                 )
+                # 核验租户 B 真实待确认分析方案在租户 A 跨租户探测后仍保持 pending，且原会话可正常取消
+                tb_engine = create_engine(
+                    make_url(platform_url).set(database=tenant_b.database_name), poolclass=NullPool
+                )
+                try:
+                    with tb_engine.connect() as conn:
+                        plan_state_row = conn.execute(
+                            text("SELECT state, decided_at FROM analysis_plan_confirmations WHERE id = :pid"),
+                            {"pid": tb_plan_id},
+                        ).one()
+                    assert plan_state_row.state == "pending"
+                    assert plan_state_row.decided_at is None
+                finally:
+                    tb_engine.dispose()
+                tb_cancel = client.post(
+                    f"/api/v1/tenant/ai/analysis/conversations/{tb_analysis_conv_id}/plans/{tb_plan_id}/cancel",
+                    headers=tb_headers,
+                )
+                assert tb_cancel.status_code == 200, tb_cancel.text
+                assert tb_cancel.json() == {"plan_id": tb_plan_id, "state": "cancelled"}
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

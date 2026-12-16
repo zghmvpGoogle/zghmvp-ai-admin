@@ -39,6 +39,7 @@ import type {
   AiWritingAssistResponse,
   AnalysisChatRequest,
   AnalysisConversationRequest,
+  CancelAnalysisPlanResponse,
   CreateAiConversationResponse,
   CreatePlatformAiModelRequest,
   ErrorResponse,
@@ -2415,6 +2416,108 @@ export const useStreamAnalysisChat = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getStreamAnalysisChatMutationOptions(options), queryClient);
+    }
+    export type cancelAnalysisPlanResponse200 = {
+  data: CancelAnalysisPlanResponse
+  status: 200
+}
+
+export type cancelAnalysisPlanResponse404 = {
+  data: ErrorResponse
+  status: 404
+}
+
+export type cancelAnalysisPlanResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type cancelAnalysisPlanResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 404 | 409>
+}
+
+export type cancelAnalysisPlanResponseSuccess = (cancelAnalysisPlanResponse200) & {
+  headers: Headers;
+};
+export type cancelAnalysisPlanResponseError = (cancelAnalysisPlanResponse404 | cancelAnalysisPlanResponse409 | cancelAnalysisPlanResponseDefault) & {
+  headers: Headers;
+};
+
+export type cancelAnalysisPlanResponse = (cancelAnalysisPlanResponseSuccess | cancelAnalysisPlanResponseError)
+
+export const getCancelAnalysisPlanUrl = (conversationId: string,
+    planId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/ai/analysis/conversations/${conversationId}/plans/${planId}/cancel`
+}
+
+/**
+ * @summary 取消本人待确认的复杂分析方案
+ */
+export const cancelAnalysisPlan = async (conversationId: string,
+    planId: string, options?: RequestInit): Promise<cancelAnalysisPlanResponse> => {
+
+  return apiFetch<cancelAnalysisPlanResponse>(getCancelAnalysisPlanUrl(conversationId,planId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelAnalysisPlanMutationKey = () => ['cancelAnalysisPlan'] as const;
+
+export const getCancelAnalysisPlanMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelAnalysisPlan>>, TError,CancelAnalysisPlanMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof cancelAnalysisPlan>>, TError,CancelAnalysisPlanMutationVariables, TContext> => {
+
+const mutationKey = getCancelAnalysisPlanMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelAnalysisPlan>>, CancelAnalysisPlanMutationVariables> = (props) => {
+          const {conversationId,planId} = props ?? {};
+
+          return  cancelAnalysisPlan(conversationId,planId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelAnalysisPlanMutationResult = NonNullable<Awaited<ReturnType<typeof cancelAnalysisPlan>>>
+
+    export type CancelAnalysisPlanMutationError = ErrorResponse
+    export type CancelAnalysisPlanMutationVariables = {conversationId: string;planId: string}
+
+    /** @summary 取消本人待确认的复杂分析方案 */
+export const useCancelAnalysisPlan = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelAnalysisPlan>>, TError,CancelAnalysisPlanMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelAnalysisPlan>>,
+        TError,
+        CancelAnalysisPlanMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelAnalysisPlanMutationOptions(options), queryClient);
     }
     export type createAiConversationResponse201 = {
   data: CreateAiConversationResponse

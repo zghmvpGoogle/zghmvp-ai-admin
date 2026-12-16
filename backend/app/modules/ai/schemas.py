@@ -472,6 +472,19 @@ class AnalysisChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=500)
     proposal: ProposalBase | None = None
     evidence: str | None = Field(default=None, min_length=1, max_length=8192)
+    confirmed_plan_id: UUID | None = Field(
+        default=None,
+        description="已确认的复杂分析方案编号；提供后服务端按已绑定方案与基线复核后生成可执行画布提案",
+    )
+
+
+class CancelAnalysisPlanResponse(BaseModel):
+    """取消待确认复杂分析方案响应。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    plan_id: UUID = Field(description="待确认分析方案编号")
+    state: Literal["cancelled", "expired", "superseded", "confirmed"] = Field(description="方案最新状态")
 
 
 class AiChatStreamRequest(BaseModel):

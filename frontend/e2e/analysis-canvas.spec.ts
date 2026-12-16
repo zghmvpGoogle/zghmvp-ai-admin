@@ -913,6 +913,177 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await page.unroute(`**/api/v1/tenant/ai/analysis/conversations/${convId}/chat`)
     await page.unroute(`**/api/v1/tenant/analysis/proposals/${convId}`)
 
+    // 4b. Q2-06 复杂计划先确认卡片（含左右侧栏同时展开、亮暗双模式与 1080/1440 宽度零溢出检查）
+    const planConvId = randomUUID()
+    const planId = randomUUID()
+    const planPropId = randomUUID()
+    let receivedConfirmedPlanId: string | undefined
+    await page.route('**/api/v1/tenant/ai/analysis/conversations', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 201,
+          json: { conversation_id: planConvId, created_at: '2026-12-16T12:00:00Z' },
+        })
+        return
+      }
+      await route.continue()
+    })
+    await page.route(`**/api/v1/tenant/ai/analysis/conversations/${planConvId}/chat`, async (route) => {
+      const body = route.request().postDataJSON() as {
+        question?: string
+        confirmed_plan_id?: string
+        proposal?: { turn_id: string; draft: { dataset_versions?: Record<string, number> } }
+      }
+      const turnId = body.proposal?.turn_id ?? 'turn-plan-1'
+      if (!body.confirmed_plan_id) {
+        const sourceVersions = Object.fromEntries(
+          Object.entries(body.proposal?.draft.dataset_versions ?? {}).map(([k, v]) => [`dataset:${k}`, v]),
+        )
+        const chunks = [
+          `data: ${JSON.stringify({ type: 'start', messageId: 'm-plan-1' })}\n\n`,
+          `data: ${JSON.stringify({
+            type: 'data-analysis-plan-outline',
+            data: {
+              plan_id: planId,
+              turn_id: turnId,
+              status: 'pending',
+              expires_at: new Date(Date.now() + 15 * 60 * 1000).toISOString(),
+              base_version: 1,
+              plan_revision: null,
+              source_versions: sourceVersions,
+              complexity_reasons: ['包含去重清洗步骤，需先确认去重主键、保留排序依据及与筛选的执行顺序'],
+              steps: [
+                { step_no: 1, node_type: 'filter', action_label: '条件筛选', summary: '筛选区域等于「华东区」' },
+                { step_no: 2, node_type: 'deduplicate', action_label: '按主键去重', summary: '按采集编号去重保留最新' },
+                { step_no: 3, node_type: 'aggregate', action_label: '分组汇总', summary: '按品牌统计价格平均值' },
+                { step_no: 4, node_type: 'sort', action_label: '结果排序', summary: '按汇总指标从高到低降序排列' },
+              ],
+              sources: [
+                { source_code: 'D1', label: '采价数据集', source_kind: 'external', protected: false, version: 1 },
+              ],
+              field_bindings: [
+                {
+                  source_node_id: null,
+                  dataset_id: null,
+                  source_kind: 'external',
+                  port: 'output',
+                  field_id: 'brand',
+                  column: 'brand',
+                  label: '品牌',
+                  role: 'dimension',
+                  usage: 'group_by',
+                },
+              ],
+              methodology_notes: ['先执行条件筛选，再按采集编号去重后等权计算各品牌平均价格。'],
+              required_model_access_level: 'schema',
+              risk_warnings: ['确认本方案仅授权生成画布工作副本改动提案，绝不替代正式保存或高危写入确认。'],
+            },
+          })}\n\n`,
+          `data: ${JSON.stringify({
+            type: 'data-analysis-answer',
+            data: { run_id: randomUUID(), text: '请先确认复杂分析方案大纲。', status: 'plan_confirmation_required' },
+          })}\n\n`,
+          `data: ${JSON.stringify({ type: 'finish' })}\n\n`,
+          'data: [DONE]\n\n',
+        ]
+        await route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' },
+          body: chunks.join(''),
+        })
+        return
+      }
+      receivedConfirmedPlanId = body.confirmed_plan_id
+      expect(body.question).toBe('确认分析方案并生成提案')
+      const chunks = [
+        `data: ${JSON.stringify({ type: 'start', messageId: 'm-plan-2' })}\n\n`,
+        `data: ${JSON.stringify({ type: 'data-analysis-proposal', data: { proposal_id: planPropId, turn_id: turnId, base_version: 1 } })}\n\n`,
+        `data: ${JSON.stringify({
+          type: 'data-analysis-answer',
+          data: { run_id: randomUUID(), text: '已按确认方案生成待审阅提案。', status: 'answered' },
+        })}\n\n`,
+        `data: ${JSON.stringify({ type: 'finish' })}\n\n`,
+        'data: [DONE]\n\n',
+      ]
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream', 'x-vercel-ai-ui-message-stream': 'v1' },
+        body: chunks.join(''),
+      })
+    })
+    await page.route(`**/api/v1/tenant/analysis/proposals/${planConvId}`, async (route) => {
+      const body = route.request().postDataJSON() as {
+        base: {
+          draft: {
+            definition: {
+              nodes: Array<{ id: string; type: string; config: Record<string, unknown> }>
+              edges: Array<Record<string, unknown>>
+            }
+          }
+        }
+      }
+      const def = structuredClone(body.base.draft.definition)
+      const rootNode = def.nodes.at(0)
+      if (rootNode) {
+        def.nodes.push({ id: 'ai_out_q206', type: 'output', config_version: 1, config: { display: 'table' } } as never)
+        def.edges.push({
+          id: 'ai_edge_q206',
+          source: rootNode.id,
+          source_port: 'output',
+          target: 'ai_out_q206',
+          target_port: 'main',
+          ordinal: 0,
+        })
+      }
+      await route.fulfill({
+        status: 200,
+        json: {
+          proposal_id: planPropId,
+          state: 'ready',
+          candidate: def,
+          operation_count: 2,
+          output_count: 1,
+          column_count: 2,
+        },
+      })
+    })
+
+    const chatToggle = page.getByRole('button', { name: '分析对话' })
+    const chatDrawer = page.getByRole('region', { name: '分析对话' })
+    if (!(await chatDrawer.isVisible())) {
+      await chatToggle.click()
+    }
+    await expect(chatDrawer).toBeVisible({ timeout: 10000 })
+    await chatDrawer.getByTestId('ai-sender-input').fill('只看华东区按采集编号去重后统计各品牌平均价格并降序')
+    await chatDrawer.getByTestId('ai-sender-input').press('Enter')
+    const planCard = chatDrawer.getByRole('region', { name: '分析方案确认卡片' })
+    await expect(planCard).toBeVisible({ timeout: 15000 })
+    await expect(planCard).toContainText('待确认分析方案')
+    await expect(planCard).toContainText('预计模型访问档位：结构')
+    await expect(planCard).toContainText('按主键去重')
+    await expect(chatDrawer.getByRole('region', { name: '画布改动提案' })).toHaveCount(0)
+
+    // 亮色 1440px 与暗色 1080px（左右侧栏同时展开）视觉截图与零横向溢出检查
+    for (const width of [1440, 1080]) {
+      await page.setViewportSize({ width, height: 900 })
+      if (width === 1080) await page.getByRole('button', { name: '切换至暗色模式' }).click()
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+      await shot(`q2-06-plan-outline-${String(width)}`)
+    }
+    await page.getByRole('button', { name: '切换至亮色模式' }).click()
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    // 点击「确认方案并生成提案」→ 校验 confirmed_plan_id 与固定确认短语，卡片转已确认并出现差异提案卡
+    await planCard.getByRole('button', { name: '确认方案并生成提案' }).click()
+    await expect(planCard).toContainText('已确认分析方案', { timeout: 15000 })
+    expect(receivedConfirmedPlanId).toBe(planId)
+    await expect(chatDrawer.getByRole('region', { name: '画布改动提案' })).toBeVisible({ timeout: 15000 })
+
+    await chatToggle.click()
+    await page.unroute('**/api/v1/tenant/ai/analysis/conversations')
+    await page.unroute(`**/api/v1/tenant/ai/analysis/conversations/${planConvId}/chat`)
+    await page.unroute(`**/api/v1/tenant/analysis/proposals/${planConvId}`)
+
     // 5. 画布库直接运行已有个人草稿：正式版运行 + 提示未恢复草稿 + 恢复后继续编辑无 409
     await button('新建').click()
     await dialog.getByRole('button', { name: '继续切换' }).click()

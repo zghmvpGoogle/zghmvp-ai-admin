@@ -532,6 +532,7 @@ async def prepare_proposal(
             target_measure_ref=turn.target_measure_ref,
             target_operation=turn.target_operation,
             nl_hints=turn.nl_hints,
+            fixed_combine=turn.fixed_combine,
             value_literals=turn.value_literals,
         )
     else:

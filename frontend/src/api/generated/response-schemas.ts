@@ -79,6 +79,7 @@ const loadTenantsZod = (): Promise<Record<string, unknown>> => import('./zod/ten
 const loadUsersZod = (): Promise<Record<string, unknown>> => import('./zod/users/users.zod')
 
 export const operationContracts: readonly OperationContract[] = [
+  { operationId: "cancelAnalysisPlan", method: "POST", pathTemplate: "/api/v1/tenant/ai/analysis/conversations/{conversation_id}/plans/{plan_id}/cancel", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations\/[^/]+\/plans\/[^/]+\/cancel$/, statuses: { 200: s("ai", "CancelAnalysisPlan200Response", loadAiZod) } },
   { operationId: "streamAnalysisChat", method: "POST", pathTemplate: "/api/v1/tenant/ai/analysis/conversations/{conversation_id}/chat", pattern: /^\/api\/v1\/tenant\/ai\/analysis\/conversations\/[^/]+\/chat$/, statuses: { 200: 'event-stream' } },
   { operationId: "applyAnalysisAutonomousDraft", method: "POST", pathTemplate: "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/apply-draft", pattern: /^\/api\/v1\/tenant\/analysis\/autonomous\/tasks\/[^/]+\/apply-draft$/, statuses: { 200: s("analysis", "ApplyAnalysisAutonomousDraft200Response", loadAnalysisZod) } },
   { operationId: "pauseAnalysisAutonomousTask", method: "POST", pathTemplate: "/api/v1/tenant/analysis/autonomous/tasks/{task_id}/pause", pattern: /^\/api\/v1\/tenant\/analysis\/autonomous\/tasks\/[^/]+\/pause$/, statuses: { 200: s("analysis", "PauseAnalysisAutonomousTask200Response", loadAnalysisZod) } },

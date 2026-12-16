@@ -257,6 +257,68 @@ class AnalysisProposal(TenantBase):
     saved_version: Mapped[int | None]
 
 
+class AnalysisPlanConfirmation(TenantBase):
+    """Q18 复杂分析任务前置待确认方案凭证（独立于 ADR 0008 ai_confirmations，绝不替代写入确认/签章/正式保存）。"""
+
+    __tablename__ = "analysis_plan_confirmations"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "turn_id", name="uq_analysis_plan_confirmations_conv_turn"),
+        CheckConstraint(
+            "state IN ('pending', 'confirmed', 'cancelled', 'expired', 'superseded')",
+            name="state_valid",
+        ),
+        CheckConstraint("session_version >= 1", name="session_version_positive"),
+        CheckConstraint("base_digest ~ '^[0-9a-f]{64}$'", name="base_digest_sha256"),
+        CheckConstraint("catalog_digest ~ '^[0-9a-f]{64}$'", name="catalog_digest_sha256"),
+        Index("ix_analysis_plan_confirmations_conv_state", "conversation_id", "state"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_runs.id", ondelete="RESTRICT"),
+        unique=True,
+        nullable=False,
+    )
+    conversation_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_conversations.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    turn_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    account_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    session_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    policy_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    canvas_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True), nullable=True)
+    base_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    base_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    catalog_digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    source_versions: Mapped[dict[str, int]] = mapped_column(JSONB, nullable=False, default=dict)
+    intent: Mapped[str] = mapped_column(String(32), nullable=False)
+    outline_payload: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    spec_ciphertext: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default="pending", server_default=text("'pending'"))
+    confirmed_run_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("ai_runs.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    proposal_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("analysis_proposals.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AiConfirmation(TenantBase):
     """ADR 0008 一次性写入确认凭证（决定仅可从 pending 写一次，状态单向前进）。"""
 
@@ -389,5 +451,6 @@ __all__ = [
     "AiRun",
     "AiTenantKey",
     "AiTenantSceneRoute",
+    "AnalysisPlanConfirmation",
     "AnalysisProposal",
 ]

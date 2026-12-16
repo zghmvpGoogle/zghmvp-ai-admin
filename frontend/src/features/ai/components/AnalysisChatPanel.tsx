@@ -1,12 +1,13 @@
 import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { DatasetModelAccessLevel, ProposalBase } from '@/api/generated/model'
+import type { AnalysisPlanOutline, DatasetModelAccessLevel, ProposalBase } from '@/api/generated/model'
 import { contentOf } from '@/features/canvas/drafts'
 import { createWorkspace, type Draft } from '@/features/canvas/model'
 import {
   captureBase,
   captureSourceVersions,
+  getProposalStaleReason,
   type FactCitationSummary,
   type FieldBindingSummary,
   type ProposalEditor,
@@ -24,12 +25,14 @@ import {
 } from '@/features/canvas/assistant'
 import { useAnalysisAnswers } from '@/features/ai/analysis-answers'
 import { AnalysisGuide } from './AnalysisGuide'
+import { AnalysisPlanOutlineCard, type PendingPlanState } from './AnalysisPlanOutlineCard'
 import { ProposalCard, type NodeTarget, type Ticket } from './ProposalCard'
 import { DeleteConversationButton } from './AnalysisHistoryCleanup'
 import { DefaultChatTransport, validateUIMessages } from 'ai'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import {
+  cancelAnalysisPlan,
   createAnalysisConversation,
   getAnalysisConversation,
   getListAnalysisConversationsQueryKey,
@@ -176,6 +179,21 @@ function parseClarificationData(raw: unknown): ClarificationState | undefined {
   }
 }
 
+function parsePlanOutlineData(raw: unknown): AnalysisPlanOutline | undefined {
+  if (!raw || typeof raw !== 'object') return undefined
+  const obj = raw as Record<string, unknown>
+  if (
+    typeof obj.plan_id !== 'string' ||
+    typeof obj.turn_id !== 'string' ||
+    typeof obj.expires_at !== 'string' ||
+    !Array.isArray(obj.steps) ||
+    !Array.isArray(obj.complexity_reasons)
+  ) {
+    return undefined
+  }
+  return obj as unknown as AnalysisPlanOutline
+}
+
 function Conversation({
   target,
   tenant,
@@ -214,11 +232,16 @@ function Conversation({
   const hasDepartmentDimension = hasConfirmedDepartmentDimension(dataset)
   const [ticket, setTicket] = useState<Ticket>()
   const [clarification, setClarification] = useState<ClarificationState>()
+  const [pendingPlan, setPendingPlan] = useState<PendingPlanState>()
+  const [planBusy, setPlanBusy] = useState(false)
   const [answerMeta, setAnswerMeta] = useState<AnswerMetadata>()
   const sending = useRef<Ticket | undefined>(undefined)
   const received = useRef(false)
   const answered = useRef(false)
   const clarified = useRef(false)
+  const planned = useRef(false)
+  const lastQuestion = useRef('')
+  const confirmingPlanId = useRef<string | undefined>(undefined)
   const [id, setId] = useState('')
   const [input, setInput] = useState('')
   const [pending, setPending] = useState(false)
@@ -245,6 +268,7 @@ function Conversation({
               question: text.text,
               evidence: typeof body.evidence === 'string' ? body.evidence : null,
               proposal: body.proposal as unknown,
+              ...(typeof body.confirmedPlanId === 'string' ? { confirmed_plan_id: body.confirmedPlanId } : {}),
             },
           }
         },
@@ -259,6 +283,23 @@ function Conversation({
         if (parsed) {
           clarified.current = true
           setClarification(parsed)
+          setPendingPlan(undefined)
+          setTicket(undefined)
+        }
+        return
+      }
+      if (part.type === 'data-analysis-plan-outline') {
+        const parsed = parsePlanOutlineData(part.data)
+        if (parsed && sending.current) {
+          planned.current = true
+          setPendingPlan({
+            conversationId: sending.current.conversation,
+            originalQuestion: lastQuestion.current,
+            base: sending.current.base,
+            outline: parsed,
+            status: 'pending',
+          })
+          setClarification(undefined)
           setTicket(undefined)
         }
         return
@@ -271,6 +312,14 @@ function Conversation({
         part.data.turn_id === sending.current?.base.turn_id
       ) {
         received.current = true
+        const confirmedId = confirmingPlanId.current
+        if (confirmedId) {
+          setPendingPlan((prev) =>
+            prev && prev.outline.plan_id === confirmedId
+              ? { ...prev, status: 'confirmed', conflictMessage: undefined }
+              : prev,
+          )
+        }
         const data = part.data as Record<string, unknown>
         if (sending.current) {
           sending.current = {
@@ -303,13 +352,29 @@ function Conversation({
         }
       }
     },
+    onError: (err) => {
+      const confirmedId = confirmingPlanId.current
+      confirmingPlanId.current = undefined
+      if (confirmedId) {
+        const msg = failureMessage(err)
+        setPendingPlan((prev) =>
+          prev && prev.outline.plan_id === confirmedId ? { ...prev, status: 'expired', conflictMessage: msg } : prev,
+        )
+      }
+    },
     onFinish: ({ message, isAbort, isDisconnect, isError }) => {
       if (!isAbort && !isDisconnect && !isError && answered.current) answers.complete(message)
       const active = sending.current
       sending.current = undefined
-      if (isDisconnect && !received.current && !answered.current && !clarified.current) {
+      confirmingPlanId.current = undefined
+      if (isDisconnect && !received.current && !answered.current && !clarified.current && !planned.current) {
         setFailure('分析对话连接已中断，请重试。')
-      } else if (active && !clarified.current && (received.current || (isAbort && !answered.current && !isError))) {
+      } else if (
+        active &&
+        !clarified.current &&
+        !planned.current &&
+        (received.current || (isAbort && !answered.current && !isError))
+      ) {
         editor?.store.setState({ comparison: undefined })
         setTicket({ ...active, cancelled: isAbort })
       }
@@ -327,8 +392,8 @@ function Conversation({
   }, [stop])
   useEffect(() => {
     const list = log.current
-    if (list && (messages.length || ticket || clarification)) list.scrollTop = list.scrollHeight
-  }, [messages, ticket, clarification, status])
+    if (list && (messages.length || ticket || clarification || pendingPlan)) list.scrollTop = list.scrollHeight
+  }, [messages, ticket, clarification, pendingPlan, status])
 
   const hasEditorDataset = Boolean(editor?.dataset)
   const canAddPython = Boolean(editor?.specs.python?.can_add)
@@ -433,6 +498,7 @@ function Conversation({
       setId(next)
       setTicket(undefined)
       setClarification(undefined)
+      setPendingPlan(undefined)
       setAnswerMeta(undefined)
       editor?.store.setState({ comparison: undefined })
       setInput('')
@@ -491,8 +557,10 @@ function Conversation({
     setPending(true)
     setFailure('')
     setClarification(undefined)
+    setPendingPlan(undefined)
     setAnswerMeta(undefined)
     clearError()
+    lastQuestion.current = text
     try {
       let conversationId = id
       if (!conversationId) {
@@ -530,6 +598,8 @@ function Conversation({
       received.current = false
       answered.current = false
       clarified.current = false
+      planned.current = false
+      confirmingPlanId.current = undefined
       sending.current =
         proposal && wantsProposal && editor
           ? {
@@ -546,6 +616,115 @@ function Conversation({
     } finally {
       setPending(false)
     }
+  }
+
+  async function confirmPlan(plan: PendingPlanState) {
+    if (!editor || pending || streaming || planBusy || plan.status !== 'pending') return
+    if (editor.blocked) {
+      setFailure('草稿同步未完成或页面正在处理操作，暂不能确认分析方案。')
+      return
+    }
+    const deadline = Date.parse(plan.outline.expires_at)
+    if (Number.isFinite(deadline) && Date.now() >= deadline) {
+      const msg = '待确认分析方案已超时过期，请重新规划。'
+      setPendingPlan({ ...plan, status: 'expired', conflictMessage: msg })
+      setFailure(msg)
+      return
+    }
+    const staleReason = getProposalStaleReason(editor, plan.base, plan.outline.source_versions)
+    if (staleReason) {
+      setPendingPlan({ ...plan, status: 'expired', conflictMessage: staleReason })
+      setFailure(staleReason)
+      return
+    }
+    setPending(true)
+    setPlanBusy(true)
+    setFailure('')
+    setClarification(undefined)
+    setTicket(undefined)
+    clearError()
+    try {
+      const targetDataset = plan.base.dataset_id
+        ? (editor.datasets.find((d) => d.id === plan.base.dataset_id) ?? dataset)
+        : undefined
+      const proposal = await captureBase(editor, targetDataset)
+      if (controller.current.signal.aborted) return
+      if (proposal.revision !== plan.base.revision || proposal.workspace_id !== plan.base.workspace_id) {
+        const msg = '画布草稿或工作区已变更，待确认分析方案已失效，请重新规划。'
+        setPendingPlan({ ...plan, status: 'expired', conflictMessage: msg })
+        setFailure(msg)
+        return
+      }
+      answers.begin()
+      received.current = false
+      answered.current = false
+      clarified.current = false
+      planned.current = false
+      confirmingPlanId.current = plan.outline.plan_id
+      sending.current = {
+        base: proposal,
+        conversation: plan.conversationId,
+        decision: crypto.randomUUID(),
+        capturedSourceVersions: captureSourceVersions(editor, proposal),
+      }
+      await sendMessage(
+        { text: '确认分析方案并生成提案' },
+        {
+          body: {
+            conversationId: plan.conversationId,
+            evidence: null,
+            proposal,
+            confirmedPlanId: plan.outline.plan_id,
+          },
+        },
+      )
+    } catch (err) {
+      confirmingPlanId.current = undefined
+      const msg = err instanceof ApiError ? failureMessage(err) : '未能确认分析方案，请检查草稿状态后重试。'
+      setPendingPlan({ ...plan, status: 'expired', conflictMessage: msg })
+      setFailure(msg)
+    } finally {
+      setPlanBusy(false)
+      setPending(false)
+    }
+  }
+
+  async function cancelPlan(plan: PendingPlanState) {
+    if (pending || streaming || planBusy || plan.status !== 'pending') return
+    setPlanBusy(true)
+    setFailure('')
+    clearError()
+    try {
+      const response = await cancelAnalysisPlan(plan.conversationId, plan.outline.plan_id, {
+        signal: controller.current.signal,
+      })
+      if (controller.current.signal.aborted) return
+      if (response.status === 200) {
+        const nextStatus = response.data.state === 'expired' ? 'expired' : 'cancelled'
+        setPendingPlan({
+          ...plan,
+          status: nextStatus,
+          conflictMessage: nextStatus === 'expired' ? '待确认分析方案已过期，请重新规划。' : undefined,
+        })
+      }
+    } catch (err) {
+      if (controller.current.signal.aborted) return
+      const msg = err instanceof ApiError ? failureMessage(err) : '未能取消分析方案，请稍后重试。'
+      setPendingPlan({ ...plan, status: 'expired', conflictMessage: msg })
+      setFailure(msg)
+    } finally {
+      setPlanBusy(false)
+    }
+  }
+
+  async function revisePlan(plan: PendingPlanState) {
+    if (pending || streaming || planBusy) return
+    if (plan.status === 'pending') {
+      await cancelPlan(plan)
+    }
+    setInput(plan.originalQuestion)
+    const senderBox = log.current?.parentElement?.querySelector<HTMLTextAreaElement>('textarea')
+    senderBox?.focus()
   }
 
   if (target && editor)
@@ -768,7 +947,7 @@ function Conversation({
             )}
           </section>
         )}
-        {answerMeta && !clarification && (
+        {answerMeta && !clarification && !pendingPlan && (
           <section
             aria-label="回答依据与模型档位"
             className="grid gap-1 rounded-md border border-separator bg-surface-secondary/70 p-2 text-xs text-muted"
@@ -786,6 +965,24 @@ function Conversation({
               </ul>
             )}
           </section>
+        )}
+        {pendingPlan && editor && (
+          <AnalysisPlanOutlineCard
+            key={pendingPlan.outline.plan_id}
+            plan={pendingPlan}
+            editor={editor}
+            busy={planBusy || pending}
+            streaming={streaming}
+            onConfirm={(plan) => {
+              void confirmPlan(plan)
+            }}
+            onRevise={(plan) => {
+              void revisePlan(plan)
+            }}
+            onCancel={(plan) => {
+              void cancelPlan(plan)
+            }}
+          />
         )}
         {ticket && editor && <ProposalCard key={ticket.base.turn_id} ticket={ticket} editor={editor} />}
         {streaming && (
