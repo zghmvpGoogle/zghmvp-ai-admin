@@ -253,12 +253,11 @@ export function CreateApprovalModal({ target, onClose, onCreated }: CreateApprov
           <Modal.Footer>
             {createdApproval !== null ? (
               <>
-                <Button type="button" size="sm" variant="outline" onPress={handleClose}>
+                <Button type="button" variant="outline" onPress={handleClose}>
                   留在当前页
                 </Button>
                 <Button
                   type="button"
-                  size="sm"
                   variant="primary"
                   onPress={() => {
                     handleClose()
@@ -272,12 +271,11 @@ export function CreateApprovalModal({ target, onClose, onCreated }: CreateApprov
               </>
             ) : (
               <>
-                <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={handleClose}>
+                <Button type="button" variant="outline" isDisabled={isPending} onPress={handleClose}>
                   取消
                 </Button>
                 <Button
                   type="button"
-                  size="sm"
                   variant={copy.isDanger ? 'danger-soft' : 'primary'}
                   isPending={isPending}
                   onPress={() => {

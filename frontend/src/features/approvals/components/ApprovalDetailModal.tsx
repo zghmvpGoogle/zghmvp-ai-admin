@@ -556,7 +556,6 @@ export function ApprovalDetailModal({
                 {isPendingStatus && isInitiator ? (
                   <Button
                     type="button"
-                    size="sm"
                     variant="danger-soft"
                     isDisabled={isMutating}
                     onPress={() => {
@@ -572,14 +571,13 @@ export function ApprovalDetailModal({
               </div>
 
               <div className="flex items-center gap-2">
-                <Button type="button" size="sm" variant="outline" isDisabled={isMutating} onPress={onClose}>
+                <Button type="button" variant="outline" isDisabled={isMutating} onPress={onClose}>
                   关闭
                 </Button>
                 {isPendingStatus && detail.can_approve ? (
                   <>
                     <Button
                       type="button"
-                      size="sm"
                       variant="danger-soft"
                       isDisabled={isMutating}
                       onPress={() => {
@@ -593,7 +591,6 @@ export function ApprovalDetailModal({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
                       variant="primary"
                       isDisabled={isMutating}
                       onPress={() => {
@@ -659,7 +656,6 @@ export function ApprovalDetailModal({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={isMutating}
                 onPress={() => {
@@ -670,7 +666,6 @@ export function ApprovalDetailModal({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant={confirmAction === 'approve' ? 'primary' : 'danger-soft'}
                 isPending={isMutating}
                 onPress={() => {

@@ -556,7 +556,6 @@ export function TemporaryGrantsAndDelegationsPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setRevokeTempTarget(null)
@@ -566,7 +565,6 @@ export function TemporaryGrantsAndDelegationsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={revokeTempMutation.isPending}
                 onPress={() => {
@@ -615,7 +613,6 @@ export function TemporaryGrantsAndDelegationsPage({
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setRevokeDelegTarget(null)
@@ -625,7 +622,6 @@ export function TemporaryGrantsAndDelegationsPage({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger-soft"
                 isPending={revokeDelegMutation.isPending}
                 onPress={() => {

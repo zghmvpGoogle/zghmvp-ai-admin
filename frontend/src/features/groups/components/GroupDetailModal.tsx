@@ -358,7 +358,6 @@ export function GroupDetailModal({
                       />
                       <Button
                         type="button"
-                        size="sm"
                         variant="primary"
                         isDisabled={isMutating || !selectedEmployeeId}
                         isPending={addMembersMutation.isPending}
@@ -489,7 +488,6 @@ export function GroupDetailModal({
                         </div>
                         <Button
                           type="button"
-                          size="sm"
                           variant="primary"
                           isDisabled={isMutating || !selectedRoleId || !selectedDepartmentId}
                           isPending={createAssignMutation.isPending}
@@ -509,7 +507,7 @@ export function GroupDetailModal({
           </Modal.Body>
 
           <Modal.Footer className="flex justify-end border-t border-separator pt-3">
-            <Button type="button" size="sm" variant="outline" onPress={onClose}>
+            <Button type="button" variant="outline" onPress={onClose}>
               关闭
             </Button>
           </Modal.Footer>

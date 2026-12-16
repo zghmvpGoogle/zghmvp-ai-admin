@@ -92,12 +92,11 @@ export function DeleteRoleDialog({ role, onClose, onDeleted, onConflictRefresh }
           </Modal.Body>
 
           <Modal.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={deleteMutation.isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={deleteMutation.isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="danger"
               isPending={deleteMutation.isPending}
               onPress={() => {

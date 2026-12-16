@@ -267,7 +267,6 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
                 <ProChip tone="default">排障只读</ProChip>
               ) : (
                 <Button
-                  size="sm"
                   variant="outline"
                   onPress={() => {
                     setFeedback(null)
@@ -385,7 +384,6 @@ export function ProfilePage({ sessionManager = defaultSessionManager }: ProfileP
                 <Card.Title className="text-sm font-semibold text-foreground">安全设置</Card.Title>
               </div>
               <Button
-                size="sm"
                 variant="primary"
                 onPress={() => {
                   setFeedback(null)

@@ -175,7 +175,7 @@ export function OpsDetailModal({ target, onClose }: OpsDetailModalProps) {
           </Modal.Body>
 
           <Modal.Footer className="flex justify-end border-t border-separator pt-3">
-            <Button type="button" size="sm" variant="outline" onPress={onClose}>
+            <Button type="button" variant="outline" onPress={onClose}>
               关闭
             </Button>
           </Modal.Footer>

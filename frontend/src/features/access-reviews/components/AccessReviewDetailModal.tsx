@@ -13,7 +13,7 @@ import {
 } from '@/api/generated/model'
 import { hasPermission } from '@/components/common/Can'
 import { FormField } from '@/components/common/FormField'
-import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import {
@@ -159,12 +159,11 @@ function DecideConfirmDialogContent({
       </Modal.Body>
 
       <Modal.Footer className="shrink-0">
-        <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onCancel}>
+        <Button type="button" variant="outline" isDisabled={isPending} onPress={onCancel}>
           取消
         </Button>
         <Button
           type="button"
-          size="sm"
           variant={isRevoke ? 'danger' : 'primary'}
           isPending={isPending}
           onPress={() => {
@@ -339,10 +338,9 @@ function AccessReviewDetailModalContent({
         cell: (item) => {
           const meta = ACCESS_REVIEW_DECISION_META[item.decision]
           return (
-            <div className="inline-flex items-center gap-1.5">
-              <ProStatusDot tone={meta.dotTone} label="" />
-              <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
-            </div>
+            <ProChip tone={meta.chipTone} dot={meta.dotTone}>
+              {meta.label}
+            </ProChip>
           )
         },
       },
@@ -594,7 +592,7 @@ function AccessReviewDetailModalContent({
       </Modal.Body>
 
       <Modal.Footer className="shrink-0">
-        <Button type="button" size="sm" variant="outline" onPress={onClose}>
+        <Button type="button" variant="outline" onPress={onClose}>
           关闭
         </Button>
       </Modal.Footer>

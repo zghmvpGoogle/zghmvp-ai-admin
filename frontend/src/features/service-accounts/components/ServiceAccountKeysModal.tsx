@@ -228,7 +228,6 @@ function ServiceAccountKeysModalContent({
               {canManageKeys ? (
                 <Button
                   type="button"
-                  size="sm"
                   variant={showCreateForm ? 'outline' : 'primary'}
                   isDisabled={!showCreateForm && reachedKeyLimit}
                   onPress={() => {
@@ -324,7 +323,6 @@ function ServiceAccountKeysModalContent({
                 <div className="flex justify-end gap-2">
                   <Button
                     type="button"
-                    size="sm"
                     variant="outline"
                     isDisabled={createKeyMutation.isPending}
                     onPress={() => {
@@ -336,7 +334,6 @@ function ServiceAccountKeysModalContent({
                   </Button>
                   <Button
                     type="button"
-                    size="sm"
                     variant="primary"
                     isPending={createKeyMutation.isPending}
                     onPress={() => {
@@ -437,7 +434,7 @@ function ServiceAccountKeysModalContent({
       </Modal.Body>
 
       <Modal.Footer className="shrink-0">
-        <Button type="button" size="sm" variant="outline" onPress={onClose}>
+        <Button type="button" variant="outline" onPress={onClose}>
           关闭
         </Button>
       </Modal.Footer>
@@ -550,7 +547,6 @@ export function ServiceAccountKeysModal(props: ServiceAccountKeysModalProps) {
             <AlertDialog.Footer>
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={revokeKeyMutation.isPending}
                 onPress={() => {
@@ -561,7 +557,6 @@ export function ServiceAccountKeysModal(props: ServiceAccountKeysModalProps) {
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="danger"
                 isPending={revokeKeyMutation.isPending}
                 onPress={() => {

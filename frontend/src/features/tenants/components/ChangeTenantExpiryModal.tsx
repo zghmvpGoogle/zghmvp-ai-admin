@@ -164,7 +164,6 @@ function ChangeTenantExpiryForm({
             </span>
             <Button
               type="button"
-              size="sm"
               variant="outline"
               isDisabled={isSubmitting || isClearingToNeverExpire}
               onPress={handleClearToNeverExpire}

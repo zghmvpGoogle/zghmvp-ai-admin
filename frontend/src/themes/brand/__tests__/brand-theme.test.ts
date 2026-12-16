@@ -278,6 +278,8 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
     expect(navigationCss).toContain("&[data-drop-target='true'] .table__cell")
     expect(navigationCss).toContain('.pagination__link {')
     expect(navigationCss).toContain('height: 2rem;')
+    expect(navigationCss).toContain('border: 1px solid var(--border);')
+    expect(navigationCss).toContain('border-color: var(--separator);')
     expect(navigationCss).toContain('font-variant-numeric: tabular-nums;')
     expect(navigationCss).toContain('.pagination--sm {')
 
@@ -291,6 +293,10 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
     expect(fieldCss).toContain('text-overflow: ellipsis;')
     expect(fieldCss).toContain('.select__indicator,')
     expect(fieldCss).toContain('pointer-events: none;')
+    expect(fieldCss).toContain('.radio-group {')
+    expect(fieldCss).toContain('.radio__content {')
+    expect(fieldCss).toContain('.radio__control {')
+    expect(fieldCss).toContain('padding-inline-start: 1.5rem;')
   })
 
   it('严格遵守 HeroUI v3 样式红线：禁用 !important，禁用阴影令牌写 none', () => {

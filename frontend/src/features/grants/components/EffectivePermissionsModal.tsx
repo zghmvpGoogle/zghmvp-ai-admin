@@ -275,7 +275,6 @@ export function EffectivePermissionsModal({
           <Modal.Footer className="flex justify-between border-t border-separator pt-3">
             <Button
               type="button"
-              size="sm"
               variant="outline"
               isPending={query.isFetching}
               onPress={() => {
@@ -284,7 +283,7 @@ export function EffectivePermissionsModal({
             >
               重新现算
             </Button>
-            <Button type="button" size="sm" variant="primary" onPress={onClose}>
+            <Button type="button" variant="primary" onPress={onClose}>
               关闭
             </Button>
           </Modal.Footer>

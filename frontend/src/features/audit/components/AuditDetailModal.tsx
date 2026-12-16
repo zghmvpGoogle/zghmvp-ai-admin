@@ -167,7 +167,7 @@ export function AuditDetailModal({ record, onClose }: AuditDetailModalProps) {
           </Modal.Body>
 
           <Modal.Footer className="border-t border-separator pt-3.5">
-            <Button size="sm" variant="outline" onPress={onClose}>
+            <Button variant="outline" onPress={onClose}>
               关闭
             </Button>
           </Modal.Footer>

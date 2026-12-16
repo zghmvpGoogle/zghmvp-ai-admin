@@ -1,4 +1,4 @@
-import { Badge, Button, Popover, ProgressBar } from '@heroui/react'
+import { Button, Popover, ProgressBar } from '@heroui/react'
 import { useRouter } from '@tanstack/react-router'
 import { ArrowRight, ListChecks } from 'lucide-react'
 import { useState } from 'react'
@@ -54,28 +54,24 @@ export function TaskIndicator({ workspace, sessionManager = defaultSessionManage
 
   return (
     <Popover isOpen={isOpen} onOpenChange={setIsOpen}>
-      <Badge.Anchor>
-        <Button
-          size="sm"
-          variant="ghost"
-          aria-label={triggerAriaLabel}
-          data-testid="task-indicator-trigger"
-          className="min-w-8 gap-1.5 px-1.5 sm:px-2.5"
-        >
-          <ListChecks className="size-4" aria-hidden="true" />
-          <span className="hidden lg:inline">任务</span>
-        </Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        aria-label={triggerAriaLabel}
+        data-testid="task-indicator-trigger"
+        className="min-w-8 gap-1.5 px-1.5 sm:px-2.5"
+      >
+        <ListChecks className="size-4 shrink-0" aria-hidden="true" />
+        <span className="hidden lg:inline">任务</span>
         {activeCount > 0 ? (
-          <Badge
-            color="accent"
-            size="sm"
+          <span
             data-testid="task-indicator-badge"
-            className="min-w-4 rounded-sm px-1 text-[11px] font-semibold tabular-nums"
+            className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-sm bg-accent px-1 text-[11px] leading-none font-semibold text-accent-foreground tabular-nums"
           >
             {activeCount > 99 ? '99+' : activeCount}
-          </Badge>
+          </span>
         ) : null}
-      </Badge.Anchor>
+      </Button>
 
       <Popover.Content placement="bottom end" className="w-[360px] max-w-[calc(100vw-24px)] p-0">
         <Popover.Dialog className="flex flex-col p-0">

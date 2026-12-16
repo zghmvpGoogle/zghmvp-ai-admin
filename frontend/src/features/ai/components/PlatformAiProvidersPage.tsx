@@ -1,4 +1,4 @@
-import { Alert, Button, Card, CloseButton, Input, Modal, Spinner, Switch, Tabs } from '@heroui/react'
+import { Alert, Button, Card, CloseButton, Input, InputGroup, Modal, Spinner, Switch, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { BookOpen, KeyRound, Plus, RefreshCw, ShieldCheck, Sparkles, Wifi } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
@@ -18,7 +18,6 @@ import {
 import { hasPermission } from '@/components/common/Can'
 import { ProChip, ProRowActions, ProStatusDot } from '@/components/common/ProChip'
 import { ProMonthPicker } from '@/components/common/ProDateTimePicker'
-import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import {
@@ -298,7 +297,6 @@ function PlatformProviderCard({
             <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 data-testid={`provider-save-btn-${provider.provider_code}`}
                 isPending={updateProviderMutation.isPending}
@@ -311,7 +309,6 @@ function PlatformProviderCard({
               {provider.key.configured ? (
                 <Button
                   type="button"
-                  size="sm"
                   variant="outline"
                   data-testid={`provider-clear-key-btn-${provider.provider_code}`}
                   isDisabled={updateProviderMutation.isPending}
@@ -351,7 +348,6 @@ function PlatformProviderCard({
           />
           <Button
             type="button"
-            size="sm"
             variant="outline"
             data-testid={`provider-test-btn-${provider.provider_code}`}
             isDisabled={!effectiveTestModelId}
@@ -525,7 +521,6 @@ function PlatformSceneRouteRow({
         </div>
         <Button
           type="button"
-          size="sm"
           variant="outline"
           data-testid={`platform-view-prompt-${route.scene}`}
           onPress={() => {
@@ -610,7 +605,6 @@ function PlatformSceneRouteRow({
           {canEdit ? (
             <Button
               type="button"
-              size="sm"
               variant="primary"
               data-testid={`platform-route-save-${route.scene}`}
               isPending={updateRouteMutation.isPending}
@@ -770,6 +764,17 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
       setModelModalError('请填写上游模型标识名')
       return
     }
+    const normalizedInputPrice = modelModal.inputPrice.trim() || '0'
+    const normalizedOutputPrice = modelModal.outputPrice.trim() || '0'
+    const pricePattern = /^\d+(?:\.\d{1,4})?$/
+    if (!pricePattern.test(normalizedInputPrice)) {
+      setModelModalError('输入单价须为非负数字，最多保留 4 位小数')
+      return
+    }
+    if (!pricePattern.test(normalizedOutputPrice)) {
+      setModelModalError('输出单价须为非负数字，最多保留 4 位小数')
+      return
+    }
     try {
       if (modelModal.mode === 'create') {
         await createModelMutation.mutateAsync({
@@ -777,8 +782,8 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
           data: {
             model_name: modelModal.modelName.trim(),
             display_name: modelModal.displayName.trim(),
-            input_price_per_million: modelModal.inputPrice.trim() || '0',
-            output_price_per_million: modelModal.outputPrice.trim() || '0',
+            input_price_per_million: normalizedInputPrice,
+            output_price_per_million: normalizedOutputPrice,
             enabled: modelModal.enabled,
           },
         })
@@ -787,8 +792,8 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
           modelId: modelModal.modelId,
           data: {
             display_name: modelModal.displayName.trim(),
-            input_price_per_million: modelModal.inputPrice.trim() || '0',
-            output_price_per_million: modelModal.outputPrice.trim() || '0',
+            input_price_per_million: normalizedInputPrice,
+            output_price_per_million: normalizedOutputPrice,
             enabled: modelModal.enabled,
             expected_version: modelModal.expectedVersion,
           },
@@ -1353,40 +1358,50 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <div className="flex flex-col gap-1">
                       <label htmlFor="model-modal-input-price" className="text-xs font-medium text-muted">
-                        输入单价（元/百万 Token）
+                        输入单价
                       </label>
-                      <ProNumberInput
-                        id="model-modal-input-price"
-                        aria-label="输入单价（元/百万 Token）"
-                        step={0.0001}
-                        min={0}
-                        formatOptions={{ minimumFractionDigits: 0, maximumFractionDigits: 4, useGrouping: false }}
-                        value={modelModal.inputPrice.trim() === '' ? null : Number(modelModal.inputPrice)}
-                        onChange={(next) => {
-                          setModelModal((prev) =>
-                            prev ? { ...prev, inputPrice: next === null ? '' : String(next) } : null,
-                          )
-                        }}
-                      />
+                      <InputGroup fullWidth>
+                        <InputGroup.Input
+                          id="model-modal-input-price"
+                          aria-label="输入单价"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="0"
+                          value={modelModal.inputPrice}
+                          onChange={(e) => {
+                            setModelModal((prev) => (prev ? { ...prev, inputPrice: e.target.value } : null))
+                          }}
+                          className="min-w-0 flex-1 text-xs tabular-nums"
+                        />
+                        <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs whitespace-nowrap text-muted select-none">
+                          元/百万 Token
+                        </InputGroup.Suffix>
+                      </InputGroup>
                     </div>
 
                     <div className="flex flex-col gap-1">
                       <label htmlFor="model-modal-output-price" className="text-xs font-medium text-muted">
-                        输出单价（元/百万 Token）
+                        输出单价
                       </label>
-                      <ProNumberInput
-                        id="model-modal-output-price"
-                        aria-label="输出单价（元/百万 Token）"
-                        step={0.0001}
-                        min={0}
-                        formatOptions={{ minimumFractionDigits: 0, maximumFractionDigits: 4, useGrouping: false }}
-                        value={modelModal.outputPrice.trim() === '' ? null : Number(modelModal.outputPrice)}
-                        onChange={(next) => {
-                          setModelModal((prev) =>
-                            prev ? { ...prev, outputPrice: next === null ? '' : String(next) } : null,
-                          )
-                        }}
-                      />
+                      <InputGroup fullWidth>
+                        <InputGroup.Input
+                          id="model-modal-output-price"
+                          aria-label="输出单价"
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="0"
+                          value={modelModal.outputPrice}
+                          onChange={(e) => {
+                            setModelModal((prev) => (prev ? { ...prev, outputPrice: e.target.value } : null))
+                          }}
+                          className="min-w-0 flex-1 text-xs tabular-nums"
+                        />
+                        <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs whitespace-nowrap text-muted select-none">
+                          元/百万 Token
+                        </InputGroup.Suffix>
+                      </InputGroup>
                     </div>
                   </div>
 
@@ -1410,7 +1425,6 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setModelModal(null)
@@ -1420,7 +1434,6 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 data-testid="model-modal-submit-btn"
                 isPending={createModelMutation.isPending || updateModelMutation.isPending}
@@ -1497,7 +1510,6 @@ export function PlatformAiProvidersPage({ sessionManager }: PlatformAiProvidersP
             <Modal.Footer className="flex justify-end border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setPromptModalScene(null)

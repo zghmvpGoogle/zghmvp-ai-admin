@@ -346,7 +346,6 @@ function ServiceAccountFormModalContent({
             </div>
             <Button
               type="button"
-              size="sm"
               variant="outline"
               isDisabled={isSubmitting || optionsLoading || roles.length === 0}
               onPress={handleAddRoleRow}
@@ -376,7 +375,6 @@ function ServiceAccountFormModalContent({
                     <span className="text-xs text-muted">角色 #{idx + 1}</span>
                     <ProSelect
                       aria-label={`选择角色 ${String(idx + 1)}`}
-                      size="sm"
                       value={row.role_id}
                       options={roleOptions}
                       disabled={isSubmitting}
@@ -390,7 +388,6 @@ function ServiceAccountFormModalContent({
                     <span className="text-xs text-muted">生效部门域</span>
                     <ProSelect
                       aria-label={`选择生效部门域 ${String(idx + 1)}`}
-                      size="sm"
                       value={row.department_id}
                       options={departmentOptions}
                       disabled={isSubmitting}
@@ -402,7 +399,6 @@ function ServiceAccountFormModalContent({
                   </div>
                   <Button
                     type="button"
-                    size="sm"
                     variant="ghost"
                     isIconOnly
                     aria-label={`移除第 ${String(idx + 1)} 条角色授权`}
@@ -428,12 +424,11 @@ function ServiceAccountFormModalContent({
       </Modal.Body>
 
       <Modal.Footer className="shrink-0">
-        <Button type="button" size="sm" variant="outline" isDisabled={isSubmitting} onPress={onClose}>
+        <Button type="button" variant="outline" isDisabled={isSubmitting} onPress={onClose}>
           取消
         </Button>
         <Button
           type="button"
-          size="sm"
           variant="primary"
           isPending={isSubmitting}
           onPress={() => {

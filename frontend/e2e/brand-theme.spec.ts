@@ -588,6 +588,30 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
           const filterButtons = Array.from(filterCard.querySelectorAll<HTMLElement>('button')).filter(
             (btn) => btn.getAttribute('data-testid') !== 'audit-filter-select',
           )
+          const pageSizeSelect = must('[data-testid="audit-page-size-select"]')
+          const page1 = must('[data-testid="audit-page-1"]')
+          const page2 = must('[data-testid="audit-page-2"]')
+          const inspectRadioGroup = (testId: string) => {
+            const group = must(`[data-testid="${testId}"]`)
+            const radios = Array.from(group.querySelectorAll<HTMLElement>('[data-slot="radio"]'))
+            return radios.map((radio) => {
+              const content = radio.querySelector<HTMLElement>(':scope > [data-slot="radio-content"]')
+              const control = content?.querySelector<HTMLElement>('[data-slot="radio-control"]')
+              const label = content?.querySelector<HTMLElement>('[data-slot="label"]')
+              const desc = radio.querySelector<HTMLElement>(':scope > [data-slot="description"]')
+              if (!content || !control || !label) {
+                throw new Error(`ProRadioGroup ${testId} 缺少必要插槽`)
+              }
+              const descRect = desc ? rectOf(desc) : null
+              const descPaddingLeft = desc ? Number.parseFloat(getComputedStyle(desc).paddingLeft) : 0
+              return {
+                control: rectOf(control),
+                content: rectOf(content),
+                label: rectOf(label),
+                desc: descRect ? { ...descRect, contentLeft: descRect.left + descPaddingLeft } : null,
+              }
+            })
+          }
 
           return {
             hasHorizontalOverflow: document.documentElement.scrollWidth > document.documentElement.clientWidth,
@@ -607,12 +631,19 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
               filterInput: rectOf(must('[data-testid="audit-filter-input"]')).height,
               filterSelect: rectOf(must('[data-testid="audit-filter-select"]')).height,
               filterButtons: filterButtons.map((btn) => rectOf(btn).height),
-              pageSizeSelect: rectOf(must('[data-testid="audit-page-size-select"]')).height,
+              pageSizeSelect: rectOf(pageSizeSelect).height,
               pagePrev: rectOf(must('[data-testid="audit-page-prev"]')).height,
-              page1: rectOf(must('[data-testid="audit-page-1"]')).height,
-              page2: rectOf(must('[data-testid="audit-page-2"]')).height,
+              page1: rectOf(page1).height,
+              page2: rectOf(page2).height,
               pageNext: rectOf(must('[data-testid="audit-page-next"]')).height,
             },
+            paginationBorders: {
+              pageSizeBorder: getComputedStyle(pageSizeSelect).borderTopColor,
+              page1Border: getComputedStyle(page1).borderTopColor,
+              page2Border: getComputedStyle(page2).borderTopColor,
+            },
+            radioHorizontal: inspectRadioGroup('audit-radio-horizontal'),
+            radioVertical: inspectRadioGroup('audit-radio-vertical'),
           }
         })
 
@@ -668,6 +699,37 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
         expect(Math.round(metrics.heights.page1), `${ctx} pagination link 1`).toBe(32)
         expect(Math.round(metrics.heights.page2), `${ctx} pagination link 2`).toBe(32)
         expect(Math.round(metrics.heights.pageNext), `${ctx} pagination next`).toBe(32)
+
+        // 3b. 分页器非激活页码边框与左侧每页条数选择框同为 --border，当前激活页为 --accent
+        const expectedBorder = await resolveComputedColor(page, 'var(--border)')
+        const expectedAccent = await resolveComputedColor(page, 'var(--accent)')
+        expect(metrics.paginationBorders.pageSizeBorder, `${ctx} 每页条数边框`).toBe(expectedBorder)
+        expect(metrics.paginationBorders.page2Border, `${ctx} 非当前页码边框`).toBe(expectedBorder)
+        expect(metrics.paginationBorders.page1Border, `${ctx} 当前激活页码边框`).toBe(expectedAccent)
+
+        // 3c. ProRadioGroup 横向与带描述卡片模式均保持圆点位于标签左侧且与首行齐平，描述缩进与标签对齐
+        expect(metrics.radioHorizontal.length).toBe(2)
+        for (const item of metrics.radioHorizontal) {
+          expect(item.control.right, `${ctx} 横向单选圆点应位于标签左侧`).toBeLessThanOrEqual(item.label.left + 0.5)
+          expect(item.control.bottom, `${ctx} 横向单选圆点不得浮在标签正上方`).toBeGreaterThan(item.label.top + 4)
+          expect(item.control.top, `${ctx} 横向单选圆点应与标签首行齐平`).toBeGreaterThanOrEqual(item.label.top - 2)
+          expect(item.control.bottom, `${ctx} 横向单选圆点下缘应在首行高度内`).toBeLessThanOrEqual(item.label.top + 24)
+        }
+        expect(metrics.radioVertical.length).toBe(2)
+        for (const item of metrics.radioVertical) {
+          expect(item.control.right, `${ctx} 卡片单选圆点应位于标签左侧`).toBeLessThanOrEqual(item.label.left + 0.5)
+          expect(item.control.bottom, `${ctx} 卡片单选圆点不得浮在标签正上方`).toBeGreaterThan(item.label.top + 4)
+          expect(item.control.top, `${ctx} 卡片单选圆点应与标签首行齐平`).toBeGreaterThanOrEqual(item.label.top - 2)
+          expect(item.control.bottom, `${ctx} 卡片单选圆点下缘应在首行高度内`).toBeLessThanOrEqual(item.label.top + 24)
+          expect(item.desc, `${ctx} 卡片单选应包含描述`).not.toBeNull()
+          if (item.desc) {
+            expect(item.desc.top, `${ctx} 卡片单选描述应位于标签下方`).toBeGreaterThanOrEqual(item.label.bottom - 1)
+            expect(
+              Math.abs(item.desc.contentLeft - item.label.left),
+              `${ctx} 卡片单选描述应与标签左对齐`,
+            ).toBeLessThanOrEqual(2.5)
+          }
+        }
       }
     }
 

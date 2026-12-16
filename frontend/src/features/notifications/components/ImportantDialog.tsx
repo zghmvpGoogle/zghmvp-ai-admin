@@ -114,7 +114,6 @@ export function ImportantDialog({
           <Modal.Footer className="flex items-center justify-end gap-2">
             {targetHref ? (
               <Button
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   handleDismiss()
@@ -125,7 +124,7 @@ export function ImportantDialog({
                 查看详情
               </Button>
             ) : null}
-            <Button size="sm" variant="primary" onPress={handleDismiss}>
+            <Button variant="primary" onPress={handleDismiss}>
               我知道了
             </Button>
           </Modal.Footer>

@@ -454,7 +454,6 @@ export function MultipartFileUploader({
               <ProSelect
                 id={categorySelectId}
                 aria-label="目标文件类别"
-                size="sm"
                 value={selectedCategory}
                 disabled={sessionId !== null || isBusy}
                 options={MULTIPART_CATEGORY_OPTIONS}
@@ -476,7 +475,6 @@ export function MultipartFileUploader({
               <ProSelect
                 id={partSizeSelectId}
                 aria-label="分片大小"
-                size="sm"
                 value={String(selectedPartSize)}
                 disabled={sessionId !== null || isBusy}
                 options={partSizeOptions}

@@ -217,7 +217,6 @@ function TenantKeyCard({
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
-              size="sm"
               variant="primary"
               data-testid={`tenant-key-save-${keyItem.provider_code}`}
               isPending={updateKeyMutation.isPending}
@@ -230,7 +229,6 @@ function TenantKeyCard({
             {keyItem.configured ? (
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 data-testid={`tenant-key-clear-${keyItem.provider_code}`}
                 isPending={deleteKeyMutation.isPending}
@@ -268,7 +266,6 @@ function TenantKeyCard({
           />
           <Button
             type="button"
-            size="sm"
             variant="outline"
             data-testid={`tenant-key-test-btn-${keyItem.provider_code}`}
             isDisabled={!keyItem.configured || !effectiveTestModelId}
@@ -463,7 +460,6 @@ function TenantSceneRouteCard({
         {canEdit && route.source === TenantAiSceneRouteItemSource.tenant ? (
           <Button
             type="button"
-            size="sm"
             variant="outline"
             data-testid={`tenant-route-reset-${route.scene}`}
             isPending={resetRouteMutation.isPending}
@@ -570,7 +566,6 @@ function TenantSceneRouteCard({
           {canEdit ? (
             <Button
               type="button"
-              size="sm"
               variant="primary"
               data-testid={`tenant-route-save-${route.scene}`}
               isPending={updateRouteMutation.isPending}

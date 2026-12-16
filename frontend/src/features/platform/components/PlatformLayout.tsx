@@ -174,7 +174,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
               数据分析后台
             </span>
             <span className="hidden h-4 w-px shrink-0 bg-separator xl:inline" aria-hidden="true" />
-            <ProChip tone="accent">平台管理</ProChip>
+            {session === null ? <ProChip tone="accent">平台管理</ProChip> : null}
           </div>
 
           <div className="flex min-w-0">

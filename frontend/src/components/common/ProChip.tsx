@@ -22,26 +22,58 @@ const STATUS_DOT_CLASSES: Readonly<Record<ProStatusTone, string>> = {
   muted: 'bg-muted',
 }
 
-export function ProStatusDot({ tone, label }: { tone: ProStatusTone; label: ReactNode }) {
+const CHIP_DEFAULT_DOT_TONE: Readonly<Record<ProChipColor, ProStatusTone>> = {
+  accent: 'accent',
+  success: 'success',
+  warning: 'warning',
+  danger: 'danger',
+  default: 'muted',
+}
+
+function hasVisibleLabel(label: ReactNode): boolean {
+  if (label === null || label === undefined || typeof label === 'boolean') {
+    return false
+  }
+  if (typeof label === 'string') {
+    return label.trim().length > 0
+  }
+  return true
+}
+
+export function ProStatusDot({ tone, label }: { tone: ProStatusTone; label?: ReactNode }) {
+  const showLabel = hasVisibleLabel(label)
   return (
-    <span className="inline-flex items-center gap-2 text-xs whitespace-nowrap text-foreground">
+    <span
+      className={`inline-flex items-center text-xs whitespace-nowrap text-foreground ${showLabel ? 'gap-2' : ''}`.trim()}
+    >
       <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT_CLASSES[tone]}`} />
-      <span>{label}</span>
+      {showLabel ? <span>{label}</span> : null}
     </span>
   )
 }
 
 export function ProChip({
   tone = 'default',
+  dot,
   children,
   className = '',
 }: {
   tone?: ProChipColor
+  dot?: boolean | ProStatusTone
   children: ReactNode
   className?: string
 }) {
+  const dotTone = dot === true ? CHIP_DEFAULT_DOT_TONE[tone] : dot || null
   return (
-    <Chip color={tone} size="sm" variant="soft" className={`shrink-0 rounded-sm whitespace-nowrap ${className}`.trim()}>
+    <Chip
+      color={tone}
+      size="sm"
+      variant="soft"
+      className={`shrink-0 rounded-sm whitespace-nowrap ${dotTone ? 'gap-1.5' : ''} ${className}`.trim()}
+    >
+      {dotTone ? (
+        <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATUS_DOT_CLASSES[dotTone]}`} />
+      ) : null}
       <Chip.Label>{children}</Chip.Label>
     </Chip>
   )

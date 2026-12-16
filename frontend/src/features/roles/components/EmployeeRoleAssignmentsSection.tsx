@@ -354,7 +354,6 @@ export function EmployeeRoleAssignmentsSection({
             </div>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               isDisabled={isMutating || !selectedDepartmentId || !selectedRoleId}
               isPending={createAssignmentMutation.isPending}

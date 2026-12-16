@@ -1000,7 +1000,6 @@ function DataSourceFormModalContent({
       <Modal.Footer className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <Button
           type="button"
-          size="sm"
           variant="outline"
           isPending={isPreviewing}
           isDisabled={isSubmitting}
@@ -1015,7 +1014,6 @@ function DataSourceFormModalContent({
         <div className="flex items-center gap-2">
           <Button
             type="button"
-            size="sm"
             variant="outline"
             isDisabled={isSubmitting || isPreviewing}
             onPress={() => {
@@ -1027,7 +1025,6 @@ function DataSourceFormModalContent({
           </Button>
           <Button
             type="button"
-            size="sm"
             variant="primary"
             isPending={isSubmitting}
             isDisabled={isPreviewing}

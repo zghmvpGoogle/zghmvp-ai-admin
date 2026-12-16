@@ -14,15 +14,25 @@
   height: 2rem;
   padding-inline: 0.5rem;
   border-radius: var(--field-radius);
-  border: 1px solid var(--separator);
+  --pagination-link-bg: var(--surface);
+  --pagination-link-bg-hover: var(--surface);
+  --pagination-link-bg-pressed: var(--surface-secondary);
+  --pagination-link-fg: var(--foreground);
+  border: 1px solid var(--border);
   font-size: 0.8125rem;
   line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
 
+  &:disabled,
+  &[aria-disabled='true'] {
+    border-color: var(--separator);
+  }
+
   @media (hover: hover) {
     &:hover:not(:disabled):not([aria-disabled='true']),
     &[data-hovered='true']:not(:disabled):not([aria-disabled='true']) {
-      border-color: var(--border);
+      border-color: var(--accent);
+      color: var(--link);
     }
   }
 

@@ -305,7 +305,7 @@ describe('RolesPage 与 EmployeeRoleAssignmentsSection', () => {
       await user.click(within(deptGroup).getByRole('checkbox', { name: '销售一部' }))
 
       // 切走数据范围
-      await user.click(screen.getByRole('radio', { name: /^本部门仅可访问/ }))
+      await user.click(screen.getByRole('radio', { name: '本部门' }))
       expect(screen.queryByRole('group', { name: '指定部门多选树' })).not.toBeInTheDocument()
 
       await user.type(screen.getByLabelText(/角色编码/), 'auditor')

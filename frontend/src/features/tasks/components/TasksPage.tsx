@@ -12,7 +12,7 @@ import {
   getListTenantTasksQueryKey,
 } from '@/api/generated/react-query/tasks/tasks'
 import { hasPermission } from '@/components/common/Can'
-import { ProChip, ProRowActions, ProStatusDot, type ProRowActionItem } from '@/components/common/ProChip'
+import { ProChip, ProRowActions, type ProRowActionItem } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
 import { QueryFilter, type QueryFilterItem } from '@/components/common/QueryFilter'
@@ -352,10 +352,9 @@ export function TasksPage({
         cell: (task) => {
           const meta = TASK_STATUS_META[task.status]
           return (
-            <div className="inline-flex items-center gap-2">
-              <ProStatusDot tone={meta.dotTone} label="" />
-              <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
-            </div>
+            <ProChip tone={meta.chipTone} dot={meta.dotTone}>
+              {meta.label}
+            </ProChip>
           )
         },
       },

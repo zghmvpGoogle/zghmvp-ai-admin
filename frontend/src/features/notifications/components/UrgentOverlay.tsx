@@ -329,7 +329,6 @@ function UrgentAnnouncementBody({
       <Modal.Footer className="flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-3">
         <div className="flex items-center gap-2">
           <Button
-            size="sm"
             variant="ghost"
             isPending={isLoggingOut}
             onPress={() => {
@@ -357,7 +356,6 @@ function UrgentAnnouncementBody({
         </div>
 
         <Button
-          size="sm"
           variant="primary"
           className="tabular-nums"
           data-testid="urgent-overlay-confirm-btn"
@@ -456,7 +454,6 @@ function UrgentNotificationBody({
         <div className="flex items-center gap-2">
           {linkHref ? (
             <Button
-              size="sm"
               variant="outline"
               isDisabled={ackMutation.isPending}
               onPress={() => {
@@ -468,7 +465,6 @@ function UrgentNotificationBody({
             </Button>
           ) : null}
           <Button
-            size="sm"
             variant="primary"
             data-testid="urgent-overlay-confirm-btn"
             isPending={ackMutation.isPending}

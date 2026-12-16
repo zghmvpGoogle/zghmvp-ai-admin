@@ -444,12 +444,11 @@ export function CreateSupportGrantModal({
           </Modal.Body>
 
           <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               isPending={isPending}
               onPress={() => {

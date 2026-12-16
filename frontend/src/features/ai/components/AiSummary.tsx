@@ -176,7 +176,6 @@ export function AiSummary({
             <Modal.Footer className="flex justify-between gap-2 border-t border-separator pt-3">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 isDisabled={summaryMutation.isPending}
                 onPress={() => {
@@ -188,7 +187,6 @@ export function AiSummary({
               </Button>
               <Button
                 type="button"
-                size="sm"
                 variant="primary"
                 onPress={() => {
                   setIsOpen(false)

@@ -5,7 +5,7 @@ import { useMemo, useState } from 'react'
 import { FileCategory, FileStatus, type StorageCategoryUsageItem, type TenantFileListItem } from '@/api/generated/model'
 import { Can } from '@/components/common/Can'
 import { MultipartFileUploader } from '@/components/common/MultipartFileUploader'
-import { ProChip, ProStatusDot } from '@/components/common/ProChip'
+import { ProChip } from '@/components/common/ProChip'
 import { ProDateTimePicker } from '@/components/common/ProDateTimePicker'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable, type ProTableColumn } from '@/components/common/ProTable'
@@ -281,10 +281,9 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
         cell: (file) => {
           const meta = FILE_STATUS_META[file.status]
           return (
-            <div className="inline-flex items-center gap-2">
-              <ProStatusDot tone={meta.dotTone} label="" />
-              <ProChip tone={meta.chipTone}>{meta.label}</ProChip>
-            </div>
+            <ProChip tone={meta.chipTone} dot={meta.dotTone}>
+              {meta.label}
+            </ProChip>
           )
         },
       },
@@ -550,7 +549,6 @@ export function FilesPage({ search, sessionManager = defaultSessionManager, onSe
             <Modal.Footer className="shrink-0">
               <Button
                 type="button"
-                size="sm"
                 variant="outline"
                 onPress={() => {
                   setIsUploadModalOpen(false)

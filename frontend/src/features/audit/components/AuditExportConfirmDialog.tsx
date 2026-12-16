@@ -60,10 +60,10 @@ export function AuditExportConfirmDialog({
           </AlertDialog.Body>
 
           <AlertDialog.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onCancel}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onCancel}>
               取消
             </Button>
-            <Button type="button" size="sm" variant="primary" isPending={isPending} onPress={onConfirm}>
+            <Button type="button" variant="primary" isPending={isPending} onPress={onConfirm}>
               <Download className="size-3.5" aria-hidden="true" />
               确认导出
             </Button>

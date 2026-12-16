@@ -154,7 +154,7 @@ function EmployeeInitialPasswordModalContent({
       </Modal.Body>
 
       <Modal.Footer>
-        <Button type="button" size="sm" variant="primary" onPress={handleClose}>
+        <Button type="button" variant="primary" onPress={handleClose}>
           我已保存，关闭
         </Button>
       </Modal.Footer>
@@ -387,12 +387,11 @@ export function TransferEmployeeModal({
           </Modal.Body>
 
           <Modal.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={isBusy} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isBusy} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant="primary"
               isPending={transferMutation.isPending}
               isDisabled={isBusy || !targetDeptId || previewLoadedForDept !== targetDeptId || detailQuery.isPending}
@@ -528,12 +527,11 @@ export function EmployeeStatusDialog({
           </Modal.Body>
 
           <Modal.Footer>
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               type="button"
-              size="sm"
               variant={isDisabling ? 'danger' : 'primary'}
               isPending={isPending}
               isDisabled={isSelfDisable}

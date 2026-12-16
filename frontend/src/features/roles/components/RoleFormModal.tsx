@@ -694,7 +694,6 @@ export function RoleFormModal({
                             <span className="text-xs text-foreground">{fieldItem.title}</span>
                             <ProSelect
                               aria-label={`角色级拒绝字段：${fieldItem.title}`}
-                              size="sm"
                               fullWidth={false}
                               className="w-full sm:w-56"
                               value={watchedFieldDenies[fieldItem.field_key] ?? ''}
@@ -724,11 +723,11 @@ export function RoleFormModal({
           </Modal.Body>
 
           <Modal.Footer className="flex justify-end gap-2 border-t border-separator pt-3">
-            <Button type="button" size="sm" variant="outline" isDisabled={isPending} onPress={onClose}>
+            <Button type="button" variant="outline" isDisabled={isPending} onPress={onClose}>
               {isReadOnly ? '关闭' : '取消'}
             </Button>
             {!isReadOnly && !isInitialLoading && !detailQuery.isError ? (
-              <Button type="submit" form="role-form" size="sm" variant="primary" isPending={isPending}>
+              <Button type="submit" form="role-form" variant="primary" isPending={isPending}>
                 {target?.mode === 'create' ? '创建角色' : '保存修改'}
               </Button>
             ) : null}

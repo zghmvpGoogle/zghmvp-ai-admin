@@ -118,12 +118,11 @@ export function RevokeAnnouncementModal({
             </label>
           </Modal.Body>
           <Modal.Footer className="border-t border-separator pt-3">
-            <Button variant="outline" size="sm" isDisabled={revokeMutation.isPending} onPress={onClose}>
+            <Button variant="outline" isDisabled={revokeMutation.isPending} onPress={onClose}>
               取消
             </Button>
             <Button
               variant="danger"
-              size="sm"
               isDisabled={!isValid}
               isPending={revokeMutation.isPending}
               onPress={() => {
