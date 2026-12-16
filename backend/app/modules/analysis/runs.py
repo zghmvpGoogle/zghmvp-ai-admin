@@ -1,7 +1,7 @@
 """跨 Web 进程共享名额和状态。仅发起人能查询或取消，不缓存分析结果。"""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from datetime import timedelta
 from queue import SimpleQueue
@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
-from app.db.tenant.analysis import AnalysisRun
+from app.db.tenant.analysis import AnalysisAutonomousStatus, AnalysisAutonomousTask, AnalysisRun
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.isolated_plan import Progress
 from app.engine.analytics.isolation import Cancelled, Job
@@ -53,6 +53,27 @@ async def status(ctx: TenantContext, db: AsyncSession, identifier: UUID, *, canc
     return result
 
 
+async def cancel_runs_by_ids(ctx: TenantContext, db: AsyncSession, run_ids: Collection[UUID]) -> int:
+    """将当前发起人指定编号的活跃分析运行标记为待取消，供自主探索暂停/终止即时联动。"""
+    unique_ids = tuple(set(run_ids))
+    if not unique_ids:
+        return 0
+    rows = (
+        await db.scalars(
+            sa.update(AnalysisRun)
+            .where(
+                AnalysisRun.id.in_(unique_ids),
+                AnalysisRun.account_id == ctx.require_human_account_id(),
+                AnalysisRun.employee_id == ctx.employee_id,
+                AnalysisRun.active,
+            )
+            .values(cancel_requested=True)
+            .returning(AnalysisRun.id)
+        )
+    ).all()
+    return len(rows)
+
+
 class RunTracker:
     def __init__(
         self,
@@ -65,11 +86,13 @@ class RunTracker:
         candidate: bool,
         platform: AsyncSession,
         stream: RunStream | None = None,
+        autonomous_task_id: UUID | None = None,
     ) -> None:
         self.stream = stream
         self.ctx, self.db, self.limits = ctx, db, limits
         self.platform = platform
         self.canvas, self.candidate = canvas, candidate
+        self.autonomous_task_id = autonomous_task_id
         self.status = RunStatus(run_id=identifier, state="queued", nodes=[])
         self.started = monotonic()
         self.since: dict[str, float] = {}
@@ -207,6 +230,19 @@ class RunTracker:
             await self.db.rollback()
         if cancelled is not False:
             raise Cancelled
+        if self.autonomous_task_id is not None:
+            task_status = await self.db.scalar(
+                sa.select(AnalysisAutonomousTask.status).where(
+                    AnalysisAutonomousTask.id == self.autonomous_task_id,
+                    AnalysisAutonomousTask.owner_account_id == self.ctx.require_human_account_id(),
+                    AnalysisAutonomousTask.owner_employee_id == self.ctx.employee_id,
+                )
+            )
+            if task_status != AnalysisAutonomousStatus.RUNNING.value:
+                await self.db.execute(sa.update(AnalysisRun).where(*active).values(cancel_requested=True))
+                await self.db.commit()
+                raise Cancelled
+            await self.db.rollback()
         if self.stream:
             self.stream.flush()
 

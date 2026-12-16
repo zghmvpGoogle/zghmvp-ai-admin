@@ -1,6 +1,20 @@
-import { Button } from '@heroui/react'
+import { Button, Chip, Spinner } from '@heroui/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Crosshair, Database, FileSpreadsheet, GitBranch, RotateCcw, TableProperties, X } from 'lucide-react'
+import {
+  Compass,
+  Crosshair,
+  Database,
+  Eye,
+  FileCheck2,
+  FileSpreadsheet,
+  GitBranch,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
+  TableProperties,
+  X,
+} from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useStore } from 'zustand'
 import type {
@@ -39,6 +53,7 @@ import {
   resolveScopedCanvasId,
 } from '@/lib/workspace-switch-guard'
 import { describeSelection } from './assistant'
+import { buildAutonomousNodeProgress, extractWorkingPlan, type AutonomousLivePreviewState } from './autonomousStream'
 import { BranchCompareDrawer, type BranchCompareOption } from './BranchCompareDrawer'
 import { CanvasBanners } from './CanvasBanners'
 import { CanvasGraph, layout } from './CanvasGraph'
@@ -583,6 +598,51 @@ export function CanvasPage({
   const outputs = node && catalog ? specs[node.type]?.outputs : undefined
   const port = outputs?.find((p) => p.name === current.port)?.name ?? outputs?.[0]?.name
   const key = port ? address(selected, port) : ''
+  const [autonomousLive, setAutonomousLive] = useState<AutonomousLivePreviewState | null>(null)
+  const [autonomousPreviewDismissedForTask, setAutonomousPreviewDismissedForTask] = useState<string | null>(null)
+  const autonomousWorkbenchOpen = modal?.type === 'autonomous_explore' && Boolean(saved)
+  const autonomousPreviewDismissed = Boolean(
+    autonomousLive && autonomousPreviewDismissedForTask === autonomousLive.task.id,
+  )
+
+  const autonomousWorkingPlan = useMemo(() => {
+    if (!autonomousWorkbenchOpen || !autonomousLive || !saved) return null
+    // 画布强归属校验：仅渲染属于当前正式画布的工作副本，防止切画布瞬间残留旧任务预览
+    if (autonomousLive.task.canvas_id !== saved.id) return null
+    return extractWorkingPlan(autonomousLive.task)
+  }, [autonomousWorkbenchOpen, autonomousLive, saved])
+  const autonomousPreviewDiff = useMemo(() => {
+    if (!saved || !autonomousWorkingPlan) return null
+    return difference(saved.definition, autonomousWorkingPlan)
+  }, [saved, autonomousWorkingPlan])
+  const autonomousPreviewProgress = useMemo(
+    () =>
+      autonomousLive
+        ? buildAutonomousNodeProgress(autonomousLive.task, {
+            streaming: autonomousLive.streaming,
+            activeStepNo: autonomousLive.activeStepNo,
+          })
+        : [],
+    [autonomousLive],
+  )
+  const autonomousAddedNodeCount = useMemo(() => {
+    if (!autonomousPreviewDiff) return 0
+    let count = 0
+    for (const change of autonomousPreviewDiff.nodes.values()) {
+      if (change === '新增') count += 1
+    }
+    return count
+  }, [autonomousPreviewDiff])
+  const showAutonomousCanvasPreview = Boolean(
+    !comparison && autonomousWorkbenchOpen && autonomousLive && autonomousPreviewDiff && !autonomousPreviewDismissed,
+  )
+  const autonomousPreviewFitRequest = useMemo(() => {
+    if (!showAutonomousCanvasPreview || !autonomousWorkingPlan) return fitRequest
+    // 每当工作副本节点拓扑随流式步进或撤销变化时，自动适应视口以完整展示 AI 新增/回退后的节点全貌
+    const sig = autonomousWorkingPlan.nodes.map((n) => n.id).join(',')
+    return fitRequest + sig.length + autonomousWorkingPlan.nodes.length * 17 + (autonomousLive?.task.version ?? 0) * 3
+  }, [showAutonomousCanvasPreview, autonomousWorkingPlan, autonomousLive?.task.version, fitRequest])
+
   const diff = comparison && difference(plan, comparison.draft.plan)
   const ready = planSafe && plan.nodes.every((n) => Boolean(specs[n.type]))
   const info = connectedRoot && dataset && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
@@ -1724,6 +1784,8 @@ export function CanvasPage({
         onOpenAutonomousExplore={
           saved && !comparison && !session?.support
             ? () => {
+                // 探索工作副本为只读实时预览，自动折叠左侧节点库以免窄视口下挤压画布可视区域
+                if (libraryVisible) commands.toggleLibrary.run()
                 show({ type: 'autonomous_explore' })
               }
             : undefined
@@ -2071,62 +2133,274 @@ export function CanvasPage({
                         </div>
                       </div>
                     </>
-                  ) : plan.nodes.length > 0 ? (
-                    <div className="relative min-h-0 flex-1">
-                      <div className="absolute inset-0">
-                        <CanvasGraph
-                          specs={specs}
-                          draft={current}
-                          density={density}
-                          fitRequest={fitRequest}
-                          revealRequest={revealRequest}
-                          saved={saved}
-                          sqlPending={sqlPending}
-                          results={visibleResults}
-                          stale={stale}
-                          progress={progress}
-                          disabled={busy || !editable}
-                          edit={edit}
-                          select={select}
-                          onClearSelection={() => {
-                            if (selected) select('')
-                          }}
-                          datasets={datasets}
-                          schema={known}
-                          preview={blocked ? undefined : preview}
-                          issues={problems}
-                          drop={add}
-                          configure={configure}
-                          onDeleteNode={requestDeleteNode}
-                          onAutoLayout={runAutoLayout}
-                          onUndo={commands.undo.run}
-                          onRedo={commands.redo.run}
-                          canUndo={commands.undo.enabled}
-                          canRedo={commands.redo.enabled}
-                          onAnnounce={announce}
-                          onToast={showToast}
-                        />
-                      </div>
-                      {toastMessage && !error && !corruptedMessage && (
-                        <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
-                          <div className="pointer-events-auto flex max-w-md items-center gap-2 rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs text-foreground shadow-overlay">
-                            <span className="truncate">{toastMessage}</span>
+                  ) : showAutonomousCanvasPreview && autonomousLive && autonomousPreviewDiff ? (
+                    <>
+                      <div
+                        data-testid="autonomous-canvas-preview-banner"
+                        className="flex flex-wrap items-center justify-between gap-1.5 border-b border-accent-border bg-accent-soft/55 px-3 py-1.5 text-xs"
+                      >
+                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                          <Compass className="size-4 shrink-0 text-accent" aria-hidden="true" />
+                          <strong className="text-foreground">隔离工作副本实时预览</strong>
+                          <Chip
+                            size="sm"
+                            variant="soft"
+                            color="success"
+                            data-testid="autonomous-official-unchanged-chip"
+                          >
+                            正式画布 v{formatNumber(saved?.version ?? autonomousLive.task.base_canvas_version)} 未改动
+                          </Chip>
+                          {autonomousLive.streaming ? (
+                            <Chip
+                              size="sm"
+                              variant="soft"
+                              color="accent"
+                              data-testid="canvas-preview-streaming-chip"
+                              className="tabular-nums"
+                            >
+                              实时推进第{' '}
+                              {formatNumber(autonomousLive.activeStepNo ?? autonomousLive.task.used_steps + 1)} 步
+                            </Chip>
+                          ) : (
+                            <Chip
+                              size="sm"
+                              variant="soft"
+                              color={
+                                autonomousLive.task.status === 'paused' ||
+                                autonomousLive.task.status === 'budget_exhausted'
+                                  ? 'warning'
+                                  : autonomousLive.task.status === 'completed'
+                                    ? 'success'
+                                    : autonomousLive.task.status === 'failed'
+                                      ? 'danger'
+                                      : 'default'
+                              }
+                              data-testid="canvas-preview-status-chip"
+                            >
+                              {autonomousLive.task.status === 'running'
+                                ? '探索中'
+                                : autonomousLive.task.status === 'paused'
+                                  ? '已暂停'
+                                  : autonomousLive.task.status === 'completed'
+                                    ? '已完成'
+                                    : autonomousLive.task.status === 'stopped'
+                                      ? '已终止'
+                                      : autonomousLive.task.status === 'budget_exhausted'
+                                        ? '预算已耗尽'
+                                        : '失败'}
+                            </Chip>
+                          )}
+                          <span className="text-muted tabular-nums" data-testid="canvas-preview-metrics">
+                            新增 {formatNumber(autonomousAddedNodeCount)} 节点 · 步数{' '}
+                            {formatNumber(autonomousLive.task.used_steps)}/{formatNumber(autonomousLive.task.max_steps)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {autonomousLive.task.status === 'running' && (
                             <Button
                               size="sm"
-                              variant="ghost"
-                              isIconOnly
-                              className="size-5 min-w-5"
-                              aria-label="关闭提示"
-                              onPress={() => {
-                                setToastMessage('')
-                              }}
+                              variant="outline"
+                              data-testid="canvas-preview-pause-btn"
+                              isDisabled={!autonomousLive.canExecute}
+                              onPress={autonomousLive.controls.pause}
                             >
-                              <X size={12} aria-hidden />
+                              <Pause className="size-3.5" aria-hidden="true" />
+                              暂停
                             </Button>
+                          )}
+                          {autonomousLive.task.status === 'paused' && (
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              data-testid="canvas-preview-resume-btn"
+                              isDisabled={!autonomousLive.canExecute || autonomousLive.mutating}
+                              onPress={autonomousLive.controls.resume}
+                            >
+                              <Play className="size-3.5" aria-hidden="true" />
+                              恢复
+                            </Button>
+                          )}
+                          {(autonomousLive.task.status === 'running' || autonomousLive.task.status === 'paused') && (
+                            <Button
+                              size="sm"
+                              variant="danger-soft"
+                              data-testid="canvas-preview-stop-btn"
+                              isDisabled={!autonomousLive.canExecute}
+                              onPress={autonomousLive.controls.stop}
+                            >
+                              <Square className="size-3" aria-hidden="true" />
+                              终止
+                            </Button>
+                          )}
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="canvas-preview-undo-btn"
+                            isDisabled={
+                              !autonomousLive.canExecute ||
+                              autonomousLive.mutating ||
+                              autonomousLive.streaming ||
+                              !autonomousLive.hasCompletedStep
+                            }
+                            onPress={autonomousLive.controls.undo}
+                          >
+                            <RotateCcw className="size-3.5" aria-hidden="true" />
+                            撤销上一步
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            data-testid="canvas-preview-apply-draft-btn"
+                            isDisabled={
+                              !autonomousLive.canApplyDraft || autonomousLive.mutating || autonomousLive.streaming
+                            }
+                            onPress={autonomousLive.controls.applyDraft}
+                          >
+                            <FileCheck2 className="size-3.5" aria-hidden="true" />
+                            应用到个人草稿
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            data-testid="canvas-preview-exit-btn"
+                            onPress={() => {
+                              setAutonomousPreviewDismissedForTask(autonomousLive.task.id)
+                            }}
+                          >
+                            退出预览
+                          </Button>
+                        </div>
+                      </div>
+                      <div className="relative min-h-0 flex-1" data-testid="autonomous-canvas-preview-stage">
+                        <div className="absolute inset-0">
+                          <CanvasGraph
+                            key={`autonomous-preview-${saved?.id ?? ''}-${autonomousLive.task.id}`}
+                            specs={specs}
+                            draft={{ ...current, plan: autonomousPreviewDiff.plan }}
+                            density={density}
+                            fitRequest={autonomousPreviewFitRequest}
+                            revealRequest={revealRequest}
+                            diff={autonomousPreviewDiff}
+                            results={{}}
+                            progress={autonomousPreviewProgress}
+                            disabled
+                            edit={() => {}}
+                            select={() => {}}
+                            datasets={datasets}
+                            schema={known}
+                            issues={[]}
+                            drop={() => {}}
+                            configure={() => {}}
+                          />
+                        </div>
+                        {autonomousLive.streaming && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            data-testid="autonomous-canvas-live-pill"
+                            className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3"
+                          >
+                            <div className="pointer-events-auto flex items-center gap-2 rounded-md border border-accent-border bg-overlay px-3 py-1.5 text-xs text-foreground shadow-overlay">
+                              <Spinner size="sm" />
+                              <span className="font-medium tabular-nums">
+                                正在流式推进第{' '}
+                                {formatNumber(autonomousLive.activeStepNo ?? autonomousLive.task.used_steps + 1)} 步…
+                              </span>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                isDisabled={!autonomousLive.canExecute}
+                                onPress={autonomousLive.controls.pause}
+                              >
+                                暂停
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="danger-soft"
+                                isDisabled={!autonomousLive.canExecute}
+                                onPress={autonomousLive.controls.stop}
+                              >
+                                终止
+                              </Button>
+                            </div>
                           </div>
+                        )}
+                      </div>
+                    </>
+                  ) : plan.nodes.length > 0 ? (
+                    <>
+                      {autonomousWorkbenchOpen && autonomousLive && autonomousPreviewDismissed && (
+                        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-separator bg-surface-secondary/50 px-3 py-1.5 text-xs">
+                          <span className="text-muted">当前查看正式画布（自主探索工作副本预览已暂时隐藏）</span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="canvas-preview-reopen-btn"
+                            onPress={() => {
+                              setAutonomousPreviewDismissedForTask(null)
+                            }}
+                          >
+                            <Eye className="size-3.5" aria-hidden="true" />
+                            切回工作副本预览
+                          </Button>
                         </div>
                       )}
-                    </div>
+                      <div className="relative min-h-0 flex-1">
+                        <div className="absolute inset-0">
+                          <CanvasGraph
+                            specs={specs}
+                            draft={current}
+                            density={density}
+                            fitRequest={autonomousPreviewFitRequest}
+                            revealRequest={revealRequest}
+                            saved={saved}
+                            sqlPending={sqlPending}
+                            results={visibleResults}
+                            stale={stale}
+                            progress={progress}
+                            disabled={busy || !editable}
+                            edit={edit}
+                            select={select}
+                            onClearSelection={() => {
+                              if (selected) select('')
+                            }}
+                            datasets={datasets}
+                            schema={known}
+                            preview={blocked ? undefined : preview}
+                            issues={problems}
+                            drop={add}
+                            configure={configure}
+                            onDeleteNode={requestDeleteNode}
+                            onAutoLayout={runAutoLayout}
+                            onUndo={commands.undo.run}
+                            onRedo={commands.redo.run}
+                            canUndo={commands.undo.enabled}
+                            canRedo={commands.redo.enabled}
+                            onAnnounce={announce}
+                            onToast={showToast}
+                          />
+                        </div>
+                        {toastMessage && !error && !corruptedMessage && (
+                          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center px-3">
+                            <div className="pointer-events-auto flex max-w-md items-center gap-2 rounded-md border border-separator bg-overlay px-3 py-1.5 text-xs text-foreground shadow-overlay">
+                              <span className="truncate">{toastMessage}</span>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                isIconOnly
+                                className="size-5 min-w-5"
+                                aria-label="关闭提示"
+                                onPress={() => {
+                                  setToastMessage('')
+                                }}
+                              >
+                                <X size={12} aria-hidden />
+                              </Button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </>
                   ) : (
                     <div
                       className="flex flex-1 flex-col items-center justify-center gap-3 p-4 text-center"
@@ -2192,109 +2466,143 @@ export function CanvasPage({
               )}
             </section>
 
-            {!corruptedMessage && planSafe && (
-              <NodeInspector
-                hidden={!inspectorOpen}
-                saved={saved}
-                specs={specs}
-                draft={current}
-                datasets={datasets}
-                schema={known}
-                results={visibleResults}
-                issues={problems}
-                editable={editable && (node?.type !== 'python' || author)}
-                busy={busy}
-                activeTab={inspectorTab}
-                onTabChange={setInspectorTab}
-                comparisonActive={Boolean(comparison)}
-                runs={recentRuns}
-                runsLoading={runsQuery.isFetching}
-                onRefreshRuns={
-                  saved
-                    ? () => {
-                        void refetchRuns()
-                      }
-                    : undefined
+            {autonomousWorkbenchOpen && saved ? (
+              <Suspense
+                fallback={
+                  <aside className="flex w-full shrink-0 items-center justify-center border-s border-separator bg-surface p-6 text-xs text-muted xl:w-[420px] @min-[640px]:w-[376px]">
+                    <Spinner size="sm" />
+                  </aside>
                 }
-                excelSession={
-                  execute
-                    ? {
-                        cachedFiles: excel.cachedFiles,
-                        onConfigure: async (nodeId) => {
-                          try {
-                            const columns = await excel.configureNode(plan, nodeId, catalog)
-                            if (columns) {
-                              const latestDraft = store.getState().current
-                              const currentNode = latestDraft.plan.nodes.find((n) => n.id === nodeId)
-                              if (currentNode && currentNode.type === 'excel' && editable) {
-                                edit(updateNode(latestDraft, { ...currentNode, config: { columns } }))
+              >
+                <AutonomousExploreDrawer
+                  isOpen
+                  presentation="side"
+                  onClose={() => {
+                    setAutonomousLive(null)
+                    setAutonomousPreviewDismissedForTask(null)
+                    show(null)
+                  }}
+                  canvasId={saved.id}
+                  canvasName={saved.name}
+                  projectId={saved.project_id ?? activeProjectId}
+                  tenant={tenant}
+                  canExecute={execute}
+                  canApplyDraft={editable && !busy}
+                  onPreviewStateChange={setAutonomousLive}
+                  onAppliedDraft={async () => {
+                    await load(saved.id, false, false, { readDraft: true })
+                    setAutonomousPreviewDismissedForTask(autonomousLive?.task.id ?? null)
+                    showToast('已将自主探索工作副本应用到个人草稿（正式画布未改动）')
+                    announce('已将自主探索工作副本应用到个人草稿')
+                  }}
+                />
+              </Suspense>
+            ) : (
+              !corruptedMessage &&
+              planSafe && (
+                <NodeInspector
+                  hidden={!inspectorOpen}
+                  saved={saved}
+                  specs={specs}
+                  draft={current}
+                  datasets={datasets}
+                  schema={known}
+                  results={visibleResults}
+                  issues={problems}
+                  editable={editable && (node?.type !== 'python' || author)}
+                  busy={busy}
+                  activeTab={inspectorTab}
+                  onTabChange={setInspectorTab}
+                  comparisonActive={Boolean(comparison)}
+                  runs={recentRuns}
+                  runsLoading={runsQuery.isFetching}
+                  onRefreshRuns={
+                    saved
+                      ? () => {
+                          void refetchRuns()
+                        }
+                      : undefined
+                  }
+                  excelSession={
+                    execute
+                      ? {
+                          cachedFiles: excel.cachedFiles,
+                          onConfigure: async (nodeId) => {
+                            try {
+                              const columns = await excel.configureNode(plan, nodeId, catalog)
+                              if (columns) {
+                                const latestDraft = store.getState().current
+                                const currentNode = latestDraft.plan.nodes.find((n) => n.id === nodeId)
+                                if (currentNode && currentNode.type === 'excel' && editable) {
+                                  edit(updateNode(latestDraft, { ...currentNode, config: { columns } }))
+                                }
+                                const label = nodeDisplayName(plan, nodeId, specs)
+                                const notice = `已挂载本地表格到「${label}」（${formatNumber(Object.keys(columns).length)} 列），可直接连接下游节点并实时预览`
+                                showToast(notice)
+                                announce(notice)
                               }
-                              const label = nodeDisplayName(plan, nodeId, specs)
-                              const notice = `已挂载本地表格到「${label}」（${formatNumber(Object.keys(columns).length)} 列），可直接连接下游节点并实时预览`
-                              showToast(notice)
-                              announce(notice)
+                            } catch (err) {
+                              const message = err instanceof Error ? err.message : '无法打开表格文件选择弹窗'
+                              showToast(message)
+                              announce(message)
                             }
-                          } catch (err) {
-                            const message = err instanceof Error ? err.message : '无法打开表格文件选择弹窗'
-                            showToast(message)
-                            announce(message)
-                          }
-                        },
-                        onClear: (nodeId) => {
-                          excel.clearNode(nodeId)
-                          showToast('已清除本页表格文件引用')
-                          announce('已清除本页表格文件引用')
-                        },
-                        onPreview: blocked
-                          ? undefined
-                          : (nodeId) => {
-                              preview(nodeId, 'output')
-                            },
-                      }
-                    : undefined
-                }
-                aiPanel={
-                  !session?.support && tenant && can('ai:assistant:use') && can('analysis:dataset:read') ? (
-                    <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
-                      <AnalysisChatPanel sessionManager={sessionManager} tenant={tenant} embedded />
-                    </Suspense>
-                  ) : (
-                    <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
-                  )
-                }
-                unresolvedCommentCount={commentCounts.unresolved}
-                commentsPanel={
-                  <NodeCommentsPanel
-                    canvasId={saved?.id}
-                    tenant={tenant}
-                    plan={plan}
-                    specs={specs}
-                    selectedNodeId={selected || undefined}
-                    savedNodeIds={savedNodeIds}
-                    enabled={canRead}
-                    onLocateNode={locateNode}
-                    onRevoked={handleRevokedAccess}
-                    onCountsChange={handleCommentCountsChange}
-                  />
-                }
-                onCommit={(next, options) => {
-                  edit(next, undefined, options)
-                }}
-                projectId={activeProjectId}
-                onOpenSubflowPicker={
-                  editable && !comparison
-                    ? (nodeId) => {
-                        show({ type: 'subflow', replaceNodeId: nodeId })
-                      }
-                    : undefined
-                }
-                onOpenModal={configure}
-                onLocateNode={locateNode}
-                onCollapse={() => {
-                  setInspectorOpen(false)
-                }}
-                onToast={showToast}
-              />
+                          },
+                          onClear: (nodeId) => {
+                            excel.clearNode(nodeId)
+                            showToast('已清除本页表格文件引用')
+                            announce('已清除本页表格文件引用')
+                          },
+                          onPreview: blocked
+                            ? undefined
+                            : (nodeId) => {
+                                preview(nodeId, 'output')
+                              },
+                        }
+                      : undefined
+                  }
+                  aiPanel={
+                    !session?.support && tenant && can('ai:assistant:use') && can('analysis:dataset:read') ? (
+                      <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
+                        <AnalysisChatPanel sessionManager={sessionManager} tenant={tenant} embedded />
+                      </Suspense>
+                    ) : (
+                      <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
+                    )
+                  }
+                  unresolvedCommentCount={commentCounts.unresolved}
+                  commentsPanel={
+                    <NodeCommentsPanel
+                      canvasId={saved?.id}
+                      tenant={tenant}
+                      plan={plan}
+                      specs={specs}
+                      selectedNodeId={selected || undefined}
+                      savedNodeIds={savedNodeIds}
+                      enabled={canRead}
+                      onLocateNode={locateNode}
+                      onRevoked={handleRevokedAccess}
+                      onCountsChange={handleCommentCountsChange}
+                    />
+                  }
+                  onCommit={(next, options) => {
+                    edit(next, undefined, options)
+                  }}
+                  projectId={activeProjectId}
+                  onOpenSubflowPicker={
+                    editable && !comparison
+                      ? (nodeId) => {
+                          show({ type: 'subflow', replaceNodeId: nodeId })
+                        }
+                      : undefined
+                  }
+                  onOpenModal={configure}
+                  onLocateNode={locateNode}
+                  onCollapse={() => {
+                    setInspectorOpen(false)
+                  }}
+                  onToast={showToast}
+                />
+              )
             )}
           </div>
         </Workbench>
@@ -2673,27 +2981,6 @@ export function CanvasPage({
             handleInsertSubflow(item, modal.replaceNodeId)
           }}
         />
-      )}
-      {modal?.type === 'autonomous_explore' && saved && (
-        <Suspense fallback={null}>
-          <AutonomousExploreDrawer
-            isOpen
-            onClose={() => {
-              show(null)
-            }}
-            canvasId={saved.id}
-            canvasName={saved.name}
-            projectId={saved.project_id ?? activeProjectId}
-            tenant={tenant}
-            canExecute={execute}
-            canApplyDraft={editable && !busy}
-            onAppliedDraft={async () => {
-              await load(saved.id, false, false, { readDraft: true })
-              showToast('已将自主探索工作副本应用到个人草稿（正式画布未改动）')
-              announce('已将自主探索工作副本应用到个人草稿')
-            }}
-          />
-        </Suspense>
       )}
       {modal?.type === 'conflict_merge' && saved && (
         <Suspense fallback={null}>

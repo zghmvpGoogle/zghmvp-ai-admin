@@ -23,6 +23,7 @@ import {
 import { createAppQueryClient } from '@/lib/query-client'
 import { selectProOption } from '@/test/pro-controls-helpers'
 import { AutonomousExploreDrawer, EpistemicFindingCard } from './AutonomousExploreDrawer'
+import { buildAutonomousNodeProgress, extractWorkingPlan, type AutonomousLivePreviewState } from './autonomousStream'
 import { CanvasHeader } from './CanvasHeader'
 import type { CanvasCommand, CanvasCommandId, CanvasCommandMap } from './commands'
 import {
@@ -1574,5 +1575,339 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     )
     expect(within(findingsSection).getByTestId('epistemic-badge-hypothesis')).toHaveTextContent('待验假设')
     expect(within(findingsSection).getByTestId('finding-unexecuted-badge-1')).toHaveTextContent('未执行验证')
+  })
+
+  it('Q2-04：停靠工作台流式多步推进实时同步画布预览节点与执行进度，且暂停时立即中止旧流并隔离迟到旧帧', async () => {
+    const user = userEvent.setup()
+    const baseRunningTask = makeTask({
+      id: AUTO_TASK_ID,
+      status: 'running',
+      used_steps: 0,
+      remaining_steps: 3,
+      max_steps: 3,
+      version: 1,
+      steps: [],
+      working_plan_json: {
+        schema_version: 2,
+        nodes: [
+          {
+            id: 'src',
+            type: 'dataset',
+            config_version: 1,
+            config: { dataset_id: '00000000-0000-4000-8000-000000000901' },
+          },
+        ],
+        edges: [],
+      },
+    })
+    const step1Obj = {
+      id: '00000000-0000-4000-8000-000000000681',
+      task_id: AUTO_TASK_ID,
+      step_no: 1,
+      action_kind: 'add_summary',
+      status: 'completed' as const,
+      summary: '第 1 步：隔离执行分组汇总完成',
+      plan_before_json: baseRunningTask.working_plan_json,
+      plan_after_json: {
+        schema_version: 2,
+        nodes: [
+          ...(baseRunningTask.working_plan_json as { nodes: unknown[] }).nodes,
+          { id: 'auto_agg_1', type: 'aggregate', config_version: 1, config: { group_by: ['region'], metrics: [] } },
+        ],
+        edges: [{ id: 'e1', source: 'src', source_port: 'output', target: 'auto_agg_1', target_port: 'main' }],
+      },
+      evidence_json: { added_node_id: 'auto_agg_1', nodes_executed: true, execution_status: 'executed' },
+      tokens_used: 320,
+      input_tokens: 220,
+      output_tokens: 100,
+      actual_cost_cny: '0.001240',
+      tokens_is_estimated: false,
+      nodes_executed: true,
+      execution_status: 'executed' as const,
+      decision_source: 'model' as const,
+      model_name: 'deepseek-chat',
+      decision_rationale: '按区域核算价格均值。',
+      created_at: '2026-12-16T09:10:00Z',
+    }
+    const taskAfterStep1 = makeTask({
+      ...baseRunningTask,
+      used_steps: 1,
+      remaining_steps: 2,
+      used_tokens: 320,
+      remaining_tokens: 19_680,
+      nodes_executed: true,
+      version: 2,
+      working_plan_json: step1Obj.plan_after_json,
+      steps: [step1Obj],
+    })
+    const taskPausedV3 = makeTask({
+      ...taskAfterStep1,
+      status: 'paused',
+      version: 3,
+    })
+
+    let currentServerTask: AutonomousTaskItem = baseRunningTask
+    let pauseCalls = 0
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [currentServerTask], total: 1 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(currentServerTask)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+      http.post(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}/pause`, () => {
+        pauseCalls += 1
+        currentServerTask = taskPausedV3
+        return HttpResponse.json(taskPausedV3)
+      }),
+    )
+
+    const encoder = new TextEncoder()
+    const streamRef: { ctrl: ReadableStreamDefaultController<Uint8Array> | null } = { ctrl: null }
+    let capturedSignal: AbortSignal | undefined
+    const mockStreamFetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignal = init?.signal ?? undefined
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          streamRef.ctrl = ctrl
+          ctrl.enqueue(encoder.encode(`${JSON.stringify({ type: 'task_snapshot', task: baseRunningTask })}\n`))
+          ctrl.enqueue(
+            encoder.encode(
+              `${JSON.stringify({
+                type: 'step_started',
+                task_id: AUTO_TASK_ID,
+                step_no: 1,
+                used_steps: 0,
+                max_steps: 3,
+                status: 'running',
+              })}\n`,
+            ),
+          )
+          ctrl.enqueue(
+            encoder.encode(`${JSON.stringify({ type: 'step_completed', task: taskAfterStep1, step: step1Obj })}\n`),
+          )
+          ctrl.enqueue(
+            encoder.encode(
+              `${JSON.stringify({
+                type: 'step_started',
+                task_id: AUTO_TASK_ID,
+                step_no: 2,
+                used_steps: 1,
+                max_steps: 3,
+                status: 'running',
+              })}\n`,
+            ),
+          )
+        },
+      })
+      return Promise.resolve(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'application/x-ndjson' },
+        }),
+      )
+    })
+
+    const previewStates: Array<AutonomousLivePreviewState | null> = []
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          presentation="side"
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+          streamFetcher={mockStreamFetcher}
+          onPreviewStateChange={(st) => {
+            previewStates.push(st)
+          }}
+        />
+      </QueryClientProvider>,
+    )
+
+    // 停靠侧栏模式无全屏模态遮罩
+    const sideWorkbench = await screen.findByTestId('autonomous-side-workbench')
+    expect(sideWorkbench).toHaveAttribute('role', 'dialog')
+    expect(sideWorkbench).toHaveAttribute('aria-modal', 'false')
+
+    // 点击「流式连续探索」，进入流式推进并实时收到第 1 步节点演进与第 2 步运行中提示
+    await user.click(await screen.findByTestId('stream-autonomous-task-btn'))
+    expect(await screen.findByTestId('autonomous-streaming-step-banner')).toHaveTextContent('正在实时流式推进第 2 步')
+    expect(screen.getByTestId('autonomous-step-item-1')).toBeInTheDocument()
+
+    // 核验派生画布节点与进度映射
+    const liveWhileStreaming = previewStates.at(-1)
+    expect(liveWhileStreaming?.streaming).toBe(true)
+    expect(liveWhileStreaming?.activeStepNo).toBe(2)
+    expect(extractWorkingPlan(liveWhileStreaming?.task)?.nodes.map((n) => n.id)).toEqual(['src', 'auto_agg_1'])
+    const streamingProgress = buildAutonomousNodeProgress(liveWhileStreaming?.task, {
+      streaming: true,
+      activeStepNo: 2,
+    })
+    expect(streamingProgress).toContainEqual({ node_id: 'auto_agg_1', state: 'running', duration_ms: 0 })
+
+    // 流式进行中「暂停」与「终止」始终保持启用可即时点击
+    const pauseBtn = screen.getByTestId('pause-autonomous-task-btn')
+    expect(pauseBtn).not.toBeDisabled()
+    expect(screen.getByTestId('stop-autonomous-task-btn')).not.toBeDisabled()
+
+    // 点击暂停：必须立刻中止流（signal.aborted=true）并调用服务端 /pause
+    await user.click(pauseBtn)
+    await waitFor(() => {
+      expect(pauseCalls).toBe(1)
+      expect(screen.getByTestId('autonomous-task-status-chip')).toHaveTextContent('已暂停')
+    })
+    expect(capturedSignal?.aborted).toBe(true)
+
+    // 故意向旧流注入迟到的低版本 running 帧：必须被流代次与版本单调守卫丢弃，绝不覆写已暂停状态
+    try {
+      streamRef.ctrl?.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: 'step_completed',
+            task: taskAfterStep1,
+            step: step1Obj,
+          })}\n`,
+        ),
+      )
+      streamRef.ctrl?.close()
+    } catch {
+      // stream already cancelled
+    }
+
+    await waitFor(() => {
+      expect(screen.getByTestId('autonomous-task-status-chip')).toHaveTextContent('已暂停')
+    })
+    const latestPreview = previewStates.at(-1)
+    expect(latestPreview?.streaming).toBe(false)
+    expect(latestPreview?.task.status).toBe('paused')
+    expect(latestPreview?.task.version).toBe(3)
+    const pausedProgress = buildAutonomousNodeProgress(latestPreview?.task, { streaming: false, activeStepNo: null })
+    expect(pausedProgress).toContainEqual({ node_id: 'auto_agg_1', state: 'succeeded', duration_ms: 0 })
+  })
+
+  it('Q2-04：流式推进中途切换任务时立即中止旧任务流，彻底隔离旧帧防跨任务污染', async () => {
+    const user = userEvent.setup()
+    const TASK_B_ID = '00000000-0000-4000-8000-000000000799'
+    const taskA = makeTask({
+      id: AUTO_TASK_ID,
+      goal: '任务A华东价格排查',
+      status: 'running',
+      version: 1,
+      used_steps: 0,
+      remaining_steps: 3,
+      steps: [],
+    })
+    const taskB = makeTask({
+      id: TASK_B_ID,
+      goal: '任务B华南渠道排查',
+      status: 'paused',
+      version: 2,
+      used_steps: 1,
+      remaining_steps: 2,
+      steps: [],
+    })
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [taskA, taskB], total: 2 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(taskA)),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${TASK_B_ID}`, () => HttpResponse.json(taskB)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+    )
+
+    const encoder = new TextEncoder()
+    let capturedSignalA: AbortSignal | undefined
+    const streamRefA: { ctrl: ReadableStreamDefaultController<Uint8Array> | null } = { ctrl: null }
+    const mockStreamFetcher = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      capturedSignalA = init?.signal ?? undefined
+      const stream = new ReadableStream<Uint8Array>({
+        start(ctrl) {
+          streamRefA.ctrl = ctrl
+          ctrl.enqueue(encoder.encode(`${JSON.stringify({ type: 'task_snapshot', task: taskA })}\n`))
+          ctrl.enqueue(
+            encoder.encode(
+              `${JSON.stringify({
+                type: 'step_started',
+                task_id: AUTO_TASK_ID,
+                step_no: 1,
+                used_steps: 0,
+                max_steps: 3,
+                status: 'running',
+              })}\n`,
+            ),
+          )
+        },
+      })
+      return Promise.resolve(new Response(stream, { status: 200, headers: { 'Content-Type': 'application/x-ndjson' } }))
+    })
+
+    const previewStates: Array<AutonomousLivePreviewState | null> = []
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          presentation="side"
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+          streamFetcher={mockStreamFetcher}
+          onPreviewStateChange={(st) => {
+            previewStates.push(st)
+          }}
+        />
+      </QueryClientProvider>,
+    )
+
+    await user.click(await screen.findByTestId('stream-autonomous-task-btn'))
+    expect(await screen.findByTestId('autonomous-streaming-step-banner')).toBeInTheDocument()
+
+    // 流进行中切换至任务 B -> 必须立刻中止任务 A 的流且丢弃任务 A 的迟到帧
+    await user.click(screen.getByRole('button', { name: /任务B华南渠道排查/ }))
+    expect(capturedSignalA?.aborted).toBe(true)
+
+    try {
+      streamRefA.ctrl?.enqueue(
+        encoder.encode(
+          `${JSON.stringify({
+            type: 'done',
+            stop_reason: 'completed',
+            task: makeTask({ ...taskA, status: 'completed', version: 2 }),
+          })}\n`,
+        ),
+      )
+      streamRefA.ctrl?.close()
+    } catch {
+      // ignore
+    }
+
+    await waitFor(() => {
+      expect(previewStates.at(-1)?.task.id).toBe(TASK_B_ID)
+      expect(previewStates.at(-1)?.streaming).toBe(false)
+    })
+    expect(screen.getByTestId('autonomous-task-status-chip')).toHaveTextContent('已暂停')
   })
 })

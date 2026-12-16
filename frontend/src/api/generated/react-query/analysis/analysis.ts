@@ -179,6 +179,7 @@ import type {
   ShareLinkListResponse,
   StartAutonomousTaskRequest,
   StepAutonomousTaskRequest,
+  StreamAutonomousTaskRequest,
   SubflowChange,
   SubflowCreate,
   SubflowItem,
@@ -10165,6 +10166,97 @@ export const useStepAnalysisAutonomousTask = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getStepAnalysisAutonomousTaskMutationOptions(options), queryClient);
+    }
+    export type streamAnalysisAutonomousTaskResponse200 = {
+  data: unknown
+  status: 200
+}
+
+export type streamAnalysisAutonomousTaskResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type streamAnalysisAutonomousTaskResponseSuccess = (streamAnalysisAutonomousTaskResponse200) & {
+  headers: Headers;
+};
+export type streamAnalysisAutonomousTaskResponseError = (streamAnalysisAutonomousTaskResponseDefault) & {
+  headers: Headers;
+};
+
+export type streamAnalysisAutonomousTaskResponse = (streamAnalysisAutonomousTaskResponseSuccess | streamAnalysisAutonomousTaskResponseError)
+
+export const getStreamAnalysisAutonomousTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/autonomous/tasks/${taskId}/stream`
+}
+
+/**
+ * @summary 以 NDJSON 实时流式连续推进多步自主探索并即时响应暂停、终止与撤权
+ */
+export const streamAnalysisAutonomousTask = async (taskId: string,
+    streamAutonomousTaskRequest: StreamAutonomousTaskRequest, options?: RequestInit): Promise<streamAnalysisAutonomousTaskResponse> => {
+
+  return apiFetch<streamAnalysisAutonomousTaskResponse>(getStreamAnalysisAutonomousTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(streamAutonomousTaskRequest)
+  }
+);}
+
+
+
+
+
+export const getStreamAnalysisAutonomousTaskMutationKey = () => ['streamAnalysisAutonomousTask'] as const;
+
+export const getStreamAnalysisAutonomousTaskMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisAutonomousTask>>, TError,StreamAnalysisAutonomousTaskMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisAutonomousTask>>, TError,StreamAnalysisAutonomousTaskMutationVariables, TContext> => {
+
+const mutationKey = getStreamAnalysisAutonomousTaskMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof streamAnalysisAutonomousTask>>, StreamAnalysisAutonomousTaskMutationVariables> = (props) => {
+          const {taskId,data} = props ?? {};
+
+          return  streamAnalysisAutonomousTask(taskId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StreamAnalysisAutonomousTaskMutationResult = NonNullable<Awaited<ReturnType<typeof streamAnalysisAutonomousTask>>>
+    export type StreamAnalysisAutonomousTaskMutationBody = StreamAutonomousTaskRequest
+    export type StreamAnalysisAutonomousTaskMutationError = ErrorResponse
+    export type StreamAnalysisAutonomousTaskMutationVariables = {taskId: string;data: StreamAutonomousTaskRequest}
+
+    /** @summary 以 NDJSON 实时流式连续推进多步自主探索并即时响应暂停、终止与撤权 */
+export const useStreamAnalysisAutonomousTask = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof streamAnalysisAutonomousTask>>, TError,StreamAnalysisAutonomousTaskMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof streamAnalysisAutonomousTask>>,
+        TError,
+        StreamAnalysisAutonomousTaskMutationVariables,
+        TContext
+      > => {
+      return useMutation(getStreamAnalysisAutonomousTaskMutationOptions(options), queryClient);
     }
     export type pauseAnalysisAutonomousTaskResponse200 = {
   data: AutonomousTaskItem

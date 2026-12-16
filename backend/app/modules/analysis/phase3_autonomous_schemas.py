@@ -6,12 +6,24 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Final, Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.errors import ErrorResponse
 from app.db.tenant.analysis import DatasetModelAccessLevel
+
+AUTONOMOUS_STREAM_MEDIA_TYPE: Final[str] = "application/x-ndjson"
+AutonomousStreamStopReason = Literal[
+    "completed",
+    "paused",
+    "stopped",
+    "budget_exhausted",
+    "stream_step_limit",
+    "clarification_required",
+    "cancelled",
+]
 
 FindingCategory = Literal[
     "fact",
@@ -159,6 +171,30 @@ class StepAutonomousTaskRequest(_StrictAutonomousSchema):
     @field_validator("instruction", "source_node_id", "source_port", mode="before")
     @classmethod
     def _strip_instruction(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class StreamAutonomousTaskRequest(_StrictAutonomousSchema):
+    """流式多步推进自主探索工作副本请求（NDJSON 逐帧实时输出）。"""
+
+    instruction: Annotated[str, Field(max_length=500)] | None = Field(
+        default=None,
+        description="可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）",
+    )
+    max_steps_in_stream: int | None = Field(
+        default=None,
+        ge=1,
+        le=20,
+        strict=True,
+        description="可选本次流式推进的最大步数（留空默认持续推进至任务剩余步数上限、完成、预算耗尽或人工暂停/终止）",
+    )
+
+    @field_validator("instruction", mode="before")
+    @classmethod
+    def _strip_stream_instruction(cls, value: object) -> object:
         if isinstance(value, str):
             cleaned = value.strip()
             return cleaned or None
@@ -361,6 +397,49 @@ class AutonomousBudgetSummaryResponse(_StrictAutonomousSchema):
     )
 
 
+class AutonomousStreamSnapshotFrame(_StrictAutonomousSchema):
+    """自主探索实时流首帧：返回流启动时的隔离工作副本与任务快照。"""
+
+    type: Literal["task_snapshot"] = "task_snapshot"
+    task: AutonomousTaskItem
+
+
+class AutonomousStreamStepStartedFrame(_StrictAutonomousSchema):
+    """自主探索实时流步骤开始帧：提示画布高亮正在推进的步骤。"""
+
+    type: Literal["step_started"] = "step_started"
+    task_id: UUID
+    step_no: int = Field(ge=1)
+    used_steps: int = Field(ge=0)
+    max_steps: int = Field(ge=1)
+    status: AutonomousTaskStatus
+
+
+class AutonomousStreamStepCompletedFrame(_StrictAutonomousSchema):
+    """自主探索实时流步骤完成帧：携带最新隔离工作副本、步骤实测摘要与真实 Token 计量。"""
+
+    type: Literal["step_completed"] = "step_completed"
+    task: AutonomousTaskItem
+    step: AutonomousStepItem
+
+
+class AutonomousStreamDoneFrame(_StrictAutonomousSchema):
+    """自主探索实时流终帧：标明终止原因与最新任务权威状态。"""
+
+    type: Literal["done"] = "done"
+    stop_reason: AutonomousStreamStopReason
+    task: AutonomousTaskItem
+
+
+class AutonomousStreamErrorFrame(_StrictAutonomousSchema):
+    """自主探索实时流错误帧：流启动后中途遇到撤权、版本冲突、澄清需求或模型不可用时下发。"""
+
+    type: Literal["error"] = "error"
+    status_code: int = Field(ge=400, le=599)
+    error: ErrorResponse
+    task: AutonomousTaskItem | None = None
+
+
 class ProactiveInsightsResponse(_StrictAutonomousSchema):
     """可关闭主动分析洞察查询/触发响应（Q44）。"""
 
@@ -371,6 +450,7 @@ class ProactiveInsightsResponse(_StrictAutonomousSchema):
 
 
 __all__ = [
+    "AUTONOMOUS_STREAM_MEDIA_TYPE",
     "ApplyAutonomousDraftRequest",
     "ApplyAutonomousDraftResponse",
     "AutonomousActionKind",
@@ -380,6 +460,12 @@ __all__ = [
     "AutonomousStepExecutionStatus",
     "AutonomousStepItem",
     "AutonomousStepStatus",
+    "AutonomousStreamDoneFrame",
+    "AutonomousStreamErrorFrame",
+    "AutonomousStreamSnapshotFrame",
+    "AutonomousStreamStepCompletedFrame",
+    "AutonomousStreamStepStartedFrame",
+    "AutonomousStreamStopReason",
     "AutonomousTaskItem",
     "AutonomousTaskListResponse",
     "AutonomousTaskMode",
@@ -390,4 +476,5 @@ __all__ = [
     "ProactiveInsightsResponse",
     "StartAutonomousTaskRequest",
     "StepAutonomousTaskRequest",
+    "StreamAutonomousTaskRequest",
 ]

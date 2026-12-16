@@ -331,17 +331,23 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
     await expect(page.getByText('增量节点缓存').first()).toBeVisible({ timeout: 10000 })
     await page.keyboard.press('Escape')
 
-    // 打开按需懒加载的「自主探索」工作台 -> 启动任务 -> 步进 -> 查看认识论分级徽章 -> 切换主动洞察生成
+    // 打开按需懒加载的「自主探索」右侧停靠工作台 -> 启动任务 -> 画布实时工作副本预览 -> 步进/流式/暂停/恢复/撤销 -> 主动洞察
     await page.getByRole('button', { name: '自主探索' }).click()
     const autoDialog = page.getByRole('dialog')
     await expect(autoDialog).toBeVisible({ timeout: 15000 })
+    await expect(autoDialog).toHaveAttribute('data-testid', 'autonomous-side-workbench')
     await expect(autoDialog.getByText(/有界自主探索与主动洞察/).first()).toBeVisible({ timeout: 10000 })
     await autoDialog.getByPlaceholder(/例如|探索|目标/).fill('排查华东营收峰值异常并验证分群结构')
     await autoDialog.getByRole('button', { name: '启动自主探索' }).click()
     await expect(autoDialog.getByText('排查华东营收峰值异常并验证分群结构').first()).toBeVisible({ timeout: 15000 })
 
-    // 推进一步自主探索（经真实核准模型网关决策）并核验模型徽章、决策理由与认识论分级徽章
-    const stepBtn = autoDialog.getByRole('button', { name: /推进一步|步进/ }).first()
+    // 左侧画布立即进入「隔离工作副本实时预览」模式并明确标注正式画布未改动
+    const previewBanner = page.getByTestId('autonomous-canvas-preview-banner')
+    await expect(previewBanner).toBeVisible({ timeout: 10000 })
+    await expect(previewBanner.getByTestId('autonomous-official-unchanged-chip')).toContainText('正式画布 v1 未改动')
+
+    // 推进一步自主探索（经真实核准模型网关决策）并核验模型徽章、画布实时新增节点与认识论分级徽章
+    const stepBtn = autoDialog.getByTestId('step-autonomous-task-btn')
     await expect(stepBtn).toBeVisible({ timeout: 15000 })
     await stepBtn.click()
     await expect(autoDialog.getByTestId('autonomous-step-model-1')).toContainText('mock-chat', { timeout: 15000 })
@@ -360,7 +366,51 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
     await expect(autoDialog.getByTestId('epistemic-badge-statistical_finding').first()).toContainText('统计发现', {
       timeout: 15000,
     })
+    await expect(previewBanner.getByTestId('canvas-preview-metrics')).toContainText('新增 1 节点', { timeout: 10000 })
     await shot('p3-autonomous-explore-light')
+
+    // 暗色模式与 1080px 窄视口视觉核验（画布实时预览 + 右侧停靠探索工作台同屏无挤压）
+    const autoThemeToggle = page.getByRole('button', { name: /切换.*暗色|暗色模式|深色/ })
+    if (await autoThemeToggle.isVisible()) {
+      await autoThemeToggle.click()
+      await page.waitForTimeout(250)
+      await shot('p3-autonomous-explore-dark')
+      const autoLightToggle = page.getByRole('button', { name: /切换.*亮色|亮色模式|浅色/ })
+      if (await autoLightToggle.isVisible()) {
+        await autoLightToggle.click()
+        await page.waitForTimeout(200)
+      }
+    }
+    await page.setViewportSize({ width: 1080, height: 800 })
+    await page.waitForTimeout(250)
+    await shot('p3-autonomous-explore-narrow-1080')
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    // 画布顶部实时控制条：暂停 -> 恢复 -> 单步撤销 -> 校验画布预览节点回退且正式画布全程 v1 零改动
+    await previewBanner.getByTestId('canvas-preview-pause-btn').click()
+    await expect(previewBanner.getByTestId('canvas-preview-status-chip')).toContainText('已暂停', { timeout: 10000 })
+    await previewBanner.getByTestId('canvas-preview-resume-btn').click()
+    await expect(previewBanner.getByTestId('canvas-preview-status-chip')).toContainText('探索中', { timeout: 10000 })
+    await previewBanner.getByTestId('canvas-preview-undo-btn').click()
+    await expect(previewBanner.getByTestId('canvas-preview-metrics')).toContainText('新增 0 节点', { timeout: 10000 })
+
+    // 流式连续探索：自动连续推进并在左侧画布实时新增节点
+    await autoDialog.getByTestId('stream-autonomous-task-btn').click()
+    await expect(previewBanner.getByTestId('canvas-preview-metrics')).toContainText('新增 1 节点', { timeout: 25000 })
+    // 终止任务后核验正式画布版本与节点定义全程零改动
+    const stopPreviewBtn = previewBanner.getByTestId('canvas-preview-stop-btn')
+    if (await stopPreviewBtn.isVisible()) {
+      await stopPreviewBtn.click()
+      await expect(previewBanner.getByTestId('canvas-preview-status-chip')).toContainText('已终止', { timeout: 10000 })
+    }
+    const officialCanvasCheck = await page.request.get(`${api}/analysis/canvases/${canvasId}`, { headers })
+    expect(officialCanvasCheck.ok()).toBe(true)
+    const officialCanvasJson = (await officialCanvasCheck.json()) as {
+      version: number
+      definition: { nodes: unknown[] }
+    }
+    expect(officialCanvasJson.version).toBe(1)
+    expect(officialCanvasJson.definition.nodes.length).toBe(3)
 
     // 切换主动洞察标签页 -> 一键生成主动洞察
     await autoDialog.getByRole('tab', { name: /主动洞察/ }).click()
