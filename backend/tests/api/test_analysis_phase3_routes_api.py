@@ -436,16 +436,22 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert t_step.json()["used_tokens"] == 400
                 assert t_step.json()["tokens_is_estimated"] is False
                 assert t_step.json()["actual_cost_cny"] is not None
-                assert t_step.json()["nodes_executed"] is False
+                assert t_step.json()["nodes_executed"] is True
+                assert t_step.json()["steps"][-1]["nodes_executed"] is True
+                assert t_step.json()["steps"][-1]["execution_status"] == "executed"
                 assert t_step.json()["steps"][-1]["decision_source"] == "model"
                 assert t_step.json()["steps"][-1]["model_id"] == str(real_model_id)
                 assert t_step.json()["steps"][-1]["decision_rationale"]
                 assert t_step.json()["steps"][-1]["ai_run_id"]
                 assert t_step.json()["working_plan_json"]["nodes"][-1]["config"]["value_column"] == "revenue"
                 assert len(t_step.json()["findings"]) >= 1
+                assert any(
+                    f["category"] == "statistical_finding" and f["execution_verified"] is True
+                    for f in t_step.json()["findings"]
+                )
                 assert all(
-                    f["category"] in {"fact", "hypothesis", "recommendation", "limitation"}
-                    and f["execution_verified"] is False
+                    f["category"] in {"fact", "statistical_finding", "hypothesis", "recommendation", "limitation"}
+                    and (f["category"] != "statistical_finding" or f["execution_verified"] is True)
                     for f in t_step.json()["findings"]
                 )
 

@@ -1452,4 +1452,127 @@ describe('P3-06 有界自主 AI 探索工作台与可关闭主动洞察', () => 
     await user.click(screen.getByTestId('step-autonomous-task-btn'))
     expect(await screen.findByTestId('autonomous-error-alert')).toHaveTextContent('平台本月 AI 额度已耗尽')
   })
+
+  it('Q2-03：隔离执行验证通过的步骤与统计发现清晰展示已执行验证徽章、实测指标摘要与口径范围，与未执行假设严格区分', async () => {
+    const executedTask = makeTask({
+      goal: '按 region 与 period 定位价格下降区域并下钻',
+      used_steps: 2,
+      remaining_steps: 4,
+      used_tokens: 840,
+      remaining_tokens: 23_160,
+      actual_cost_cny: '0.003120',
+      nodes_executed: true,
+      steps: [
+        {
+          id: AUTO_STEP_ID,
+          task_id: AUTO_TASK_ID,
+          step_no: 1,
+          action_kind: 'add_summary',
+          status: 'completed',
+          summary: '已在工作副本配置汇总节点 auto_agg_s1（已隔离执行验证，按「region、period」分组）',
+          plan_before_json: {},
+          plan_after_json: {},
+          evidence_json: { nodes_executed: true, execution_status: 'executed' },
+          tokens_used: 420,
+          input_tokens: 300,
+          output_tokens: 120,
+          actual_cost_cny: '0.001560',
+          tokens_is_estimated: false,
+          nodes_executed: true,
+          execution_status: 'executed',
+          execution_run_id: '00000000-0000-4000-8000-000000000999',
+          execution_summary: '共 2 组实测结果：华东 / 2026-02：price_avg=15；华南 / 2026-02：price_avg=24.2',
+          decision_source: 'model',
+          model_name: 'deepseek-chat',
+          decision_rationale: '先按区域和期次计算均价定位波动来源。',
+          created_at: '2026-12-16T09:10:00Z',
+        },
+        {
+          id: '00000000-0000-4000-8000-000000000503',
+          task_id: AUTO_TASK_ID,
+          step_no: 2,
+          action_kind: 'add_filter',
+          status: 'completed',
+          summary: '已在工作副本配置筛选节点 auto_flt_s2（region eq 华东）',
+          plan_before_json: {},
+          plan_after_json: {},
+          evidence_json: { nodes_executed: false, execution_status: 'skipped_temp_excel_no_runtime_input' },
+          tokens_used: 420,
+          input_tokens: 300,
+          output_tokens: 120,
+          actual_cost_cny: '0.001560',
+          tokens_is_estimated: false,
+          nodes_executed: false,
+          execution_status: 'skipped_temp_excel_no_runtime_input',
+          decision_source: 'model',
+          model_name: 'deepseek-chat',
+          decision_rationale: '中间汇总显示华东均价下滑 40%，下钻华东。',
+          created_at: '2026-12-16T09:11:00Z',
+        },
+      ],
+      findings: [
+        {
+          category: 'statistical_finding',
+          title: '节点 auto_agg_s1 隔离执行实测结果',
+          detail: '经隔离分析引擎实测：华东 2026-02 price_avg=15，华南 2026-02 price_avg=24.2。',
+          evidence_node_id: 'auto_agg_s1',
+          confidence: 'high',
+          execution_verified: true,
+          scope_summary: '节点 auto_agg_s1（aggregate） · 隔离进程实测 · 输入 12 行 -> 输出 6 行',
+        },
+        {
+          category: 'hypothesis',
+          title: '华东降价可能受渠道促销影响',
+          detail: '待补充促销档期字段验证。',
+          evidence_node_id: 'auto_flt_s2',
+          confidence: 'low',
+          execution_verified: false,
+        },
+      ],
+    })
+    server.use(
+      http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
+        HttpResponse.json({ items: [executedTask], total: 1 }),
+      ),
+      http.get(`*/api/v1/tenant/analysis/autonomous/tasks/${AUTO_TASK_ID}`, () => HttpResponse.json(executedTask)),
+      http.get('*/api/v1/tenant/analysis/autonomous/budget', () => HttpResponse.json(baseBudget)),
+      http.get(`*/api/v1/tenant/analysis/canvases/${savedCanvas.id}/proactive-insights`, () =>
+        HttpResponse.json({
+          disabled: false,
+          canvas_id: savedCanvas.id,
+          findings: [],
+          task_id: null,
+        } satisfies ProactiveInsightsResponse),
+      ),
+    )
+
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AutonomousExploreDrawer
+          isOpen
+          onClose={vi.fn()}
+          canvasId={savedCanvas.id}
+          canvasName={savedCanvas.name}
+          tenant="tenant-alpha"
+          canExecute
+          canApplyDraft
+        />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByTestId('autonomous-executed-badge')).toHaveTextContent('已隔离执行验证')
+    expect(screen.getByTestId('autonomous-step-executed-1')).toHaveTextContent('已执行验证')
+    expect(screen.getByTestId('autonomous-step-exec-summary-1')).toHaveTextContent('华东 / 2026-02：price_avg=15')
+    expect(screen.getByTestId('autonomous-step-unexecuted-2')).toHaveTextContent('临时表未执行')
+
+    const findingsSection = screen.getByTestId('autonomous-findings-list')
+    expect(within(findingsSection).getByTestId('epistemic-badge-statistical_finding')).toHaveTextContent('统计发现')
+    expect(within(findingsSection).getByTestId('finding-verified-badge-0')).toHaveTextContent('已执行验证')
+    expect(within(findingsSection).getByTestId('finding-scope-summary-0')).toHaveTextContent(
+      '口径与范围：节点 auto_agg_s1（aggregate）',
+    )
+    expect(within(findingsSection).getByTestId('epistemic-badge-hypothesis')).toHaveTextContent('待验假设')
+    expect(within(findingsSection).getByTestId('finding-unexecuted-badge-1')).toHaveTextContent('未执行验证')
+  })
 })

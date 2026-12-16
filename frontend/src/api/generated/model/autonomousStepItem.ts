@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AutonomousStepItemEvidenceJson } from './autonomousStepItemEvidenceJson';
+import type { AutonomousStepItemExecutionStatus } from './autonomousStepItemExecutionStatus';
 import type { AutonomousStepItemPlanAfterJson } from './autonomousStepItemPlanAfterJson';
 import type { AutonomousStepItemPlanBeforeJson } from './autonomousStepItemPlanBeforeJson';
 import type { AutonomousStepItemStatus } from './autonomousStepItemStatus';
@@ -44,6 +45,12 @@ export interface AutonomousStepItem {
   tokens_is_estimated?: boolean;
   /** 该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行） */
   nodes_executed?: boolean;
+  /** 该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed） */
+  execution_status?: AutonomousStepItemExecutionStatus;
+  /** 该步骤触发隔离分析引擎时的运行编号（未执行时为空） */
+  execution_run_id?: string | null;
+  /** 隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行） */
+  execution_summary?: string | null;
   /** 决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源 */
   decision_source?: 'model' | null;
   /** 执行本次决策的核准模型编号 */
