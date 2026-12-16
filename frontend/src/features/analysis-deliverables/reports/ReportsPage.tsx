@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  ClipboardCheck,
   Download,
   Eye,
   FileText,
@@ -13,13 +14,14 @@ import {
   Pencil,
   RefreshCw,
   Save,
+  Share2,
   ShieldCheck,
   Sparkles,
   Table2,
   Trash2,
   Type,
 } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -91,6 +93,9 @@ import { formatDateTime, formatDateTimeMinute, formatNumber } from '@/lib/format
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 
+const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
+const ExternalShareModal = lazy(() => import('@/features/analysis-deliverables/ExternalShareModal'))
+
 export interface ReportsPageProps {
   onOpenCanvas?: (canvasId: string) => void
 }
@@ -118,6 +123,8 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
 
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; target: ReportItem | null } | null>(null)
   const [publishModalOpen, setPublishModalOpen] = useState(false)
+  const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false)
+  const [shareModalOpen, setShareModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ReportItem | null>(null)
   const [exportingFormat, setExportingFormat] = useState<ReportExportFormat | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
@@ -697,6 +704,33 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                       <span>封版发布</span>
                     </Button>
                   )}
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="open-report-review-btn"
+                    onPress={() => {
+                      setReviewDrawerOpen(true)
+                    }}
+                  >
+                    <ClipboardCheck className="size-3.5" aria-hidden="true" />
+                    <span>成果审核</span>
+                  </Button>
+
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    isDisabled={effectiveSnapshotVersion === null}
+                    data-testid="open-report-share-btn"
+                    onPress={() => {
+                      setShareModalOpen(true)
+                    }}
+                  >
+                    <Share2 className="size-3.5" aria-hidden="true" />
+                    <span>外部分享</span>
+                  </Button>
 
                   {activeReport.can_edit ? (
                     <>
@@ -1348,6 +1382,38 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
           }}
           onConfirmPublish={handleConfirmPublishStatic}
         />
+      ) : null}
+
+      {/* 成果审核弹窗（按需懒加载） */}
+      {reviewDrawerOpen && activeReport ? (
+        <Suspense fallback={null}>
+          <DeliverableReviewsDrawer
+            isOpen
+            targetKind="report"
+            targetId={activeReport.id}
+            targetTitle={activeReport.title}
+            canSubmit={activeReport.can_edit}
+            onClose={() => {
+              setReviewDrawerOpen(false)
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {/* 静态报告快照外部只读分享与受控嵌入弹窗（按需懒加载） */}
+      {shareModalOpen && activeReport && effectiveSnapshotVersion !== null ? (
+        <Suspense fallback={null}>
+          <ExternalShareModal
+            isOpen
+            targetKind="report_snapshot"
+            targetId={activeReport.id}
+            targetTitle={activeReport.title}
+            targetVersion={effectiveSnapshotVersion}
+            onClose={() => {
+              setShareModalOpen(false)
+            }}
+          />
+        </Suspense>
       ) : null}
 
       {/* 删除报告居中确认弹窗 */}

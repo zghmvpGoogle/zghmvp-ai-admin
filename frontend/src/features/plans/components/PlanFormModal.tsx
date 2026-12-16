@@ -14,7 +14,7 @@ import {
   TextField,
 } from '@heroui/react'
 import { useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, type Control } from 'react-hook-form'
 
 import { ErrorCode, type PlanDetailResponse, type PlanPermissionOptionGroup } from '@/api/generated/model'
 import {
@@ -23,7 +23,7 @@ import {
   useListPlanPermissionOptions,
   useUpdatePlan,
 } from '@/api/generated/react-query/plans/plans'
-import { PLAN_QUOTA_FIELD_SPECS } from '@/features/plans/constants'
+import { PLAN_QUOTA_SPEC_MAP, type PlanQuotaFieldSpec } from '@/features/plans/constants'
 import {
   resolvePlanDetailError,
   resolvePlanPermissionOptionsError,
@@ -43,6 +43,89 @@ import { ApiError } from '@/lib/api-client'
 import { formatNumber } from '@/lib/format'
 
 export type PlanModalTarget = { mode: 'create' } | { mode: 'edit'; planId: string }
+
+const BASE_AND_AI_QUOTA_SPECS: readonly PlanQuotaFieldSpec[] = [
+  PLAN_QUOTA_SPEC_MAP.max_users,
+  PLAN_QUOTA_SPEC_MAP.storage_quota_gb,
+  PLAN_QUOTA_SPEC_MAP.max_concurrent_tasks,
+  PLAN_QUOTA_SPEC_MAP.ai_monthly_token_quota,
+  PLAN_QUOTA_SPEC_MAP.ai_requests_per_user_per_minute,
+]
+
+const ANALYSIS_COMMERCIAL_QUOTA_SPECS: readonly PlanQuotaFieldSpec[] = [
+  PLAN_QUOTA_SPEC_MAP.max_analysis_projects,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_concurrent_runs,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_schedules,
+  PLAN_QUOTA_SPEC_MAP.max_analysis_share_links,
+  PLAN_QUOTA_SPEC_MAP.analysis_history_retention_days,
+]
+
+interface QuotaFieldSectionProps {
+  headingId: string
+  title: string
+  description: string
+  specs: readonly PlanQuotaFieldSpec[]
+  control: Control<PlanFormValues>
+  isDisabled: boolean
+}
+
+function QuotaFieldSection({ headingId, title, description, specs, control, isDisabled }: QuotaFieldSectionProps) {
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-3.5"
+    >
+      <div className="flex flex-col gap-0.5 border-b border-separator pb-2.5">
+        <h3 id={headingId} className="text-sm font-semibold text-foreground">
+          {title}
+        </h3>
+        <p className="text-xs text-muted">{description}</p>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {specs.map((spec) => (
+          <Controller
+            key={spec.key}
+            control={control}
+            name={`quotas.${spec.key}`}
+            render={({ field, fieldState }) => (
+              <TextField
+                fullWidth
+                name={field.name}
+                value={field.value}
+                onChange={field.onChange}
+                onBlur={field.onBlur}
+                isDisabled={isDisabled}
+                isRequired
+                isInvalid={Boolean(fieldState.error)}
+                validationBehavior="aria"
+              >
+                <Label className="text-sm font-medium text-foreground">{spec.label}</Label>
+                <InputGroup fullWidth>
+                  <InputGroup.Input
+                    ref={field.ref}
+                    type="text"
+                    inputMode="numeric"
+                    placeholder={spec.placeholder}
+                    className="min-w-0 flex-1 tabular-nums"
+                    autoComplete="off"
+                  />
+                  <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs text-muted select-none">
+                    {spec.unit}
+                  </InputGroup.Suffix>
+                </InputGroup>
+                <Description className="tabular-nums">
+                  范围：{formatNumber(spec.min)}–{formatNumber(spec.max)}（默认 {formatNumber(spec.defaultValue)}）
+                </Description>
+                {fieldState.error?.message ? <FieldError>{fieldState.error.message}</FieldError> : null}
+              </TextField>
+            )}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
 
 export interface PlanFormModalProps {
   target: PlanModalTarget | null
@@ -401,58 +484,29 @@ function PlanFormInner({
           </div>
         </section>
 
-        <section aria-labelledby="plan-quotas-heading" className="flex flex-col gap-3">
-          <div className="flex flex-col gap-0.5">
-            <h3 id="plan-quotas-heading" className="text-sm font-semibold text-foreground">
-              资源配额
-            </h3>
-            <p className="text-xs text-muted">
-              {isEdit ? '调整后将作为绑定租户的新资源配额上限' : '已按 OpenAPI 默认基础配额预填，可按需修改'}
-            </p>
-          </div>
+        <QuotaFieldSection
+          headingId="plan-base-quotas-heading"
+          title="基础资源与 AI 配额"
+          description={
+            isEdit ? '调整后将作为绑定租户的新基础资源与 AI 配额上限' : '已按 OpenAPI 默认基础配额预填，可按需修改'
+          }
+          specs={BASE_AND_AI_QUOTA_SPECS}
+          control={control}
+          isDisabled={isBusy}
+        />
 
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {PLAN_QUOTA_FIELD_SPECS.map((spec) => (
-              <Controller
-                key={spec.key}
-                control={control}
-                name={`quotas.${spec.key}`}
-                render={({ field, fieldState }) => (
-                  <TextField
-                    fullWidth
-                    name={field.name}
-                    value={field.value}
-                    onChange={field.onChange}
-                    onBlur={field.onBlur}
-                    isDisabled={isBusy}
-                    isRequired
-                    isInvalid={Boolean(fieldState.error)}
-                    validationBehavior="aria"
-                  >
-                    <Label className="text-sm font-medium text-foreground">{spec.label}</Label>
-                    <InputGroup fullWidth>
-                      <InputGroup.Input
-                        ref={field.ref}
-                        type="text"
-                        inputMode="numeric"
-                        placeholder={spec.placeholder}
-                        className="min-w-0 flex-1 tabular-nums"
-                        autoComplete="off"
-                      />
-                      <InputGroup.Suffix className="shrink-0 bg-surface-secondary px-2.5 text-xs text-muted select-none">
-                        {spec.unit}
-                      </InputGroup.Suffix>
-                    </InputGroup>
-                    <Description className="tabular-nums">
-                      范围：{formatNumber(spec.min)}–{formatNumber(spec.max)}（默认 {formatNumber(spec.defaultValue)}）
-                    </Description>
-                    {fieldState.error?.message ? <FieldError>{fieldState.error.message}</FieldError> : null}
-                  </TextField>
-                )}
-              />
-            ))}
-          </div>
-        </section>
+        <QuotaFieldSection
+          headingId="plan-analysis-quotas-heading"
+          title="分析平台商业配额（Q55）"
+          description={
+            isEdit
+              ? '调整后将作为绑定租户的分析项目、并发运行、后台调度、有效外链与版本留存新上限'
+              : '已按分析平台默认商业配额预填，控制项目、并发、调度、外链与版本留存上限'
+          }
+          specs={ANALYSIS_COMMERCIAL_QUOTA_SPECS}
+          control={control}
+          isDisabled={isBusy}
+        />
 
         <Controller
           control={control}

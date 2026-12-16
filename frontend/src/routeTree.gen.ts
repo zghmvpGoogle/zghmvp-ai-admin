@@ -61,6 +61,7 @@ import { Route as TenantSystemTemporaryGrantsRouteImport } from './routes/_tenan
 import { Route as TenantSystemUsersRouteImport } from './routes/_tenant/system/users'
 import { Route as PlatformPlatformAnnouncementsIndexRouteImport } from './routes/_platform/platform/announcements/index'
 import { Route as PlatformPlatformAnnouncementsNewRouteImport } from './routes/_platform/platform/announcements/new'
+import { Route as PublicShareTenantCodeTokenRouteImport } from './routes/_public/share/$tenantCode/$token'
 import { Route as TenantAnalysisCanvasIndexRouteImport } from './routes/_tenant/analysis/canvas/index'
 import { Route as TenantAnalysisCanvasCanvasIdRouteImport } from './routes/_tenant/analysis/canvas/$canvasId'
 import { Route as TenantAnalysisCanvasNewRouteImport } from './routes/_tenant/analysis/canvas/new'
@@ -346,6 +347,12 @@ const PlatformPlatformAnnouncementsNewRoute =
     path: '/platform/announcements/new',
     getParentRoute: () => PlatformRouteRoute,
   } as any)
+const PublicShareTenantCodeTokenRoute =
+  PublicShareTenantCodeTokenRouteImport.update({
+    id: '/share/$tenantCode/$token',
+    path: '/share/$tenantCode/$token',
+    getParentRoute: () => PublicRouteRoute,
+  } as any)
 const TenantAnalysisCanvasIndexRoute =
   TenantAnalysisCanvasIndexRouteImport.update({
     id: '/analysis/canvas/',
@@ -455,6 +462,7 @@ export interface FileRoutesByFullPath {
   '/system/users': typeof TenantSystemUsersRoute
   '/platform/': typeof PlatformPlatformIndexRoute
   '/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/share/$tenantCode/$token': typeof PublicShareTenantCodeTokenRoute
   '/analysis/canvas/$canvasId': typeof TenantAnalysisCanvasCanvasIdRoute
   '/analysis/canvas/new': typeof TenantAnalysisCanvasNewRoute
   '/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
@@ -516,6 +524,7 @@ export interface FileRoutesByTo {
   '/system/users': typeof TenantSystemUsersRoute
   '/platform': typeof PlatformPlatformIndexRoute
   '/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/share/$tenantCode/$token': typeof PublicShareTenantCodeTokenRoute
   '/analysis/canvas/$canvasId': typeof TenantAnalysisCanvasCanvasIdRoute
   '/analysis/canvas/new': typeof TenantAnalysisCanvasNewRoute
   '/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
@@ -581,6 +590,7 @@ export interface FileRoutesById {
   '/_tenant/system/users': typeof TenantSystemUsersRoute
   '/_platform/platform/': typeof PlatformPlatformIndexRoute
   '/_platform/platform/announcements/new': typeof PlatformPlatformAnnouncementsNewRoute
+  '/_public/share/$tenantCode/$token': typeof PublicShareTenantCodeTokenRoute
   '/_tenant/analysis/canvas/$canvasId': typeof TenantAnalysisCanvasCanvasIdRoute
   '/_tenant/analysis/canvas/new': typeof TenantAnalysisCanvasNewRoute
   '/_tenant/announcements/$source/$versionId': typeof TenantAnnouncementsSourceVersionIdRoute
@@ -644,6 +654,7 @@ export interface FileRouteTypes {
     | '/system/users'
     | '/platform/'
     | '/platform/announcements/new'
+    | '/share/$tenantCode/$token'
     | '/analysis/canvas/$canvasId'
     | '/analysis/canvas/new'
     | '/announcements/$source/$versionId'
@@ -705,6 +716,7 @@ export interface FileRouteTypes {
     | '/system/users'
     | '/platform'
     | '/platform/announcements/new'
+    | '/share/$tenantCode/$token'
     | '/analysis/canvas/$canvasId'
     | '/analysis/canvas/new'
     | '/announcements/$source/$versionId'
@@ -769,6 +781,7 @@ export interface FileRouteTypes {
     | '/_tenant/system/users'
     | '/_platform/platform/'
     | '/_platform/platform/announcements/new'
+    | '/_public/share/$tenantCode/$token'
     | '/_tenant/analysis/canvas/$canvasId'
     | '/_tenant/analysis/canvas/new'
     | '/_tenant/announcements/$source/$versionId'
@@ -1154,6 +1167,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlatformPlatformAnnouncementsNewRouteImport
       parentRoute: typeof PlatformRouteRoute
     }
+    '/_public/share/$tenantCode/$token': {
+      id: '/_public/share/$tenantCode/$token'
+      path: '/share/$tenantCode/$token'
+      fullPath: '/share/$tenantCode/$token'
+      preLoaderRoute: typeof PublicShareTenantCodeTokenRouteImport
+      parentRoute: typeof PublicRouteRoute
+    }
     '/_tenant/analysis/canvas/': {
       id: '/_tenant/analysis/canvas/'
       path: '/analysis/canvas'
@@ -1282,6 +1302,7 @@ interface PublicRouteRouteChildren {
   PublicMaintenanceRoute: typeof PublicMaintenanceRoute
   PublicSelectTenantRoute: typeof PublicSelectTenantRoute
   PublicIndexRoute: typeof PublicIndexRoute
+  PublicShareTenantCodeTokenRoute: typeof PublicShareTenantCodeTokenRoute
 }
 
 const PublicRouteRouteChildren: PublicRouteRouteChildren = {
@@ -1290,6 +1311,7 @@ const PublicRouteRouteChildren: PublicRouteRouteChildren = {
   PublicMaintenanceRoute: PublicMaintenanceRoute,
   PublicSelectTenantRoute: PublicSelectTenantRoute,
   PublicIndexRoute: PublicIndexRoute,
+  PublicShareTenantCodeTokenRoute: PublicShareTenantCodeTokenRoute,
 }
 
 const PublicRouteRouteWithChildren = PublicRouteRoute._addFileChildren(

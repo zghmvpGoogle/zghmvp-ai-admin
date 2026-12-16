@@ -161,6 +161,19 @@ export function PlansPage({
         cell: (plan) => `${formatNumber(plan.quotas.ai_requests_per_user_per_minute)} 次/分`,
       },
       {
+        id: 'analysis_quotas',
+        header: '分析配额（Q55）',
+        cellClassName: 'whitespace-nowrap tabular-nums',
+        cell: (plan) => {
+          const summary = `项目 ${formatNumber(plan.quotas.max_analysis_projects)} · 并发 ${formatNumber(plan.quotas.max_analysis_concurrent_runs)} · 调度 ${formatNumber(plan.quotas.max_analysis_schedules)} · 外链 ${formatNumber(plan.quotas.max_analysis_share_links)} · 留存 ${formatNumber(plan.quotas.analysis_history_retention_days)} 天`
+          return (
+            <span className="inline-block max-w-[380px] truncate align-middle text-xs text-foreground" title={summary}>
+              {summary}
+            </span>
+          )
+        },
+      },
+      {
         id: 'tenant_count',
         header: '绑定租户数',
         cellClassName: 'whitespace-nowrap tabular-nums',
@@ -233,7 +246,7 @@ export function PlansPage({
         title="功能套餐"
         description="管理平台功能套餐、功能权限上限与资源配额配置"
         ariaLabel="功能套餐列表"
-        minTableWidthClassName="min-w-[1120px]"
+        minTableWidthClassName="min-w-[1440px]"
         columns={columns}
         data={items}
         getRowId={(plan) => plan.plan_id}

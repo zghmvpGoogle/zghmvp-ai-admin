@@ -96,9 +96,23 @@ import { VersionHistoryDrawer } from './VersionHistoryDrawer'
 
 const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
 const AutonomousExploreDrawer = lazy(() => import('./AutonomousExploreDrawer'))
+const CollabPresenceBar = lazy(() => import('./CollabPresenceBar').then((m) => ({ default: m.CollabPresenceBar })))
+const CanvasConflictMergeModal = lazy(() => import('./CanvasConflictMergeModal'))
+const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
 
 type ModalState =
-  | { type: 'library' | 'confirm' | 'discard' | 'shortcuts' | 'palette' | 'version_history' | 'autonomous_explore' }
+  | {
+      type:
+        | 'library'
+        | 'confirm'
+        | 'discard'
+        | 'shortcuts'
+        | 'palette'
+        | 'version_history'
+        | 'autonomous_explore'
+        | 'conflict_merge'
+        | 'deliverable_review'
+    }
   | { type: 'branch_compare'; initialLeftKey?: string }
   | { type: 'subflow'; replaceNodeId?: string }
   | { type: 'save'; saveAsNew?: boolean; runAfterSave?: boolean }
@@ -1656,6 +1670,20 @@ export function CanvasPage({
               }
             : undefined
         }
+        onOpenConflictMerge={
+          saved && editable && !comparison && !session?.support
+            ? () => {
+                show({ type: 'conflict_merge' })
+              }
+            : undefined
+        }
+        onOpenDeliverableReview={
+          saved && !comparison && !session?.support
+            ? () => {
+                show({ type: 'deliverable_review' })
+              }
+            : undefined
+        }
         onOpenSubflows={
           editable && !comparison
             ? () => {
@@ -1718,6 +1746,24 @@ export function CanvasPage({
         <p role="status" className="sr-only">
           {execution.running ? '正在运行分析…' : '正在处理…'}
         </p>
+      )}
+
+      {saved && !catalogFailed && !corruptedMessage && !session?.support && (
+        <Suspense fallback={null}>
+          <CollabPresenceBar
+            canvasId={saved.id}
+            serverVersion={saved.version}
+            selectedNodeId={selected || null}
+            canEdit={editable}
+            onOpenMergeModal={
+              editable
+                ? () => {
+                    show({ type: 'conflict_merge' })
+                  }
+                : undefined
+            }
+          />
+        </Suspense>
       )}
 
       <CanvasBanners
@@ -2607,6 +2653,49 @@ export function CanvasPage({
               await load(saved.id, false, false, { readDraft: true })
               showToast('已将自主探索工作副本应用到个人草稿（正式画布未改动）')
               announce('已将自主探索工作副本应用到个人草稿')
+            }}
+          />
+        </Suspense>
+      )}
+      {modal?.type === 'conflict_merge' && saved && (
+        <Suspense fallback={null}>
+          <CanvasConflictMergeModal
+            isOpen
+            canvasId={saved.id}
+            baseVersion={saved.version}
+            localName={saved.name}
+            localDefinition={plan as unknown as Record<string, unknown>}
+            localParameters={parameters as unknown as Array<Record<string, unknown>>}
+            onClose={() => {
+              show(null)
+            }}
+            onMerged={(result) => {
+              void (async () => {
+                await queryClient.invalidateQueries({
+                  predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+                })
+                await load(saved.id, false, false, { abandon: true, readDraft: false })
+                show(null)
+                const msg = result.python_confirmations_cleared
+                  ? `三方合并已落盘至 v${formatNumber(result.merged_version)}；Python 节点已重置签章，请重新确认后再运行`
+                  : `三方合并已落盘至 v${formatNumber(result.merged_version)}`
+                showToast(msg)
+                announce(msg)
+              })()
+            }}
+          />
+        </Suspense>
+      )}
+      {modal?.type === 'deliverable_review' && saved && (
+        <Suspense fallback={null}>
+          <DeliverableReviewsDrawer
+            isOpen
+            targetKind="canvas"
+            targetId={saved.id}
+            targetTitle={saved.name}
+            canSubmit={editable && manage}
+            onClose={() => {
+              show(null)
             }}
           />
         </Suspense>
