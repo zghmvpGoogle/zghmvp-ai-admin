@@ -583,7 +583,8 @@ def extract_table_adaptive_from_readonly_pg(
                 while True:
                     if check_cancelled is not None:
                         check_cancelled()
-                    raw_rows = cur.fetchmany(fetch_size)
+                    requested_rows = fetch_size
+                    raw_rows = cur.fetchmany(requested_rows)
                     if not raw_rows:
                         break
                     total_rows += len(raw_rows)
@@ -604,7 +605,7 @@ def extract_table_adaptive_from_readonly_pg(
                         fetch_size = batch_rows
                     else:
                         mem_chunks.append(batch_frame)
-                    if len(raw_rows) < fetch_size:
+                    if len(raw_rows) < requested_rows:
                         break
     except BaseException:
         for fp in written_paths:
