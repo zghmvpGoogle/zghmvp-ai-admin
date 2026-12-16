@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.ai.protocol import CalculationEvidenceRef
 from app.core.errors import ErrorResponse
 from app.db.tenant.analysis import DatasetModelAccessLevel
 
@@ -81,6 +82,14 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
         default=None,
         description="关联的工作副本画布节点标识（无对应节点时可为空）",
     )
+    evidence_port: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
+        default=None,
+        description="关联已执行节点输出端口（未执行验证时为空）",
+    )
+    evidence_run_id: UUID | None = Field(
+        default=None,
+        description="已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）",
+    )
     confidence: FindingConfidence = Field(description="可信度等级：high / medium / low")
     execution_verified: bool = Field(
         default=False,
@@ -93,6 +102,10 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
         default=None,
         description="已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）",
     )
+    calculation_evidence: CalculationEvidenceRef | None = Field(
+        default=None,
+        description="已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）",
+    )
 
     @field_validator("title", "detail", mode="before")
     @classmethod
@@ -101,7 +114,7 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
             return value.strip()
         return value
 
-    @field_validator("evidence_node_id", "scope_summary", mode="before")
+    @field_validator("evidence_node_id", "evidence_port", "scope_summary", mode="before")
     @classmethod
     def _strip_optional_node_id(cls, value: object) -> object:
         if isinstance(value, str):
@@ -116,6 +129,13 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
                 raise ValueError("尚未执行验证的工作副本节点或规划步骤不得标记为统计发现（statistical_finding）")
             if not self.evidence_node_id:
                 raise ValueError("统计发现（statistical_finding）必须关联具体已执行节点标识（evidence_node_id）")
+        if not self.execution_verified and (self.evidence_run_id is not None or self.calculation_evidence is not None):
+            raise ValueError("未执行验证的发现、假设或建议严禁伪造计算运行编号或计算证据索引")
+        if self.calculation_evidence is not None:
+            if self.evidence_run_id is not None and self.calculation_evidence.run_id != self.evidence_run_id:
+                raise ValueError("计算证据索引中的运行编号与 evidence_run_id 不一致")
+            if self.evidence_node_id is not None and self.calculation_evidence.node_id != self.evidence_node_id:
+                raise ValueError("计算证据索引中的节点标识与 evidence_node_id 不一致")
         return self
 
 
@@ -450,6 +470,77 @@ class AutonomousStreamErrorFrame(_StrictAutonomousSchema):
     status_code: int = Field(ge=400, le=599)
     error: ErrorResponse
     task: AutonomousTaskItem | None = None
+
+
+ModelAccessScope = Literal["analysis_chat", "autonomous_explore", "proactive_insight"]
+ModelAccessAttempt = Literal["primary", "fallback", "preflight"]
+ModelAccessOutcome = Literal[
+    "ok",
+    "timeout",
+    "rate_limited",
+    "server_error",
+    "auth_failed",
+    "bad_request",
+    "network",
+    "cancelled",
+    "blocked",
+]
+ModelAccessRecheckResult = Literal[
+    "passed",
+    "denied_auth",
+    "denied_tier",
+    "denied_budget",
+    "denied_quota",
+    "denied_stale",
+    "fallback_denied",
+    "cancelled",
+    "upstream_failed",
+]
+ModelAccessViewScope = Literal["mine", "tenant"]
+
+
+class ModelAccessRecordItem(_StrictAutonomousSchema):
+    """单条统一分析模型访问审计记录（Q2-10 / #385：零密钥、零业务原始行、零隐藏/抑制单元格值）。"""
+
+    id: int = Field(ge=1)
+    run_id: UUID
+    scene: str
+    access_scope: ModelAccessScope
+    canvas_id: UUID | None = None
+    task_id: UUID | None = None
+    conversation_id: UUID | None = None
+    employee_id: UUID
+    attempt: ModelAccessAttempt
+    request_no: int = Field(ge=0)
+    provider_code: str | None = None
+    model_id: UUID | None = None
+    model_name: str | None = None
+    key_source: str | None = None
+    effective_model_access_level: DatasetModelAccessLevel
+    source_ids: list[str] = Field(default_factory=list)
+    payload_bytes: int = Field(ge=0)
+    catalog_count: int = Field(ge=0)
+    group_count: int = Field(ge=0)
+    sample_row_count: int = Field(ge=0)
+    input_tokens: int = Field(ge=0)
+    output_tokens: int = Field(ge=0)
+    cost_cny: str
+    latency_ms: int = Field(ge=0)
+    dispatched_to_provider: bool
+    outcome: ModelAccessOutcome
+    recheck_result: ModelAccessRecheckResult
+    denied_reason: str | None = None
+    created_at: datetime
+
+
+class ModelAccessRecordListResponse(_StrictAutonomousSchema):
+    """分页模型访问记录受权查询响应。"""
+
+    items: list[ModelAccessRecordItem] = Field(default_factory=list)
+    total: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1, le=100)
+    can_audit_tenant: bool = False
 
 
 class ProactiveInsightsResponse(_StrictAutonomousSchema):

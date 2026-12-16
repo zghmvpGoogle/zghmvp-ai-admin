@@ -181,13 +181,14 @@ from app.modules.analysis.model_access import (
     select_qualified_model_candidate,
     source_purpose_ceiling,
 )
+from app.modules.analysis.model_access_records_service import list_model_access_records
 from app.modules.analysis.model_payloads import (
     RowSliceTier,
     build_sanitized_row_slice,
     compute_evidence_policy_scope_digest,
 )
 from app.modules.analysis.nl_planner import analyze_nl_proposal_question
-from app.modules.analysis.node_evidence import EvidenceContext
+from app.modules.analysis.node_evidence import EvidenceContext, compute_plan_digest
 from app.modules.analysis.org_match_service import load_org_match_lookups
 from app.modules.analysis.plan_outline import (
     PendingAnalysisPlan,
@@ -449,6 +450,7 @@ __all__ = [
     "list_dataset_policies",
     "list_datasets",
     "list_deliverable_reviews",
+    "list_model_access_records",
     "list_node_comments",
     "list_projects",
     "list_report_snapshots",
@@ -2128,6 +2130,43 @@ async def _run(
             source_full_counts[key] = source.frame.height
         # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
         views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
+    executed_rule_versions: dict[UUID, int] = {}
+    cache_rule_versions: dict[UUID, int] = {}
+    rule_ids: set[UUID] = set()
+    for node in graph.order:
+        if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
+            rid = node.config.rule_set_id
+            rule_ids.add(rid)
+            if node.config.rule_version is not None:
+                executed_rule_versions[rid] = int(node.config.rule_version)
+        elif isinstance(node, SubflowNode):
+            for sub_node in node.config.steps:
+                if isinstance(sub_node, dict) and sub_node.get("type") == "standardize":
+                    sub_cfg = sub_node.get("config")
+                    raw_rid = sub_cfg.get("rule_set_id") if isinstance(sub_cfg, dict) else None
+                    if isinstance(raw_rid, str) and raw_rid:
+                        try:
+                            rid = UUID(raw_rid)
+                        except ValueError:
+                            continue
+                        rule_ids.add(rid)
+                        raw_ver = sub_cfg.get("rule_version") if isinstance(sub_cfg, dict) else None
+                        if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
+                            executed_rule_versions[rid] = int(raw_ver)
+    if rule_ids:
+        rule_rows = (
+            await db.execute(
+                sa.select(AnalysisRuleSet.id, AnalysisRuleSet.latest_version).where(AnalysisRuleSet.id.in_(rule_ids))
+            )
+        ).all()
+        db_rule_vers = {rid: int(ver) for rid, ver in rule_rows}
+        for rid in rule_ids:
+            if rid in db_rule_vers:
+                cache_rule_versions[rid] = db_rule_vers[rid]
+            elif rid in executed_rule_versions:
+                cache_rule_versions[rid] = executed_rule_versions[rid]
+
+    plan_digest = compute_plan_digest(plan)
     execution_mode: dto.ExecutionMode = "schema_only" if schema_only else "sample_preview" if candidate else "full"
     evidence_context = EvidenceContext(
         run_id=str(request.run_id),
@@ -2135,6 +2174,9 @@ async def _run(
         source_refs=source_refs,
         sample_size=sample_size,
         source_full_counts=source_full_counts,
+        canvas_version=request.version if not candidate else None,
+        plan_digest=plan_digest,
+        rule_versions=executed_rule_versions,
     )
     binding = None
     execution = None
@@ -2205,27 +2247,8 @@ async def _run(
         and not ctx.is_service_account
     )
     cache_scope_sig: str | None = None
-    live_rule_versions: dict[UUID, int] = {}
     live_subflow_versions: dict[UUID, int] = {}
     if cache_eligible:
-        rule_ids = {
-            node.config.rule_set_id
-            for node in graph.order
-            if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None
-        }
-        if rule_ids:
-            rule_rows = (
-                await db.execute(
-                    sa.select(AnalysisRuleSet.id, AnalysisRuleSet.latest_version).where(
-                        AnalysisRuleSet.id.in_(rule_ids)
-                    )
-                )
-            ).all()
-            db_rule_vers = {rid: int(ver) for rid, ver in rule_rows}
-            for node in graph.order:
-                if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
-                    rid = node.config.rule_set_id
-                    live_rule_versions[rid] = db_rule_vers.get(rid, int(node.config.rule_version or 1))
         subflow_ids = {node.config.subflow_id for node in graph.order if isinstance(node, SubflowNode)}
         if subflow_ids:
             sf_rows = (
@@ -2300,7 +2323,7 @@ async def _run(
                         scope_signature_sha256=cache_scope_sig,
                         upstream_plan_sha256=upstream_sha,
                         dataset_versions=live_dataset_versions,
-                        rule_versions=live_rule_versions or None,
+                        rule_versions=cache_rule_versions or None,
                         subflow_versions=live_subflow_versions or None,
                         min_group_size=limits.threshold,
                         storage_root=settings.file_storage_root,
@@ -2370,7 +2393,7 @@ async def _run(
                         values=request.parameters,
                     ),
                     dataset_versions=live_dataset_versions,
-                    rule_versions=live_rule_versions or None,
+                    rule_versions=cache_rule_versions or None,
                     subflow_versions=live_subflow_versions or None,
                     min_group_size=limits.threshold,
                     storage_root=settings.file_storage_root,
@@ -2407,6 +2430,10 @@ async def _run(
                 row_slice_denied_nodes=ev_row_slice_denied_nodes,
                 hidden_columns=ev_hidden_cols,
                 masked_columns=ev_masked_cols,
+                run_id=request.run_id,
+                canvas_version=request.version,
+                source_refs=source_refs,
+                live_rule_versions=executed_rule_versions,
             )
         if tracker.stream:
             tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)

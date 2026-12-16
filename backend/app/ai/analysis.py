@@ -877,6 +877,12 @@ class AnalysisTurn:
                 if self.facts and READ_FACTS in self.returned
                 else (self.row_slice.returned_rows if self.row_slice and READ_FACTS in self.returned else 0)
             ),
+            "group_count": (
+                len({f.group for f in self.facts.items})
+                if self.facts and not self.facts.suppressed and READ_FACTS in self.returned
+                else 0
+            ),
+            "sample_row_count": (self.row_slice.returned_rows if self.row_slice and READ_FACTS in self.returned else 0),
             "issue_count": int(fragments[-1].get("source") == "issue_code"),
         }
         return messages, ModelRequestParameters(function_tools=tools), schema_chars

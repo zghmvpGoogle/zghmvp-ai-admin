@@ -2786,6 +2786,101 @@ async def get_autonomous_budget(
     return await service.get_autonomous_budget_summary(ctx, db, platform, project_id=project_id, canvas_id=canvas_id)
 
 
+_SAMPLE_MODEL_ACCESS_RECORDS = p3a.ModelAccessRecordListResponse(
+    items=[
+        p3a.ModelAccessRecordItem(
+            id=1,
+            run_id=UUID(int=301),
+            scene="analysis_chat",
+            access_scope="autonomous_explore",
+            canvas_id=UUID(int=10),
+            task_id=UUID(int=201),
+            conversation_id=None,
+            employee_id=UUID(int=20),
+            attempt="primary",
+            request_no=1,
+            provider_code="deepseek",
+            model_id=UUID(int=401),
+            model_name="deepseek-chat",
+            key_source="platform",
+            effective_model_access_level=dto.DatasetModelAccessLevel.SUMMARY,
+            source_ids=[f"dataset:{UUID(int=501)}"],
+            payload_bytes=1240,
+            catalog_count=1,
+            group_count=4,
+            sample_row_count=0,
+            input_tokens=320,
+            output_tokens=180,
+            cost_cny="0.002080",
+            latency_ms=420,
+            dispatched_to_provider=True,
+            outcome="ok",
+            recheck_result="passed",
+            denied_reason=None,
+            created_at=datetime(2026, 12, 16, 10, 0, tzinfo=UTC),
+        )
+    ],
+    total=1,
+    page=1,
+    page_size=20,
+    can_audit_tenant=False,
+)
+
+
+@router.get(
+    "/model-access-records",
+    operation_id="listAnalysisModelAccessRecords",
+    summary="按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_MODEL_ACCESS_RECORDS),
+)
+async def list_model_access_records(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    canvas_id: Annotated[UUID | None, Query(description="按画布编号筛选（校验当前画布与来源读权）")] = None,
+    task_id: Annotated[UUID | None, Query(description="按自主探索或主动洞察任务编号筛选")] = None,
+    conversation_id: Annotated[UUID | None, Query(description="按分析对话会话编号筛选")] = None,
+    run_id: Annotated[UUID | None, Query(description="按 AI 运行编号筛选")] = None,
+    access_scope: Annotated[p3a.ModelAccessScope | None, Query(description="按调用子场景筛选")] = None,
+    outcome: Annotated[p3a.ModelAccessOutcome | None, Query(description="按调用结果筛选")] = None,
+    recheck_result: Annotated[p3a.ModelAccessRecheckResult | None, Query(description="按重验与拦截结果筛选")] = None,
+    effective_model_access_level: Annotated[
+        dto.DatasetModelAccessLevel | None,
+        Query(description="按实际生效模型数据访问档位筛选"),
+    ] = None,
+    scope: Annotated[
+        p3a.ModelAccessViewScope,
+        Query(description="查询视角：mine 仅本人；tenant 需 audit:log:read 审阅受权画布与来源"),
+    ] = "mine",
+    employee_id: Annotated[
+        UUID | None,
+        Query(description="按执行员工筛选（查他人需 audit:log:read 且 scope=tenant）"),
+    ] = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> p3a.ModelAccessRecordListResponse:
+    return await service.list_model_access_records(
+        ctx,
+        db,
+        platform,
+        canvas_id=canvas_id,
+        task_id=task_id,
+        conversation_id=conversation_id,
+        run_id=run_id,
+        access_scope=access_scope,
+        outcome=outcome,
+        recheck_result=recheck_result,
+        effective_model_access_level=effective_model_access_level,
+        scope=scope,
+        employee_id=employee_id,
+        page=page,
+        page_size=page_size,
+        clock=clock,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 第四阶段 · 实时协作、三方冲突合并、成果审核、外链分享与套餐配额（#362 / #363 / #364）
 # ---------------------------------------------------------------------------

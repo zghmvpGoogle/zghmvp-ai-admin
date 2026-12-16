@@ -6,12 +6,15 @@
  */
 import type { AnalysisFactCitationOperation } from './analysisFactCitationOperation';
 import type { AnalysisFactCitationScopeKind } from './analysisFactCitationScopeKind';
+import type { CalculationEvidenceRef } from './calculationEvidenceRef';
 
 /**
- * 单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。
+ * 单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与全链路计算证据索引。
  */
 export interface AnalysisFactCitation {
   node_code: string;
+  node_id?: string | null;
+  port?: string;
   source: string;
   group_label: string;
   metric_label: string;
@@ -22,4 +25,5 @@ export interface AnalysisFactCitation {
   unit?: string | null;
   scope_kind?: AnalysisFactCitationScopeKind;
   sample_limitation?: string | null;
+  calculation_evidence?: CalculationEvidenceRef | null;
 }

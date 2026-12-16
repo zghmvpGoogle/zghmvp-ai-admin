@@ -601,6 +601,9 @@ class NodeEvidence(Strict):
     truncated: bool = False
     source_versions: list[SourceVersionRef] = Field(default_factory=list)
     formula_or_metric_summary: list[str] = Field(default_factory=list)
+    plan_digest: str | None = None
+    canvas_version: int | None = None
+    rule_versions: dict[str, int | None] = Field(default_factory=dict)
 
 
 class NodeResult(BaseModel):

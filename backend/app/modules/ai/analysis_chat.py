@@ -27,12 +27,14 @@ from app.ai.analysis import (
     parse_question,
 )
 from app.ai.comparison import Comparison
+from app.ai.metering import classify_analysis_app_error, record_analysis_model_access
 from app.ai.protocol import (
     AnalysisAnswer,
     AnalysisClarification,
     AnalysisContextSummary,
     AnalysisFactCitation,
     AnalysisFieldBinding,
+    CalculationEvidenceRef,
 )
 from app.ai.tools.registry import verify_live_ai_session_state
 from app.auth.authorization import has_permission_anywhere, refresh_tenant_grants
@@ -334,14 +336,39 @@ def _build_fact_citations(
     comparison: Comparison | None,
     aliases: tuple[str, ...],
     groups: tuple[str, ...] | None,
+    lineage: CalculationEvidenceRef | None = None,
 ) -> list[AnalysisFactCitation]:
-    """仅依据同次获准运行事实构造可核查数值引用，附来源、分子/分母、单位与样本局限。"""
+    """仅依据同次获准运行事实与加密凭据内绑定的当次计算证据构造可核查数值引用，绝不拿当前画布重算。"""
     facts = turn.facts
     if facts is None or facts.suppressed or not facts.items:
         return []
     safe_groups = groups if groups is not None else ("",) * max((item.group for item in facts.items), default=0)
     source_desc = f"节点 {facts.node} · 本次获准运行的全部可见汇总分组"
-    limitation = "仅覆盖当前运行者已授权可见分组；受小样本保护抑制或未授权范围未计入。"
+    limitation = (
+        lineage.sample_limitation
+        if lineage is not None and lineage.sample_limitation
+        else "仅覆盖当前运行者已授权可见分组；受小样本保护抑制或未授权范围未计入。"
+    )
+    scope_kind = lineage.scope_kind if lineage is not None else "full"
+    real_node_id = lineage.node_id if lineage is not None else None
+    real_port = lineage.port if lineage is not None else "output"
+
+    def _citation_lineage(
+        *,
+        numerator: str | None,
+        denominator: str | None,
+        unit: str | None,
+    ) -> CalculationEvidenceRef | None:
+        if lineage is None:
+            return None
+        return lineage.model_copy(
+            update={
+                "numerator": numerator,
+                "denominator": denominator,
+                "unit": unit,
+                "sample_limitation": limitation,
+            }
+        )
 
     if comparison is not None and (comparison.denominator is not None or comparison.share):
 
@@ -381,6 +408,8 @@ def _build_fact_citations(
                 citations.append(
                     AnalysisFactCitation(
                         node_code=facts.node,
+                        node_id=real_node_id,
+                        port=real_port,
                         source=source_desc,
                         group_label=group_label,
                         metric_label=f"{num_name}占比" if comparison.share else f"{num_name} / {den_name}",
@@ -389,8 +418,13 @@ def _build_fact_citations(
                         numerator=num_name,
                         denominator=den_name,
                         unit="%",
-                        scope_kind="full",
+                        scope_kind=scope_kind,
                         sample_limitation=limitation,
+                        calculation_evidence=_citation_lineage(
+                            numerator=num_name,
+                            denominator=den_name,
+                            unit="%",
+                        ),
                     )
                 )
             if citations:
@@ -401,9 +435,12 @@ def _build_fact_citations(
         has_label = 0 < item.group <= len(safe_groups) and bool(safe_groups[item.group - 1])
         group_label = safe_groups[item.group - 1] if has_label else f"第 {item.group} 组"
         metric_label = aliases[item.metric - 1] if 0 < item.metric <= len(aliases) else f"M{item.metric}"
+        unit = _unit_for_operation(item.operation)
         citations.append(
             AnalysisFactCitation(
                 node_code=facts.node,
+                node_id=real_node_id,
+                port=real_port,
                 source=source_desc,
                 group_label=group_label,
                 metric_label=metric_label,
@@ -411,9 +448,14 @@ def _build_fact_citations(
                 value=format_value(item.value),
                 numerator=None,
                 denominator=None,
-                unit=_unit_for_operation(item.operation),
-                scope_kind="full",
+                unit=unit,
+                scope_kind=scope_kind,
                 sample_limitation=limitation,
+                calculation_evidence=_citation_lineage(
+                    numerator=None,
+                    denominator=None,
+                    unit=unit,
+                ),
             )
         )
     return citations
@@ -490,6 +532,7 @@ class AnalysisChat:
     inherited_context: bool = False
     invalidated_context_reason: str | None = None
     prior_context: AnalysisConversationContextPayload | None = None
+    lineage: CalculationEvidenceRef | None = None
 
     @property
     def question(self) -> str:
@@ -557,7 +600,13 @@ class AnalysisChat:
         row_slice = self.turn.row_slice
         text = self.turn.answer(output, comparison=self.comparison, aliases=self.aliases, groups=self.groups)
         citations = (
-            _build_fact_citations(self.turn, comparison=self.comparison, aliases=self.aliases, groups=self.groups)
+            _build_fact_citations(
+                self.turn,
+                comparison=self.comparison,
+                aliases=self.aliases,
+                groups=self.groups,
+                lineage=self.lineage,
+            )
             if self.turn.intent == "facts"
             else []
         )
@@ -570,20 +619,39 @@ class AnalysisChat:
         if row_slice is not None:
             data_scope_kind = row_slice.scope_kind
         elif facts is not None:
-            data_scope_kind = "full"
+            data_scope_kind = self.lineage.scope_kind if self.lineage is not None else "full"
         else:
             data_scope_kind = "schema_only"
+        answer_lineage: CalculationEvidenceRef | None = None
+        if self.lineage is not None and (facts is not None or row_slice is not None):
+            if row_slice is not None:
+                answer_lineage = self.lineage.model_copy(
+                    update={
+                        "scope_kind": row_slice.scope_kind,
+                        "sample_limitation": row_slice.sample_limitation,
+                    }
+                )
+            elif citations and citations[0].calculation_evidence is not None:
+                answer_lineage = citations[0].calculation_evidence
+            else:
+                answer_lineage = self.lineage
         answer = AnalysisAnswer(
             run_id=run_id,
             text=text,
             node_code=facts.node if facts else (row_slice.node if row_slice else None),
+            node_id=answer_lineage.node_id if answer_lineage is not None else None,
             suppressed=bool(facts and facts.suppressed),
             status="answered",
             clarification_questions=[],
             effective_model_access_level=effective_level,
             used_model_id=self.turn.used_model_id,
             data_scope_kind=data_scope_kind,
-            sample_limitation=row_slice.sample_limitation if row_slice is not None else None,
+            sample_limitation=(
+                row_slice.sample_limitation
+                if row_slice is not None
+                else (answer_lineage.sample_limitation if answer_lineage is not None else None)
+            ),
+            calculation_evidence=answer_lineage,
             fact_citations=citations,
         )
         # 分析历史只保存受控意图与结构答复，不留存原问题、工具载荷、模型文本、样本/明细行或旧数值。
@@ -648,6 +716,78 @@ def _build_clarification_chat(
         invalidated_context_reason=invalidated_context_reason,
         prior_context=prior_context,
     )
+
+
+async def _reject_preflight_model_access(
+    tenant: AsyncSession,
+    *,
+    deps: AiRunDeps,
+    canvas_id: UUID | None,
+    source_access_inputs: tuple[analysis_service.SourceAccessInput, ...],
+    now: datetime,
+    error: AppError,
+) -> NoReturn:
+    """回滚只读事务并在短写事务中记录调用前档位/权控拦截（零外发），随后抛出原受控错误。"""
+    recheck_res, denied_code = classify_analysis_app_error(error, is_fallback=False)
+    account_id = deps.tenant_context.account_id
+    employee_id = deps.tenant_context.employee_id
+    if account_id is not None and employee_id is not None:
+        source_ids = [s.source_id for s in source_access_inputs]
+        await tenant.rollback()
+        async with tenant.begin():
+            await record_analysis_model_access(
+                tenant,
+                run_id=deps.run_id,
+                scene="analysis_chat",
+                access_scope="analysis_chat",
+                canvas_id=canvas_id,
+                task_id=None,
+                conversation_id=deps.conversation_id,
+                account_id=account_id,
+                employee_id=employee_id,
+                attempt="preflight",
+                request_no=0,
+                effective_model_access_level="none",
+                source_ids=source_ids,
+                dispatched_to_provider=False,
+                outcome="blocked",
+                recheck_result=recheck_res,
+                denied_reason=denied_code,
+                now=now,
+            )
+            detail: dict[str, int | str | bool] = {
+                "run_id": str(deps.run_id),
+                "request_no": 0,
+                "attempt": "preflight",
+                "payload_bytes": 0,
+                "catalog_count": 0,
+                "fact_count": 0,
+                "group_count": 0,
+                "sample_row_count": 0,
+                "issue_count": 0,
+                "reservation_id": "",
+                "status": "blocked",
+                "effective_model_access_level": "none",
+                "access_scope": "analysis_chat",
+                "recheck_result": recheck_res,
+                "denied_reason": denied_code,
+                "dispatched_to_provider": False,
+            }
+            if canvas_id is not None:
+                detail["canvas_id"] = str(canvas_id)
+            await write_tenant_audit(
+                tenant,
+                action=TenantAuditAction.AI_ANALYSIS_EGRESS,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=account_id,
+                actor_employee_id=employee_id,
+                target_type="ai_run",
+                target_id=deps.run_id,
+                outcome=TenantAuditOutcome.DENIED,
+                denied_reason=denied_code,
+                detail=detail,
+            )
+    raise error
 
 
 async def _reject_plan_confirmation(
@@ -1461,7 +1601,8 @@ async def prepare_analysis_chat(
                     raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
                 if receipt is None or receipt.facts is None:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中分组汇总节点")
-                purpose = "summary_qa"
+                # 已触发小样本保护的汇总不含可外发数值（items 为空），仅传受保护状态，按 schema 级核验。
+                purpose = "structure_proposal" if receipt.facts.suppressed else "summary_qa"
             elif intent in ("sample_inspect", "detail_inspect"):
                 if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
                     raise AppError(ErrorCode.PERMISSION_DENIED, "抽样诊断与明细分片核对需要画布执行权限")
@@ -1470,29 +1611,43 @@ async def prepare_analysis_chat(
                 # 先执行来源保护与策略档位预检：涉人来源、临时 Excel、策略仅汇总或租户缺口子集一律立即 403 阻断
                 src_cap = analysis_service.source_purpose_ceiling(source_access_inputs, purpose=purpose)
                 if not analysis_service.level_allows(src_cap, required_lvl):
-                    raise AppError(
-                        ErrorCode.PERMISSION_DENIED,
-                        (
-                            f"当前数据来源与安全保护规则上限为「{analysis_service.model_access_label_zh(src_cap)}」，"
-                            f"不支持按「{analysis_service.model_access_label_zh(required_lvl)}」级别发送给模型"
+                    await _reject_preflight_model_access(
+                        tenant,
+                        deps=deps,
+                        canvas_id=canvas_id,
+                        source_access_inputs=source_access_inputs,
+                        now=now,
+                        error=AppError(
+                            ErrorCode.PERMISSION_DENIED,
+                            (
+                                f"当前数据来源与安全保护规则上限为「{analysis_service.model_access_label_zh(src_cap)}」，"
+                                f"不支持按「{analysis_service.model_access_label_zh(required_lvl)}」级别发送给模型"
+                            ),
+                            detail={
+                                "reason": "model_access_denied",
+                                "denied_reason": "source_purpose_cap_exceeded",
+                                "required_level": required_lvl.value,
+                                "ceiling_level": src_cap.value,
+                            },
                         ),
-                        detail={
-                            "reason": "model_access_denied",
-                            "denied_reason": "source_purpose_cap_exceeded",
-                            "required_level": required_lvl.value,
-                            "ceiling_level": src_cap.value,
-                        },
                     )
                 tenant_allowed = analysis_service.read_tenant_allowed_model_access_levels(ctx.tenant_id)
                 if required_lvl not in tenant_allowed:
-                    raise AppError(
-                        ErrorCode.PERMISSION_DENIED,
-                        f"当前租户未开放「{analysis_service.model_access_label_zh(required_lvl)}」模型数据访问档位，已停止发送",
-                        detail={
-                            "reason": "model_access_denied",
-                            "denied_reason": "tenant_tier_not_allowed",
-                            "required_level": required_lvl.value,
-                        },
+                    await _reject_preflight_model_access(
+                        tenant,
+                        deps=deps,
+                        canvas_id=canvas_id,
+                        source_access_inputs=source_access_inputs,
+                        now=now,
+                        error=AppError(
+                            ErrorCode.PERMISSION_DENIED,
+                            f"当前租户未开放「{analysis_service.model_access_label_zh(required_lvl)}」模型数据访问档位，已停止发送",
+                            detail={
+                                "reason": "model_access_denied",
+                                "denied_reason": "tenant_tier_not_allowed",
+                                "required_level": required_lvl.value,
+                            },
+                        ),
                     )
                 policy_levels = [
                     src.policy_model_access_level
@@ -1508,18 +1663,25 @@ async def prepare_analysis_chat(
                 else:
                     policy_cap = DatasetModelAccessLevel.SCHEMA
                 if not analysis_service.level_allows(policy_cap, required_lvl):
-                    raise AppError(
-                        ErrorCode.PERMISSION_DENIED,
-                        (
-                            f"当前运行者的数据集策略仅允许「{analysis_service.model_access_label_zh(policy_cap)}」模型访问，"
-                            f"不足以承载本次所需的「{analysis_service.model_access_label_zh(required_lvl)}」级别，已停止发送"
+                    await _reject_preflight_model_access(
+                        tenant,
+                        deps=deps,
+                        canvas_id=canvas_id,
+                        source_access_inputs=source_access_inputs,
+                        now=now,
+                        error=AppError(
+                            ErrorCode.PERMISSION_DENIED,
+                            (
+                                f"当前运行者的数据集策略仅允许「{analysis_service.model_access_label_zh(policy_cap)}」模型访问，"
+                                f"不足以承载本次所需的「{analysis_service.model_access_label_zh(required_lvl)}」级别，已停止发送"
+                            ),
+                            detail={
+                                "reason": "model_access_denied",
+                                "denied_reason": "policy_tier_insufficient",
+                                "required_level": required_lvl.value,
+                                "ceiling_level": policy_cap.value,
+                            },
                         ),
-                        detail={
-                            "reason": "model_access_denied",
-                            "denied_reason": "policy_tier_insufficient",
-                            "required_level": required_lvl.value,
-                            "ceiling_level": policy_cap.value,
-                        },
                     )
                 if receipt is None or receipt.row_slice is None:
                     raise AppError(
@@ -1676,4 +1838,5 @@ async def prepare_analysis_chat(
         inherited_context=inherited_context,
         invalidated_context_reason=invalidated_context_reason,
         prior_context=prior_context,
+        lineage=receipt.lineage if receipt is not None else None,
     )

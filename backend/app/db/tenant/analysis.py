@@ -1,15 +1,18 @@
 from datetime import datetime
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     UniqueConstraint,
@@ -1637,3 +1640,116 @@ class AnalysisShareLinkAccessLog(TenantBase):
     client_ip_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     referer_origin: Mapped[str | None] = mapped_column(String(255), nullable=True)
     accessed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisModelAccessRecord(TenantBase):
+    """分析对话与自主探索统一模型访问审计记录（Q2-10 / #385：零密钥、零明文业务行、零隐藏/抑制单元格值）。"""
+
+    __tablename__ = "analysis_model_access_records"
+    __table_args__ = (
+        CheckConstraint(
+            "access_scope IN ('analysis_chat', 'autonomous_explore', 'proactive_insight')",
+            name="access_scope",
+        ),
+        CheckConstraint(
+            "attempt IN ('primary', 'fallback', 'preflight')",
+            name="attempt",
+        ),
+        CheckConstraint(
+            "effective_model_access_level IN ('none', 'schema', 'summary', 'sample', 'detail')",
+            name="effective_model_access_level",
+        ),
+        CheckConstraint(
+            "outcome IN ('ok', 'timeout', 'rate_limited', 'server_error', 'auth_failed', "
+            "'bad_request', 'network', 'cancelled', 'blocked')",
+            name="outcome",
+        ),
+        CheckConstraint(
+            "recheck_result IN ('passed', 'denied_auth', 'denied_tier', 'denied_budget', "
+            "'denied_quota', 'denied_stale', 'fallback_denied', 'cancelled', 'upstream_failed')",
+            name="recheck_result",
+        ),
+        CheckConstraint("request_no >= 0", name="request_no_non_negative"),
+        CheckConstraint("payload_bytes >= 0", name="payload_bytes_non_negative"),
+        CheckConstraint("catalog_count >= 0", name="catalog_count_non_negative"),
+        CheckConstraint("group_count >= 0", name="group_count_non_negative"),
+        CheckConstraint("sample_row_count >= 0", name="sample_row_count_non_negative"),
+        CheckConstraint("input_tokens >= 0", name="input_tokens_non_negative"),
+        CheckConstraint("output_tokens >= 0", name="output_tokens_non_negative"),
+        CheckConstraint("cost_cny >= 0", name="cost_cny_non_negative"),
+        CheckConstraint("latency_ms >= 0", name="latency_ms_non_negative"),
+        CheckConstraint(
+            "dispatched_to_provider OR ("
+            "input_tokens = 0 AND output_tokens = 0 AND payload_bytes = 0 "
+            "AND group_count = 0 AND sample_row_count = 0)",
+            name="blocked_zero_egress",
+        ),
+        CheckConstraint(
+            "outcome <> 'ok' OR dispatched_to_provider",
+            name="ok_requires_dispatch",
+        ),
+        CheckConstraint(
+            "recheck_result NOT IN ('denied_auth', 'denied_tier', 'denied_budget', "
+            "'denied_quota', 'denied_stale', 'fallback_denied') OR NOT dispatched_to_provider",
+            name="denied_never_dispatched",
+        ),
+        Index("ix_analysis_model_access_created", "created_at"),
+        Index("ix_analysis_model_access_run", "run_id"),
+        Index("ix_analysis_model_access_canvas_created", "canvas_id", "created_at"),
+        Index("ix_analysis_model_access_task_created", "task_id", "created_at"),
+        Index("ix_analysis_model_access_conv_created", "conversation_id", "created_at"),
+        Index("ix_analysis_model_access_emp_created", "employee_id", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    run_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    scene: Mapped[str] = mapped_column(
+        String(32), nullable=False, default="analysis_chat", server_default=text("'analysis_chat'")
+    )
+    access_scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    canvas_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    task_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    conversation_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    attempt: Mapped[str] = mapped_column(String(16), nullable=False)
+    request_no: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    provider_code: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    model_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    model_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    key_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    effective_model_access_level: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=DatasetModelAccessLevel.NONE.value,
+        server_default=text("'none'"),
+    )
+    source_ids: Mapped[list[str]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    payload_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    catalog_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    group_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    sample_row_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+    )
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    dispatched_to_provider: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    outcome: Mapped[str] = mapped_column(String(32), nullable=False)
+    recheck_result: Mapped[str] = mapped_column(String(32), nullable=False)
+    denied_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

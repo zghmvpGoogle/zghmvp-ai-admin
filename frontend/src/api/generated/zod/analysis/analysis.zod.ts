@@ -598,7 +598,47 @@ export const reviewAnalysisProposal200ResponseColumnCountDefault = 0;
 export const reviewAnalysisProposal200ResponseStaleDefault = false;
 export const reviewAnalysisProposal200ResponseFieldBindingsItemPortDefault = `output`;
 export const reviewAnalysisProposal200ResponseFieldBindingsItemUsageDefault = `group_by`;
+export const reviewAnalysisProposal200ResponseFactCitationsItemPortDefault = `output`;
 export const reviewAnalysisProposal200ResponseFactCitationsItemScopeKindDefault = `full`;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeIdMin = 1;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePortDefault = `output`;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePortMin = 1;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePortMax = 64;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSuppressedDefault = false;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
+
+
 
 export const ReviewAnalysisProposal200Response = zod.object({
   "proposal_id": zod.uuid(),
@@ -1018,6 +1058,8 @@ export const ReviewAnalysisProposal200Response = zod.object({
 }).describe('已绑定的业务字段元信息：显式绑定来源节点/数据集、输出端口与稳定字段标识。')).optional(),
   "fact_citations": zod.array(zod.object({
   "node_code": zod.string(),
+  "node_id": zod.union([zod.string(),zod.null()]).optional(),
+  "port": zod.string().default(reviewAnalysisProposal200ResponseFactCitationsItemPortDefault),
   "source": zod.string(),
   "group_label": zod.string(),
   "metric_label": zod.string(),
@@ -1027,8 +1069,34 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "denominator": zod.union([zod.string(),zod.null()]).optional(),
   "unit": zod.union([zod.string(),zod.null()]).optional(),
   "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(reviewAnalysisProposal200ResponseFactCitationsItemScopeKindDefault),
-  "sample_limitation": zod.union([zod.string(),zod.null()]).optional()
-}).describe('单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。')).optional()
+  "sample_limitation": zod.union([zod.string(),zod.null()]).optional(),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeIdMin).max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePortMin).max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePortMax).default(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeTypeMin).max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSmallGroupsMin).default(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional()
+}).describe('单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与全链路计算证据索引。')).optional()
 })
 
 export const ReviewAnalysisProposalDefaultResponse = zod.object({
@@ -5604,7 +5672,10 @@ export const ValidateAnalysisDraft200Response = zod.object({
   "snapshot_reproducible": zod.boolean().default(validateAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
   "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
 }).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
-  "formula_or_metric_summary": zod.array(zod.string()).optional()
+  "formula_or_metric_summary": zod.array(zod.string()).optional(),
+  "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
+  "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -5947,7 +6018,10 @@ export const PreviewAnalysisDraft200Response = zod.object({
   "snapshot_reproducible": zod.boolean().default(previewAnalysisDraft200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
   "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
 }).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
-  "formula_or_metric_summary": zod.array(zod.string()).optional()
+  "formula_or_metric_summary": zod.array(zod.string()).optional(),
+  "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
+  "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -6056,7 +6130,10 @@ export const DeriveAnalysisSchema200Response = zod.object({
   "snapshot_reproducible": zod.boolean().default(deriveAnalysisSchema200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
   "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
 }).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
-  "formula_or_metric_summary": zod.array(zod.string()).optional()
+  "formula_or_metric_summary": zod.array(zod.string()).optional(),
+  "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
+  "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -6164,7 +6241,10 @@ export const ExecuteAnalysisCanvas200Response = zod.object({
   "snapshot_reproducible": zod.boolean().default(executeAnalysisCanvas200ResponseNodesItemNodeEvidenceOneSourceVersionsItemSnapshotReproducibleDefault),
   "reproducibility_note": zod.union([zod.string(),zod.null()]).optional()
 }).describe('节点溯源到的来源元数据与版本引用（严格不含任何原始行数据或连接凭据）。')).optional(),
-  "formula_or_metric_summary": zod.array(zod.string()).optional()
+  "formula_or_metric_summary": zod.array(zod.string()).optional(),
+  "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
+  "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -9888,9 +9968,50 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMa
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin = 1;
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidencePortOneMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidencePortOneMax = 64;
+
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMin = 1;
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMax = 240;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePortMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemVersionMin = 1;
@@ -9939,9 +10060,37 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "title": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidencePortOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeIdMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePortMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePortMax).default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeTypeMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSmallGroupsMin).default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10038,9 +10187,50 @@ export const startAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const startAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const startAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const startAnalysisAutonomousTask200ResponseVersionMin = 1;
@@ -10086,9 +10276,37 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(startAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(startAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin).max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax).default(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(startAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10167,9 +10385,50 @@ export const getAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const getAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const getAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const getAnalysisAutonomousTask200ResponseVersionMin = 1;
@@ -10215,9 +10474,37 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(getAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(getAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin).max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax).default(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(getAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10313,9 +10600,50 @@ export const stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const stepAnalysisAutonomousTask200ResponseVersionMin = 1;
@@ -10361,9 +10689,37 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax).default(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10469,9 +10825,50 @@ export const pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseVersionMin = 1;
@@ -10517,9 +10914,37 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax).default(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10598,9 +11023,50 @@ export const resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseVersionMin = 1;
@@ -10646,9 +11112,37 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax).default(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10727,9 +11221,50 @@ export const stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax = 1000;
 export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const stopAnalysisAutonomousTask200ResponseVersionMin = 1;
@@ -10775,9 +11310,37 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "title": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemTitleMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortMax).default(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10856,9 +11419,50 @@ export const undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax = 1000;
 export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidencePortOneMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault = false;
 export const undoAnalysisAutonomousStep200ResponseVersionMin = 1;
@@ -10904,9 +11508,37 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "title": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemTitleMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemEvidencePortOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePortMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePortMax).default(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10996,9 +11628,50 @@ export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax = 
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin = 1;
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidencePortOneMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidencePortOneMax = 64;
+
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMin = 1;
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMax = 240;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePortMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskVersionMin = 1;
@@ -11050,9 +11723,37 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "title": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidencePortOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeIdMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePortMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePortMax).default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeTypeMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSmallGroupsMin).default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -11114,9 +11815,50 @@ export const getAnalysisProactiveInsights200ResponseFindingsItemDetailMax = 1000
 export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const getAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 
 
@@ -11128,9 +11870,37 @@ export const GetAnalysisProactiveInsights200Response = zod.object({
   "title": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemTitleMin).max(getAnalysisProactiveInsights200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(getAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMin).max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMax).default(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "task_id": zod.union([zod.uuid(),zod.null()]).optional()
 }).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
@@ -11174,9 +11944,50 @@ export const generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax =
 export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin = 1;
 export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
+export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMax = 64;
+
 export const generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault = false;
 export const generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin = 1;
 export const generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMax = 64;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortDefault = `output`;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMax = 64;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax = 64;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin = 1;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp = new RegExp('^[0-9a-f]{64}$');
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax = 128;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax = 200;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin = 1;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin = 1;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault = true;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax = 120;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax = 120;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneUnitOneMax = 32;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault = `full`;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax = 300;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault = false;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault = 0;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin = 0;
+
+export const generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax = 300;
 
 
 
@@ -11188,9 +11999,37 @@ export const GenerateAnalysisProactiveInsights200Response = zod.object({
   "title": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemTitleMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemTitleMax).describe('发现简短标题'),
   "detail": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
+  "evidence_port": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemEvidencePortOneMax),zod.null()]).optional().describe('关联已执行节点输出端口（未执行验证时为空）'),
+  "evidence_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
   "execution_verified": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
-  "scope_summary": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
+  "scope_summary": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）'),
+  "calculation_evidence": zod.union([zod.object({
+  "run_id": zod.uuid(),
+  "node_id": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeIdMax),
+  "port": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortMax).default(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePortDefault),
+  "node_type": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNodeTypeMax),
+  "canvas_version": zod.union([zod.int().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneCanvasVersionOneMin),zod.null()]).optional(),
+  "plan_digest": zod.string().regex(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOnePlanDigestRegExp),
+  "source_versions": zod.array(zod.object({
+  "source_id": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSourceIdOneMax),zod.null()]).optional(),
+  "name": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemNameMax),
+  "kind": zod.enum(['employees', 'departments', 'external', 'file', 'derived', 'excel']),
+  "version": zod.union([zod.int().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemVersionOneMin),zod.null()]).optional(),
+  "input_version": zod.union([zod.int().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
+  "snapshot_reproducible": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
+}).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
+  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "caliber_summary": zod.array(zod.string()).optional(),
+  "numerator": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
+  "denominator": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
+  "unit": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneUnitOneMax),zod.null()]).optional(),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneScopeKindDefault),
+  "sample_limitation": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSampleLimitationOneMax),zod.null()]).optional(),
+  "suppressed": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressedDefault),
+  "small_groups": zod.int().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsMin).default(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSmallGroupsDefault),
+  "suppression_notice": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSuppressionNoticeOneMax),zod.null()]).optional()
+}).describe('不可伪造的计算证据全链路索引（仅由当次已执行分析引擎结果签发，未执行步骤严禁构造）。'),zod.null()]).optional().describe('已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "task_id": zod.union([zod.uuid(),zod.null()]).optional()
 }).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
@@ -11298,6 +12137,105 @@ export const GetAnalysisAutonomousBudget200Response = zod.object({
 }).describe('AI 自主探索与主动洞察预算看板汇总响应（Q54）。')
 
 export const GetAnalysisAutonomousBudgetDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 按画布、任务或会话受权查询统一分析模型访问审计记录（零密钥、零业务明文）
+ */
+export const listAnalysisModelAccessRecordsQueryScopeDefault = `mine`;
+export const listAnalysisModelAccessRecordsQueryPageDefault = 1;
+export const listAnalysisModelAccessRecordsQueryPageMin = 1;
+
+export const listAnalysisModelAccessRecordsQueryPageSizeDefault = 20;
+export const listAnalysisModelAccessRecordsQueryPageSizeMin = 1;
+export const listAnalysisModelAccessRecordsQueryPageSizeMax = 100;
+
+
+
+export const ListAnalysisModelAccessRecordsQueryParams = zod.object({
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按画布编号筛选（校验当前画布与来源读权）'),
+  "task_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按自主探索或主动洞察任务编号筛选'),
+  "conversation_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按分析对话会话编号筛选'),
+  "run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按 AI 运行编号筛选'),
+  "access_scope": zod.union([zod.enum(['analysis_chat', 'autonomous_explore', 'proactive_insight']),zod.null()]).optional().describe('按调用子场景筛选'),
+  "outcome": zod.union([zod.enum(['ok', 'timeout', 'rate_limited', 'server_error', 'auth_failed', 'bad_request', 'network', 'cancelled', 'blocked']),zod.null()]).optional().describe('按调用结果筛选'),
+  "recheck_result": zod.union([zod.enum(['passed', 'denied_auth', 'denied_tier', 'denied_budget', 'denied_quota', 'denied_stale', 'fallback_denied', 'cancelled', 'upstream_failed']),zod.null()]).optional().describe('按重验与拦截结果筛选'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('按实际生效模型数据访问档位筛选'),
+  "scope": zod.enum(['mine', 'tenant']).default(listAnalysisModelAccessRecordsQueryScopeDefault).describe('查询视角：mine 仅本人；tenant 需 audit:log:read 审阅受权画布与来源'),
+  "employee_id": zod.union([zod.uuid(),zod.null()]).optional().describe('按执行员工筛选（查他人需 audit:log:read 且 scope=tenant）'),
+  "page": zod.int().min(listAnalysisModelAccessRecordsQueryPageMin).default(listAnalysisModelAccessRecordsQueryPageDefault),
+  "page_size": zod.int().min(listAnalysisModelAccessRecordsQueryPageSizeMin).max(listAnalysisModelAccessRecordsQueryPageSizeMax).default(listAnalysisModelAccessRecordsQueryPageSizeDefault)
+})
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemIdMin = 1;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemRequestNoMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemPayloadBytesMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemCatalogCountMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemGroupCountMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemSampleRowCountMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemInputTokensMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemOutputTokensMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseItemsItemLatencyMsMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponseTotalMin = 0;
+
+export const listAnalysisModelAccessRecords200ResponsePageMin = 1;
+
+export const listAnalysisModelAccessRecords200ResponsePageSizeMin = 1;
+export const listAnalysisModelAccessRecords200ResponsePageSizeMax = 100;
+
+export const listAnalysisModelAccessRecords200ResponseCanAuditTenantDefault = false;
+
+export const ListAnalysisModelAccessRecords200Response = zod.object({
+  "items": zod.array(zod.object({
+  "id": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemIdMin),
+  "run_id": zod.uuid(),
+  "scene": zod.string(),
+  "access_scope": zod.enum(['analysis_chat', 'autonomous_explore', 'proactive_insight']),
+  "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "task_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "conversation_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "employee_id": zod.uuid(),
+  "attempt": zod.enum(['primary', 'fallback', 'preflight']),
+  "request_no": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemRequestNoMin),
+  "provider_code": zod.union([zod.string(),zod.null()]).optional(),
+  "model_id": zod.union([zod.uuid(),zod.null()]).optional(),
+  "model_name": zod.union([zod.string(),zod.null()]).optional(),
+  "key_source": zod.union([zod.string(),zod.null()]).optional(),
+  "effective_model_access_level": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
+  "source_ids": zod.array(zod.string()).optional(),
+  "payload_bytes": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemPayloadBytesMin),
+  "catalog_count": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemCatalogCountMin),
+  "group_count": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemGroupCountMin),
+  "sample_row_count": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemSampleRowCountMin),
+  "input_tokens": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemInputTokensMin),
+  "output_tokens": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemOutputTokensMin),
+  "cost_cny": zod.string(),
+  "latency_ms": zod.int().min(listAnalysisModelAccessRecords200ResponseItemsItemLatencyMsMin),
+  "dispatched_to_provider": zod.boolean(),
+  "outcome": zod.enum(['ok', 'timeout', 'rate_limited', 'server_error', 'auth_failed', 'bad_request', 'network', 'cancelled', 'blocked']),
+  "recheck_result": zod.enum(['passed', 'denied_auth', 'denied_tier', 'denied_budget', 'denied_quota', 'denied_stale', 'fallback_denied', 'cancelled', 'upstream_failed']),
+  "denied_reason": zod.union([zod.string(),zod.null()]).optional(),
+  "created_at": zod.iso.datetime({"offset":true})
+}).describe('单条统一分析模型访问审计记录（Q2-10 / #385：零密钥、零业务原始行、零隐藏/抑制单元格值）。')).optional(),
+  "total": zod.int().min(listAnalysisModelAccessRecords200ResponseTotalMin),
+  "page": zod.int().min(listAnalysisModelAccessRecords200ResponsePageMin),
+  "page_size": zod.int().min(listAnalysisModelAccessRecords200ResponsePageSizeMin).max(listAnalysisModelAccessRecords200ResponsePageSizeMax),
+  "can_audit_tenant": zod.boolean().default(listAnalysisModelAccessRecords200ResponseCanAuditTenantDefault)
+}).describe('分页模型访问记录受权查询响应。')
+
+export const ListAnalysisModelAccessRecordsDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')

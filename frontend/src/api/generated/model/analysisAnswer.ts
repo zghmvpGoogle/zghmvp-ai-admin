@@ -7,12 +7,14 @@
 import type { AnalysisAnswerDataScopeKind } from './analysisAnswerDataScopeKind';
 import type { AnalysisAnswerStatus } from './analysisAnswerStatus';
 import type { AnalysisFactCitation } from './analysisFactCitation';
+import type { CalculationEvidenceRef } from './calculationEvidenceRef';
 import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
 
 export interface AnalysisAnswer {
   run_id: string;
   text: string;
   node_code?: string | null;
+  node_id?: string | null;
   suppressed?: boolean;
   status?: AnalysisAnswerStatus;
   clarification_questions?: string[];
@@ -20,5 +22,6 @@ export interface AnalysisAnswer {
   used_model_id?: string | null;
   data_scope_kind?: AnalysisAnswerDataScopeKind;
   sample_limitation?: string | null;
+  calculation_evidence?: CalculationEvidenceRef | null;
   fact_citations?: AnalysisFactCitation[];
 }

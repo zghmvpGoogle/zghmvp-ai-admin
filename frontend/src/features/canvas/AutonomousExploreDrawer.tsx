@@ -25,6 +25,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Square,
   StepForward,
@@ -69,6 +70,7 @@ import { EMPTY_DISPLAY, formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import type { sessionManager } from '@/lib/session-manager'
 import { dataScopeKindLabel } from './assistant'
+import { CalculationEvidenceDetail, computeNodeSubgraphSignature } from './CalculationEvidenceDetail'
 import {
   STREAM_STOP_REASON_LABELS,
   streamAutonomousTaskSteps,
@@ -91,6 +93,15 @@ export interface AutonomousExploreDrawerProps {
   streamFetcher?: typeof sessionManager.apiStreamFetch
   onPreviewStateChange?: (state: AutonomousLivePreviewState | null) => void
   onAppliedDraft?: (result: ApplyAutonomousDraftResponse) => void | Promise<void>
+  onLocateNode?: (nodeId: string) => void
+  currentPlanDigest?: string | null
+  savedCanvasVersion?: number | null
+  isDraftDirty?: boolean
+  canvasNodeIds?: ReadonlySet<string>
+  isWorkingPlanPreview?: boolean
+  previewTaskId?: string | null
+  previewWorkingPlanJson?: unknown
+  onOpenModelAccessRecords?: (opts?: { taskId?: string }) => void
 }
 
 export const EPISTEMIC_CATEGORY_META: Readonly<
@@ -328,11 +339,47 @@ function EpistemicCategoryIcon({ category }: { category: AutonomousFindingItemCa
   }
 }
 
-export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFindingItem; index: number }) {
+export interface EpistemicFindingCardProps {
+  finding: AutonomousFindingItem
+  index: number
+  onLocateNode?: (nodeId: string) => void
+  isWorkingPlanPreview?: boolean
+  previewTaskId?: string | null
+  evidenceTaskId?: string | null
+  evidenceStepStatus?: string | null
+  expectedNodeSubgraphSig?: string | null
+  previewNodeSubgraphSig?: string | null
+  workingPlanNodeIds?: ReadonlySet<string>
+  workingPlanBaseVersion?: number | null
+  canvasNodeIds?: ReadonlySet<string>
+  currentPlanDigest?: string | null
+  savedCanvasVersion?: number | null
+  isDraftDirty?: boolean
+}
+
+export function EpistemicFindingCard({
+  finding,
+  index,
+  onLocateNode,
+  isWorkingPlanPreview,
+  previewTaskId,
+  evidenceTaskId,
+  evidenceStepStatus,
+  expectedNodeSubgraphSig,
+  previewNodeSubgraphSig,
+  workingPlanNodeIds,
+  workingPlanBaseVersion,
+  canvasNodeIds,
+  currentPlanDigest,
+  savedCanvasVersion,
+  isDraftDirty,
+}: EpistemicFindingCardProps) {
   const isUnverifiedStat = finding.category === 'statistical_finding' && finding.execution_verified !== true
   const meta = EPISTEMIC_CATEGORY_META[finding.category]
   const badgeColor = isUnverifiedStat ? 'warning' : meta.chipColor
   const badgeLabel = isUnverifiedStat ? '待执行核验（非统计发现）' : meta.label
+  // 反例 3 铁律：仅当步骤已真实执行验证且后端签发了 calculation_evidence 时才展示计算证据，未执行假设/建议绝不伪造。
+  const verifiedEvidence = finding.execution_verified === true ? (finding.calculation_evidence ?? null) : null
   return (
     <article
       data-testid={`epistemic-finding-${finding.category}-${String(index)}`}
@@ -392,6 +439,25 @@ export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFi
         >
           口径与范围：{finding.scope_summary}
         </p>
+      )}
+      {verifiedEvidence && (
+        <CalculationEvidenceDetail
+          evidence={verifiedEvidence}
+          onLocateNode={onLocateNode}
+          isWorkingPlanPreview={isWorkingPlanPreview}
+          previewTaskId={previewTaskId}
+          evidenceTaskId={evidenceTaskId}
+          evidenceStepStatus={evidenceStepStatus}
+          expectedNodeSubgraphSig={expectedNodeSubgraphSig}
+          previewNodeSubgraphSig={previewNodeSubgraphSig}
+          workingPlanNodeIds={workingPlanNodeIds}
+          workingPlanBaseVersion={workingPlanBaseVersion}
+          canvasNodeIds={canvasNodeIds}
+          currentPlanDigest={currentPlanDigest}
+          savedCanvasVersion={savedCanvasVersion}
+          isDraftDirty={isDraftDirty}
+          testIdPrefix={`finding-calc-evidence-${String(index)}`}
+        />
       )}
     </article>
   )
@@ -475,6 +541,15 @@ function AutonomousExploreContent({
   streamFetcher,
   onPreviewStateChange,
   onAppliedDraft,
+  onLocateNode,
+  currentPlanDigest,
+  savedCanvasVersion,
+  isDraftDirty,
+  canvasNodeIds,
+  isWorkingPlanPreview,
+  previewTaskId,
+  previewWorkingPlanJson,
+  onOpenModelAccessRecords,
 }: AutonomousExploreDrawerProps) {
   const isSide = presentation === 'side'
   const queryClient = useQueryClient()
@@ -896,9 +971,30 @@ function AutonomousExploreContent({
   const steps = activeTask?.steps ?? []
   const findings = activeTask?.findings ?? []
   const hasCompletedStep = steps.some((step) => step.status === 'completed')
-  const workingPlanNodes = Array.isArray((activeTask?.working_plan_json as { nodes?: unknown } | undefined)?.nodes)
-    ? (activeTask?.working_plan_json as { nodes: unknown[] }).nodes.length
-    : 0
+  const previewWorkingPlanNodeIds = useMemo(() => {
+    const planSource = isWorkingPlanPreview ? previewWorkingPlanJson : activeTask?.working_plan_json
+    const rawNodes = (planSource as { nodes?: unknown } | undefined)?.nodes
+    if (!Array.isArray(rawNodes)) return new Set<string>()
+    const ids = new Set<string>()
+    for (const item of rawNodes) {
+      if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+        ids.add((item as { id: string }).id)
+      }
+    }
+    return ids
+  }, [isWorkingPlanPreview, previewWorkingPlanJson, activeTask?.working_plan_json])
+  const workingPlanNodeIds = useMemo(() => {
+    const rawNodes = (activeTask?.working_plan_json as { nodes?: unknown } | undefined)?.nodes
+    if (!Array.isArray(rawNodes)) return new Set<string>()
+    const ids = new Set<string>()
+    for (const item of rawNodes) {
+      if (item && typeof item === 'object' && typeof (item as { id?: unknown }).id === 'string') {
+        ids.add((item as { id: string }).id)
+      }
+    }
+    return ids
+  }, [activeTask?.working_plan_json])
+  const workingPlanNodes = workingPlanNodeIds.size
 
   const displayUsedSteps = activeTask ? activeTask.used_steps : (budgetData?.personal_used_steps ?? 0)
   const displayMaxSteps = activeTask ? activeTask.max_steps : (budgetData?.max_steps_limit ?? 10)
@@ -1702,13 +1798,40 @@ function AutonomousExploreContent({
                   </p>
                 ) : (
                   <div className="grid gap-2">
-                    {findings.map((finding, idx) => (
-                      <EpistemicFindingCard
-                        key={`${finding.category}-${finding.title}-${String(idx)}`}
-                        finding={finding}
-                        index={idx}
-                      />
-                    ))}
+                    {findings.map((finding, idx) => {
+                      const ev = finding.execution_verified === true ? finding.calculation_evidence : null
+                      const matchingStep = ev
+                        ? steps.find((s) => s.execution_run_id === ev.run_id && s.task_id === activeTask.id)
+                        : undefined
+                      const expectedSig =
+                        ev && matchingStep
+                          ? computeNodeSubgraphSignature(matchingStep.plan_after_json, ev.node_id)
+                          : null
+                      const previewSig =
+                        ev && isWorkingPlanPreview
+                          ? computeNodeSubgraphSignature(previewWorkingPlanJson, ev.node_id)
+                          : null
+                      return (
+                        <EpistemicFindingCard
+                          key={`${finding.category}-${finding.title}-${String(idx)}`}
+                          finding={finding}
+                          index={idx}
+                          onLocateNode={onLocateNode}
+                          isWorkingPlanPreview={isWorkingPlanPreview}
+                          previewTaskId={previewTaskId}
+                          evidenceTaskId={activeTask.id}
+                          evidenceStepStatus={matchingStep?.status ?? null}
+                          expectedNodeSubgraphSig={expectedSig}
+                          previewNodeSubgraphSig={previewSig}
+                          workingPlanNodeIds={previewWorkingPlanNodeIds}
+                          workingPlanBaseVersion={activeTask.base_canvas_version}
+                          canvasNodeIds={canvasNodeIds}
+                          currentPlanDigest={currentPlanDigest}
+                          savedCanvasVersion={savedCanvasVersion}
+                          isDraftDirty={isDraftDirty}
+                        />
+                      )
+                    })}
                   </div>
                 )}
               </section>
@@ -1789,6 +1912,11 @@ function AutonomousExploreContent({
                         key={`proactive-${finding.category}-${finding.title}-${String(idx)}`}
                         finding={finding}
                         index={idx}
+                        onLocateNode={onLocateNode}
+                        canvasNodeIds={canvasNodeIds}
+                        currentPlanDigest={currentPlanDigest}
+                        savedCanvasVersion={savedCanvasVersion}
+                        isDraftDirty={isDraftDirty}
                       />
                     ))}
                   </div>
@@ -1823,6 +1951,22 @@ function AutonomousExploreContent({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1">
+            {onOpenModelAccessRecords && (
+              <Button
+                size="sm"
+                variant="ghost"
+                isIconOnly
+                aria-label="查看模型访问记录"
+                data-testid="autonomous-open-model-access-records-btn"
+                onPress={() => {
+                  onOpenModelAccessRecords({
+                    taskId: activeTab === 'autonomous' ? (activeTask?.id ?? undefined) : undefined,
+                  })
+                }}
+              >
+                <ShieldCheck className="size-3.5" aria-hidden="true" />
+              </Button>
+            )}
             <Button
               size="sm"
               variant="ghost"
@@ -1884,16 +2028,34 @@ function AutonomousExploreContent({
                   </p>
                 </div>
               </div>
-              <Button
-                size="sm"
-                variant="ghost"
-                isDisabled={mutating || isStreaming}
-                aria-label="刷新探索数据"
-                onPress={refreshAll}
-              >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                刷新
-              </Button>
+              <div className="flex shrink-0 items-center gap-1">
+                {onOpenModelAccessRecords && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label="查看模型访问记录"
+                    data-testid="autonomous-open-model-access-records-btn"
+                    onPress={() => {
+                      onOpenModelAccessRecords({
+                        taskId: activeTab === 'autonomous' ? (activeTask?.id ?? undefined) : undefined,
+                      })
+                    }}
+                  >
+                    <ShieldCheck className="size-3.5" aria-hidden="true" />
+                    访问记录
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isDisabled={mutating || isStreaming}
+                  aria-label="刷新探索数据"
+                  onPress={refreshAll}
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  刷新
+                </Button>
+              </div>
             </div>
           </Modal.Header>
 

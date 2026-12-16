@@ -6,6 +6,7 @@
  */
 import type { AutonomousFindingItemCategory } from './autonomousFindingItemCategory';
 import type { AutonomousFindingItemConfidence } from './autonomousFindingItemConfidence';
+import type { CalculationEvidenceRef } from './calculationEvidenceRef';
 
 /**
  * 结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。
@@ -27,10 +28,16 @@ export interface AutonomousFindingItem {
   detail: string;
   /** 关联的工作副本画布节点标识（无对应节点时可为空） */
   evidence_node_id?: string | null;
+  /** 关联已执行节点输出端口（未执行验证时为空） */
+  evidence_port?: string | null;
+  /** 已执行验证发现绑定的真实隔离分析引擎运行编号（未执行时必须为空，严禁伪造） */
+  evidence_run_id?: string | null;
   /** 可信度等级：high / medium / low */
   confidence: AutonomousFindingItemConfidence;
   /** 是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding */
   execution_verified?: boolean;
   /** 已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带） */
   scope_summary?: string | null;
+  /** 已执行验证发现绑定的不可伪造全链路计算证据索引（未执行步骤必须为空） */
+  calculation_evidence?: CalculationEvidenceRef | null;
 }

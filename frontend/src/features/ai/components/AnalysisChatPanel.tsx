@@ -5,9 +5,12 @@ import type {
   AnalysisAnswerDataScopeKind,
   AnalysisContextSummary,
   AnalysisPlanOutline,
+  CalculationEvidenceRef,
   DatasetModelAccessLevel,
   ProposalBase,
 } from '@/api/generated/model'
+import { ShieldCheck } from 'lucide-react'
+import { CalculationEvidenceDetail } from '@/features/canvas/CalculationEvidenceDetail'
 import { contentOf } from '@/features/canvas/drafts'
 import { createWorkspace, type Draft } from '@/features/canvas/model'
 import {
@@ -81,6 +84,7 @@ interface AnswerMetadata {
   accessLevel?: DatasetModelAccessLevel | null
   dataScopeKind?: AnalysisAnswerDataScopeKind | null
   sampleLimitation?: string | null
+  calculationEvidence?: CalculationEvidenceRef | null
   citations: FactCitationSummary[]
 }
 
@@ -232,6 +236,20 @@ const CONTEXT_INVALIDATED_LABELS: Record<string, string> = {
   canvas_changed: '画布对象已切换，多轮上下文已失效',
 }
 
+function parseCalculationEvidenceRef(raw: unknown): CalculationEvidenceRef | null {
+  if (!raw || typeof raw !== 'object') return null
+  const obj = raw as Record<string, unknown>
+  if (
+    typeof obj.run_id !== 'string' ||
+    typeof obj.node_id !== 'string' ||
+    typeof obj.node_type !== 'string' ||
+    typeof obj.plan_digest !== 'string'
+  ) {
+    return null
+  }
+  return obj as unknown as CalculationEvidenceRef
+}
+
 function Conversation({
   target,
   tenant,
@@ -240,6 +258,11 @@ function Conversation({
   context,
   editor,
   locateNode,
+  currentPlanDigest,
+  savedCanvasVersion,
+  isDraftDirty,
+  canvasNodeIds,
+  onOpenModelAccessRecords,
   sessionManager,
   embedded = false,
 }: Props & {
@@ -248,6 +271,11 @@ function Conversation({
   evidence?: string | null
   editor?: ProposalEditor
   locateNode?: (nodeId: string) => void
+  currentPlanDigest?: string | null
+  savedCanvasVersion?: number | null
+  isDraftDirty?: boolean
+  canvasNodeIds?: ReadonlySet<string>
+  onOpenModelAccessRecords?: (opts?: { conversationId?: string }) => void
   target?: Target
 }) {
   const answers = useAnalysisAnswers(evidence)
@@ -406,9 +434,12 @@ function Conversation({
               ? data.sample_limitation.trim()
               : null
           const citations = Array.isArray(data.fact_citations) ? (data.fact_citations as FactCitationSummary[]) : []
+          const calculationEvidence =
+            parseCalculationEvidenceRef(data.calculation_evidence) ??
+            parseCalculationEvidenceRef(citations[0]?.calculation_evidence)
           setAnswerMeta(
-            accessLevel || dataScopeKind || sampleLimitation || citations.length
-              ? { accessLevel, dataScopeKind, sampleLimitation, citations }
+            accessLevel || dataScopeKind || sampleLimitation || calculationEvidence || citations.length
+              ? { accessLevel, dataScopeKind, sampleLimitation, calculationEvidence, citations }
               : undefined,
           )
         }
@@ -888,6 +919,20 @@ function Conversation({
         >
           新对话
         </Button>
+        {canvasId && onOpenModelAccessRecords && (
+          <Button
+            size="sm"
+            variant="ghost"
+            isIconOnly
+            aria-label="查看模型访问记录"
+            data-testid="chat-open-model-access-records-btn"
+            onPress={() => {
+              onOpenModelAccessRecords({ conversationId: id || undefined })
+            }}
+          >
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
+          </Button>
+        )}
         {id && (
           <DeleteConversationButton
             key={id}
@@ -1169,6 +1214,17 @@ function Conversation({
                   </li>
                 ))}
               </ul>
+            )}
+            {answerMeta.calculationEvidence && (
+              <CalculationEvidenceDetail
+                evidence={answerMeta.calculationEvidence}
+                onLocateNode={locateNode}
+                currentPlanDigest={currentPlanDigest}
+                savedCanvasVersion={savedCanvasVersion}
+                isDraftDirty={isDraftDirty}
+                canvasNodeIds={canvasNodeIds}
+                testIdPrefix="chat-calc-evidence"
+              />
             )}
           </section>
         )}

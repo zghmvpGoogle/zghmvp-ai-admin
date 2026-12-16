@@ -45,6 +45,7 @@ from app.ai.agent import (
 )
 from app.ai.egress import project_for_egress, scrub_pii_text
 from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
+from app.ai.metering import classify_analysis_app_error, record_analysis_model_access
 from app.ai.prompts import get_prompt_version
 from app.ai.protocol import (
     AI_CONTEXT_ROUTE_LABELS,
@@ -658,6 +659,11 @@ async def purge_expired_ai_data(
     deleted_calls = await tenant_session.execute(
         delete(AiModelCall).where(AiModelCall.created_at < effective_audit_cutoff)
     )
+    from app.db.tenant.analysis import AnalysisModelAccessRecord
+
+    await tenant_session.execute(
+        delete(AnalysisModelAccessRecord).where(AnalysisModelAccessRecord.created_at < effective_audit_cutoff)
+    )
     await tenant_session.flush()
     return purged_conv_count, int(getattr(deleted_calls, "rowcount", 0) or 0)
 
@@ -1245,6 +1251,7 @@ async def stream_ai_chat(
             or conv.deleted_at is not None
         ):
             raise AppError(ErrorCode.NOT_FOUND, "AI 会话不存在")
+        conv_canvas_id = conv.canvas_id
         if isinstance(payload, AnalysisChatRequest):
             analysis = await prepare_analysis_chat(
                 p_sess,
@@ -1525,6 +1532,7 @@ async def stream_ai_chat(
         )
         # 分析场景流前四档模型访问校验与平台月配额预检：不合格或配额耗尽立即停止新增调用，保留已有画布与审计。
         if analysis is not None:
+            analysis_source_ids = [s.source_id for s in analysis.source_access_inputs]
             try:
                 analysis_service.ensure_model_target_authorized(
                     model_id=route.primary.model_id,
@@ -1535,9 +1543,56 @@ async def stream_ai_chat(
                     sources=analysis.source_access_inputs,
                     purpose=analysis.purpose,
                 )
-            except AppError:
+            except AppError as exc:
+                recheck_res, denied_code = classify_analysis_app_error(exc, is_fallback=False)
                 await t_sess.rollback()
                 async with t_sess.begin():
+                    await record_analysis_model_access(
+                        t_sess,
+                        run_id=run_id,
+                        scene=scene.value,
+                        access_scope="analysis_chat",
+                        canvas_id=conv_canvas_id,
+                        task_id=None,
+                        conversation_id=conversation_id,
+                        account_id=actor_account_id,
+                        employee_id=employee_id,
+                        attempt="preflight",
+                        request_no=0,
+                        provider_code=route.primary.provider_code.value,
+                        model_id=route.primary.model_id,
+                        model_name=route.primary.model_name,
+                        key_source=route.key_source.value,
+                        effective_model_access_level="none",
+                        source_ids=analysis_source_ids,
+                        dispatched_to_provider=False,
+                        outcome="blocked",
+                        recheck_result=recheck_res,
+                        denied_reason=denied_code,
+                        now=now,
+                    )
+                    egress_detail: dict[str, int | str | bool] = {
+                        "run_id": str(run_id),
+                        "request_no": 0,
+                        "attempt": "preflight",
+                        "provider": route.primary.provider_code.value,
+                        "model_id": str(route.primary.model_id),
+                        "payload_bytes": 0,
+                        "catalog_count": 0,
+                        "fact_count": 0,
+                        "group_count": 0,
+                        "sample_row_count": 0,
+                        "issue_count": 0,
+                        "reservation_id": "",
+                        "status": AiModelCallOutcome.AUTH_FAILED.value,
+                        "effective_model_access_level": "none",
+                        "access_scope": "analysis_chat",
+                        "recheck_result": recheck_res,
+                        "denied_reason": denied_code,
+                        "dispatched_to_provider": False,
+                    }
+                    if conv_canvas_id is not None:
+                        egress_detail["canvas_id"] = str(conv_canvas_id)
                     await write_tenant_audit(
                         t_sess,
                         action=TenantAuditAction.AI_ANALYSIS_EGRESS,
@@ -1545,19 +1600,10 @@ async def stream_ai_chat(
                         actor_account_id=actor_account_id,
                         actor_employee_id=employee_id,
                         outcome=TenantAuditOutcome.DENIED,
-                        denied_reason=AiModelCallOutcome.AUTH_FAILED.value,
+                        denied_reason=denied_code,
                         target_type="ai_run",
                         target_id=run_id,
-                        detail={
-                            **analysis.turn.audit,
-                            "run_id": str(run_id),
-                            "attempt": "primary",
-                            "provider": route.primary.provider_code.value,
-                            "model_id": str(route.primary.model_id),
-                            "reservation_id": "",
-                            "status": AiModelCallOutcome.AUTH_FAILED.value,
-                            "effective_model_access_level": "none",
-                        },
+                        detail=egress_detail,
                     )
                 raise
             if route.key_source is AiKeySource.PLATFORM:
@@ -1569,6 +1615,66 @@ async def stream_ai_chat(
                 )
                 used_total = int(consumed or 0)
                 if route.monthly_token_quota <= 0 or used_total >= route.monthly_token_quota:
+                    await t_sess.rollback()
+                    async with t_sess.begin():
+                        await record_analysis_model_access(
+                            t_sess,
+                            run_id=run_id,
+                            scene=scene.value,
+                            access_scope="analysis_chat",
+                            canvas_id=conv_canvas_id,
+                            task_id=None,
+                            conversation_id=conversation_id,
+                            account_id=actor_account_id,
+                            employee_id=employee_id,
+                            attempt="preflight",
+                            request_no=0,
+                            provider_code=route.primary.provider_code.value,
+                            model_id=route.primary.model_id,
+                            model_name=route.primary.model_name,
+                            key_source=route.key_source.value,
+                            effective_model_access_level="none",
+                            source_ids=analysis_source_ids,
+                            dispatched_to_provider=False,
+                            outcome="blocked",
+                            recheck_result="denied_quota",
+                            denied_reason="ai_monthly_tokens",
+                            now=now,
+                        )
+                        quota_detail: dict[str, int | str | bool] = {
+                            "run_id": str(run_id),
+                            "request_no": 0,
+                            "attempt": "preflight",
+                            "provider": route.primary.provider_code.value,
+                            "model_id": str(route.primary.model_id),
+                            "payload_bytes": 0,
+                            "catalog_count": 0,
+                            "fact_count": 0,
+                            "group_count": 0,
+                            "sample_row_count": 0,
+                            "issue_count": 0,
+                            "reservation_id": "",
+                            "status": "blocked",
+                            "effective_model_access_level": "none",
+                            "access_scope": "analysis_chat",
+                            "recheck_result": "denied_quota",
+                            "denied_reason": "ai_monthly_tokens",
+                            "dispatched_to_provider": False,
+                        }
+                        if conv_canvas_id is not None:
+                            quota_detail["canvas_id"] = str(conv_canvas_id)
+                        await write_tenant_audit(
+                            t_sess,
+                            action=TenantAuditAction.AI_ANALYSIS_EGRESS,
+                            actor_type=TenantAuditActorType.ACCOUNT,
+                            actor_account_id=actor_account_id,
+                            actor_employee_id=employee_id,
+                            outcome=TenantAuditOutcome.DENIED,
+                            denied_reason="ai_monthly_tokens",
+                            target_type="ai_run",
+                            target_id=run_id,
+                            detail=quota_detail,
+                        )
                     raise AppError(
                         ErrorCode.PLAN_LIMIT_EXCEEDED,
                         "本月平台 AI 配额已用尽，已停止新增模型调用，您的画布草稿与历史审计记录已完整保留",
@@ -1637,6 +1743,10 @@ async def stream_ai_chat(
             employee_id=employee_id,
             run_id=run_id,
             conversation_id=conversation_id,
+            canvas_id=conv_canvas_id if analysis is not None else None,
+            task_id=None,
+            access_scope="analysis_chat" if analysis is not None else None,
+            source_ids=[s.source_id for s in analysis.source_access_inputs] if analysis is not None else (),
             platform_session_factory=platform_session_factory,
             engine_pool=engine_pool,
             clock=effective_clock,
