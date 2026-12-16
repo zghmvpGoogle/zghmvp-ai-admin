@@ -3066,6 +3066,55 @@ async def get_analysis_quotas(
     return await service.get_analysis_quotas_summary(ctx, db, platform, now=clock())
 
 
+def _resolve_request_self_origin(request: Request) -> str | None:
+    """结合反代 X-Forwarded-Proto 与 Host 还原当前服务自身 origin（用于区分同源查看器 Referer 与外部父站）。"""
+    forwarded_proto = (request.headers.get("x-forwarded-proto") or "").split(",")[0].strip().lower()
+    scheme = forwarded_proto if forwarded_proto in {"http", "https"} else request.url.scheme.lower()
+    host = (request.headers.get("host") or request.url.netloc or "").strip()
+    if not host or scheme not in {"http", "https"}:
+        return None
+    return f"{scheme}://{host}"
+
+
+def _parse_bool_header(raw: str | None) -> bool:
+    if raw is None:
+        return False
+    return raw.strip().lower() in {"1", "true", "yes"}
+
+
+@public_router.get(
+    "/embed-policy",
+    operation_id="getPublicAnalysisShareEmbedPolicy",
+    summary="供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed）",
+    status_code=204,
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.PUBLIC),
+)
+async def get_public_analysis_share_embed_policy(
+    request: Request,
+    platform: PlatformSessionDep,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> Response:
+    client_ip = get_client_ip() or (request.client.host if request.client else None)
+    engine_pool = getattr(request.app.state, "tenant_engine_pool", None)
+    policy_headers = await service.evaluate_public_share_embed_policy(
+        platform,
+        request.headers.get("x-share-tenant"),
+        request.headers.get("x-share-token"),
+        is_embed=_parse_bool_header(request.headers.get("x-share-embed")),
+        client_ip=client_ip,
+        parent_referer=request.headers.get("x-share-parent-referer"),
+        request_self_origin=_resolve_request_self_origin(request),
+        box=box,
+        settings=settings,
+        clock=clock,
+        engine_pool=engine_pool,
+    )
+    return Response(status_code=204, headers=policy_headers)
+
+
 @public_router.get(
     "/{tenant_code}/{token}",
     operation_id="getPublicAnalysisShare",
@@ -3085,7 +3134,9 @@ async def get_public_analysis_share(
     embed: Annotated[bool, Query()] = False,
 ) -> p4s.PublicAnalysisShareResponse:
     client_ip = get_client_ip() or (request.client.host if request.client else None)
-    referer_origin = request.headers.get("origin") or request.headers.get("referer")
+    request_origin = request.headers.get("origin")
+    referer_origin = request.headers.get("referer")
+    request_self_origin = _resolve_request_self_origin(request)
     engine_pool = getattr(request.app.state, "tenant_engine_pool", None)
     try:
         payload, security_headers = await service.access_public_share_link(
@@ -3095,6 +3146,8 @@ async def get_public_analysis_share(
             is_embed=embed,
             client_ip=client_ip,
             referer_origin=referer_origin,
+            request_origin=request_origin,
+            request_self_origin=request_self_origin,
             box=box,
             settings=settings,
             clock=clock,

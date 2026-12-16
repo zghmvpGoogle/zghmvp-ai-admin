@@ -1,5 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { createRootRouteWithContext, Outlet } from '@tanstack/react-router'
+import { createRootRouteWithContext, Outlet, useLocation } from '@tanstack/react-router'
 
 import { ChunkReloadPromptModal } from '@/components/common/ChunkReloadPromptModal'
 import { SessionNotificationHost } from '@/components/common/SessionNotificationHost'
@@ -13,13 +13,20 @@ export interface AppRouterContext {
   sessionManager: SessionManager
 }
 
+function AuthenticatedRootEffects({ sessionManager }: { sessionManager: SessionManager }) {
+  useSessionAutoRefresh(sessionManager)
+  return <SessionNotificationHost store={sessionManager.store} />
+}
+
 function RootLayout() {
   const { sessionManager } = Route.useRouteContext()
-  useSessionAutoRefresh(sessionManager)
+  const isPublicShareRoute = useLocation({
+    select: (loc) => loc.pathname.startsWith('/share/'),
+  })
   return (
     <>
       <Outlet />
-      <SessionNotificationHost store={sessionManager.store} />
+      {!isPublicShareRoute ? <AuthenticatedRootEffects sessionManager={sessionManager} /> : null}
       <ChunkReloadPromptModal />
       <SystemMaintenanceOverlay />
     </>

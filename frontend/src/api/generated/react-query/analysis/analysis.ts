@@ -12197,6 +12197,125 @@ export function useGetAnalysisQuotas<TData = Awaited<ReturnType<typeof getAnalys
 
 
 
+export type getPublicAnalysisShareEmbedPolicyResponse204 = {
+  data: void
+  status: 204
+}
+
+export type getPublicAnalysisShareEmbedPolicyResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 204>
+}
+
+export type getPublicAnalysisShareEmbedPolicyResponseSuccess = (getPublicAnalysisShareEmbedPolicyResponse204) & {
+  headers: Headers;
+};
+export type getPublicAnalysisShareEmbedPolicyResponseError = (getPublicAnalysisShareEmbedPolicyResponseDefault) & {
+  headers: Headers;
+};
+
+export type getPublicAnalysisShareEmbedPolicyResponse = (getPublicAnalysisShareEmbedPolicyResponseSuccess | getPublicAnalysisShareEmbedPolicyResponseError)
+
+export const getGetPublicAnalysisShareEmbedPolicyUrl = () => {
+
+
+
+
+  return `/api/v1/public/analysis-shares/embed-policy`
+}
+
+/**
+ * @summary 供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed）
+ */
+export const getPublicAnalysisShareEmbedPolicy = async ( options?: RequestInit): Promise<getPublicAnalysisShareEmbedPolicyResponse> => {
+
+  return apiFetch<getPublicAnalysisShareEmbedPolicyResponse>(getGetPublicAnalysisShareEmbedPolicyUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetPublicAnalysisShareEmbedPolicyQueryKey = () => {
+    return [
+    `/api/v1/public/analysis-shares/embed-policy`
+    ] as const;
+    }
+
+
+export const getGetPublicAnalysisShareEmbedPolicyQueryOptions = <TData = Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError = ErrorResponse>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetPublicAnalysisShareEmbedPolicyQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>> = ({ signal }) => getPublicAnalysisShareEmbedPolicy({ signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetPublicAnalysisShareEmbedPolicyQueryResult = NonNullable<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>>
+export type GetPublicAnalysisShareEmbedPolicyQueryError = ErrorResponse
+
+
+/** @summary 供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed） */
+export function useGetPublicAnalysisShareEmbedPolicy<TData = Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError = ErrorResponse>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>,
+          TError,
+          Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed） */
+export function useGetPublicAnalysisShareEmbedPolicy<TData = Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>,
+          TError,
+          Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed） */
+export function useGetPublicAnalysisShareEmbedPolicy<TData = Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed） */
+export function useGetPublicAnalysisShareEmbedPolicy<TData = Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError = ErrorResponse>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getPublicAnalysisShareEmbedPolicy>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetPublicAnalysisShareEmbedPolicyQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 export type getPublicAnalysisShareResponse200 = {
   data: PublicAnalysisShareResponse
   status: 200

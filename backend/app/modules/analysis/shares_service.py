@@ -25,6 +25,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import ipaddress
+import logging
 import math
 import secrets
 import threading
@@ -102,6 +103,8 @@ from app.modules.analysis.validation import (
 from app.tenancy.routing import TenantEnginePool, open_tenant_session
 from app.tenancy.schema_version import get_tenant_schema_head
 from app.tenancy.status import evaluate_tenant_access
+
+logger = logging.getLogger(__name__)
 
 _SHARE_TOKEN_PREFIX = "shr_"
 _SHARE_TOKEN_DISPLAY_PREFIX_LEN = 8
@@ -1672,6 +1675,8 @@ async def access_public_share_link(
     is_embed: bool = False,
     client_ip: str | None = None,
     referer_origin: str | None = None,
+    request_origin: str | None = None,
+    request_self_origin: str | None = None,
     box: SecretBox,
     settings: Settings,
     clock: UtcClock = utc_now,
@@ -1685,7 +1690,19 @@ async def access_public_share_link(
     now = read_clock(clock)
     clean_tenant_code = tenant_code.strip().lower() if isinstance(tenant_code, str) else ""
     client_ip_hash = compute_client_ip_hash(client_ip, settings=settings, box=box)
-    normalized_origin = dto.normalize_request_origin(referer_origin)
+    normalized_request_origin = dto.normalize_request_origin(request_origin)
+    normalized_referer = dto.normalize_request_origin(referer_origin)
+    normalized_self_origin = dto.normalize_request_origin(request_self_origin)
+    # 严禁将查看器自身的同源 Referer 误判为外部父站来源
+    normalized_origin = (
+        normalized_request_origin
+        if (normalized_request_origin is not None and normalized_request_origin != normalized_self_origin)
+        else (
+            normalized_referer
+            if (normalized_referer is not None and normalized_referer != normalized_self_origin)
+            else None
+        )
+    )
 
     _check_public_share_rate_limit(
         tenant_code=clean_tenant_code or "_",
@@ -1866,7 +1883,14 @@ async def access_public_share_link(
                         code=ErrorCode.PERMISSION_DENIED,
                         message="分享链接嵌入白名单配置无效",
                     )
-            if is_embed and normalized_origin is not None and normalized_origin not in validated_ancestors:
+            # 仅对显式跨站 Origin 请求头执行嵌入白名单核查；严禁用查看器自身的同源 Referer 推断父站
+            # 真实浏览器父站 iframe 嵌入授权由 /share/{tenant}/{token} HTML 导航响应的动态 CSP frame-ancestors 执行
+            if (
+                is_embed
+                and normalized_request_origin is not None
+                and normalized_request_origin != normalized_self_origin
+                and normalized_request_origin not in validated_ancestors
+            ):
                 await _deny_and_raise(
                     reason="embed_origin_not_allowed",
                     code=ErrorCode.PERMISSION_DENIED,
@@ -1892,11 +1916,23 @@ async def access_public_share_link(
                     message="分享链接对应的内容授权已失效，无法继续访问",
                 )
 
-            # 3.5 在只读一致性快照中复核目标与上游 read ∩ run ∩ export 授权，并构造只读成果
+            # 3.5 在只读一致性快照中复核创建者分享管理/查看权与目标/上游 read ∩ run ∩ export 授权，并构造只读成果
             if db.in_transaction():
                 await db.rollback()
             await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             creator_ctx = await align_read_grants_to_snapshot(creator_ctx, db, platform_session=platform_session)
+            if not has_permission(creator_ctx, ANALYSIS_CANVAS_MANAGE):
+                await _deny_and_raise(
+                    reason="canvas_manage_revoked",
+                    code=ErrorCode.PERMISSION_DENIED,
+                    message="分享链接对应的创建者分享管理权限已失效，无法继续访问",
+                )
+            if not has_permission(creator_ctx, ANALYSIS_CANVAS_READ):
+                await _deny_and_raise(
+                    reason="canvas_read_revoked",
+                    code=ErrorCode.PERMISSION_DENIED,
+                    message="分享链接对应的创建者查看权限已失效，无法继续访问",
+                )
 
             report_content_json: dict[str, Any] | None = None
             report_blocks: list[dto.PublicShareReportBlock] = []
@@ -2072,11 +2108,206 @@ async def access_public_share_link(
         raise
 
 
+async def evaluate_public_share_embed_policy(
+    platform_session: AsyncSession,
+    tenant_code: str | None,
+    raw_token: str | None,
+    *,
+    is_embed: bool,
+    client_ip: str | None,
+    parent_referer: str | None = None,
+    request_self_origin: str | None = None,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock = utc_now,
+    engine_pool: TenantEnginePool | None = None,
+) -> dict[str, str]:
+    """供 Nginx auth_request 实时评估公开分享页 HTML 导航响应的受控 iframe 嵌入策略（严格 fail-closed）。
+
+    - 绝不递增 view_count，绝不执行仪表盘查询，绝不返回业务数据；
+    - 任意异常、非嵌入模式、开关关闭、链接失效、创建者失权或非法父站 Referer 一律返回 `'none'` + `DENY`；
+    - 仅全部条件满足时返回经归一化校验的 HTTPS `X-Share-Frame-Ancestors` 与 `X-Share-Frame-Options: ALLOW_CSP_ONLY`。
+    """
+    deny_headers: dict[str, str] = {
+        "X-Share-Frame-Ancestors": "'none'",
+        "X-Share-Frame-Options": "DENY",
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if not is_embed:
+        return deny_headers
+
+    clean_tenant_code = tenant_code.strip().lower() if isinstance(tenant_code, str) else ""
+    if (
+        not clean_tenant_code
+        or len(clean_tenant_code) > 32
+        or not isinstance(raw_token, str)
+        or not raw_token
+        or len(raw_token) > 256
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in raw_token)
+    ):
+        return deny_headers
+
+    now = read_clock(clock)
+    client_ip_hash = compute_client_ip_hash(client_ip, settings=settings, box=box)
+    try:
+        _check_public_share_rate_limit(
+            tenant_code=f"embed-policy:{clean_tenant_code}",
+            client_ip_hash=client_ip_hash,
+            now=now,
+            headers=deny_headers,
+        )
+    except AppError:
+        return deny_headers
+
+    token_hash = _hash_share_token(raw_token)
+    try:
+        tenant_row = (
+            await platform_session.execute(
+                sa.select(Tenant, PlatformPlan)
+                .outerjoin(PlatformPlan, PlatformPlan.id == Tenant.plan_id)
+                .where(Tenant.code == clean_tenant_code)
+                .execution_options(populate_existing=True)
+            )
+        ).one_or_none()
+        if tenant_row is None:
+            return deny_headers
+        tenant, plan = tenant_row
+
+        decision = evaluate_tenant_access(
+            exists=True,
+            lifecycle_status=tenant.lifecycle_status,
+            schema_revision=tenant.schema_revision,
+            expected_schema_head=get_tenant_schema_head(),
+            expires_at=tenant.expires_at,
+            now=now,
+        )
+        if not decision.allowed or plan is None:
+            return deny_headers
+
+        tenant_id = tenant.id
+        tenant_code_val = tenant.code
+        tenant_name_val = tenant.name
+        plan_permissions = frozenset(plan.permission_codes or ())
+
+        async with open_tenant_session(
+            tenant_id,
+            platform_session=platform_session,
+            engine_pool=engine_pool,
+            now=now,
+        ) as db:
+            allowed_modes, _max_ttl_days = await read_tenant_external_sharing_policy(
+                tenant_id,
+                platform_session=platform_session,
+                tenant_session=db,
+            )
+            if "link" not in allowed_modes or "embed" not in allowed_modes:
+                return deny_headers
+
+            share_link = await db.scalar(sa.select(AnalysisShareLink).where(AnalysisShareLink.token_hash == token_hash))
+            if (
+                share_link is None
+                or not share_link.allow_embed
+                or share_link.revoked_at is not None
+                or share_link.expires_at <= now
+                or (share_link.max_views is not None and share_link.view_count >= share_link.max_views)
+            ):
+                return deny_headers
+
+            try:
+                validated_ancestors = dto.normalize_frame_ancestors(
+                    allow_embed=True,
+                    origins=list(share_link.frame_ancestors or []),
+                )
+            except ValueError:
+                return deny_headers
+            if not validated_ancestors:
+                return deny_headers
+
+            normalized_parent = dto.normalize_request_origin(parent_referer)
+            normalized_self = dto.normalize_request_origin(request_self_origin)
+            if (
+                normalized_parent is not None
+                and normalized_parent != normalized_self
+                and normalized_parent not in validated_ancestors
+            ):
+                return deny_headers
+
+            creator_ctx, _denied_reason = await _build_live_creator_context(
+                db,
+                platform_session,
+                tenant_id=tenant_id,
+                tenant_code=tenant_code_val,
+                tenant_name=tenant_name_val,
+                plan_permissions=plan_permissions,
+                creator_account_id=share_link.creator_account_id,
+                creator_employee_id=share_link.creator_employee_id,
+                now=now,
+            )
+            if creator_ctx is None:
+                return deny_headers
+
+            link_target_kind = AnalysisShareTargetKind(share_link.target_kind)
+            link_target_id = share_link.target_id
+            link_target_version = share_link.target_version
+
+            if db.in_transaction():
+                await db.rollback()
+            await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            creator_ctx = await align_read_grants_to_snapshot(creator_ctx, db, platform_session=platform_session)
+            if not has_permission(creator_ctx, ANALYSIS_CANVAS_MANAGE) or not has_permission(
+                creator_ctx, ANALYSIS_CANVAS_READ
+            ):
+                return deny_headers
+
+            # 校验目标对象仍存在且创建者仍具备只读访问权（独立报告已由上方 ANALYSIS_CANVAS_MANAGE 校验覆盖）
+            if link_target_kind is AnalysisShareTargetKind.REPORT_SNAPSHOT:
+                report = await db.get(AnalysisReport, link_target_id)
+                if report is None:
+                    return deny_headers
+                if (
+                    report.project_id is not None
+                    and not (await evaluate_project_access(db, ctx=creator_ctx, project_id=report.project_id)).can_read
+                ):
+                    return deny_headers
+                snap_exists = await db.scalar(
+                    sa.select(AnalysisReportSnapshot.id).where(
+                        AnalysisReportSnapshot.report_id == link_target_id,
+                        AnalysisReportSnapshot.publish_version == link_target_version,
+                    )
+                )
+                if snap_exists is None:
+                    return deny_headers
+            else:
+                dashboard = await db.get(AnalysisDashboard, link_target_id)
+                if dashboard is None:
+                    return deny_headers
+                can_read, _ = await dashboards_service._evaluate_dashboard_access(creator_ctx, db, dashboard)
+                if not can_read:
+                    return deny_headers
+
+            return {
+                "X-Share-Frame-Ancestors": " ".join(validated_ancestors),
+                "X-Share-Frame-Options": "ALLOW_CSP_ONLY",
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+            }
+    except Exception as exc:
+        logger.warning(
+            "公开外链嵌入策略评估异常，已按 fail-closed 降级拒嵌",
+            extra={"error_type": type(exc).__name__},
+        )
+        return deny_headers
+
+
 __all__ = [
     "access_public_share_link",
     "build_public_share_security_headers",
     "compute_client_ip_hash",
     "create_share_link",
+    "evaluate_public_share_embed_policy",
     "list_share_link_access_logs",
     "list_share_links",
     "read_tenant_external_sharing_policy",

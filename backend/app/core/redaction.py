@@ -33,6 +33,7 @@ SENSITIVE_KEY_DENYLIST: Final[frozenset[str]] = frozenset(
         "temporary_password",
         "token",
         "share_token",
+        "x_share_token",
         "access_token",
         "refresh_token",
         "id_token",
@@ -68,6 +69,7 @@ SENSITIVE_QUERY_KEYS: Final[frozenset[str]] = frozenset(
     {
         "token",
         "share_token",
+        "x_share_token",
         "access_token",
         "refresh_token",
         "password",

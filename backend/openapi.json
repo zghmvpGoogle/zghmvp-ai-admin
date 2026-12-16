@@ -40709,6 +40709,31 @@
         "x-permission": "analysis:canvas:read"
       }
     },
+    "/api/v1/public/analysis-shares/embed-policy": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "供边缘反代 auth_request 实时评估外链 HTML 导航页受控 iframe 嵌入头策略（无业务数据、fail-closed）",
+        "operationId": "getPublicAnalysisShareEmbedPolicy",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "public"
+      }
+    },
     "/api/v1/public/analysis-shares/{tenant_code}/{token}": {
       "get": {
         "tags": [

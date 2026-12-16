@@ -43,9 +43,16 @@ from tests.fixtures.permission_matrix_sample import (
 OPENAPI_PATH = BACKEND_DIR / "openapi.json"
 _PATH_PARAM_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
-# v1/v3 签定公开路由精确白名单（#132 + Q47 签定公开外链路由锁定，不得放宽）
+# v1/v3 签定公开路由精确白名单（#132 + Q47 签定公开外链与受控嵌入策略路由锁定，不得放宽）
 SIGNED_PUBLIC_OPERATIONS = frozenset(
-    {"login", "refreshSession", "getHealth", "getHealthReady", "getPublicAnalysisShare"}
+    {
+        "login",
+        "refreshSession",
+        "getHealth",
+        "getHealthReady",
+        "getPublicAnalysisShare",
+        "getPublicAnalysisShareEmbedPolicy",
+    }
 )
 
 # 租户配置类固定键参数（按租户会话隔离而非对象 UUID）
