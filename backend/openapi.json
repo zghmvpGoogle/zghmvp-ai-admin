@@ -38836,6 +38836,9 @@
                           "actual_cost_cny": null,
                           "tokens_is_estimated": true,
                           "nodes_executed": false,
+                          "execution_status": null,
+                          "execution_run_id": null,
+                          "execution_summary": null,
                           "decision_source": "model",
                           "model_id": "00000000-0000-0000-0000-000000000050",
                           "model_name": "deepseek-chat",
@@ -38959,6 +38962,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39083,6 +39089,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39217,6 +39226,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39341,6 +39353,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39465,6 +39480,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39589,6 +39607,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39713,6 +39734,9 @@
                       "actual_cost_cny": null,
                       "tokens_is_estimated": true,
                       "nodes_executed": false,
+                      "execution_status": null,
+                      "execution_run_id": null,
+                      "execution_summary": null,
                       "decision_source": "model",
                       "model_id": "00000000-0000-0000-0000-000000000050",
                       "model_name": "deepseek-chat",
@@ -39864,6 +39888,9 @@
                         "actual_cost_cny": null,
                         "tokens_is_estimated": true,
                         "nodes_executed": false,
+                        "execution_status": null,
+                        "execution_run_id": null,
+                        "execution_summary": null,
                         "decision_source": "model",
                         "model_id": "00000000-0000-0000-0000-000000000050",
                         "model_name": "deepseek-chat",
@@ -51337,6 +51364,20 @@
             "title": "Execution Verified",
             "description": "是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding",
             "default": false
+          },
+          "scope_summary": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 240,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Summary",
+            "description": "已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）"
           }
         },
         "additionalProperties": false,
@@ -51443,6 +51484,52 @@
             "title": "Nodes Executed",
             "description": "该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）",
             "default": false
+          },
+          "execution_status": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "executed",
+                  "plan_only_unexecuted",
+                  "skipped_temp_excel_no_runtime_input",
+                  "skipped_no_execute_permission",
+                  "skipped_unconfirmed_code",
+                  "cancelled",
+                  "failed"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Status",
+            "description": "该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）"
+          },
+          "execution_run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Run Id",
+            "description": "该步骤触发隔离分析引擎时的运行编号（未执行时为空）"
+          },
+          "execution_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Execution Summary",
+            "description": "隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）"
           },
           "decision_source": {
             "anyOf": [

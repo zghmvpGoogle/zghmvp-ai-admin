@@ -201,6 +201,7 @@ export * from './autonomousFindingItemCategory';
 export * from './autonomousFindingItemConfidence';
 export * from './autonomousStepItem';
 export * from './autonomousStepItemEvidenceJson';
+export * from './autonomousStepItemExecutionStatus';
 export * from './autonomousStepItemPlanAfterJson';
 export * from './autonomousStepItemPlanBeforeJson';
 export * from './autonomousStepItemStatus';

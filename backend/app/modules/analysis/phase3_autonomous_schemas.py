@@ -31,6 +31,15 @@ AutonomousTaskStatus = Literal[
     "failed",
 ]
 AutonomousStepStatus = Literal["completed", "undone", "blocked", "failed"]
+AutonomousStepExecutionStatus = Literal[
+    "executed",
+    "plan_only_unexecuted",
+    "skipped_temp_excel_no_runtime_input",
+    "skipped_no_execute_permission",
+    "skipped_unconfirmed_code",
+    "cancelled",
+    "failed",
+]
 AutonomousActionKind = Literal[
     "profile_schema",
     "add_filter",
@@ -68,6 +77,10 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
             "严禁标记为 statistical_finding"
         ),
     )
+    scope_summary: Annotated[str, Field(min_length=1, max_length=240)] | None = Field(
+        default=None,
+        description="已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）",
+    )
 
     @field_validator("title", "detail", mode="before")
     @classmethod
@@ -76,7 +89,7 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
             return value.strip()
         return value
 
-    @field_validator("evidence_node_id", mode="before")
+    @field_validator("evidence_node_id", "scope_summary", mode="before")
     @classmethod
     def _strip_optional_node_id(cls, value: object) -> object:
         if isinstance(value, str):
@@ -86,8 +99,11 @@ class AutonomousFindingItem(_StrictAutonomousSchema):
 
     @model_validator(mode="after")
     def _validate_statistical_finding_requires_execution(self) -> Self:
-        if self.category == "statistical_finding" and not self.execution_verified:
-            raise ValueError("尚未执行验证的工作副本节点或规划步骤不得标记为统计发现（statistical_finding）")
+        if self.category == "statistical_finding":
+            if not self.execution_verified:
+                raise ValueError("尚未执行验证的工作副本节点或规划步骤不得标记为统计发现（statistical_finding）")
+            if not self.evidence_node_id:
+                raise ValueError("统计发现（statistical_finding）必须关联具体已执行节点标识（evidence_node_id）")
         return self
 
 
@@ -216,6 +232,20 @@ class AutonomousStepItem(_StrictAutonomousSchema):
     nodes_executed: bool = Field(
         default=False,
         description="该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）",
+    )
+    execution_status: AutonomousStepExecutionStatus | None = Field(
+        default=None,
+        description=(
+            "该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）"
+        ),
+    )
+    execution_run_id: UUID | None = Field(
+        default=None,
+        description="该步骤触发隔离分析引擎时的运行编号（未执行时为空）",
+    )
+    execution_summary: str | None = Field(
+        default=None,
+        description="隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）",
     )
     decision_source: AutonomousDecisionSource | None = Field(
         default=None,
@@ -347,6 +377,7 @@ __all__ = [
     "AutonomousBudgetSummaryResponse",
     "AutonomousDecisionSource",
     "AutonomousFindingItem",
+    "AutonomousStepExecutionStatus",
     "AutonomousStepItem",
     "AutonomousStepStatus",
     "AutonomousTaskItem",

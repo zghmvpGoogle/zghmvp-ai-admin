@@ -19,11 +19,13 @@
 from __future__ import annotations
 
 import copy
+import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -39,7 +41,9 @@ from app.ai.autonomous import (
     AutonomousDecisionTurn,
     AutonomousEncodedContext,
     AutonomousEncodedEdge,
+    AutonomousEncodedExecutionEvidence,
     AutonomousEncodedFilterHint,
+    AutonomousEncodedGroupMetric,
     AutonomousEncodedNode,
     AutonomousEncodedSource,
     AutonomousEncodedStep,
@@ -56,14 +60,24 @@ from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_dataset_access, evaluate_project_access
 from app.auth.authorization import align_read_grants_to_snapshot, refresh_tenant_grants
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
-from app.auth.permissions import AI_ASSISTANT_USE, ANALYSIS_CANVAS_MANAGE, ANALYSIS_CANVAS_READ
+from app.auth.permissions import (
+    AI_ASSISTANT_USE,
+    ANALYSIS_CANVAS_EXECUTE,
+    ANALYSIS_CANVAS_MANAGE,
+    ANALYSIS_CANVAS_READ,
+)
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     ANALYSIS_AUTONOMOUS_MAX_STEPS_KEY,
     ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY,
     ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY,
 )
-from app.core.config_store import ConfigStoreNotReady, ensure_tenant_config_loaded, get_tenant_config_value
+from app.core.config_store import (
+    ConfigStoreNotReady,
+    ensure_tenant_config_loaded,
+    get_active_config_store,
+    get_tenant_config_value,
+)
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
@@ -81,12 +95,28 @@ from app.db.tenant.analysis import (
     AnalysisDraft,
     DatasetModelAccessLevel,
 )
+from app.db.tenant.departments import Department
+from app.db.tenant.employees import Employee
+from app.engine.analytics.execution import Execution
+from app.engine.analytics.graph import PlanGraph, _subflow_has_code_node
 from app.engine.analytics.ml_ops import TsForecastNode
-from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode
+from app.engine.analytics.nodes import (
+    DatasetNode,
+    ExcelNode,
+    FilterNode,
+    OrgMatchNode,
+    PythonNode,
+    SqlNode,
+    StandardizeNode,
+    SubflowNode,
+)
 from app.engine.analytics.plan import Parameter, Plan
 from app.engine.analytics.processing import DeduplicateNode
+from app.engine.analytics.sandbox import Limits
 from app.modules.analysis import phase3_autonomous_schemas as p3
+from app.modules.analysis import runs, scope_verify
 from app.modules.analysis import schemas as dto
+from app.modules.analysis.cache_service import compute_scope_signature_sha256
 from app.modules.analysis.model_access import (
     ModelAccessCandidate,
     SourceAccessInput,
@@ -98,14 +128,22 @@ from app.modules.analysis.model_access import (
     read_tenant_allowed_model_access_levels,
     select_qualified_model_candidate,
 )
+from app.modules.analysis.node_evidence import EvidenceContext
+from app.modules.analysis.org_match_service import capture_org_match_scope_flags, load_org_match_lookups
 from app.modules.analysis.validation import (
     all_columns_for_definition,
+    analysis_limits,
     authorized_dependencies,
+    authorized_sources,
     canvas_access,
+    collect_source_refs,
     dataset_versions,
     draft_owner,
+    evaluate,
+    has_permission,
     require_permission,
     stored_plan,
+    verify_standardize_rule_bindings,
     visible_fields_for_definition,
 )
 from app.tenancy import TenantEnginePool, open_tenant_session
@@ -113,6 +151,21 @@ from app.tenancy import TenantEnginePool, open_tenant_session
 # 执行前最小必要预检令牌阈值（避免已耗尽或明显不足的预算发出无效外发；执行后按网关实测 Token 严格累计结算）
 _MIN_STEP_PREFLIGHT_TOKENS: Final[int] = 250
 _COST_CNY_QUANT: Final[Decimal] = Decimal("0.000001")
+_MAX_EXECUTION_EVIDENCE_STEPS: Final[int] = 4
+_MAX_EXECUTION_EVIDENCE_GROUPS: Final[int] = 20
+_AUTONOMOUS_EVIDENCE_TTL: Final[timedelta] = timedelta(minutes=5)
+_REDACTED_EXECUTION_NOTICE: Final[str] = "历史实测结果已因当前数据授权或保护策略变更失效并隐藏"
+_VALID_EXECUTION_STATUSES: Final[frozenset[str]] = frozenset(
+    {
+        "executed",
+        "plan_only_unexecuted",
+        "skipped_temp_excel_no_runtime_input",
+        "skipped_no_execute_permission",
+        "skipped_unconfirmed_code",
+        "cancelled",
+        "failed",
+    }
+)
 
 _CANVAS_UNAVAILABLE_MESSAGE: Final[str] = "画布不可用"
 _TASK_NOT_FOUND_MESSAGE: Final[str] = "自主探索任务不存在"
@@ -157,6 +210,10 @@ class _AutonomousCanvasContext:
     used_model_name: str | None = None
     model_denied_reason: str | None = None
     model_denied_message: str | None = None
+    canvas_version: int = 1
+    auth_scope_sha256: str | None = None
+    evidence_freshness_sha256: str | None = None
+    can_reuse_execution_evidence: bool = False
 
 
 def _require_autonomous_employee(ctx: TenantContext) -> tuple[UUID, UUID]:
@@ -287,13 +344,263 @@ async def _resolve_sources_model_access(
     )
 
 
+async def _compute_autonomous_evidence_freshness(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    canvas_id: UUID,
+    canvas_version: int,
+    project_id: UUID | None,
+    plan: Plan,
+    limits: Limits,
+) -> tuple[str, str, bool]:
+    """计算自主探索隔离执行结果的实时授权范围指纹（auth_scope_sha256）与完整新鲜度指纹（freshness_sha256）。
+
+    - auth_scope_sha256 绑定：租户、账号、员工、项目角色与 run 权限、画布执行权、策略版本、逐域权限/字段级、
+      小样本阈值、配置版本、租户模型档位、全部依赖数据集实时 run 行/列范围（含派生上游血缘递归复核）与组织匹配范围；
+      任何授权收窄/字段隐藏脱敏/撤权/阈值变化均会改变该签名并立即阻断跨步复用与历史实测数值回读。
+    - freshness_sha256 在 auth_scope_sha256 基础上叠加画布版本、数据集版本、文件输入版本与活跃批次 SHA-256、
+      派生快照版本、外部绑定、内置员工/部门水位及标准化规则版本；任一数据或版本变更即令前步中间结果失效。
+    """
+    has_canvas_execute = has_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+    if project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
+        project_can_run = bool(proj.can_read and proj.can_run)
+        project_role = proj.role.value if proj.role is not None else None
+        project_archived = bool(proj.archived)
+    else:
+        project_can_run = True
+        project_role = None
+        project_archived = False
+
+    grants = ctx.grants.raw
+    domains = [(str(d), grants.domain_grant(d)) for d in sorted(grants.domain_ids, key=str)]
+    domains.append(("self", grants.self_grant))
+    domain_scope = [[key, sorted(g.permissions), sorted(g.field_levels.items())] for key, g in domains]
+
+    config = get_active_config_store()
+    config_versions = [config.platform_version, config.tenant_version(ctx.tenant_id)]
+    tenant_model_levels = sorted(lvl.value for lvl in read_tenant_allowed_model_access_levels(ctx.tenant_id))
+
+    all_sources_runnable = has_canvas_execute and project_can_run
+    auth_datasets: list[dict[str, Any]] = []
+    version_datasets: list[dict[str, Any]] = []
+    builtin_watermarks: dict[str, list[Any]] = {}
+
+    for ds_id in sorted(plan.dataset_ids):
+        ds_row = await db.get(AnalysisDataset, ds_id)
+        if ds_row is None:
+            all_sources_runnable = False
+            auth_datasets.append({"dataset_id": str(ds_id), "runnable": False, "denied_reason": "dataset_missing"})
+            continue
+        eval_src, denied_reason = await scope_verify._evaluate_source_for_export(
+            ctx,
+            db,
+            ds_row,
+            project_id=project_id,
+            require_export_operation=False,
+        )
+        if eval_src is None:
+            all_sources_runnable = False
+            auth_datasets.append(
+                {
+                    "dataset_id": str(ds_id),
+                    "runnable": False,
+                    "denied_reason": denied_reason or "run_denied",
+                }
+            )
+            continue
+
+        auth_datasets.append(
+            {
+                "dataset_id": str(ds_id),
+                "runnable": True,
+                "kind": eval_src.definition.kind,
+                "row_scope_signature": eval_src.row_scope_signature,
+                "field_levels": {col: lvl.value for col, lvl in sorted(eval_src.field_levels.items())},
+                "model_access_level": eval_src.policy_access.model_access_level.value,
+                "allowed_operations": sorted(eval_src.policy_access.allowed_operations),
+            }
+        )
+
+        kind = eval_src.definition.kind
+        watermark: list[Any] | None = None
+        if kind == "employees":
+            if "employees" not in builtin_watermarks:
+                emp_cnt, emp_max_upd = (
+                    await db.execute(sa.select(sa.func.count(Employee.id), sa.func.max(Employee.updated_at)))
+                ).one()
+                builtin_watermarks["employees"] = [
+                    int(emp_cnt or 0),
+                    emp_max_upd.isoformat() if emp_max_upd is not None else None,
+                ]
+            watermark = builtin_watermarks["employees"]
+        elif kind == "departments":
+            if "departments" not in builtin_watermarks:
+                dept_cnt, dept_max_upd = (
+                    await db.execute(sa.select(sa.func.count(Department.id), sa.func.max(Department.updated_at)))
+                ).one()
+                builtin_watermarks["departments"] = [
+                    int(dept_cnt or 0),
+                    dept_max_upd.isoformat() if dept_max_upd is not None else None,
+                ]
+            watermark = builtin_watermarks["departments"]
+
+        ext = eval_src.definition.external
+        version_datasets.append(
+            {
+                "dataset_id": str(ds_id),
+                "dataset_version": int(eval_src.dataset_version),
+                "file_input_version": (
+                    int(eval_src.definition.file.input_version) if eval_src.definition.file is not None else None
+                ),
+                "active_batch_sha256s": list(eval_src.active_batch_sha256s),
+                "derived_snapshot_version": (
+                    int(eval_src.definition.derived.snapshot_version)
+                    if eval_src.definition.derived is not None
+                    else None
+                ),
+                "external_binding": (
+                    [str(ext.source_id), ext.table, bool(ext.person_related), sorted(ext.columns.items())]
+                    if ext is not None
+                    else None
+                ),
+                "builtin_watermark": watermark,
+            }
+        )
+
+    org_nodes = [n for n in plan.nodes if isinstance(n, OrgMatchNode)]
+    org_match_scope: dict[str, Any]
+    if org_nodes:
+        needs_emp = any(n.config.mode == "employee_no" for n in org_nodes)
+        needs_dept = any(n.config.mode != "employee_no" or n.config.include_primary_department for n in org_nodes)
+        org_match_scope = await capture_org_match_scope_flags(
+            ctx,
+            db,
+            needs_employee=needs_emp,
+            needs_department=needs_dept,
+            execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+        )
+    else:
+        org_match_scope = {"has_org_match": False}
+
+    standardize_rules = sorted(
+        (str(n.config.rule_set_id), int(n.config.rule_version))
+        for n in plan.nodes
+        if isinstance(n, StandardizeNode) and n.config.rule_set_id is not None and n.config.rule_version is not None
+    )
+
+    auth_scope_sha256 = compute_scope_signature_sha256(
+        {
+            "schema_version": 1,
+            "tenant_id": str(ctx.tenant_id),
+            "account_id": str(ctx.require_human_account_id()),
+            "employee_id": str(ctx.employee_id),
+            "canvas_id": str(canvas_id),
+            "project_id": str(project_id) if project_id is not None else None,
+            "project_role": project_role,
+            "project_archived": project_archived,
+            "project_can_run": project_can_run,
+            "has_canvas_execute": has_canvas_execute,
+            "auth_policy_revision": ctx.grants.policy_version,
+            "plan_permissions": sorted(ctx.plan_permissions),
+            "domain_scope": domain_scope,
+            "threshold": int(limits.threshold),
+            "config_versions": config_versions,
+            "tenant_model_levels": tenant_model_levels,
+            "datasets": auth_datasets,
+            "org_match_scope": org_match_scope,
+        }
+    )
+    freshness_sha256 = compute_scope_signature_sha256(
+        {
+            "schema_version": 1,
+            "auth_scope_sha256": auth_scope_sha256,
+            "canvas_version": int(canvas_version),
+            "datasets": version_datasets,
+            "standardize_rules": standardize_rules,
+        }
+    )
+    return auth_scope_sha256, freshness_sha256, all_sources_runnable
+
+
+def _parse_iso_datetime(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.strip())
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
+
+
+def _filter_fresh_executed_steps(
+    completed_steps: Sequence[AnalysisAutonomousStep],
+    *,
+    expected_freshness_sha256: str | None,
+    allow_reuse: bool,
+    now: datetime,
+) -> tuple[list[AnalysisAutonomousStep], tuple[int, ...]]:
+    """按实时授权范围、数据集版本指纹与 5 分钟 TTL 严格过滤可复用的前步实测结果（任何变化均 Fail-Closed 失效）。"""
+    fresh: list[AnalysisAutonomousStep] = []
+    stale_step_nos: list[int] = []
+    for step in completed_steps:
+        ev = step.evidence_json if isinstance(step.evidence_json, dict) else None
+        if not ev or not bool(ev.get("nodes_executed", False)):
+            continue
+        ex = ev.get("execution_summary")
+        if not isinstance(ex, dict):
+            stale_step_nos.append(int(step.step_no))
+            continue
+        stored_freshness = ex.get("freshness_sha256")
+        expires_at = _parse_iso_datetime(ex.get("freshness_expires_at"))
+        is_fresh = (
+            allow_reuse
+            and bool(expected_freshness_sha256)
+            and isinstance(stored_freshness, str)
+            and stored_freshness == expected_freshness_sha256
+            and expires_at is not None
+            and now <= expires_at
+        )
+        if is_fresh:
+            fresh.append(step)
+        else:
+            stale_step_nos.append(int(step.step_no))
+    return fresh, tuple(stale_step_nos)
+
+
+def _assert_task_canvas_version_current(
+    *,
+    live_canvas_version: int,
+    base_canvas_version: int,
+) -> None:
+    """强制校验正式画布版本与自主探索任务基线版本一致，防止过期工作副本跨来源继续推进。"""
+    if live_canvas_version != base_canvas_version:
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            (
+                f"正式画布已更新至第 {live_canvas_version} 版"
+                f"（本探索任务基于第 {base_canvas_version} 版创建），"
+                "已阻止基于过期画布版本继续推进，请基于最新画布重新探索"
+            ),
+            detail={
+                "reason": "autonomous_canvas_version_stale",
+                "base_canvas_version": base_canvas_version,
+                "current_canvas_version": live_canvas_version,
+            },
+        )
+
+
 async def _load_autonomous_canvas_context(
     ctx: TenantContext,
     db: AsyncSession,
     platform: AsyncSession,
     canvas_id: UUID,
+    *,
+    protected_summary_available: bool = False,
+    working_plan_json: dict[str, Any] | None = None,
 ) -> _AutonomousCanvasContext:
-    """实时核对画布读权、项目成员角色、依赖数据集授权与四档模型访问交集上限；越权或非成员返回 404。"""
+    """实时核对画布读权、项目成员角色、实际工作副本与画布依赖数据集授权及四档上限；越权或非成员返回 404。"""
     require_permission(ctx, ANALYSIS_CANVAS_READ)
     row = await db.get(AnalysisCanvas, canvas_id)
     if row is None:
@@ -313,7 +620,17 @@ async def _load_autonomous_canvas_context(
             raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
         project_archived = proj.archived
 
-    plan = stored_plan(row)
+    canvas_plan = stored_plan(row)
+    if working_plan_json is not None:
+        effective_plan = Plan.model_validate(working_plan_json)
+        extra_working_ds_ids = effective_plan.dataset_ids - row.dataset_ids
+        if (
+            extra_working_ds_ids
+            and await authorized_dependencies(ctx, db, extra_working_ds_ids, project_id=row.project_id) is None
+        ):
+            raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
+    else:
+        effective_plan = canvas_plan
 
     source_access_inputs: list[SourceAccessInput] = []
     source_nodes: list[_AutonomousSourceSpec] = []
@@ -323,11 +640,13 @@ async def _load_autonomous_canvas_context(
     seen_measures: set[str] = set()
     any_person_related = False
     primary_source_node_id: str | None = None
+    seen_dataset_ids: set[UUID] = set()
 
-    for node in plan.nodes:
+    for node in effective_plan.nodes:
         if isinstance(node, DatasetNode):
             if primary_source_node_id is None:
                 primary_source_node_id = node.id
+            seen_dataset_ids.add(node.config.dataset_id)
             ds_row = await db.get(AnalysisDataset, node.config.dataset_id)
             if ds_row is None:
                 raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
@@ -382,7 +701,7 @@ async def _load_autonomous_canvas_context(
                     has_explicit_policy=not policy_access.uses_legacy_object_grants,
                     uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
                     person_related=is_person,
-                    protected_summary_available=False,
+                    protected_summary_available=protected_summary_available,
                     has_masked_or_hidden_columns=bool(
                         policy_access.masked_columns
                         or policy_access.hidden_columns
@@ -428,15 +747,64 @@ async def _load_autonomous_canvas_context(
                 )
             )
 
+    # 若工作副本与正式画布存在不同数据集，模型外发档位上限额外对正式画布数据集取交集（Fail-Closed）
+    ceiling_inputs = list(source_access_inputs)
+    if working_plan_json is not None:
+        for extra_ds_id in sorted(canvas_plan.dataset_ids - seen_dataset_ids):
+            extra_row = await db.get(AnalysisDataset, extra_ds_id)
+            if extra_row is None:
+                raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
+            extra_def = dto.DatasetDefinition.model_validate(extra_row.definition)
+            extra_pa = await evaluate_dataset_access(
+                db,
+                ctx=ctx,
+                dataset=extra_row,
+                target_project_id=row.project_id,
+                required_operation="read",
+                all_columns=all_columns_for_definition(extra_def),
+            )
+            if not extra_pa.allowed:
+                raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
+            extra_person = (
+                bool(extra_def.external.person_related) if extra_def.external else extra_def.kind == "employees"
+            )
+            ceiling_inputs.append(
+                SourceAccessInput(
+                    source_id=f"dataset:{extra_row.id}",
+                    source_kind=extra_def.kind,
+                    policy_model_access_level=extra_pa.model_access_level,
+                    has_explicit_policy=not extra_pa.uses_legacy_object_grants,
+                    uses_legacy_object_grants=extra_pa.uses_legacy_object_grants,
+                    person_related=extra_person,
+                    protected_summary_available=protected_summary_available,
+                    has_masked_or_hidden_columns=bool(
+                        extra_pa.masked_columns or extra_pa.hidden_columns or extra_pa.partially_hidden_columns
+                    ),
+                )
+            )
+
     ceiling, used_model_id, used_model_name, denied_reason, denied_msg = await _resolve_sources_model_access(
         db,
         platform,
         tenant_id=ctx.tenant_id,
-        sources=source_access_inputs,
+        sources=ceiling_inputs,
+    )
+    (
+        auth_scope_sha256,
+        evidence_freshness_sha256,
+        can_reuse_execution_evidence,
+    ) = await _compute_autonomous_evidence_freshness(
+        ctx,
+        db,
+        canvas_id=row.id,
+        canvas_version=int(row.version),
+        project_id=row.project_id,
+        plan=effective_plan,
+        limits=analysis_limits(ctx),
     )
     return _AutonomousCanvasContext(
         canvas=row,
-        plan=plan,
+        plan=canvas_plan,
         can_edit_canvas=access.can_edit and not project_archived,
         project_archived=project_archived,
         source_node_id=primary_source_node_id,
@@ -446,11 +814,15 @@ async def _load_autonomous_canvas_context(
         person_related=any_person_related,
         source_count=len(source_access_inputs),
         model_access_level_ceiling=ceiling,
-        source_access_inputs=tuple(source_access_inputs),
+        source_access_inputs=tuple(ceiling_inputs),
         used_model_id=used_model_id,
         used_model_name=used_model_name,
         model_denied_reason=denied_reason,
         model_denied_message=denied_msg,
+        canvas_version=int(row.version),
+        auth_scope_sha256=auth_scope_sha256,
+        evidence_freshness_sha256=evidence_freshness_sha256,
+        can_reuse_execution_evidence=can_reuse_execution_evidence,
     )
 
 
@@ -518,9 +890,88 @@ def _format_cost_cny(amount: Decimal) -> str:
     return f"{max(Decimal('0'), amount).quantize(_COST_CNY_QUANT):.6f}"
 
 
-def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
-    evidence = row.evidence_json if isinstance(row.evidence_json, dict) else {}
+def _serialize_step(
+    row: AnalysisAutonomousStep,
+    *,
+    live_auth_scope_sha256: str | None = None,
+    allow_execution_read: bool = True,
+) -> tuple[p3.AutonomousStepItem, bool]:
+    evidence = copy.deepcopy(row.evidence_json) if isinstance(row.evidence_json, dict) else {}
     nodes_executed = bool(evidence.get("nodes_executed", False))
+    raw_exec_status = evidence.get("execution_status")
+    execution_status: p3.AutonomousStepExecutionStatus | None = (
+        cast(p3.AutonomousStepExecutionStatus, raw_exec_status)
+        if isinstance(raw_exec_status, str) and raw_exec_status in _VALID_EXECUTION_STATUSES
+        else ("executed" if nodes_executed else "plan_only_unexecuted")
+    )
+    execution_run_id = _parse_optional_uuid(evidence.get("execution_run_id"))
+    raw_exec_summary_obj = evidence.get("execution_summary")
+    summary_text_out = row.summary
+    auth_redacted = False
+
+    if live_auth_scope_sha256 is not None:
+        has_exec_summary = isinstance(raw_exec_summary_obj, dict) and bool(raw_exec_summary_obj)
+        stored_exec_auth_sig = (
+            raw_exec_summary_obj.get("auth_scope_sha256") if isinstance(raw_exec_summary_obj, dict) else None
+        )
+        exec_auth_mismatch = (nodes_executed or has_exec_summary) and (
+            not allow_execution_read
+            or not isinstance(stored_exec_auth_sig, str)
+            or stored_exec_auth_sig != live_auth_scope_sha256
+        )
+        consumed_ev = bool(evidence.get("consumed_execution_evidence", False)) or (
+            "consumed_evidence_auth_scope_sha256" in evidence
+        )
+        stored_consumed_sig = evidence.get("consumed_evidence_auth_scope_sha256")
+        consumed_auth_mismatch = consumed_ev and (
+            not allow_execution_read
+            or not isinstance(stored_consumed_sig, str)
+            or stored_consumed_sig != live_auth_scope_sha256
+        )
+        if exec_auth_mismatch or consumed_auth_mismatch:
+            auth_redacted = True
+            if exec_auth_mismatch:
+                nodes_executed = False
+                execution_status = (
+                    "skipped_no_execute_permission" if not allow_execution_read else "plan_only_unexecuted"
+                )
+                evidence["nodes_executed"] = False
+                evidence["execution_status"] = execution_status
+            if isinstance(raw_exec_summary_obj, dict):
+                evidence["execution_summary"] = {
+                    "run_id": str(execution_run_id) if execution_run_id else None,
+                    "target_node_id": raw_exec_summary_obj.get("target_node_id"),
+                    "redacted_reason": "authorization_scope_changed",
+                }
+                raw_exec_summary_obj = None
+            summary_text_out = f"步骤 {int(row.step_no)}（{row.action_kind}）：{_REDACTED_EXECUTION_NOTICE}"
+            # 同时隐藏可能经代号还原携带已撤权区域名或均值的决策理由、筛选字面量
+            # 与全部执行/模型生成发现（含 scope_summary 与行数）
+            evidence.pop("decision_rationale", None)
+            raw_bf = evidence.get("bound_filter")
+            if isinstance(raw_bf, dict):
+                evidence["bound_filter"] = {
+                    **{k: v for k, v in raw_bf.items() if k != "value"},
+                    "redacted_reason": "authorization_scope_changed",
+                }
+            evidence["step_findings"] = [
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title=f"步骤 {int(row.step_no)} 实测与推导内容已因授权变更隐藏",
+                    detail=_REDACTED_EXECUTION_NOTICE,
+                    evidence_node_id=None,
+                    confidence="high",
+                    execution_verified=False,
+                    scope_summary=None,
+                ).model_dump(mode="json")
+            ]
+
+    raw_exec_summary_text = raw_exec_summary_obj.get("summary_text") if isinstance(raw_exec_summary_obj, dict) else None
+    execution_summary = (
+        str(raw_exec_summary_text).strip()
+        if isinstance(raw_exec_summary_text, str) and raw_exec_summary_text.strip()
+        else None
+    )
     is_actual = evidence.get("tokens_accounting_mode") == "actual"
     tokens_is_estimated = not is_actual
     input_tokens = _parse_nonneg_int(evidence.get("gateway_input_tokens")) if is_actual else 0
@@ -547,28 +998,34 @@ def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
         str(raw_rationale).strip() if isinstance(raw_rationale, str) and raw_rationale.strip() else None
     )
     ai_run_id = _parse_optional_uuid(evidence.get("ai_run_id"))
-    return p3.AutonomousStepItem(
-        id=row.id,
-        task_id=row.task_id,
-        step_no=int(row.step_no),
-        action_kind=row.action_kind,
-        status=cast(p3.AutonomousStepStatus, row.status),
-        summary=row.summary,
-        plan_before_json=copy.deepcopy(row.plan_before_json),
-        plan_after_json=copy.deepcopy(row.plan_after_json),
-        evidence_json=copy.deepcopy(row.evidence_json),
-        tokens_used=int(row.tokens_used),
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        actual_cost_cny=actual_cost_cny,
-        tokens_is_estimated=tokens_is_estimated,
-        nodes_executed=nodes_executed,
-        decision_source=decision_source,
-        model_id=model_id,
-        model_name=model_name,
-        decision_rationale=decision_rationale,
-        ai_run_id=ai_run_id,
-        created_at=row.created_at,
+    return (
+        p3.AutonomousStepItem(
+            id=row.id,
+            task_id=row.task_id,
+            step_no=int(row.step_no),
+            action_kind=row.action_kind,
+            status=cast(p3.AutonomousStepStatus, row.status),
+            summary=summary_text_out,
+            plan_before_json=copy.deepcopy(row.plan_before_json),
+            plan_after_json=copy.deepcopy(row.plan_after_json),
+            evidence_json=evidence,
+            tokens_used=int(row.tokens_used),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            actual_cost_cny=actual_cost_cny,
+            tokens_is_estimated=tokens_is_estimated,
+            nodes_executed=nodes_executed,
+            execution_status=execution_status,
+            execution_run_id=execution_run_id,
+            execution_summary=execution_summary,
+            decision_source=decision_source,
+            model_id=model_id,
+            model_name=model_name,
+            decision_rationale=decision_rationale,
+            ai_run_id=ai_run_id,
+            created_at=row.created_at,
+        ),
+        auth_redacted,
     )
 
 
@@ -576,15 +1033,97 @@ def _parse_findings(raw_items: Sequence[dict[str, Any]]) -> list[p3.AutonomousFi
     return [p3.AutonomousFindingItem.model_validate(item) for item in raw_items]
 
 
+def _redact_plan_filter_literals(
+    plan_json: dict[str, Any],
+    redacted_node_ids: set[str],
+) -> dict[str, Any]:
+    """擦除工作副本/步骤快照中由已撤权消费步骤生成的筛选节点字面值（避免数值或 ASCII 筛选阈值泄露）。"""
+    cloned = copy.deepcopy(plan_json)
+    if not redacted_node_ids or not isinstance(cloned, dict):
+        return cloned
+    nodes = cloned.get("nodes")
+    if not isinstance(nodes, list):
+        return cloned
+    for node in nodes:
+        if not isinstance(node, dict) or node.get("type") != "filter":
+            continue
+        nid = node.get("id")
+        if not isinstance(nid, str) or nid not in redacted_node_ids:
+            continue
+        cfg = node.get("config")
+        if isinstance(cfg, dict) and "value" in cfg:
+            cfg.pop("value", None)
+            cfg["redacted_reason"] = "authorization_scope_changed"
+    return cloned
+
+
 def _serialize_task(
     row: AnalysisAutonomousTask,
     *,
     steps: Sequence[AnalysisAutonomousStep] = (),
+    live_auth_scope_sha256: str | None = None,
+    allow_execution_read: bool = True,
 ) -> p3.AutonomousTaskItem:
     remaining_steps = max(0, int(row.max_steps) - int(row.used_steps))
     remaining_tokens = max(0, int(row.token_budget) - int(row.used_tokens))
-    serialized_steps = [_serialize_step(s) for s in steps]
-    nodes_executed = any(s.nodes_executed for s in serialized_steps)
+    step_pairs = [
+        _serialize_step(
+            s,
+            live_auth_scope_sha256=live_auth_scope_sha256,
+            allow_execution_read=allow_execution_read,
+        )
+        for s in steps
+    ]
+    any_auth_redacted = any(redacted for _, redacted in step_pairs)
+    redacted_filter_node_ids = {
+        str(s_item.evidence_json["added_node_id"])
+        for s_item, s_redacted in step_pairs
+        if s_redacted
+        and isinstance(s_item.evidence_json, dict)
+        and isinstance(s_item.evidence_json.get("added_node_id"), str)
+        and s_item.evidence_json.get("bound_filter") is not None
+    }
+    if redacted_filter_node_ids:
+        serialized_steps = [
+            item.model_copy(
+                update={
+                    "plan_before_json": _redact_plan_filter_literals(item.plan_before_json, redacted_filter_node_ids),
+                    "plan_after_json": _redact_plan_filter_literals(item.plan_after_json, redacted_filter_node_ids),
+                }
+            )
+            for item, _ in step_pairs
+        ]
+        working_plan_out = _redact_plan_filter_literals(row.working_plan_json, redacted_filter_node_ids)
+    else:
+        serialized_steps = [item for item, _ in step_pairs]
+        working_plan_out = copy.deepcopy(row.working_plan_json)
+    nodes_executed = any(
+        s.nodes_executed and s.status == AnalysisAutonomousStepStatus.COMPLETED.value for s in serialized_steps
+    )
+    if any_auth_redacted:
+        rebuilt_findings: list[p3.AutonomousFindingItem] = []
+        for s_item, s_redacted in step_pairs:
+            if s_item.status != AnalysisAutonomousStepStatus.COMPLETED.value or s_redacted:
+                continue
+            raw_sf = s_item.evidence_json.get("step_findings") if isinstance(s_item.evidence_json, dict) else None
+            if isinstance(raw_sf, list):
+                rebuilt_findings.extend(
+                    p3.AutonomousFindingItem.model_validate(entry) for entry in raw_sf if isinstance(entry, dict)
+                )
+        rebuilt_findings.append(
+            p3.AutonomousFindingItem(
+                category="limitation",
+                title="历史实测结果已因授权变更隐藏",
+                detail=_REDACTED_EXECUTION_NOTICE,
+                evidence_node_id=None,
+                confidence="high",
+                execution_verified=False,
+                scope_summary=None,
+            )
+        )
+        findings_out = rebuilt_findings
+    else:
+        findings_out = _parse_findings(row.findings_json or ())
     if serialized_steps:
         has_actual = any(not s.tokens_is_estimated for s in serialized_steps)
         has_estimated = any(s.tokens_is_estimated for s in serialized_steps)
@@ -623,9 +1162,9 @@ def _serialize_task(
         tokens_is_estimated=tokens_is_estimated,
         nodes_executed=nodes_executed,
         model_access_level_ceiling=parse_model_access_level(row.model_access_level_ceiling),
-        working_plan_json=copy.deepcopy(row.working_plan_json),
+        working_plan_json=working_plan_out,
         base_canvas_version=int(row.base_canvas_version),
-        findings=_parse_findings(row.findings_json or ()),
+        findings=findings_out,
         applied_to_draft=bool(row.applied_to_draft),
         owner_employee_id=row.owner_employee_id,
         version=int(row.version),
@@ -663,8 +1202,14 @@ async def _load_owned_task_for_update(
     if task is None:
         raise AppError(ErrorCode.NOT_FOUND, _TASK_NOT_FOUND_MESSAGE)
 
-    # 先验证画布及所属项目可读性：非项目成员或撤权用户一律返回 404，避免暴露任务存在性。
-    canvas_ctx = await _load_autonomous_canvas_context(ctx, db, platform, task.canvas_id)
+    # 先验证画布、所属项目及实际工作副本来源可读性：非项目成员或撤权用户一律返回 404，避免暴露任务存在性。
+    canvas_ctx = await _load_autonomous_canvas_context(
+        ctx,
+        db,
+        platform,
+        task.canvas_id,
+        working_plan_json=task.working_plan_json,
+    )
 
     if task.owner_employee_id != employee_id or task.owner_account_id != account_id:
         raise AppError(ErrorCode.PERMISSION_DENIED, _OWNER_ONLY_MESSAGE)
@@ -2122,7 +2667,7 @@ def _apply_exploration_step(
                 category="fact",
                 title="画布输入结构已核验（尚未执行计算）",
                 detail=(
-                    f"工作副本基于正式画布第 {canvas_ctx.canvas.version} 版拷贝，"
+                    f"工作副本基于正式画布第 {canvas_ctx.canvas_version} 版拷贝，"
                     f"包含 {len(nodes)} 个节点、{len(edges)} 条连线、"
                     f"{len(dims)} 个可见维度与 {len(measures)} 个可见度量；本步骤仅盘点元数据，尚未执行任何计算节点。"
                 ),
@@ -2598,7 +3143,7 @@ def _apply_exploration_step(
                 title="工作副本与正式画布保持严格隔离（节点尚未执行）",
                 detail=(
                     f"当前工作副本共包含 {len(nodes)} 个节点与 {len(edges)} 条连线，"
-                    f"正式画布仍保持第 {canvas_ctx.canvas.version} 版未改动；"
+                    f"正式画布仍保持第 {canvas_ctx.canvas_version} 版未改动；"
                     "所有新增探索节点当前仅完成配置、尚未执行计算。"
                 ),
                 evidence_node_id=evidence_anchor,
@@ -2903,9 +3448,12 @@ def _build_autonomous_decision_context(
     used_steps: int,
     max_steps: int,
     completed_steps: Sequence[AnalysisAutonomousStep],
+    fresh_execution_steps: Sequence[AnalysisAutonomousStep] | None = None,
+    evidence_ceiling: DatasetModelAccessLevel | None = None,
 ) -> tuple[AutonomousEncodedContext, _AutonomousCodebook]:
     """在服务端本地解析字段/目标/筛选语义并构造严格批准代号上下文（零真实列名、表头、别名、摘要或自由文本外发）。"""
-    ceiling_str = effective_ceiling.value
+    active_ev_ceiling = evidence_ceiling if evidence_ceiling is not None else effective_ceiling
+    ceiling_str = active_ev_ceiling.value
     if ceiling_str not in ("schema", "summary", "sample", "detail"):
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
@@ -2947,6 +3495,19 @@ def _build_autonomous_decision_context(
     col_name_to_code: dict[str, str] = {}
     col_code_to_name: dict[str, str] = {}
     value_code_to_literal: dict[str, str | int | float | bool] = {}
+    literal_to_value_code: dict[tuple[type, str | int | float | bool], str] = {}
+
+    def _intern_value_code(literal: str | int | float | bool) -> str | None:
+        key = (type(literal), literal)
+        existing = literal_to_value_code.get(key)
+        if existing is not None:
+            return existing
+        if len(value_code_to_literal) >= 99:
+            return None
+        vcode = f"V{len(value_code_to_literal) + 1}"
+        value_code_to_literal[vcode] = literal
+        literal_to_value_code[key] = vcode
+        return vcode
 
     for idx, n in enumerate(nodes, 1):
         if not isinstance(n, dict) or not isinstance(n.get("id"), str):
@@ -3122,9 +3683,9 @@ def _build_autonomous_decision_context(
         flt_col, flt_op, flt_val, _ = filter_clause
         flt_code = col_name_to_code.get(flt_col)
         if flt_code is not None and flt_code.startswith("F"):
-            vcode = _next_approved_code("V", len(value_code_to_literal) + 1)
-            value_code_to_literal[vcode] = flt_val
-            hinted_filter = AutonomousEncodedFilterHint(field=flt_code, op=flt_op, value_code=vcode)
+            vcode = _intern_value_code(flt_val)
+            if vcode is not None:
+                hinted_filter = AutonomousEncodedFilterHint(field=flt_code, op=flt_op, value_code=vcode)
 
     mentioned_cols: list[str] = []
     if has_instruction:
@@ -3280,6 +3841,110 @@ def _build_autonomous_decision_context(
     )
     requested_source_code = node_id_to_code[requested_source_node_id] if requested_source_node_id is not None else None
 
+    # 3. 仅当生效档位 >= summary 时，将通过实时授权/版本/TTL 校验的已执行中间汇总编码为批准代号（N/F/M/V）
+    encoded_execution_evidence: list[AutonomousEncodedExecutionEvidence] = []
+    if active_ev_ceiling in (
+        DatasetModelAccessLevel.SUMMARY,
+        DatasetModelAccessLevel.SAMPLE,
+        DatasetModelAccessLevel.DETAIL,
+    ):
+        evidence_source_steps = completed_steps if fresh_execution_steps is None else fresh_execution_steps
+        executed_steps = [
+            s
+            for s in evidence_source_steps
+            if isinstance(s.evidence_json, dict)
+            and bool(s.evidence_json.get("nodes_executed", False))
+            and isinstance(s.evidence_json.get("execution_summary"), dict)
+        ]
+        for s in executed_steps[-_MAX_EXECUTION_EVIDENCE_STEPS:]:
+            ex = cast(dict[str, Any], s.evidence_json["execution_summary"])
+            target_nid = ex.get("target_node_id")
+            raw_kind = str(ex.get("node_type") or "")
+            if (
+                not isinstance(target_nid, str)
+                or target_nid not in node_id_to_code
+                or raw_kind not in _VALID_NODE_KINDS
+            ):
+                continue
+            suppressed = bool(ex.get("suppressed", False))
+            schema_only = bool(ex.get("schema_only", False))
+            small_groups = _parse_nonneg_int(ex.get("small_groups"))
+            row_count = _parse_nonneg_int(ex.get("output_row_count"))
+            raw_delta = ex.get("row_delta")
+            row_delta = raw_delta if type(raw_delta) is int else None
+            encoded_groups: list[AutonomousEncodedGroupMetric] = []
+            if not suppressed and not schema_only:
+                raw_groups = ex.get("group_rows")
+                if isinstance(raw_groups, list) and raw_groups:
+                    for g_row in raw_groups[:_MAX_EXECUTION_EVIDENCE_GROUPS]:
+                        if not isinstance(g_row, dict):
+                            continue
+                        raw_keys = g_row.get("keys")
+                        raw_metrics = g_row.get("metrics")
+                        if not isinstance(raw_metrics, dict):
+                            continue
+                        kv_encoded: dict[str, str] = {}
+                        key_overflow = False
+                        if isinstance(raw_keys, dict):
+                            for dim_name, dim_val in raw_keys.items():
+                                if not isinstance(dim_name, str):
+                                    continue
+                                fcode = col_name_to_code.get(dim_name)
+                                if fcode is None or not fcode.startswith("F"):
+                                    continue
+                                if isinstance(dim_val, (str, int, float, bool)):
+                                    vcode = _intern_value_code(dim_val)
+                                    if vcode is None:
+                                        key_overflow = True
+                                        break
+                                    kv_encoded[fcode] = vcode
+                        if key_overflow:
+                            break
+                        mv_encoded: dict[str, int | float] = {}
+                        for m_name, m_val in raw_metrics.items():
+                            if not isinstance(m_name, str) or isinstance(m_val, bool):
+                                continue
+                            mcode = col_name_to_code.get(m_name)
+                            if mcode is None or not (mcode.startswith("F") or mcode.startswith("M")):
+                                continue
+                            if isinstance(m_val, (int, float)) and math.isfinite(float(m_val)):
+                                mv_encoded[mcode] = m_val
+                        if mv_encoded:
+                            encoded_groups.append(
+                                AutonomousEncodedGroupMetric(key_values=kv_encoded, metrics=mv_encoded)
+                            )
+                else:
+                    raw_stats = ex.get("metric_stats")
+                    if isinstance(raw_stats, dict) and raw_stats and not canvas_ctx.person_related:
+                        scalar_metrics: dict[str, int | float] = {}
+                        for m_name, stat_obj in raw_stats.items():
+                            if not isinstance(m_name, str) or not isinstance(stat_obj, dict):
+                                continue
+                            mcode = col_name_to_code.get(m_name)
+                            if mcode is None or not (mcode.startswith("F") or mcode.startswith("M")):
+                                continue
+                            avg_v = stat_obj.get("avg")
+                            if (
+                                isinstance(avg_v, (int, float))
+                                and not isinstance(avg_v, bool)
+                                and math.isfinite(float(avg_v))
+                            ):
+                                scalar_metrics[mcode] = avg_v
+                        if scalar_metrics:
+                            encoded_groups.append(AutonomousEncodedGroupMetric(key_values={}, metrics=scalar_metrics))
+            encoded_execution_evidence.append(
+                AutonomousEncodedExecutionEvidence(
+                    step_no=int(s.step_no),
+                    node=node_id_to_code[target_nid],
+                    node_kind=cast(NodeKind, raw_kind),
+                    row_count=0 if suppressed else row_count,
+                    row_delta=None if suppressed else row_delta,
+                    suppressed=suppressed,
+                    small_groups=small_groups,
+                    groups=tuple(encoded_groups),
+                )
+            )
+
     encoded = AutonomousEncodedContext(
         mode=mode,
         requested_action=requested_action,
@@ -3301,6 +3966,7 @@ def _build_autonomous_decision_context(
         nodes=tuple(encoded_nodes),
         edges=tuple(encoded_edges),
         completed_steps=tuple(encoded_steps),
+        execution_evidence=tuple(encoded_execution_evidence),
     )
     codebook = _AutonomousCodebook(
         dataset_code_by_source_node_id=dataset_code_by_source_node_id,
@@ -3343,22 +4009,56 @@ async def _invoke_autonomous_model_decision(
     engine_pool: TenantEnginePool | None,
     clock: UtcClock,
     inner_model_builder: InnerModelBuilder | None,
+    protected_summary_available: bool = False,
+    working_plan_json: dict[str, Any] | None = None,
+    expected_canvas_version: int | None = None,
+    expected_evidence_freshness_sha256: str | None = None,
+    evidence_earliest_expires_at: datetime | None = None,
 ) -> AutonomousDecisionResult:
-    """在无数据库行锁状态下通过核准模型网关（GatewayModel）执行一次自主探索决策与主备四档实时重验。"""
+    """在无数据库行锁状态下通过核准模型网关（GatewayModel）执行一次自主探索决策与每次发送前实时重验（含重试与主备切换）。"""
+    requires_summary_access = bool(decision_context.execution_evidence)
+
+    def _verify_live_send_freshness(live_canvas_ctx: _AutonomousCanvasContext, live_now: datetime) -> None:
+        if expected_canvas_version is not None:
+            _assert_task_canvas_version_current(
+                live_canvas_version=live_canvas_ctx.canvas_version,
+                base_canvas_version=expected_canvas_version,
+            )
+        if requires_summary_access and (
+            not live_canvas_ctx.can_reuse_execution_evidence
+            or not expected_evidence_freshness_sha256
+            or live_canvas_ctx.evidence_freshness_sha256 != expected_evidence_freshness_sha256
+            or evidence_earliest_expires_at is None
+            or live_now > evidence_earliest_expires_at
+        ):
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "中间实测结果已因数据授权范围、数据集版本或时效变更失效，已拦截本次模型外发请求，请重试",
+                detail={"reason": "execution_context_stale"},
+            )
 
     async def _recheck() -> None:
+        live_now = read_clock(clock)
         async with (
             platform_session_factory() as ps,
             open_tenant_session(
                 ctx.tenant_id,
                 platform_session=ps,
                 engine_pool=engine_pool,
-                now=read_clock(clock),
+                now=live_now,
             ) as ts,
         ):
             await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
-            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=read_clock(clock))
-            await _load_autonomous_canvas_context(current, ts, ps, canvas_id)
+            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=live_now)
+            live_canvas_ctx = await _load_autonomous_canvas_context(
+                current,
+                ts,
+                ps,
+                canvas_id,
+                protected_summary_available=protected_summary_available,
+                working_plan_json=working_plan_json,
+            )
+            _verify_live_send_freshness(live_canvas_ctx, live_now)
             if task_id is not None:
                 live_task = await ts.get(AnalysisAutonomousTask, task_id)
                 if live_task is None or live_task.status != AnalysisAutonomousStatus.RUNNING.value:
@@ -3367,6 +4067,10 @@ async def _invoke_autonomous_model_decision(
                         "自主探索任务状态已变更，已停止发送模型请求",
                         detail={"reason": "task_state_changed"},
                     )
+                _assert_task_canvas_version_current(
+                    live_canvas_version=live_canvas_ctx.canvas_version,
+                    base_canvas_version=int(live_task.base_canvas_version),
+                )
 
     async def _authorize_target(
         model_id: UUID,
@@ -3374,18 +4078,27 @@ async def _invoke_autonomous_model_decision(
         provider_code: str,
         is_backup: bool,
     ) -> tuple[str, UUID]:
+        live_now = read_clock(clock)
         async with (
             platform_session_factory() as ps,
             open_tenant_session(
                 ctx.tenant_id,
                 platform_session=ps,
                 engine_pool=engine_pool,
-                now=read_clock(clock),
+                now=live_now,
             ) as ts,
         ):
             await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
-            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=read_clock(clock))
-            live_canvas_ctx = await _load_autonomous_canvas_context(current, ts, ps, canvas_id)
+            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=live_now)
+            live_canvas_ctx = await _load_autonomous_canvas_context(
+                current,
+                ts,
+                ps,
+                canvas_id,
+                protected_summary_available=protected_summary_available,
+                working_plan_json=working_plan_json,
+            )
+            _verify_live_send_freshness(live_canvas_ctx, live_now)
             live_sources = live_canvas_ctx.source_access_inputs
         decision = ensure_model_target_authorized(
             model_id=model_id,
@@ -3394,8 +4107,10 @@ async def _invoke_autonomous_model_decision(
             is_backup=is_backup,
             tenant_id=ctx.tenant_id,
             sources=live_sources,
-            purpose="structure_proposal",
-            requested_level=DatasetModelAccessLevel.SCHEMA,
+            purpose="summary_qa" if requires_summary_access else "structure_proposal",
+            requested_level=(
+                DatasetModelAccessLevel.SUMMARY if requires_summary_access else DatasetModelAccessLevel.SCHEMA
+            ),
         )
         assert decision.used_model_id is not None
         return decision.effective_level.value, decision.used_model_id
@@ -3632,6 +4347,7 @@ def _apply_model_decision_to_plan(
     explicit_source_port: str | None,
     canvas_ctx: _AutonomousCanvasContext,
     effective_ceiling: DatasetModelAccessLevel,
+    existing_param_names: set[str] | None = None,
 ) -> tuple[
     p3.AutonomousActionKind,
     dict[str, Any],
@@ -3733,7 +4449,7 @@ def _apply_model_decision_to_plan(
                     title="核准模型判定本轮探索分支构建完成",
                     detail=(
                         f"{rendered_rationale}（当前工作副本共 {len(nodes)} 个节点、{len(edges)} 条连线，"
-                        f"正式画布仍保持第 {canvas_ctx.canvas.version} 版未改动。）"
+                        f"正式画布仍保持第 {canvas_ctx.canvas_version} 版未改动。）"
                     )[:1000],
                     evidence_node_id=anchor_id,
                     confidence="high",
@@ -3841,16 +4557,47 @@ def _apply_model_decision_to_plan(
 
         added_node_id = _next_unique_key(existing_node_ids, "auto_flt", step_no)
         edge_id = _next_unique_key(existing_edge_ids, "auto_edge", step_no)
+        needs_runtime_param = isinstance(filter_value, str) or (
+            isinstance(filter_value, (int, float))
+            and not isinstance(filter_value, bool)
+            and abs(float(filter_value)) >= 1_000_000_000
+        )
+        param_name: str | None = None
+        param_kind: Literal["dimension", "number"] | None = None
+        if needs_runtime_param:
+            taken_params = set(existing_param_names or ())
+            param_name = _next_unique_key(taken_params, "auto_param", step_no)
+            param_kind = "dimension" if isinstance(filter_value, str) else "number"
+            flt_config: dict[str, Any] = {
+                "column": col,
+                "op": decision.filter_op,
+                "parameter": param_name,
+            }
+            bound_filter_ev: dict[str, Any] = {
+                "column": col,
+                "op": decision.filter_op,
+                "value": filter_value,
+                "parameter": param_name,
+                "parameter_kind": param_kind,
+            }
+        else:
+            flt_config = {
+                "column": col,
+                "op": decision.filter_op,
+                "value": filter_value,
+            }
+            bound_filter_ev = {
+                "column": col,
+                "op": decision.filter_op,
+                "value": filter_value,
+            }
+
         flt_node: dict[str, Any] = {
             "id": added_node_id,
             "type": "filter",
             "label": f"自主筛选：{col}",
             "config_version": 1,
-            "config": {
-                "column": col,
-                "op": decision.filter_op,
-                "value": filter_value,
-            },
+            "config": flt_config,
         }
         FilterNode.model_validate(flt_node)
         nodes.append(flt_node)
@@ -3892,7 +4639,7 @@ def _apply_model_decision_to_plan(
                 "bound_groups": [col] if col in dims else [],
                 "bound_measures": [col] if col in measures else [],
                 "bound_agg_op": None,
-                "bound_filter": {"column": col, "op": decision.filter_op, "value": filter_value},
+                "bound_filter": bound_filter_ev,
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
@@ -4528,6 +5275,704 @@ def _rebuild_findings_from_steps(steps: Sequence[AnalysisAutonomousStep]) -> lis
     return rebuilt
 
 
+@dataclass(frozen=True, slots=True)
+class _WorkingPlanExecutionOutcome:
+    """工作副本目标节点经既有隔离分析引擎实测后的受控结果摘要（绝不含未保护明细行）。"""
+
+    executed: bool
+    status: p3.AutonomousStepExecutionStatus
+    run_id: UUID | None = None
+    target_node_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    summary_dict: dict[str, Any] | None = None
+    statistical_findings: tuple[p3.AutonomousFindingItem, ...] = ()
+    limitation_findings: tuple[p3.AutonomousFindingItem, ...] = ()
+
+
+def _has_executed_protected_summary(completed_steps: Sequence[AnalysisAutonomousStep]) -> bool:
+    """判断已完成步骤中是否已存在经隔离引擎真实执行且非纯结构的受保护汇总结果。"""
+    for step in completed_steps:
+        ev = step.evidence_json if isinstance(step.evidence_json, dict) else None
+        if not ev or not bool(ev.get("nodes_executed", False)):
+            continue
+        ex = ev.get("execution_summary")
+        if not isinstance(ex, dict):
+            continue
+        if bool(ex.get("schema_only", False)):
+            continue
+        if ex.get("node_type") in ("aggregate", "window_stats", "ts_forecast", "output"):
+            return True
+    return False
+
+
+def _with_protected_summary_sources(
+    sources: Sequence[SourceAccessInput],
+    *,
+    available: bool,
+) -> tuple[SourceAccessInput, ...]:
+    if not available:
+        return tuple(sources)
+    return tuple(
+        replace(src, protected_summary_available=True) if src.source_kind != "excel" else src for src in sources
+    )
+
+
+def _collect_working_plan_parameters(
+    raw_canvas_parameters: Sequence[dict[str, Any]],
+    completed_step_evidences: Sequence[dict[str, Any]],
+    *,
+    current_evidence: dict[str, Any] | None = None,
+) -> tuple[list[Parameter], dict[str, str | int | float | bool]]:
+    """汇总正式画布声明参数与当前有效工作副本步骤绑定的运行时筛选参数（文本筛选严格走参数化契约）。"""
+    declared_by_name: dict[str, Parameter] = {}
+    for raw_p in raw_canvas_parameters:
+        param = Parameter.model_validate(raw_p)
+        declared_by_name[param.name] = param
+
+    run_values: dict[str, str | int | float | bool] = {}
+    all_evidences: list[dict[str, Any]] = [*completed_step_evidences]
+    if current_evidence is not None:
+        all_evidences.append(current_evidence)
+
+    for ev in all_evidences:
+        bf = ev.get("bound_filter")
+        if not isinstance(bf, dict):
+            continue
+        pname = bf.get("parameter")
+        pkind = bf.get("parameter_kind")
+        pval = bf.get("value")
+        if (
+            isinstance(pname, str)
+            and pname
+            and pkind in ("dimension", "number", "department")
+            and isinstance(pval, (str, int, float, bool))
+        ):
+            if pname not in declared_by_name:
+                declared_by_name[pname] = Parameter(name=pname, kind=pkind)
+            run_values[pname] = pval
+
+    return list(declared_by_name.values()), run_values
+
+
+def _format_exec_number(value: int | float) -> str:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    num = float(value)
+    if not math.isfinite(num):
+        return "—"
+    if num.is_integer():
+        return str(int(num))
+    return f"{num:.4f}".rstrip("0").rstrip(".")
+
+
+def _build_execution_summary_and_findings(
+    *,
+    run_id: UUID,
+    target_node_id: str,
+    node_type: str,
+    nr: dto.NodeResult,
+    is_grouped_summary_output: bool,
+    person_related: bool,
+    auth_scope_sha256: str,
+    freshness_sha256: str,
+    freshness_expires_at: datetime,
+) -> _WorkingPlanExecutionOutcome:
+    """从隔离引擎产出的 NodeResult 提取受控、脱敏执行摘要与可追溯统计发现（绝不泄露被抑制分组或涉人明细）。"""
+    freshness_meta: dict[str, Any] = {
+        "auth_scope_sha256": auth_scope_sha256,
+        "freshness_sha256": freshness_sha256,
+        "freshness_expires_at": freshness_expires_at.isoformat(),
+    }
+    node_ev = nr.node_evidence
+    input_counts = dict(node_ev.input_row_counts) if node_ev is not None else {}
+    output_row_count = (
+        int(node_ev.output_row_count)
+        if node_ev is not None
+        else (int(nr.row_count) if nr.row_count is not None else len(nr.rows))
+    )
+    row_delta = node_ev.row_delta if node_ev is not None else None
+    source_desc_parts = [
+        f"{ref.name} v{ref.version}" if ref.version is not None else ref.name
+        for ref in (node_ev.source_versions if node_ev is not None else ())
+    ]
+    source_desc = "、".join(source_desc_parts) if source_desc_parts else "已授权来源"
+    in_total = sum(input_counts.values()) if input_counts else None
+    flow_desc = (
+        f"输入 {in_total} 行 -> 输出 {output_row_count} 行" if in_total is not None else f"输出 {output_row_count} 行"
+    )
+    scope_summary = f"节点 {target_node_id}（{node_type}） · 隔离进程实测 · {flow_desc} · 来源：{source_desc}"[:240]
+
+    # 1. 纯结构输出（如未汇总涉人节点）绝不产出数值统计发现
+    if nr.schema_only:
+        summary_text = f"节点 {target_node_id} 仅返回受保护列结构（未输出业务明细数值）。"
+        summary_dict: dict[str, Any] = {
+            **freshness_meta,
+            "run_id": str(run_id),
+            "target_node_id": target_node_id,
+            "node_type": node_type,
+            "input_row_counts": {},
+            "output_row_count": 0,
+            "row_delta": None,
+            "suppressed": bool(nr.suppressed),
+            "small_groups": int(nr.small_groups),
+            "min_group_size": int(nr.min_group_size),
+            "truncated": False,
+            "schema_only": True,
+            "group_rows": [],
+            "metric_stats": {},
+            "summary_text": summary_text,
+            "scope_summary": scope_summary,
+        }
+        return _WorkingPlanExecutionOutcome(
+            executed=True,
+            status="executed",
+            run_id=run_id,
+            target_node_id=target_node_id,
+            summary_dict=summary_dict,
+            statistical_findings=(),
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title="涉人保护约束：当前节点仅返回受保护列结构",
+                    detail=summary_text,
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=True,
+                    scope_summary=scope_summary,
+                ),
+            ),
+        )
+
+    # 2. 触发涉人小样本全局抑制：严禁输出任何被抑制分组名或数值，不产出 statistical_finding
+    if nr.suppressed:
+        summary_text = (
+            f"涉人小样本保护已触发（最小分组阈值 {nr.min_group_size} 人，共抑制 {nr.small_groups} 个小样本分组），"
+            "结果已按「—」抑制隐藏，不展示或外发任何被抑制分组数值。"
+        )
+        summary_dict = {
+            **freshness_meta,
+            "run_id": str(run_id),
+            "target_node_id": target_node_id,
+            "node_type": node_type,
+            "input_row_counts": {},
+            "output_row_count": 0,
+            "row_delta": None,
+            "suppressed": True,
+            "small_groups": int(nr.small_groups),
+            "min_group_size": int(nr.min_group_size),
+            "truncated": False,
+            "schema_only": False,
+            "group_rows": [],
+            "metric_stats": {},
+            "summary_text": summary_text,
+            "scope_summary": scope_summary,
+        }
+        return _WorkingPlanExecutionOutcome(
+            executed=True,
+            status="executed",
+            run_id=run_id,
+            target_node_id=target_node_id,
+            summary_dict=summary_dict,
+            statistical_findings=(),
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title="涉人小样本保护已抑制结果展示",
+                    detail=summary_text,
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=True,
+                    scope_summary=scope_summary,
+                ),
+            ),
+        )
+
+    # 3. 隔离引擎实测成功且未全局抑制：提取分组汇总行（仅限汇总/统计类输出）或标量指标统计（行级算子）
+    dim_set = set(nr.dimensions)
+    metric_cols = [c for c in nr.columns if c not in dim_set]
+    group_rows: list[dict[str, Any]] = []
+    metric_stats: dict[str, dict[str, int | float]] = {}
+
+    if is_grouped_summary_output:
+        for row in nr.rows[:_MAX_EXECUTION_EVIDENCE_GROUPS]:
+            keys_entry: dict[str, str | int | float | bool] = {}
+            for dcol in nr.dimensions:
+                val = row.get(dcol)
+                if isinstance(val, (str, int, float, bool)):
+                    keys_entry[dcol] = val
+            metrics_entry: dict[str, int | float] = {}
+            for mcol in metric_cols:
+                val = row.get(mcol)
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
+                    metrics_entry[mcol] = val
+            if metrics_entry:
+                group_rows.append({"keys": keys_entry, "metrics": metrics_entry})
+    elif not person_related:
+        for mcol in metric_cols:
+            vals: list[float] = []
+            for row in nr.rows:
+                raw_v = row.get(mcol)
+                if isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool):
+                    num_v = float(raw_v)
+                    if math.isfinite(num_v):
+                        vals.append(num_v)
+            if vals:
+                metric_stats[mcol] = {
+                    "min": round(min(vals), 6),
+                    "max": round(max(vals), 6),
+                    "avg": round(sum(vals) / len(vals), 6),
+                }
+
+    # 构造简明可读的指标摘要与经执行验证的 statistical_finding（全部数值均严格来源于本次隔离执行结果）
+    stat_parts: list[str] = []
+    if group_rows:
+        preview_items: list[str] = []
+        for g in group_rows[:6]:
+            key_label = " / ".join(str(v) for v in g["keys"].values()) if g["keys"] else "全局"
+            m_label = "、".join(f"{k}={_format_exec_number(v)}" for k, v in g["metrics"].items())
+            preview_items.append(f"{key_label}：{m_label}")
+        extra_groups_note = f"（共 {len(nr.rows)} 组，摘录前 {len(preview_items)} 组）" if len(nr.rows) > 6 else ""
+        stat_parts.append(f"共 {len(nr.rows)} 组实测结果{extra_groups_note}：" + "；".join(preview_items))
+    else:
+        delta_desc = f"（变化 {row_delta:+d} 行）" if row_delta is not None else ""
+        stat_parts.append(f"{flow_desc}{delta_desc}")
+        if metric_stats:
+            ms_items = [
+                (
+                    f"{col} 均值 {_format_exec_number(st['avg'])}"
+                    f"（{_format_exec_number(st['min'])}~{_format_exec_number(st['max'])}）"
+                )
+                for col, st in list(metric_stats.items())[:3]
+            ]
+            stat_parts.append("；".join(ms_items))
+
+    if nr.small_groups > 0:
+        stat_parts.append(f"另有 {nr.small_groups} 个小样本分组（<{nr.min_group_size} 人）已按保护规则抑制")
+
+    summary_text = "；".join(stat_parts)[:360]
+    summary_dict = {
+        **freshness_meta,
+        "run_id": str(run_id),
+        "target_node_id": target_node_id,
+        "node_type": node_type,
+        "input_row_counts": {} if person_related else input_counts,
+        "output_row_count": output_row_count,
+        "row_delta": None if person_related else row_delta,
+        "suppressed": False,
+        "small_groups": int(nr.small_groups),
+        "min_group_size": int(nr.min_group_size),
+        "truncated": bool(nr.truncated),
+        "schema_only": False,
+        "group_rows": group_rows,
+        "metric_stats": metric_stats,
+        "summary_text": summary_text,
+        "scope_summary": scope_summary,
+    }
+
+    stat_finding = p3.AutonomousFindingItem(
+        category="statistical_finding",
+        title=f"节点 {target_node_id} 隔离执行实测结果",
+        detail=f"经隔离分析引擎实测（运行 {run_id}，{scope_summary}）：{summary_text}"[:1000],
+        evidence_node_id=target_node_id,
+        confidence="high",
+        execution_verified=True,
+        scope_summary=scope_summary,
+    )
+    extra_limitations: list[p3.AutonomousFindingItem] = []
+    if nr.truncated:
+        extra_limitations.append(
+            p3.AutonomousFindingItem(
+                category="limitation",
+                title="结果展示行数截断说明",
+                detail=f"节点 {target_node_id} 实际输出 {output_row_count} 行，中间摘要按受控上限截取前部代表分组。",
+                evidence_node_id=target_node_id,
+                confidence="high",
+                execution_verified=True,
+                scope_summary=scope_summary,
+            )
+        )
+    if nr.small_groups > 0:
+        extra_limitations.append(
+            p3.AutonomousFindingItem(
+                category="limitation",
+                title="涉人小样本分组保护说明",
+                detail=(
+                    f"节点 {target_node_id} 有 {nr.small_groups} 个小样本分组（<{nr.min_group_size} 人）"
+                    "已按保护规则抑制，不纳入外发与展示。"
+                ),
+                evidence_node_id=target_node_id,
+                confidence="high",
+                execution_verified=True,
+                scope_summary=scope_summary,
+            )
+        )
+    return _WorkingPlanExecutionOutcome(
+        executed=True,
+        status="executed",
+        run_id=run_id,
+        target_node_id=target_node_id,
+        summary_dict=summary_dict,
+        statistical_findings=(stat_finding,),
+        limitation_findings=tuple(extra_limitations),
+    )
+
+
+async def _execute_working_plan_node_isolated(
+    *,
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    canvas_id: UUID,
+    canvas_version: int,
+    project_id: UUID | None,
+    plan_dict: dict[str, Any],
+    stored_canvas_plan: Plan,
+    stored_confirmations: dict[str, Any],
+    declared_parameters: list[Parameter],
+    run_parameter_values: dict[str, str | int | float | bool],
+    target_node_id: str,
+    person_related: bool,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock,
+) -> _WorkingPlanExecutionOutcome:
+    """复用既有 RunTracker、授权读数与独立隔离分析进程执行工作副本目标节点（零临时文件落盘、零权限降级）。"""
+    plan = Plan.model_validate(plan_dict)
+    graph = PlanGraph(plan, target_node_id)
+    if graph.issues:
+        return _WorkingPlanExecutionOutcome(
+            executed=False,
+            status="failed",
+            target_node_id=target_node_id,
+            error_code=ErrorCode.VALIDATION_FAILED.value,
+            error_message="工作副本节点图结构校验未通过，未执行隔离计算",
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title="工作副本节点未执行说明",
+                    detail="当前工作副本节点拓扑存在未就绪配置，隔离执行未触发；本步未产出已验证统计发现。",
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=False,
+                ),
+            ),
+        )
+
+    # 反例 3（临时文件零落盘红线）：目标分支依赖未持久化的临时 ExcelNode 且无运行时上传输入时，
+    # 严禁落盘或伪造后台持久读取，直接诚实标注未执行局限。
+    if any(isinstance(node, ExcelNode) for node in graph.order):
+        return _WorkingPlanExecutionOutcome(
+            executed=False,
+            status="skipped_temp_excel_no_runtime_input",
+            target_node_id=target_node_id,
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title="临时本地表格未执行说明（零落盘约束）",
+                    detail=(
+                        f"节点 {target_node_id} 上游包含未持久化的临时本地表格节点；系统严格遵循临时文件零落盘红线，"
+                        "绝不将其写入磁盘或伪造后台持久读取。请应用到个人草稿并在画布中提供运行时本地表格后执行计算。"
+                    ),
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=False,
+                ),
+            ),
+        )
+
+    if not has_permission(ctx, ANALYSIS_CANVAS_EXECUTE):
+        return _WorkingPlanExecutionOutcome(
+            executed=False,
+            status="skipped_no_execute_permission",
+            target_node_id=target_node_id,
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title="缺少画布执行权限（当前仅配置未执行）",
+                    detail="当前账号不具备画布执行权限，已按最小权限原则仅保存工作副本配置而未触发隔离计算。",
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=False,
+                ),
+            ),
+        )
+
+    # 安全门禁：禁止自主探索工作副本执行任何未确认的 Python/SQL 代码节点
+    stored_by_id = {n.id: n for n in stored_canvas_plan.nodes}
+    for node in graph.order:
+        if isinstance(node, PythonNode | SqlNode) or (isinstance(node, SubflowNode) and _subflow_has_code_node(node)):
+            orig = stored_by_id.get(node.id)
+            if orig is None or orig != node or (isinstance(node, PythonNode) and node.id not in stored_confirmations):
+                return _WorkingPlanExecutionOutcome(
+                    executed=False,
+                    status="skipped_unconfirmed_code",
+                    target_node_id=target_node_id,
+                    limitation_findings=(
+                        p3.AutonomousFindingItem(
+                            category="limitation",
+                            title="未确认代码节点跳过隔离执行",
+                            detail="目标分支上游包含尚未正式保存确认的 Python/SQL 代码节点，已按安全门禁跳过自动执行。",
+                            evidence_node_id=target_node_id,
+                            confidence="high",
+                            execution_verified=False,
+                        ),
+                    ),
+                )
+
+    run_id = uuid4()
+    limits = analysis_limits(ctx)
+    target_node_obj = next((n for n in graph.order if n.id == target_node_id), None)
+    target_node_type = target_node_obj.type if target_node_obj is not None else "unknown"
+    has_upstream_aggregate = any(n.type == "aggregate" for n in graph.order)
+    is_grouped_summary_output = target_node_type in ("aggregate", "ts_forecast") or (
+        target_node_type in ("window_stats", "output") and has_upstream_aggregate
+    )
+
+    try:
+        async with runs.RunTracker(
+            ctx,
+            db,
+            run_id,
+            limits,
+            canvas_id,
+            candidate=True,
+            platform=platform,
+        ) as tracker:
+            await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            await tracker.protect_snapshot()
+            snap_ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+            require_permission(snap_ctx, ANALYSIS_CANVAS_EXECUTE)
+            if project_id is not None:
+                proj = await evaluate_project_access(db, ctx=snap_ctx, project_id=project_id)
+                if not proj.can_read or not proj.can_run:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
+            dependencies = await authorized_dependencies(
+                snap_ctx,
+                db,
+                plan.dataset_ids,
+                project_id=project_id,
+                required_operation="run",
+            )
+            if dependencies is None:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "工作副本依赖的数据集缺少运行权限")
+            live_dataset_versions = await dataset_versions(db, plan.dataset_ids)
+            await verify_standardize_rule_bindings(snap_ctx, db, plan)
+
+            run_req = dto.Run(
+                version=canvas_version,
+                run_id=run_id,
+                node_id=target_node_id,
+                port=None,
+                parameters=run_parameter_values,
+                use_cache=False,
+            )
+            views = await authorized_sources(
+                snap_ctx,
+                db,
+                graph,
+                box,
+                settings,
+                request=run_req,
+                clock=clock,
+                project_id=project_id,
+            )
+            source_refs = await collect_source_refs(db, graph)
+            other_sources = {
+                k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
+            }
+            org_lookups, _ = await load_org_match_lookups(
+                snap_ctx,
+                db,
+                platform,
+                graph,
+                max_rows=limits.source_max_rows,
+                structure_only=False,
+                execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+                raise_on_denied=True,
+            )
+            config = get_active_config_store()
+            execution = Execution(
+                tenant=snap_ctx.tenant_id,
+                account=snap_ctx.require_human_account_id(),
+                employee=snap_ctx.employee_id,
+                policy=snap_ctx.grants.policy_version,
+                config=(config.platform_version, config.tenant_version(snap_ctx.tenant_id)),
+                dataset_versions={
+                    k: (live_dataset_versions[d] if d is not None else 1) for k, d in plan.sources.items()
+                },
+                other_sources=other_sources,
+                views=views,
+                values=run_req.parameters,
+                threshold=limits.threshold,
+                mode="candidate",
+                org_lookups=org_lookups,
+            )
+            evidence_context = EvidenceContext(
+                run_id=str(run_id),
+                execution_mode="full",
+                source_refs=source_refs,
+            )
+            exec_auth_scope_sha256, exec_freshness_sha256, _ = await _compute_autonomous_evidence_freshness(
+                snap_ctx,
+                db,
+                canvas_id=canvas_id,
+                canvas_version=canvas_version,
+                project_id=project_id,
+                plan=plan,
+                limits=limits,
+            )
+            await db.rollback()
+            tracker.prepare(graph, recipe=False)
+            result = await evaluate(
+                graph,
+                declared_parameters,
+                run_req,
+                views,
+                limits,
+                False,
+                [],
+                execution=execution,
+                tracker=tracker,
+                other_sources=other_sources,
+                org_lookups=org_lookups,
+                evidence_context=evidence_context,
+            )
+    except AppError as exc:
+        await db.rollback()
+        await platform.rollback()
+        exec_status: p3.AutonomousStepExecutionStatus = (
+            "cancelled"
+            if exc.code is ErrorCode.ANALYSIS_CANCELLED
+            else "skipped_no_execute_permission"
+            if exc.code is ErrorCode.PERMISSION_DENIED
+            else "failed"
+        )
+        action_word = (
+            "已取消"
+            if exec_status == "cancelled"
+            else "因缺少实时执行权限已跳过"
+            if exec_status == "skipped_no_execute_permission"
+            else "执行失败"
+        )
+        return _WorkingPlanExecutionOutcome(
+            executed=False,
+            status=exec_status,
+            run_id=run_id,
+            target_node_id=target_node_id,
+            error_code=exc.code.value,
+            error_message=exc.message,
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title=f"节点 {target_node_id} 隔离执行{action_word}（未产出统计发现）",
+                    detail=(
+                        f"隔离分析进程运行（{run_id}）{action_word}：{exc.message}。"
+                        "当前步骤仅保留工作副本配置，严禁将未执行结果冒充已验证统计发现。"
+                    )[:1000],
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=False,
+                ),
+            ),
+        )
+
+    target_nr = next(
+        (n for n in result.nodes if n.node_id == target_node_id and n.port == "output"),
+        next((n for n in result.nodes if n.node_id == target_node_id), None),
+    )
+    if target_nr is None:
+        return _WorkingPlanExecutionOutcome(
+            executed=False,
+            status="failed",
+            run_id=run_id,
+            target_node_id=target_node_id,
+            error_code=ErrorCode.INTERNAL_ERROR.value,
+            error_message="隔离执行未返回目标节点输出",
+            limitation_findings=(
+                p3.AutonomousFindingItem(
+                    category="limitation",
+                    title=f"节点 {target_node_id} 未产出有效输出（未验证）",
+                    detail="隔离执行未返回目标节点输出端口结果，当前步骤保持未执行验证状态。",
+                    evidence_node_id=target_node_id,
+                    confidence="high",
+                    execution_verified=False,
+                ),
+            ),
+        )
+
+    return _build_execution_summary_and_findings(
+        run_id=run_id,
+        target_node_id=target_node_id,
+        node_type=target_node_type,
+        nr=target_nr,
+        is_grouped_summary_output=is_grouped_summary_output,
+        person_related=person_related,
+        auth_scope_sha256=exec_auth_scope_sha256,
+        freshness_sha256=exec_freshness_sha256,
+        freshness_expires_at=read_clock(clock) + _AUTONOMOUS_EVIDENCE_TTL,
+    )
+
+
+def _merge_execution_outcome_into_step(
+    *,
+    summary: str,
+    step_findings: list[p3.AutonomousFindingItem],
+    evidence: dict[str, Any],
+    outcome: _WorkingPlanExecutionOutcome,
+) -> tuple[str, list[p3.AutonomousFindingItem], dict[str, Any]]:
+    """按隔离引擎真实执行结果更新步骤摘要、认识论发现与证据（未执行/失败/取消绝不出现 statistical_finding）。"""
+    merged_evidence = dict(evidence)
+    if outcome.executed and outcome.summary_dict is not None:
+        merged_evidence["nodes_executed"] = True
+        merged_evidence["execution_status"] = "executed"
+        merged_evidence["execution_run_id"] = str(outcome.run_id) if outcome.run_id else None
+        merged_evidence["execution_summary"] = outcome.summary_dict
+        exec_text = str(outcome.summary_dict.get("summary_text") or "").strip()
+        updated_summary = summary.replace("（尚未执行，", "（已隔离执行验证，").replace(
+            "（尚未执行）", "（已隔离执行验证）"
+        )
+        if exec_text and exec_text not in updated_summary:
+            updated_summary = f"{updated_summary}；{exec_text}"
+        updated_findings: list[p3.AutonomousFindingItem] = []
+        for f in step_findings:
+            if f.category == "fact" and "尚未执行" in f.title:
+                updated_findings.append(
+                    f.model_copy(
+                        update={
+                            "title": f.title.replace("（尚未执行）", "（已隔离执行验证）"),
+                            "execution_verified": True,
+                        }
+                    )
+                )
+            elif f.category == "limitation" and "尚未实际执行计算" in f.detail:
+                continue
+            else:
+                updated_findings.append(f)
+        updated_findings.extend(outcome.statistical_findings)
+        updated_findings.extend(outcome.limitation_findings)
+        merged_evidence["step_findings"] = [item.model_dump(mode="json") for item in updated_findings]
+        return updated_summary[:500], updated_findings, merged_evidence
+
+    # 未执行、跳过、取消或失败：严禁产出 statistical_finding，全部发现强制 execution_verified=False
+    merged_evidence["nodes_executed"] = False
+    merged_evidence["execution_status"] = outcome.status
+    if outcome.run_id is not None:
+        merged_evidence["execution_run_id"] = str(outcome.run_id)
+    if outcome.error_code is not None:
+        merged_evidence["execution_error_code"] = outcome.error_code
+    safe_findings = [
+        f.model_copy(update={"execution_verified": False}) for f in step_findings if f.category != "statistical_finding"
+    ]
+    safe_findings.extend(
+        f.model_copy(update={"execution_verified": False})
+        for f in outcome.limitation_findings
+        if f.category != "statistical_finding"
+    )
+    merged_evidence["step_findings"] = [item.model_dump(mode="json") for item in safe_findings]
+    return summary[:500], safe_findings, merged_evidence
+
+
 # 不注册为 AI 工具：启动自主探索涉及预算上限校验、工作副本初始化与租户开关门禁，须由用户显式发起。
 async def start_autonomous_task(
     ctx: TenantContext,
@@ -4690,6 +6135,10 @@ async def step_autonomous_task(
             "任务已结束，无法继续推进步骤",
             detail={"reason": "task_already_finished", "status": task.status},
         )
+    _assert_task_canvas_version_current(
+        live_canvas_version=canvas_ctx.canvas_version,
+        base_canvas_version=int(task.base_canvas_version),
+    )
 
     effective_ceiling = min_model_access_level(
         parse_model_access_level(task.model_access_level_ceiling),
@@ -4778,6 +6227,23 @@ async def step_autonomous_task(
     route = _align_route_for_canvas(raw_route, canvas_ctx)
     validate_autonomous_prompt_version(route.prompt_version)
 
+    fresh_executed_steps, stale_prior_step_nos = _filter_fresh_executed_steps(
+        completed_steps,
+        expected_freshness_sha256=canvas_ctx.evidence_freshness_sha256,
+        allow_reuse=canvas_ctx.can_reuse_execution_evidence,
+        now=now,
+    )
+    has_protected_summary = _has_executed_protected_summary(fresh_executed_steps)
+    evidence_ceiling = effective_ceiling
+    if has_protected_summary and canvas_ctx.person_related:
+        prot_ceiling, _, _, _, _ = await _resolve_sources_model_access(
+            db,
+            platform,
+            tenant_id=ctx.tenant_id,
+            sources=_with_protected_summary_sources(canvas_ctx.source_access_inputs, available=True),
+        )
+        evidence_ceiling = min_model_access_level(prot_ceiling, DatasetModelAccessLevel.SUMMARY)
+
     decision_context, codebook = _build_autonomous_decision_context(
         mode=cast(p3.AutonomousTaskMode, task.mode),
         goal=task.goal,
@@ -4791,14 +6257,40 @@ async def step_autonomous_task(
         used_steps=int(task.used_steps),
         max_steps=effective_max_steps,
         completed_steps=completed_steps,
+        fresh_execution_steps=fresh_executed_steps,
+        evidence_ceiling=evidence_ceiling,
+    )
+    phase1_auth_scope_sha256 = canvas_ctx.auth_scope_sha256
+    phase1_freshness_sha256 = canvas_ctx.evidence_freshness_sha256
+    phase1_used_evidence = bool(decision_context.execution_evidence)
+    earliest_evidence_expires_at: datetime | None = min(
+        (
+            dt
+            for s in fresh_executed_steps
+            if isinstance(s.evidence_json, dict)
+            and isinstance(s.evidence_json.get("execution_summary"), dict)
+            and (dt := _parse_iso_datetime(s.evidence_json["execution_summary"].get("freshness_expires_at")))
+            is not None
+        ),
+        default=None,
     )
     expected_task_version = int(task.version)
+    expected_base_canvas_version = int(task.base_canvas_version)
     task_canvas_id = task.canvas_id
-    # 立即释放事务与行锁，严禁跨模型网络调用持有数据库连接。
+    task_goal_snapshot = task.goal
+    canvas_version_snapshot = int(canvas_ctx.canvas.version)
+    canvas_project_id_snapshot = canvas_ctx.canvas.project_id
+    canvas_parameters_snapshot = copy.deepcopy(canvas_ctx.canvas.parameters or [])
+    stored_canvas_plan_snapshot = copy.deepcopy(canvas_ctx.plan)
+    stored_confirmations_snapshot = copy.deepcopy(canvas_ctx.canvas.confirmations or {})
+    completed_step_evidences_snapshot = [
+        copy.deepcopy(s.evidence_json) for s in completed_steps if isinstance(s.evidence_json, dict)
+    ]
+    # 立即释放事务与行锁，严禁跨模型网络调用或隔离进程执行持有数据库连接。
     await db.rollback()
     await platform.rollback()
 
-    # --- Phase 2：无数据库行锁状态下调用核准模型网关并执行实时主备四档校验 ---
+    # --- Phase 2：无数据库行锁状态下调用核准模型网关并执行实时主备四档与中间证据新鲜度重验 ---
     ai_run_id = uuid4()
     decision_result = await _invoke_autonomous_model_decision(
         ctx=ctx,
@@ -4813,9 +6305,88 @@ async def step_autonomous_task(
         engine_pool=engine_pool,
         clock=clock,
         inner_model_builder=inner_model_builder,
+        protected_summary_available=has_protected_summary,
+        working_plan_json=plan_snapshot,
+        expected_canvas_version=expected_base_canvas_version,
+        expected_evidence_freshness_sha256=phase1_freshness_sha256 if phase1_used_evidence else None,
+        evidence_earliest_expires_at=earliest_evidence_expires_at if phase1_used_evidence else None,
     )
 
-    # --- Phase 3：重新进入短事务行锁核验版本/实时权限/预算，安全落盘模型决策 ---
+    # --- Phase 2.5：无行锁状态下应用候选工作副本改动并经既有隔离分析引擎实际执行目标节点 ---
+    existing_params_before, _ = _collect_working_plan_parameters(
+        canvas_parameters_snapshot,
+        completed_step_evidences_snapshot,
+    )
+    existing_param_names = {p.name for p in existing_params_before}
+    resolved_action, plan_after, summary, step_findings, evidence, mark_completed = _apply_model_decision_to_plan(
+        working_plan=copy.deepcopy(plan_snapshot),
+        decision=decision_result.decision,
+        decision_result=decision_result,
+        codebook=codebook,
+        ai_run_id=ai_run_id,
+        step_no=next_step_no,
+        goal=task_goal_snapshot,
+        instruction=req.instruction,
+        requested_action=req.action_kind,
+        explicit_source_node_id=req.source_node_id,
+        explicit_source_port=req.source_port,
+        canvas_ctx=canvas_ctx,
+        effective_ceiling=effective_ceiling,
+        existing_param_names=existing_param_names,
+    )
+    raw_added_node_id = evidence.get("added_node_id")
+    exec_outcome: _WorkingPlanExecutionOutcome | None = None
+    if isinstance(raw_added_node_id, str) and raw_added_node_id.strip():
+        declared_params_for_run, run_param_values = _collect_working_plan_parameters(
+            canvas_parameters_snapshot,
+            completed_step_evidences_snapshot,
+            current_evidence=evidence,
+        )
+        exec_outcome = await _execute_working_plan_node_isolated(
+            ctx=ctx,
+            db=db,
+            platform=platform,
+            canvas_id=task_canvas_id,
+            canvas_version=canvas_version_snapshot,
+            project_id=canvas_project_id_snapshot,
+            plan_dict=plan_after,
+            stored_canvas_plan=stored_canvas_plan_snapshot,
+            stored_confirmations=stored_confirmations_snapshot,
+            declared_parameters=declared_params_for_run,
+            run_parameter_values=run_param_values,
+            target_node_id=raw_added_node_id.strip(),
+            person_related=canvas_ctx.person_related,
+            box=secret_box,
+            settings=settings,
+            clock=clock,
+        )
+        summary, step_findings, evidence = _merge_execution_outcome_into_step(
+            summary=summary,
+            step_findings=step_findings,
+            evidence=evidence,
+            outcome=exec_outcome,
+        )
+    if phase1_used_evidence:
+        evidence["consumed_execution_evidence"] = True
+        evidence["consumed_evidence_auth_scope_sha256"] = phase1_auth_scope_sha256
+    if stale_prior_step_nos:
+        evidence["invalidated_prior_evidence_steps"] = list(stale_prior_step_nos)
+        stale_desc = "、".join(f"步骤 {n}" for n in stale_prior_step_nos)
+        stale_limitation = p3.AutonomousFindingItem(
+            category="limitation",
+            title="前置中间结果已因授权、数据版本或时效变更自动失效",
+            detail=(
+                f"前置实测结果（{stale_desc}）因实时数据授权范围、数据集版本、画布版本或 5 分钟有效期已变更，"
+                "未纳入本次模型决策上下文，已按 Fail-Closed 重新校验。"
+            ),
+            evidence_node_id=None,
+            confidence="high",
+            execution_verified=False,
+        )
+        step_findings = [*step_findings, stale_limitation]
+        evidence["step_findings"] = [item.model_dump(mode="json") for item in step_findings]
+
+    # --- Phase 3：重新进入短事务行锁核验版本/实时权限/预算，安全落盘模型决策与实测证据 ---
     ctx = (
         await enter_tenant_write_guard(
             ctx,
@@ -4834,7 +6405,13 @@ async def step_autonomous_task(
     )
     if task_live is None:
         raise AppError(ErrorCode.NOT_FOUND, _TASK_NOT_FOUND_MESSAGE)
-    canvas_ctx_live = await _load_autonomous_canvas_context(ctx, db, platform, task_live.canvas_id)
+    canvas_ctx_live = await _load_autonomous_canvas_context(
+        ctx,
+        db,
+        platform,
+        task_live.canvas_id,
+        working_plan_json=task_live.working_plan_json,
+    )
     if task_live.owner_employee_id != employee_id or task_live.owner_account_id != account_id:
         raise AppError(ErrorCode.PERMISSION_DENIED, _OWNER_ONLY_MESSAGE)
     if task_live.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value and limits.proactive_insights_disabled:
@@ -4854,6 +6431,10 @@ async def step_autonomous_task(
                 "status": task_live.status,
             },
         )
+    _assert_task_canvas_version_current(
+        live_canvas_version=canvas_ctx_live.canvas_version,
+        base_canvas_version=int(task_live.base_canvas_version),
+    )
 
     effective_ceiling_live = min_model_access_level(
         parse_model_access_level(task_live.model_access_level_ceiling),
@@ -4865,25 +6446,33 @@ async def step_autonomous_task(
         denied_message=canvas_ctx_live.model_denied_message,
     )
 
+    if phase1_used_evidence and (
+        not canvas_ctx_live.can_reuse_execution_evidence
+        or canvas_ctx_live.evidence_freshness_sha256 != phase1_freshness_sha256
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "自主探索期间数据授权范围或数据版本已发生变更，基于旧中间结果的决策已作废，请重试",
+            detail={"reason": "execution_context_stale"},
+        )
+    if (
+        exec_outcome is not None
+        and exec_outcome.executed
+        and exec_outcome.summary_dict is not None
+        and (
+            not canvas_ctx_live.can_reuse_execution_evidence
+            or exec_outcome.summary_dict.get("freshness_sha256") != canvas_ctx_live.evidence_freshness_sha256
+        )
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "隔离执行期间数据授权范围或数据版本已发生变更，已放弃写入过期实测结果，请重试",
+            detail={"reason": "execution_context_stale"},
+        )
+
     existing_steps_live = await _load_task_steps(db, task_live.id)
     next_step_no_live = (max((int(s.step_no) for s in existing_steps_live), default=0)) + 1
     plan_before = copy.deepcopy(task_live.working_plan_json)
-
-    resolved_action, plan_after, summary, step_findings, evidence, mark_completed = _apply_model_decision_to_plan(
-        working_plan=plan_before,
-        decision=decision_result.decision,
-        decision_result=decision_result,
-        codebook=codebook,
-        ai_run_id=ai_run_id,
-        step_no=next_step_no_live,
-        goal=task_live.goal,
-        instruction=req.instruction,
-        requested_action=req.action_kind,
-        explicit_source_node_id=req.source_node_id,
-        explicit_source_port=req.source_port,
-        canvas_ctx=canvas_ctx_live,
-        effective_ceiling=effective_ceiling_live,
-    )
 
     actual_tokens = max(0, int(decision_result.input_tokens)) + max(0, int(decision_result.output_tokens))
     effective_max_steps_live = min(int(task_live.max_steps), limits.max_steps_limit)
@@ -4929,6 +6518,7 @@ async def step_autonomous_task(
     task_live.version = int(task_live.version) + 1
     task_live.updated_at = now_commit
     await db.flush()
+    await db.refresh(task_live, attribute_names=["updated_at"])
 
     await _audit_autonomous_task(
         db,
@@ -4946,7 +6536,12 @@ async def step_autonomous_task(
             operation="budget_exhausted",
             outcome=TenantAuditOutcome.DENIED,
         )
-    item = _serialize_task(task_live, steps=all_steps)
+    item = _serialize_task(
+        task_live,
+        steps=all_steps,
+        live_auth_scope_sha256=canvas_ctx_live.auth_scope_sha256,
+        allow_execution_read=canvas_ctx_live.can_reuse_execution_evidence,
+    )
     await db.commit()
     return item
 
@@ -4990,6 +6585,7 @@ async def pause_autonomous_task(
     task.version = int(task.version) + 1
     task.updated_at = now
     await db.flush()
+    await db.refresh(task, attribute_names=["updated_at"])
 
     await _audit_autonomous_task(
         db,
@@ -4999,7 +6595,12 @@ async def pause_autonomous_task(
         operation="pause",
     )
     steps = await _load_task_steps(db, task.id)
-    item = _serialize_task(task, steps=steps)
+    item = _serialize_task(
+        task,
+        steps=steps,
+        live_auth_scope_sha256=_canvas_ctx.auth_scope_sha256,
+        allow_execution_read=_canvas_ctx.can_reuse_execution_evidence,
+    )
     await db.commit()
     return item
 
@@ -5038,6 +6639,10 @@ async def resume_autonomous_task(
             "仅已暂停的自主探索任务可恢复",
             detail={"reason": "invalid_task_state", "status": task.status},
         )
+    _assert_task_canvas_version_current(
+        live_canvas_version=canvas_ctx.canvas_version,
+        base_canvas_version=int(task.base_canvas_version),
+    )
 
     if task.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value and limits.proactive_insights_disabled:
         raise AppError(
@@ -5084,6 +6689,7 @@ async def resume_autonomous_task(
     task.version = int(task.version) + 1
     task.updated_at = now
     await db.flush()
+    await db.refresh(task, attribute_names=["updated_at"])
 
     await _audit_autonomous_task(
         db,
@@ -5093,7 +6699,12 @@ async def resume_autonomous_task(
         operation="resume",
     )
     steps = await _load_task_steps(db, task.id)
-    item = _serialize_task(task, steps=steps)
+    item = _serialize_task(
+        task,
+        steps=steps,
+        live_auth_scope_sha256=canvas_ctx.auth_scope_sha256,
+        allow_execution_read=canvas_ctx.can_reuse_execution_evidence,
+    )
     await db.commit()
     return item
 
@@ -5141,6 +6752,7 @@ async def stop_autonomous_task(
     task.version = int(task.version) + 1
     task.updated_at = now
     await db.flush()
+    await db.refresh(task, attribute_names=["updated_at"])
 
     await _audit_autonomous_task(
         db,
@@ -5150,7 +6762,12 @@ async def stop_autonomous_task(
         operation="stop",
     )
     steps = await _load_task_steps(db, task.id)
-    item = _serialize_task(task, steps=steps)
+    item = _serialize_task(
+        task,
+        steps=steps,
+        live_auth_scope_sha256=_canvas_ctx.auth_scope_sha256,
+        allow_execution_read=_canvas_ctx.can_reuse_execution_evidence,
+    )
     await db.commit()
     return item
 
@@ -5206,6 +6823,7 @@ async def undo_last_step(
     task.version = int(task.version) + 1
     task.updated_at = now
     await db.flush()
+    await db.refresh(task, attribute_names=["updated_at"])
 
     await _audit_autonomous_task(
         db,
@@ -5214,7 +6832,12 @@ async def undo_last_step(
         task=task,
         operation="undo",
     )
-    item = _serialize_task(task, steps=steps)
+    item = _serialize_task(
+        task,
+        steps=steps,
+        live_auth_scope_sha256=_canvas_ctx.auth_scope_sha256,
+        allow_execution_read=_canvas_ctx.can_reuse_execution_evidence,
+    )
     await db.commit()
     return item
 
@@ -5349,7 +6972,16 @@ async def apply_task_to_draft(
             },
         )
 
-    parameters = [Parameter.model_validate(p) for p in (locked_canvas.parameters or [])]
+    steps = await _load_task_steps(db, task.id)
+    active_step_evidences = [
+        s.evidence_json
+        for s in steps
+        if s.status == AnalysisAutonomousStepStatus.COMPLETED.value and isinstance(s.evidence_json, dict)
+    ]
+    parameters, _ = _collect_working_plan_parameters(
+        locked_canvas.parameters or [],
+        active_step_evidences,
+    )
     draft_content = dto.DraftContent(
         canvas_id=canvas_ctx.canvas.id,
         version=live_canvas_version,
@@ -5390,6 +7022,7 @@ async def apply_task_to_draft(
                 "current_canvas_version": live_canvas_version,
             },
         ) from exc
+    await db.refresh(task, attribute_names=["updated_at"])
 
     await _audit_autonomous_task(
         db,
@@ -5398,15 +7031,19 @@ async def apply_task_to_draft(
         task=task,
         operation="apply_to_draft",
     )
-    steps = await _load_task_steps(db, task.id)
-    task_item = _serialize_task(task, steps=steps)
+    task_item = _serialize_task(
+        task,
+        steps=steps,
+        live_auth_scope_sha256=canvas_ctx.auth_scope_sha256,
+        allow_execution_read=canvas_ctx.can_reuse_execution_evidence,
+    )
     await db.commit()
     return p3.ApplyAutonomousDraftResponse(
         task_id=task.id,
         canvas_id=canvas_ctx.canvas.id,
         draft_revision=revision,
         applied_to_draft=True,
-        working_plan_json=copy.deepcopy(task.working_plan_json),
+        working_plan_json=copy.deepcopy(task_item.working_plan_json),
         task=task_item,
     )
 
@@ -5427,12 +7064,23 @@ async def get_autonomous_task(
     task = await db.get(AnalysisAutonomousTask, task_id)
     if task is None:
         raise AppError(ErrorCode.NOT_FOUND, _TASK_NOT_FOUND_MESSAGE)
-    await _load_autonomous_canvas_context(ctx, db, platform, task.canvas_id)
+    canvas_ctx = await _load_autonomous_canvas_context(
+        ctx,
+        db,
+        platform,
+        task.canvas_id,
+        working_plan_json=task.working_plan_json,
+    )
     if task.owner_employee_id != employee_id or task.owner_account_id != account_id:
         raise AppError(ErrorCode.PERMISSION_DENIED, _OWNER_ONLY_MESSAGE)
 
     steps = await _load_task_steps(db, task.id)
-    return _serialize_task(task, steps=steps)
+    return _serialize_task(
+        task,
+        steps=steps,
+        live_auth_scope_sha256=canvas_ctx.auth_scope_sha256,
+        allow_execution_read=canvas_ctx.can_reuse_execution_evidence,
+    )
 
 
 # 不注册为 AI 工具：任务列表仅向本人返回当前仍具读权画布下的自主探索任务。
@@ -5485,18 +7133,20 @@ async def list_autonomous_tasks(
     )
 
     visible_rows: list[AnalysisAutonomousTask] = []
-    checked_canvases: dict[UUID, bool] = {}
+    checked_tasks: dict[UUID, _AutonomousCanvasContext] = {}
     for row in rows:
-        allowed = checked_canvases.get(row.canvas_id)
-        if allowed is None:
-            try:
-                await _load_autonomous_canvas_context(ctx, db, platform, row.canvas_id)
-                allowed = True
-            except AppError:
-                allowed = False
-            checked_canvases[row.canvas_id] = allowed
-        if allowed:
-            visible_rows.append(row)
+        try:
+            cctx = await _load_autonomous_canvas_context(
+                ctx,
+                db,
+                platform,
+                row.canvas_id,
+                working_plan_json=row.working_plan_json,
+            )
+        except AppError:
+            continue
+        checked_tasks[row.id] = cctx
+        visible_rows.append(row)
 
     step_map: dict[UUID, list[AnalysisAutonomousStep]] = {row.id: [] for row in visible_rows}
     if visible_rows:
@@ -5510,7 +7160,17 @@ async def list_autonomous_tasks(
         for st in all_steps:
             step_map[st.task_id].append(st)
 
-    items = [_serialize_task(row, steps=step_map[row.id]) for row in visible_rows]
+    items: list[p3.AutonomousTaskItem] = []
+    for row in visible_rows:
+        cctx = checked_tasks[row.id]
+        items.append(
+            _serialize_task(
+                row,
+                steps=step_map[row.id],
+                live_auth_scope_sha256=cctx.auth_scope_sha256,
+                allow_execution_read=cctx.can_reuse_execution_evidence,
+            )
+        )
     return p3.AutonomousTaskListResponse(items=items, total=len(items))
 
 
@@ -5595,6 +7255,10 @@ async def generate_proactive_insights(
     route = _align_route_for_canvas(raw_route, canvas_ctx)
     validate_autonomous_prompt_version(route.prompt_version)
     expected_canvas_version = int(canvas_ctx.canvas.version)
+    proactive_project_id = canvas_ctx.canvas.project_id
+    proactive_canvas_parameters = copy.deepcopy(canvas_ctx.canvas.parameters or [])
+    proactive_stored_plan = copy.deepcopy(canvas_ctx.plan)
+    proactive_stored_confirmations = copy.deepcopy(canvas_ctx.canvas.confirmations or {})
     decision_context, codebook = _build_autonomous_decision_context(
         mode="proactive_insight",
         goal=goal,
@@ -5627,7 +7291,60 @@ async def generate_proactive_insights(
         engine_pool=engine_pool,
         clock=clock,
         inner_model_builder=inner_model_builder,
+        working_plan_json=working_plan,
+        expected_canvas_version=expected_canvas_version,
     )
+
+    # --- Phase 2.5：若主动洞察生成了可执行分析节点，则在无行锁状态下经隔离分析引擎实测验证 ---
+    proactive_existing_params, _ = _collect_working_plan_parameters(proactive_canvas_parameters, ())
+    resolved_action, plan_after, summary, step_findings, evidence, _ = _apply_model_decision_to_plan(
+        working_plan=copy.deepcopy(working_plan),
+        decision=decision_result.decision,
+        decision_result=decision_result,
+        codebook=codebook,
+        ai_run_id=ai_run_id,
+        step_no=1,
+        goal=goal,
+        instruction=None,
+        requested_action=None,
+        explicit_source_node_id=None,
+        explicit_source_port=None,
+        canvas_ctx=canvas_ctx,
+        effective_ceiling=canvas_ctx.model_access_level_ceiling,
+        existing_param_names={p.name for p in proactive_existing_params},
+    )
+    proactive_added_id = evidence.get("added_node_id")
+    pro_exec_outcome: _WorkingPlanExecutionOutcome | None = None
+    if isinstance(proactive_added_id, str) and proactive_added_id.strip():
+        pro_declared_params, pro_run_values = _collect_working_plan_parameters(
+            proactive_canvas_parameters,
+            (),
+            current_evidence=evidence,
+        )
+        pro_exec_outcome = await _execute_working_plan_node_isolated(
+            ctx=ctx,
+            db=db,
+            platform=platform,
+            canvas_id=canvas_id,
+            canvas_version=expected_canvas_version,
+            project_id=proactive_project_id,
+            plan_dict=plan_after,
+            stored_canvas_plan=proactive_stored_plan,
+            stored_confirmations=proactive_stored_confirmations,
+            declared_parameters=pro_declared_params,
+            run_parameter_values=pro_run_values,
+            target_node_id=proactive_added_id.strip(),
+            person_related=canvas_ctx.person_related,
+            box=secret_box,
+            settings=settings,
+            clock=clock,
+        )
+        summary, step_findings, evidence = _merge_execution_outcome_into_step(
+            summary=summary,
+            step_findings=step_findings,
+            evidence=evidence,
+            outcome=pro_exec_outcome,
+        )
 
     # --- Phase 3：短事务重验开关与权限后落盘任务、步骤与分级发现 ---
     ctx = (
@@ -5646,7 +7363,13 @@ async def generate_proactive_insights(
             _PROACTIVE_DISABLED_MESSAGE,
             detail={"reason": "proactive_insights_disabled"},
         )
-    canvas_ctx_live = await _load_autonomous_canvas_context(ctx, db, platform, canvas_id)
+    canvas_ctx_live = await _load_autonomous_canvas_context(
+        ctx,
+        db,
+        platform,
+        canvas_id,
+        working_plan_json=plan_after,
+    )
     _assert_model_ceiling_allows_exploration(
         canvas_ctx_live.model_access_level_ceiling,
         denied_reason=canvas_ctx_live.model_denied_reason,
@@ -5663,23 +7386,22 @@ async def generate_proactive_insights(
                 "current_canvas_version": int(canvas_ctx_live.canvas.version),
             },
         )
+    if (
+        pro_exec_outcome is not None
+        and pro_exec_outcome.executed
+        and pro_exec_outcome.summary_dict is not None
+        and (
+            not canvas_ctx_live.can_reuse_execution_evidence
+            or pro_exec_outcome.summary_dict.get("freshness_sha256") != canvas_ctx_live.evidence_freshness_sha256
+        )
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "主动洞察隔离执行期间数据授权范围或数据版本已发生变更，已放弃写入过期实测结果，请重试",
+            detail={"reason": "execution_context_stale"},
+        )
 
     plan_before = copy.deepcopy(canvas_ctx_live.canvas.definition)
-    resolved_action, plan_after, summary, step_findings, evidence, _ = _apply_model_decision_to_plan(
-        working_plan=plan_before,
-        decision=decision_result.decision,
-        decision_result=decision_result,
-        codebook=codebook,
-        ai_run_id=ai_run_id,
-        step_no=1,
-        goal=goal,
-        instruction=None,
-        requested_action=None,
-        explicit_source_node_id=None,
-        explicit_source_port=None,
-        canvas_ctx=canvas_ctx_live,
-        effective_ceiling=canvas_ctx_live.model_access_level_ceiling,
-    )
     actual_tokens = max(0, int(decision_result.input_tokens)) + max(0, int(decision_result.output_tokens))
     proactive_status = (
         AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
@@ -5790,10 +7512,32 @@ async def get_proactive_insights(
             findings=[],
             task_id=None,
         )
+    try:
+        task_canvas_ctx = await _load_autonomous_canvas_context(
+            ctx,
+            db,
+            platform,
+            canvas_id,
+            working_plan_json=latest.working_plan_json,
+        )
+    except AppError:
+        return p3.ProactiveInsightsResponse(
+            disabled=False,
+            canvas_id=canvas_id,
+            findings=[],
+            task_id=None,
+        )
+    latest_steps = await _load_task_steps(db, latest.id)
+    serialized = _serialize_task(
+        latest,
+        steps=latest_steps,
+        live_auth_scope_sha256=task_canvas_ctx.auth_scope_sha256,
+        allow_execution_read=task_canvas_ctx.can_reuse_execution_evidence,
+    )
     return p3.ProactiveInsightsResponse(
         disabled=False,
         canvas_id=canvas_id,
-        findings=_parse_findings(latest.findings_json or ()),
+        findings=serialized.findings,
         task_id=latest.id,
     )
 

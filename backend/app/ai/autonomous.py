@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -77,9 +78,9 @@ AUTONOMOUS_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v4"})
 
 
 class _StrictOutboundFragment(BaseModel):
-    """严格外发片段基类：禁止任意额外键、禁止类型隐式强转、不可变。"""
+    """严格外发片段基类：禁止任意额外键、禁止类型隐式强转、禁止 NaN/Inf、不可变。"""
 
-    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True, allow_inf_nan=False)
 
 
 class _StrictDecisionSchema(BaseModel):
@@ -130,6 +131,34 @@ class AutonomousEncodedFilterHint(_StrictOutboundFragment):
     value_code: ValueCode
 
 
+class AutonomousEncodedGroupMetric(_StrictOutboundFragment):
+    """受控中间汇总分组指标：分组列与分组值严格编码为 F/V 批准代号，仅传有限数值度量。"""
+
+    key_values: dict[FieldCode, ValueCode] = Field(default_factory=dict)
+    metrics: dict[FieldOrMetricCode, int | float] = Field(default_factory=dict)
+
+    @field_validator("metrics", mode="after")
+    @classmethod
+    def _validate_finite_metrics(cls, value: dict[str, int | float]) -> dict[str, int | float]:
+        for code, metric_val in value.items():
+            if isinstance(metric_val, bool) or not math.isfinite(float(metric_val)):
+                raise ValueError(f"指标 {code} 必须为有限数值")
+        return value
+
+
+class AutonomousEncodedExecutionEvidence(_StrictOutboundFragment):
+    """已执行工作副本节点的受控中间计算摘要（零真实列名/表头/分组名/明细行外发，遵循四档上限与小样本抑制）。"""
+
+    step_no: int = Field(ge=1, le=100)
+    node: NodeCode
+    node_kind: NodeKind
+    row_count: int = Field(ge=0)
+    row_delta: int | None = None
+    suppressed: bool = False
+    small_groups: int = Field(default=0, ge=0)
+    groups: tuple[AutonomousEncodedGroupMetric, ...] = ()
+
+
 class AutonomousEncodedContext(_StrictOutboundFragment):
     """发往核准模型的严格白名单自主规划上下文（零真实列名、零表头、零别名、零摘要、零自由文本）。"""
 
@@ -154,6 +183,7 @@ class AutonomousEncodedContext(_StrictOutboundFragment):
     nodes: tuple[AutonomousEncodedNode, ...]
     edges: tuple[AutonomousEncodedEdge, ...]
     completed_steps: tuple[AutonomousEncodedStep, ...]
+    execution_evidence: tuple[AutonomousEncodedExecutionEvidence, ...] = ()
 
 
 class AutonomousModelFindingDraft(_StrictDecisionSchema):
@@ -396,7 +426,7 @@ class AutonomousDecisionTurn:
             "request_no": self.attempts,
             "payload_bytes": len((prompt.instructions + body).encode("utf-8")) + _STATIC_DECISION_SCHEMA_BYTES,
             "catalog_count": len(validated.sources),
-            "fact_count": 0,
+            "fact_count": len(validated.execution_evidence),
             "issue_count": int(fragments[-1].get("source") == "issue_code"),
         }
         messages: list[ModelMessage] = [
@@ -477,7 +507,9 @@ __all__ = [
     "AutonomousDecisionTurn",
     "AutonomousEncodedContext",
     "AutonomousEncodedEdge",
+    "AutonomousEncodedExecutionEvidence",
     "AutonomousEncodedFilterHint",
+    "AutonomousEncodedGroupMetric",
     "AutonomousEncodedNode",
     "AutonomousEncodedSource",
     "AutonomousEncodedStep",

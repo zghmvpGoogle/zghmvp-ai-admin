@@ -320,7 +320,17 @@ export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFi
           >
             {badgeLabel}
           </Chip>
-          {finding.execution_verified !== true && (
+          {finding.execution_verified === true ? (
+            <Chip
+              size="sm"
+              variant="soft"
+              color="success"
+              data-testid={`finding-verified-badge-${String(index)}`}
+              className="text-[11px]"
+            >
+              已执行验证
+            </Chip>
+          ) : (
             <Chip
               size="sm"
               variant="soft"
@@ -345,6 +355,14 @@ export function EpistemicFindingCard({ finding, index }: { finding: AutonomousFi
         </div>
       </div>
       <p className="leading-relaxed text-foreground/90">{finding.detail}</p>
+      {finding.scope_summary && (
+        <p
+          data-testid={`finding-scope-summary-${String(index)}`}
+          className="text-[11px] leading-snug text-muted tabular-nums"
+        >
+          口径与范围：{finding.scope_summary}
+        </p>
+      )}
     </article>
   )
 }
@@ -838,7 +856,7 @@ function AutonomousExploreContent({
                       <Alert.Title>仅在隔离工作副本中探索，绝不直接改动正式画布</Alert.Title>
                       <Alert.Description>
                         每次步进均记录工作副本前后快照并受任务预算、租户上限与平台月度额度三重约束，按网关实测 Token
-                        与模型单价核算；探索步骤仅配置工作副本节点而尚未执行真实计算，需确认后手动「应用到个人草稿」并在画布中运行验收。
+                        与模型单价核算；可执行工作副本节点将通过隔离分析引擎按实时权限试算并产出已验证统计发现，绝不直接改动正式画布，须确认后手动「应用到个人草稿」保存。
                       </Alert.Description>
                     </Alert.Content>
                   </Alert>
@@ -1054,7 +1072,11 @@ function AutonomousExploreContent({
                               >
                                 {TASK_STATUS_META[activeTask.status].label}
                               </Chip>
-                              {activeTask.nodes_executed !== true && (
+                              {activeTask.nodes_executed === true ? (
+                                <Chip size="sm" variant="soft" color="success" data-testid="autonomous-executed-badge">
+                                  已隔离执行验证
+                                </Chip>
+                              ) : (
                                 <Chip
                                   size="sm"
                                   variant="soft"
@@ -1313,14 +1335,33 @@ function AutonomousExploreContent({
                                           模型：{step.model_name ?? '核准模型'}
                                         </Chip>
                                       )}
-                                      {step.nodes_executed !== true && (
+                                      {step.nodes_executed === true ? (
                                         <Chip
                                           size="sm"
                                           variant="soft"
-                                          color="warning"
+                                          color="success"
+                                          data-testid={`autonomous-step-executed-${String(step.step_no)}`}
+                                        >
+                                          已执行验证
+                                        </Chip>
+                                      ) : (
+                                        <Chip
+                                          size="sm"
+                                          variant="soft"
+                                          color={step.execution_status === 'failed' ? 'danger' : 'warning'}
                                           data-testid={`autonomous-step-unexecuted-${String(step.step_no)}`}
                                         >
-                                          仅配置未执行
+                                          {step.execution_status === 'failed'
+                                            ? '执行失败未验证'
+                                            : step.execution_status === 'cancelled'
+                                              ? '执行已取消'
+                                              : step.execution_status === 'skipped_temp_excel_no_runtime_input'
+                                                ? '临时表未执行'
+                                                : step.execution_status === 'skipped_no_execute_permission'
+                                                  ? '无执行权限未执行'
+                                                  : step.execution_status === 'skipped_unconfirmed_code'
+                                                    ? '未确认代码未执行'
+                                                    : '仅配置未执行'}
                                         </Chip>
                                       )}
                                     </div>
@@ -1335,6 +1376,14 @@ function AutonomousExploreContent({
                                     </span>
                                   </div>
                                   <p className="text-foreground/90">{step.summary}</p>
+                                  {step.execution_summary && (
+                                    <p
+                                      data-testid={`autonomous-step-exec-summary-${String(step.step_no)}`}
+                                      className="rounded-sm border border-success-border/60 bg-success-soft/25 px-2 py-1 text-[11px] leading-relaxed text-foreground/90 tabular-nums"
+                                    >
+                                      实测指标摘要：{step.execution_summary}
+                                    </p>
+                                  )}
                                   {step.decision_rationale && (
                                     <p
                                       data-testid={`autonomous-step-rationale-${String(step.step_no)}`}

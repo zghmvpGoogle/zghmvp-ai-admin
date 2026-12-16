@@ -1309,8 +1309,15 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
                         assert task.tokens_is_estimated is False
                         assert task.actual_cost_cny is not None
                         assert Decimal(task.actual_cost_cny) > Decimal("0")
-                        assert task.nodes_executed is False
-                        assert all(st.tokens_is_estimated is False and st.nodes_executed is False for st in task.steps)
+                        assert task.nodes_executed is True
+                        assert all(st.tokens_is_estimated is False for st in task.steps)
+                        # profile_schema 仅结构探查保持未执行；可执行的分析节点经隔离引擎实测验证
+                        assert task.steps[0].action_kind == "profile_schema"
+                        assert task.steps[0].nodes_executed is False
+                        assert task.steps[1].action_kind == "add_summary"
+                        assert task.steps[1].nodes_executed is True
+                        assert task.steps[2].action_kind == "add_anomaly_check"
+                        assert task.steps[2].nodes_executed is True
                         fcst_nodes = [
                             n
                             for n in task.working_plan_json["nodes"]
@@ -1324,9 +1331,19 @@ def test_autonomous_exploration_proactive_insights_budget_and_audit_on_real_pg18
 
                         found_categories = {f.category for f in task.findings}
                         assert found_categories.issubset(_VALID_FINDING_CATEGORIES)
-                        assert "statistical_finding" not in found_categories
-                        assert found_categories == {"fact", "hypothesis", "recommendation", "limitation"}
-                        assert all(f.execution_verified is False for f in task.findings)
+                        assert "statistical_finding" in found_categories
+                        assert found_categories == {
+                            "fact",
+                            "statistical_finding",
+                            "hypothesis",
+                            "recommendation",
+                            "limitation",
+                        }
+                        assert all(
+                            f.execution_verified is True and bool(f.evidence_node_id)
+                            for f in task.findings
+                            if f.category == "statistical_finding"
+                        )
 
                         # 暂停 -> 暂停中禁止步进 -> 恢复。
                         paused = await autonomous_service.pause_autonomous_task(alice_ctx, ts, ps, task.id)

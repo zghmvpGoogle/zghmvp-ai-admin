@@ -499,16 +499,23 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                 )
                 assert sb1.status_code == 200, sb1.text
                 assert sb1.json()["steps"][-1]["action_kind"] == "add_filter"
+                assert sb1.json()["steps"][-1]["nodes_executed"] is True
                 assert "华东" in (sb1.json()["steps"][-1]["decision_rationale"] or "")
                 assert all(
-                    f["category"] != "statistical_finding" and f["execution_verified"] is False
+                    (f["category"] != "statistical_finding")
+                    or (f["execution_verified"] is True and f["evidence_node_id"])
                     for f in (*s3.json()["findings"], *sb1.json()["findings"])
+                )
+                assert any(
+                    f["category"] == "statistical_finding" and f["execution_verified"] is True
+                    for f in sb1.json()["findings"]
                 )
                 flt_nodes = [n for n in sb1.json()["working_plan_json"]["nodes"] if n["type"] == "filter"]
                 assert len(flt_nodes) == 1
                 assert flt_nodes[0]["config"]["column"] == "region"
                 assert flt_nodes[0]["config"]["op"] == "eq"
-                assert flt_nodes[0]["config"]["value"] == "华东"
+                assert flt_nodes[0]["config"].get("parameter") == "auto_param_s1"
+                assert sb1.json()["steps"][-1]["evidence_json"]["bound_filter"]["value"] == "华东"
 
                 # 核验正式画布全程零改动
                 after_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()

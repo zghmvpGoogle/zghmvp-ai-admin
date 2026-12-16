@@ -31,4 +31,6 @@ export interface AutonomousFindingItem {
   confidence: AutonomousFindingItemConfidence;
   /** 是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding */
   execution_verified?: boolean;
+  /** 已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带） */
+  scope_summary?: string | null;
 }

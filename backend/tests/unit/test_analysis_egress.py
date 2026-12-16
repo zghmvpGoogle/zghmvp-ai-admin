@@ -32,7 +32,9 @@ from app.ai.autonomous import (
     AutonomousDecisionTurn,
     AutonomousEncodedContext,
     AutonomousEncodedEdge,
+    AutonomousEncodedExecutionEvidence,
     AutonomousEncodedFilterHint,
+    AutonomousEncodedGroupMetric,
     AutonomousEncodedNode,
     AutonomousEncodedSource,
     AutonomousEncodedStep,
@@ -424,6 +426,19 @@ def test_autonomous_decision_final_request_uses_approved_codes_only_on_primary_f
         AutonomousEncodedStep.model_validate({"step_no": 1, "action_kind": "add_filter", "summary": "筛选华东"})
     with pytest.raises(ValidationError):
         AutonomousEncodedContext.model_validate({**encoded.model_dump(mode="python"), "goal": "原始自由文本目标"})
+    # 中间执行结果外发片段同样严禁真实分组名、真实列名、非有限浮点数或任意额外字段
+    with pytest.raises(ValidationError):
+        AutonomousEncodedGroupMetric(key_values={"F1": "华东"}, metrics={"M1": 15.0})
+    with pytest.raises(ValidationError):
+        AutonomousEncodedGroupMetric(key_values={"region": "V1"}, metrics={"M1": 15.0})
+    with pytest.raises(ValidationError):
+        AutonomousEncodedGroupMetric(key_values={"F1": "V1"}, metrics={"price_avg": 15.0})
+    with pytest.raises(ValidationError):
+        AutonomousEncodedGroupMetric(key_values={"F1": "V1"}, metrics={"M1": float("nan")})
+    with pytest.raises(ValidationError):
+        AutonomousEncodedExecutionEvidence.model_validate(
+            {"step_no": 1, "node": "N2", "node_kind": "aggregate", "row_count": 2, "summary_text": "华东均价 15"}
+        )
 
 
 @pytest.mark.parametrize("legacy_version", ["v1", "v2", "v3"])

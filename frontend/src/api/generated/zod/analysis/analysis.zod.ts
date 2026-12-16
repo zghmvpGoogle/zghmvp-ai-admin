@@ -9889,6 +9889,9 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidence
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault = false;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMin = 1;
+export const listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMax = 240;
+
 export const listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemVersionMin = 1;
 
@@ -9935,7 +9938,8 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "detail": zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMin).max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -9956,6 +9960,9 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10027,6 +10034,9 @@ export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOne
 export const startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const startAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const startAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10069,7 +10079,8 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "detail": zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(startAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(startAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(startAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10090,6 +10101,9 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10143,6 +10157,9 @@ export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMi
 export const getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const getAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const getAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10185,7 +10202,8 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "detail": zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(getAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(getAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(getAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10206,6 +10224,9 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10276,6 +10297,9 @@ export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneM
 export const stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const stepAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10318,7 +10342,8 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "detail": zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(stepAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(stepAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10339,6 +10364,9 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10392,6 +10420,9 @@ export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOne
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10434,7 +10465,8 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "detail": zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(pauseAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10455,6 +10487,9 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10508,6 +10543,9 @@ export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOn
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10550,7 +10588,8 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "detail": zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(resumeAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10571,6 +10610,9 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10624,6 +10666,9 @@ export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneM
 export const stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault = false;
 export const stopAnalysisAutonomousTask200ResponseVersionMin = 1;
 
@@ -10666,7 +10711,8 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "detail": zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMin).max(stopAnalysisAutonomousTask200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(stopAnalysisAutonomousTask200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10687,6 +10733,9 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10740,6 +10789,9 @@ export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneM
 export const undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMax = 240;
+
 export const undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault = false;
 export const undoAnalysisAutonomousStep200ResponseVersionMin = 1;
 
@@ -10782,7 +10834,8 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "detail": zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMin).max(undoAnalysisAutonomousStep200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(undoAnalysisAutonomousStep200ResponseAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10803,6 +10856,9 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10867,6 +10923,9 @@ export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNode
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault = false;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMin = 1;
+export const applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMax = 240;
+
 export const applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskVersionMin = 1;
 
@@ -10915,7 +10974,8 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "detail": zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMin).max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "applied_to_draft": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskAppliedToDraftDefault),
   "owner_employee_id": zod.uuid(),
@@ -10936,6 +10996,9 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
   "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
+  "execution_status": zod.union([zod.enum(['executed', 'plan_only_unexecuted', 'skipped_temp_excel_no_runtime_input', 'skipped_no_execute_permission', 'skipped_unconfirmed_code', 'cancelled', 'failed']),zod.null()]).optional().describe('该步骤工作副本节点的隔离执行状态（executed / plan_only_unexecuted / skipped_* / cancelled / failed）'),
+  "execution_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('该步骤触发隔离分析引擎时的运行编号（未执行时为空）'),
+  "execution_summary": zod.union([zod.string(),zod.null()]).optional().describe('隔离执行产出的受控指标摘要文本（未执行或无数值摘要时为空，不含原始业务明细行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
@@ -10972,6 +11035,10 @@ export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOn
 export const getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+
 
 export const GetAnalysisProactiveInsights200Response = zod.object({
   "disabled": zod.boolean(),
@@ -10982,7 +11049,8 @@ export const GetAnalysisProactiveInsights200Response = zod.object({
   "detail": zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(getAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin).max(getAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "task_id": zod.union([zod.uuid(),zod.null()]).optional()
 }).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
@@ -11027,6 +11095,10 @@ export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNod
 export const generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax = 64;
 
 export const generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault = false;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin = 1;
+export const generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax = 240;
+
+
 
 export const GenerateAnalysisProactiveInsights200Response = zod.object({
   "disabled": zod.boolean(),
@@ -11037,7 +11109,8 @@ export const GenerateAnalysisProactiveInsights200Response = zod.object({
   "detail": zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemDetailMax).describe('发现详细说明'),
   "evidence_node_id": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemEvidenceNodeIdOneMax),zod.null()]).optional().describe('关联的工作副本画布节点标识（无对应节点时可为空）'),
   "confidence": zod.enum(['high', 'medium', 'low']).describe('可信度等级：high / medium / low'),
-  "execution_verified": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding')
+  "execution_verified": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemExecutionVerifiedDefault).describe('是否基于已真实执行的节点计算结果产出；为 False 表示仅基于元数据或未执行工作副本配置，严禁标记为 statistical_finding'),
+  "scope_summary": zod.union([zod.string().min(generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMin).max(generateAnalysisProactiveInsights200ResponseFindingsItemScopeSummaryOneMax),zod.null()]).optional().describe('已执行统计发现对应的口径与数据范围摘要（仅已执行验证发现附带）')
 }).describe('结构化探索发现条目：强制区分事实、统计结果、假设、建议与局限（Q25）。')).optional(),
   "task_id": zod.union([zod.uuid(),zod.null()]).optional()
 }).describe('可关闭主动分析洞察查询/触发响应（Q44）。')
