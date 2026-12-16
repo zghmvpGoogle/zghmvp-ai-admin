@@ -177,6 +177,7 @@ class NlPlanHints(Fragment):
     dedup_keys: tuple[ScopedFieldCode, ...] = ()
     dedup_order_by: ScopedFieldCode | None = None
     dedup_descending: bool = False
+    dedup_before_filter: bool = False
     org_match: NlOrgMatchHint | None = None
     join: NlJoinHint | None = None
     group_by: tuple[ScopedFieldCode, ...] = ()
@@ -428,7 +429,11 @@ def detect_question_clarification(question: str) -> ClarificationPrompt | None:
 def parse_field_proposal_request(question: str) -> FieldProposalSpec | None:
     """在服务端本地解析带具体业务维度/度量的改图提案请求（不匹配「按部门」，保持部门路径独立）。"""
     text = _normalize_question_text(question)
-    if not text or re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
+    if not text or re.search(
+        r"只看|仅看|筛选|过滤|限定|只要|排除|去掉|剔除|等于|大于|小于|高于|低于|超过|忽略"
+        r"|去重|判重|保留|关联|连接|合并|分流|匹配|经办|降序|升序|排序|对比|比较|或者|或|>=|<=|!=|<>|==|[=><]|按.+按",
+        text,
+    ):
         return None
     if _MISSING_DENOM_RE.search(text):
         return None

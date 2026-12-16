@@ -715,3 +715,555 @@ def test_q2_05_numeric_literals_with_units_or_percent_clarify() -> None:
         analyze_nl_proposal_question("价格大于 13800138000元 按品牌统计数量", vocabulary=vocab, catalog=catalog)
     with pytest.raises(AppError, match="合法数字"):
         analyze_nl_proposal_question("价格大于 abc 按品牌统计数量", vocabulary=vocab, catalog=catalog)
+
+
+def test_q2_05_dedup_keep_extreme_binds_real_order_col_or_clarifies() -> None:
+    """阻塞 #1 回归：去重保留最新/最早/最大/最小时必须绑定真实排序列，绝不可用去重键自身；缺失或歧义须澄清。"""
+    # 1. 无时间列时，「按采集编号去重保留最新/最早」绝不可回落为 collect_id，必须澄清
+    no_time_order: list[tuple[str, str, Literal["dimension", "measure"]]] = [
+        ("collect_id", "采集编号", "dimension"),
+        ("region", "区域", "dimension"),
+        ("brand", "品牌", "dimension"),
+        ("price", "价格", "measure"),
+        ("sales", "销售额", "measure"),
+    ]
+    cat_no_time, voc_no_time = _make_market_vocab(no_time_order)
+    for q in ("按采集编号去重保留最新按品牌统计数量", "按采集编号去重保留最早按品牌统计数量"):
+        res = analyze_nl_proposal_question(q, vocabulary=voc_no_time, catalog=cat_no_time)
+        assert res.hints is None, (q, res.hints)
+        assert res.clarification is not None, q
+        assert res.clarification.reason_code == "missing_time_window", (q, res.clarification)
+
+    # 2. 多度量列（price + sales）未指明排序列时，「保留最大/最小/最高/最低」必须澄清，绝不可用 collect_id
+    for q in (
+        "按采集编号去重保留最大按品牌统计数量",
+        "按采集编号去重保留最高按品牌统计数量",
+        "按采集编号去重保留最小按品牌统计数量",
+        "按采集编号去重保留最低按品牌统计数量",
+    ):
+        res_m = analyze_nl_proposal_question(q, vocabulary=voc_no_time, catalog=cat_no_time)
+        assert res_m.hints is None, (q, res_m.hints)
+        assert res_m.clarification is not None, q
+        assert res_m.clarification.reason_code == "ambiguous_field", (q, res_m.clarification)
+
+    # 3. 显式指定排序列（如「保留价格最高」/「按价格保留最低」）应精确绑定到 price 而非 collect_id
+    res_max_price = analyze_nl_proposal_question(
+        "按采集编号去重并保留价格最高的一条后按品牌统计数量",
+        vocabulary=voc_no_time,
+        catalog=cat_no_time,
+    )
+    assert res_max_price.clarification is None
+    assert res_max_price.hints is not None
+    assert voc_no_time.columns[res_max_price.hints.dedup_keys[0]] == "collect_id"
+    assert res_max_price.hints.dedup_order_by is not None
+    assert voc_no_time.columns[res_max_price.hints.dedup_order_by] == "price"
+    assert res_max_price.hints.dedup_descending is True
+
+    # 4. 显式企图按去重键自身保留最大/最新 -> 同一键下值恒等，必须澄清
+    res_self = analyze_nl_proposal_question(
+        "按采集编号去重按采集编号保留最大按品牌统计数量",
+        vocabulary=voc_no_time,
+        catalog=cat_no_time,
+    )
+    assert res_self.hints is None
+    assert res_self.clarification is not None
+    assert res_self.clarification.reason_code == "ambiguous_field"
+
+    # 5. 单一时间列（collect_time）时，「保留最新/最早」自动绑定该真实时间列；多时间列时澄清，显式指定时精准绑定
+    one_time_order: list[tuple[str, str, Literal["dimension", "measure"]]] = [
+        ("collect_id", "采集编号", "dimension"),
+        ("collect_time", "采集时间", "dimension"),
+        ("brand", "品牌", "dimension"),
+        ("price", "价格", "measure"),
+    ]
+    cat_1t, voc_1t = _make_market_vocab(one_time_order)
+    res_latest = analyze_nl_proposal_question(
+        "按采集编号去重保留最新按品牌统计平均价格",
+        vocabulary=voc_1t,
+        catalog=cat_1t,
+    )
+    assert res_latest.clarification is None
+    assert res_latest.hints is not None
+    assert res_latest.hints.dedup_order_by is not None
+    assert voc_1t.columns[res_latest.hints.dedup_order_by] == "collect_time"
+    assert res_latest.hints.dedup_descending is True
+
+    res_earliest = analyze_nl_proposal_question(
+        "按采集编号去重保留最早按品牌统计平均价格",
+        vocabulary=voc_1t,
+        catalog=cat_1t,
+    )
+    assert res_earliest.clarification is None
+    assert res_earliest.hints is not None
+    assert res_earliest.hints.dedup_order_by is not None
+    assert voc_1t.columns[res_earliest.hints.dedup_order_by] == "collect_time"
+    assert res_earliest.hints.dedup_descending is False
+
+    two_time_order: list[tuple[str, str, Literal["dimension", "measure"]]] = [
+        ("collect_id", "采集编号", "dimension"),
+        ("collect_time", "采集时间", "dimension"),
+        ("updated_at", "更新时间", "dimension"),
+        ("brand", "品牌", "dimension"),
+        ("price", "价格", "measure"),
+    ]
+    cat_2t, voc_2t = _make_market_vocab(two_time_order)
+    res_2t_ambig = analyze_nl_proposal_question(
+        "按采集编号去重保留最新按品牌统计数量",
+        vocabulary=voc_2t,
+        catalog=cat_2t,
+    )
+    assert res_2t_ambig.hints is None
+    assert res_2t_ambig.clarification is not None
+    assert res_2t_ambig.clarification.reason_code == "ambiguous_field"
+
+    res_2t_explicit = analyze_nl_proposal_question(
+        "按采集编号去重并按更新时间保留最新后按品牌统计数量",
+        vocabulary=voc_2t,
+        catalog=cat_2t,
+    )
+    assert res_2t_explicit.clarification is None
+    assert res_2t_explicit.hints is not None
+    assert res_2t_explicit.hints.dedup_order_by is not None
+    assert voc_2t.columns[res_2t_explicit.hints.dedup_order_by] == "updated_at"
+    assert res_2t_explicit.hints.dedup_descending is True
+
+    # 6. 含 date/time/day 子串的非时间列（candidate_id、validate_flag、mandate_no 等）绝不可误判为时间列
+    false_time_order: list[tuple[str, str, Literal["dimension", "measure"]]] = [
+        ("collect_id", "采集编号", "dimension"),
+        ("candidate_id", "候选编号", "dimension"),
+        ("validate_flag", "校验标志", "dimension"),
+        ("mandate_no", "委托单号", "dimension"),
+        ("time_zone", "时区", "dimension"),
+        ("day_count", "天数", "dimension"),
+        ("brand", "品牌", "dimension"),
+        ("price", "价格", "measure"),
+    ]
+    cat_ft, voc_ft = _make_market_vocab(false_time_order)
+    for q_ft in (
+        "按采集编号去重保留最新按品牌统计数量",
+        "按采集编号去重保留最早按品牌统计数量",
+        "按月趋势对比价格",
+    ):
+        res_ft = analyze_nl_proposal_question(q_ft, vocabulary=voc_ft, catalog=cat_ft)
+        assert res_ft.hints is None, (q_ft, res_ft.hints)
+        assert res_ft.clarification is not None, q_ft
+        assert res_ft.clarification.reason_code == "missing_time_window", (q_ft, res_ft.clarification)
+
+
+def test_q2_05_dedup_filter_explicit_order_and_interleaved_clarification() -> None:
+    """阻塞 #2 回归：「先去重再筛选」必须保持真实阶段顺序禁止倒置；交替筛选-去重-筛选无法表达时须澄清。"""
+    order: list[tuple[str, str, Literal["dimension", "measure"]]] = [
+        ("collect_id", "采集编号", "dimension"),
+        ("region", "区域", "dimension"),
+        ("brand", "品牌", "dimension"),
+        ("price", "价格", "measure"),
+    ]
+    catalog, vocab = _make_market_vocab(order)
+    ds_id = next(b.dataset_id for b in vocab.bindings.values() if b.dataset_id is not None)
+    base = ProposalBase(
+        dataset_id=ds_id,
+        workspace_id=uuid4(),
+        revision=uuid4(),
+        turn_id=uuid4(),
+        anchor="src",
+        anchor_port="output",
+        draft=DraftContent(
+            dataset_versions={ds_id: 1},
+            definition=DraftPlan(
+                schema_version=2,
+                nodes=[DraftNode(id="src", type="dataset", config_version=1, config={"dataset_id": str(ds_id)})],
+                edges=[],
+            ),
+        ),
+    )
+
+    # 1. 先按采集编号去重，再只看华东区按品牌统计平均价格 -> dedup_before_filter=True
+    q_dedup_first = "先按采集编号去重，再只看华东区按品牌统计平均价格"
+    res_df = analyze_nl_proposal_question(q_dedup_first, vocabulary=vocab, catalog=catalog)
+    assert res_df.clarification is None
+    assert res_df.hints is not None
+    assert res_df.hints.dedup_before_filter is True
+
+    # 合法拓扑：src(N1) -> deduplicate(N2) -> filter(N3) -> aggregate(N4) 放行
+    valid_df_ops = [
+        {"op": "add_node", "node": "N2", "config": {"type": "deduplicate", "keys": ["F1"], "order_by": "F1"}},
+        {"op": "add_edge", "source": "N1", "target": "N2"},
+        {"op": "add_node", "node": "N3", "config": {"type": "filter", "column": "F2", "op": "eq", "value_code": "V1"}},
+        {"op": "add_edge", "source": "N2", "target": "N3"},
+        {
+            "op": "add_node",
+            "node": "N4",
+            "config": {"type": "aggregate", "groups": ["F3"], "operation": "avg", "column": "F4"},
+        },
+        {"op": "add_edge", "source": "N3", "target": "N4"},
+    ]
+    changes_ok = normalize(
+        base,
+        ProposalBatch.model_validate({"operations": valid_df_ops}),
+        vocab,
+        branch=False,
+        intent="nl_proposal",
+        nl_hints=res_df.hints,
+        value_literals=res_df.value_literals,
+    )
+    assert len(changes_ok) == 6
+
+    # 倒置拓扑：src(N1) -> filter(N2) -> deduplicate(N3) -> aggregate(N4) 必须拒绝！
+    inverted_ops = [
+        {"op": "add_node", "node": "N2", "config": {"type": "filter", "column": "F2", "op": "eq", "value_code": "V1"}},
+        {"op": "add_edge", "source": "N1", "target": "N2"},
+        {"op": "add_node", "node": "N3", "config": {"type": "deduplicate", "keys": ["F1"], "order_by": "F1"}},
+        {"op": "add_edge", "source": "N2", "target": "N3"},
+        {
+            "op": "add_node",
+            "node": "N4",
+            "config": {"type": "aggregate", "groups": ["F3"], "operation": "avg", "column": "F4"},
+        },
+        {"op": "add_edge", "source": "N3", "target": "N4"},
+    ]
+    with pytest.raises(ValueError, match=r"去重|筛选"):
+        normalize(
+            base,
+            ProposalBatch.model_validate({"operations": inverted_ops}),
+            vocab,
+            branch=False,
+            intent="nl_proposal",
+            nl_hints=res_df.hints,
+            value_literals=res_df.value_literals,
+        )
+
+    # 2. 交替顺序（筛选 -> 去重 -> 筛选）单次规划无法准确表达，必须零模型调用澄清
+    res_interleaved = analyze_nl_proposal_question(
+        "只看华东区后按采集编号去重再排除价格大于 500 按品牌统计平均价格",
+        vocabulary=vocab,
+        catalog=catalog,
+    )
+    assert res_interleaved.hints is None
+    assert res_interleaved.clarification is not None
+    assert res_interleaved.clarification.reason_code == "ambiguous_filter_logic"
+
+
+def test_q2_05_multi_source_join_clarifies_ambiguous_right_and_enforces_exact_source_node() -> None:
+    """阻塞 #3 回归：三张 Excel 表中 D2/D3 均有 store_id 时未指定须澄清；指定 D2 后将 D3 错接 right 必须拦截。"""
+    nodes = [
+        DraftNode(
+            id="excel_1",
+            type="excel",
+            label="采价主表",
+            config_version=1,
+            config={"columns": {"store_id": "dimension", "brand": "dimension", "price": "measure"}},
+        ),
+        DraftNode(
+            id="excel_2",
+            type="excel",
+            label="门店主表",
+            config_version=1,
+            config={"columns": {"store_id": "dimension", "city": "dimension"}},
+        ),
+        DraftNode(
+            id="excel_3",
+            type="excel",
+            label="历史对照表",
+            config_version=1,
+            config={"columns": {"store_id": "dimension", "region": "dimension"}},
+        ),
+    ]
+    columns_map: dict[str, str] = {
+        "F1": "store_id",
+        "F2": "brand",
+        "F3": "price",
+        "D1.F1": "store_id",
+        "D1.F2": "brand",
+        "D1.F3": "price",
+        "D2.F1": "store_id",
+        "D2.F2": "city",
+        "D3.F1": "store_id",
+        "D3.F2": "region",
+    }
+
+    def _b(code: str, short: str | None, nid: str, col: str, role: Literal["dimension", "measure"]) -> ColumnBinding:
+        return ColumnBinding(
+            code=code,
+            short_code=short,
+            source_node_id=nid,
+            dataset_id=None,
+            source_kind="excel",
+            port="output",
+            field_id=col,
+            column=col,
+            label=col,
+            role=role,
+        )
+
+    b_d1_store = _b("D1.F1", "F1", "excel_1", "store_id", "dimension")
+    b_d1_brand = _b("D1.F2", "F2", "excel_1", "brand", "dimension")
+    b_d1_price = _b("D1.F3", "F3", "excel_1", "price", "measure")
+    b_d2_store = _b("D2.F1", None, "excel_2", "store_id", "dimension")
+    b_d2_city = _b("D2.F2", None, "excel_2", "city", "dimension")
+    b_d3_store = _b("D3.F1", None, "excel_3", "store_id", "dimension")
+    b_d3_region = _b("D3.F2", None, "excel_3", "region", "dimension")
+    vocab = Vocabulary(
+        columns=columns_map,
+        parameters={},
+        protected=False,
+        department_ref=None,
+        primary_protected=False,
+        bindings={
+            "F1": b_d1_store,
+            "F2": b_d1_brand,
+            "F3": b_d1_price,
+            "D1.F1": b_d1_store,
+            "D1.F2": b_d1_brand,
+            "D1.F3": b_d1_price,
+            "D2.F1": b_d2_store,
+            "D2.F2": b_d2_city,
+            "D3.F1": b_d3_store,
+            "D3.F2": b_d3_region,
+        },
+        primary_source_nodes=("excel_1",),
+        source_labels={"D1": "采价主表", "D2": "门店主表", "D3": "历史对照表"},
+    )
+    catalog = Catalog.model_validate(
+        {
+            "datasets": (
+                {
+                    "code": "D1",
+                    "columns": {"F1": "dimension", "F2": "dimension", "F3": "measure"},
+                    "protected": False,
+                    "roots": ("N1",),
+                },
+                {
+                    "code": "D2",
+                    "columns": {"F1": "dimension", "F2": "dimension"},
+                    "protected": False,
+                    "roots": ("N2",),
+                },
+                {
+                    "code": "D3",
+                    "columns": {"F1": "dimension", "F2": "dimension"},
+                    "protected": False,
+                    "roots": ("N3",),
+                },
+            ),
+            "types": ("excel", "join", "aggregate"),
+            "nodes": {"N1": "excel", "N2": "excel", "N3": "excel"},
+            "edges": (),
+        }
+    )
+    base = ProposalBase(
+        dataset_id=None,
+        source_node_id="excel_1",
+        workspace_id=uuid4(),
+        revision=uuid4(),
+        turn_id=uuid4(),
+        anchor="excel_1",
+        anchor_port="output",
+        draft=DraftContent(
+            dataset_versions={},
+            definition=DraftPlan(schema_version=2, nodes=nodes, edges=[]),
+        ),
+    )
+
+    # 1. 三张 Excel 表中 D2 与 D3 均有 store_id，用户未指定或同时提及两张右表时必须澄清（绝不默选 D2 或长名表）
+    for q_ambig in (
+        "按 store_id 左关联两张表按 brand 统计数量",
+        "按 store_id 左关联门店主表和历史对照表按 brand 统计数量",
+    ):
+        res_ambig = analyze_nl_proposal_question(q_ambig, vocabulary=vocab, catalog=catalog)
+        assert res_ambig.hints is None, (q_ambig, res_ambig.hints)
+        assert res_ambig.clarification is not None, q_ambig
+        assert res_ambig.clarification.reason_code == "missing_join_key", (q_ambig, res_ambig.clarification)
+
+    # 2. 用户显式指定右表「门店主表」(D2) 后解析为 D2.F1
+    res_d2 = analyze_nl_proposal_question(
+        "按 store_id 左关联门店主表按 brand 统计数量",
+        vocabulary=vocab,
+        catalog=catalog,
+    )
+    assert res_d2.clarification is None
+    assert res_d2.hints is not None
+    assert res_d2.hints.join is not None
+    assert res_d2.hints.join.left_key == "D1.F1"
+    assert res_d2.hints.join.right_key == "D2.F1"
+
+    # 3. 拓扑反例：模型用 D2.F1 字段代号却把 N3(excel_3 / D3) 接到 join.right -> 必须拦截！
+    wrong_right_source_ops = [
+        {
+            "op": "add_node",
+            "node": "N4",
+            "config": {"type": "join", "left_key": "D1.F1", "right_key": "D2.F1", "how": "left"},
+        },
+        {"op": "add_edge", "source": "N1", "target": "N4", "target_port": "left"},
+        {"op": "add_edge", "source": "N3", "target": "N4", "target_port": "right"},
+        {"op": "add_node", "node": "N5", "config": {"type": "aggregate", "groups": ["F2"], "operation": "count"}},
+        {"op": "add_edge", "source": "N4", "target": "N5"},
+    ]
+    with pytest.raises(ValueError, match=r"右输入端口|所属来源"):
+        normalize(
+            base,
+            ProposalBatch.model_validate({"operations": wrong_right_source_ops}),
+            vocab,
+            branch=False,
+            intent="nl_proposal",
+            nl_hints=res_d2.hints,
+            value_literals=res_d2.value_literals,
+        )
+
+    # 4. 正确连接 N2(excel_2 / D2) 到 join.right 放行
+    correct_right_source_ops = [
+        wrong_right_source_ops[0],
+        wrong_right_source_ops[1],
+        {"op": "add_edge", "source": "N2", "target": "N4", "target_port": "right"},
+        wrong_right_source_ops[3],
+        wrong_right_source_ops[4],
+    ]
+    ok_join = normalize(
+        base,
+        ProposalBatch.model_validate({"operations": correct_right_source_ops}),
+        vocab,
+        branch=False,
+        intent="nl_proposal",
+        nl_hints=res_d2.hints,
+        value_literals=res_d2.value_literals,
+    )
+    assert len(ok_join) == 5
+
+    # 5. 明确要求关联 D3（或「历史对照表」），但仅 D2 有 store_id、D3 无 store_id 时绝不可静默换到 D2，必须澄清
+    b_d3_only_region = _b("D3.F1", None, "excel_3", "region", "dimension")
+    vocab_d3_no_key = Vocabulary(
+        columns={
+            "F1": "store_id",
+            "F2": "brand",
+            "F3": "price",
+            "D1.F1": "store_id",
+            "D1.F2": "brand",
+            "D1.F3": "price",
+            "D2.F1": "store_id",
+            "D2.F2": "city",
+            "D3.F1": "region",
+        },
+        parameters={},
+        protected=False,
+        department_ref=None,
+        primary_protected=False,
+        bindings={
+            "F1": b_d1_store,
+            "F2": b_d1_brand,
+            "F3": b_d1_price,
+            "D1.F1": b_d1_store,
+            "D1.F2": b_d1_brand,
+            "D1.F3": b_d1_price,
+            "D2.F1": b_d2_store,
+            "D2.F2": b_d2_city,
+            "D3.F1": b_d3_only_region,
+        },
+        primary_source_nodes=("excel_1",),
+        source_labels={"D1": "采价主表", "D2": "门店主表", "D3": "历史对照表"},
+    )
+    catalog_d3_no_key = Catalog.model_validate(
+        {
+            "datasets": (
+                {
+                    "code": "D1",
+                    "columns": {"F1": "dimension", "F2": "dimension", "F3": "measure"},
+                    "protected": False,
+                    "roots": ("N1",),
+                },
+                {
+                    "code": "D2",
+                    "columns": {"F1": "dimension", "F2": "dimension"},
+                    "protected": False,
+                    "roots": ("N2",),
+                },
+                {
+                    "code": "D3",
+                    "columns": {"F1": "dimension"},
+                    "protected": False,
+                    "roots": ("N3",),
+                },
+            ),
+            "types": ("excel", "join", "aggregate"),
+            "nodes": {"N1": "excel", "N2": "excel", "N3": "excel"},
+            "edges": (),
+        }
+    )
+    for q_miss_right, expected_code in (
+        ("按 store_id 左关联 D3 按 brand 统计数量", "unresolved_field"),
+        ("按 store_id 左关联历史对照表按 brand 统计数量", "unresolved_field"),
+        ("按 store_id 左关联 D4 按 brand 统计数量", "missing_join_key"),
+        ("按 store_id 左关联 D10 按 brand 统计数量", "missing_join_key"),
+    ):
+        res_miss = analyze_nl_proposal_question(q_miss_right, vocabulary=vocab_d3_no_key, catalog=catalog_d3_no_key)
+        assert res_miss.hints is None, (q_miss_right, res_miss.hints)
+        assert res_miss.clarification is not None, q_miss_right
+        assert res_miss.clarification.reason_code == expected_code, (q_miss_right, res_miss.clarification)
+
+    # 6. 合法提及主表 D1 不得误判为未知辅助表；点名 D10 即使仅两张表也不得回落到 D2
+    vocab_two_tables = Vocabulary(
+        columns={
+            "F1": "store_id",
+            "F2": "brand",
+            "F3": "price",
+            "D1.F1": "store_id",
+            "D1.F2": "brand",
+            "D1.F3": "price",
+            "D2.F1": "store_id",
+            "D2.F2": "city",
+        },
+        parameters={},
+        protected=False,
+        department_ref=None,
+        primary_protected=False,
+        bindings={
+            "F1": b_d1_store,
+            "F2": b_d1_brand,
+            "F3": b_d1_price,
+            "D1.F1": b_d1_store,
+            "D1.F2": b_d1_brand,
+            "D1.F3": b_d1_price,
+            "D2.F1": b_d2_store,
+            "D2.F2": b_d2_city,
+        },
+        primary_source_nodes=("excel_1",),
+        source_labels={"D1": "采价主表", "D2": "门店主表"},
+    )
+    catalog_two_tables = Catalog.model_validate(
+        {
+            "datasets": (
+                {
+                    "code": "D1",
+                    "columns": {"F1": "dimension", "F2": "dimension", "F3": "measure"},
+                    "protected": False,
+                    "roots": ("N1",),
+                },
+                {
+                    "code": "D2",
+                    "columns": {"F1": "dimension", "F2": "dimension"},
+                    "protected": False,
+                    "roots": ("N2",),
+                },
+            ),
+            "types": ("excel", "join", "aggregate"),
+            "nodes": {"N1": "excel", "N2": "excel"},
+            "edges": (),
+        }
+    )
+    res_d10_two = analyze_nl_proposal_question(
+        "按 store_id 左关联 D10 按 brand 统计数量",
+        vocabulary=vocab_two_tables,
+        catalog=catalog_two_tables,
+    )
+    assert res_d10_two.hints is None
+    assert res_d10_two.clarification is not None
+    assert res_d10_two.clarification.reason_code == "missing_join_key"
+
+    res_d1_d2 = analyze_nl_proposal_question(
+        "把 D1 按 store_id 左关联 D2 按 brand 统计数量",
+        vocabulary=vocab_two_tables,
+        catalog=catalog_two_tables,
+    )
+    assert res_d1_d2.clarification is None
+    assert res_d1_d2.hints is not None
+    assert res_d1_d2.hints.join is not None
+    assert res_d1_d2.hints.join.left_key == "D1.F1"
+    assert res_d1_d2.hints.join.right_key == "D2.F1"

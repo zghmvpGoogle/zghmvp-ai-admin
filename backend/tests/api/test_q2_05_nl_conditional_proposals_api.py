@@ -90,35 +90,61 @@ def _build_ops_from_nl_hints(messages: list[ModelMessage]) -> list[dict[str, Any
         cur = alloc()
         ops.append({"op": "add_node", "node": cur, "config": {"type": "dataset", "dataset": "D1"}})
 
-    filters = hints.get("filters") or []
-    if hints.get("filter_combine") == "union" and len(filters) >= 2:
-        branch_nodes: list[str] = []
-        for flt in filters:
-            nid = alloc()
-            cfg: dict[str, Any] = {
-                "type": "filter",
-                "column": flt["column"],
-                "op": flt["op"],
-                "value_code": flt["value_code"],
+    if join_hint := hints.get("join"):
+        right_ds_code = join_hint["right_key"].split(".", 1)[0]
+        right_ds = next(ds for ds in catalog["datasets"] if ds["code"] == right_ds_code)
+        j_id = alloc()
+        ops.append(
+            {
+                "op": "add_node",
+                "node": j_id,
+                "config": {
+                    "type": "join",
+                    "left_key": join_hint["left_key"],
+                    "right_key": join_hint["right_key"],
+                    "how": join_hint["how"],
+                },
             }
-            ops.append({"op": "add_node", "node": nid, "config": cfg})
-            ops.append({"op": "add_edge", "source": cur, "target": nid})
-            branch_nodes.append(nid)
-        u_id = alloc()
-        ops.append({"op": "add_node", "node": u_id, "config": {"type": "union"}})
-        for idx, b_id in enumerate(branch_nodes):
-            ops.append({"op": "add_edge", "source": b_id, "target": u_id, "target_port": "main", "ordinal": idx})
-        cur = u_id
-    else:
+        )
+        ops.append({"op": "add_edge", "source": cur, "target": j_id, "target_port": "left"})
+        ops.append({"op": "add_edge", "source": right_ds["roots"][0], "target": j_id, "target_port": "right"})
+        cur = j_id
+
+    def _emit_filters(upstream: str) -> str:
+        filters = hints.get("filters") or []
+        if not filters:
+            return upstream
+        if hints.get("filter_combine") == "union" and len(filters) >= 2:
+            branch_nodes: list[str] = []
+            for flt in filters:
+                nid = alloc()
+                cfg: dict[str, Any] = {
+                    "type": "filter",
+                    "column": flt["column"],
+                    "op": flt["op"],
+                    "value_code": flt["value_code"],
+                }
+                ops.append({"op": "add_node", "node": nid, "config": cfg})
+                ops.append({"op": "add_edge", "source": upstream, "target": nid})
+                branch_nodes.append(nid)
+            u_id = alloc()
+            ops.append({"op": "add_node", "node": u_id, "config": {"type": "union"}})
+            for idx, b_id in enumerate(branch_nodes):
+                ops.append({"op": "add_edge", "source": b_id, "target": u_id, "target_port": "main", "ordinal": idx})
+            return u_id
+        head = upstream
         for flt in filters:
             nid = alloc()
             cfg = {"type": "filter", "column": flt["column"], "op": flt["op"], "value_code": flt["value_code"]}
             ops.append({"op": "add_node", "node": nid, "config": cfg})
-            ops.append({"op": "add_edge", "source": cur, "target": nid})
-            cur = nid
+            ops.append({"op": "add_edge", "source": head, "target": nid})
+            head = nid
+        return head
 
-    dedup_keys = hints.get("dedup_keys") or []
-    if dedup_keys:
+    def _emit_dedup(upstream: str) -> str:
+        dedup_keys = hints.get("dedup_keys") or []
+        if not dedup_keys:
+            return upstream
         d_id = alloc()
         ops.append(
             {
@@ -132,8 +158,15 @@ def _build_ops_from_nl_hints(messages: list[ModelMessage]) -> list[dict[str, Any
                 },
             }
         )
-        ops.append({"op": "add_edge", "source": cur, "target": d_id})
-        cur = d_id
+        ops.append({"op": "add_edge", "source": upstream, "target": d_id})
+        return d_id
+
+    if hints.get("dedup_before_filter"):
+        cur = _emit_dedup(cur)
+        cur = _emit_filters(cur)
+    else:
+        cur = _emit_filters(cur)
+        cur = _emit_dedup(cur)
 
     if hints.get("agg_op"):
         a_id = alloc()
@@ -204,6 +237,17 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                     "('C004', '华东区', '上海', '品牌丙', '门店丙', 800, 300), "
                     "('C005', '华南区', '广州', '品牌甲', '门店丁', 90, 30)"
                 ),
+                (
+                    "CREATE TABLE market_quotes_timed ("
+                    "collect_id TEXT, collect_time TEXT, region TEXT, brand TEXT, price NUMERIC)"
+                ),
+                (
+                    "INSERT INTO market_quotes_timed VALUES "
+                    "('X001', '2026-01-01', '华东区', '品牌甲', 20), "
+                    "('X001', '2026-01-02', '华南区', '品牌甲', 90), "
+                    "('X002', '2026-01-01', '华东区', '品牌乙', 40), "
+                    "('X002', '2026-01-02', '华东区', '品牌乙', 60)"
+                ),
             ],
         ) as (biz_host, biz_port, biz_db, biz_user, biz_pass),
     ):
@@ -215,6 +259,7 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
         captured_wire: list[str] = []
         force_inject_sql_node = False
         force_bypass_dedup_topology = False
+        force_wrong_right_source = False
 
         def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             wire_parts: list[Any] = [info.instructions, info.function_tools, info.output_tools]
@@ -256,6 +301,11 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                     for item in ops:
                         if item.get("op") == "add_edge" and item.get("target") == "N4":
                             item["source"] = "N1"
+                if force_wrong_right_source:
+                    # 恶意篡改关联右来源：保持 D2.F1 字段代号不变，却把 N3 错接到 join.right
+                    for item in ops:
+                        if item.get("op") == "add_edge" and item.get("target_port") == "right":
+                            item["source"] = "N3"
                 return ModelResponse(parts=[ToolCallPart("analysis_propose", {"operations": ops})])
             return ModelResponse(parts=[TextPart('{"intent":"nl_proposal"}')])
 
@@ -289,7 +339,7 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                         "username": biz_user,
                         "password": biz_pass,
                         "ssl_mode": "disable",
-                        "allowed_tables": ["market_quotes"],
+                        "allowed_tables": ["market_quotes", "market_quotes_timed"],
                     },
                 )
                 assert ds_src.status_code == 201, ds_src.text
@@ -355,6 +405,41 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                         "secret_cost": "measure",
                     },
                 )
+                r_timed = client.post(
+                    f"{ANALYSIS}/datasets",
+                    headers=admin_hdr,
+                    json={
+                        "name": "含时间市场采价表",
+                        "definition": {
+                            "kind": "external",
+                            "external": {
+                                "source_id": source_id,
+                                "table": "market_quotes_timed",
+                                "person_related": False,
+                                "columns": {
+                                    "collect_id": "dimension",
+                                    "collect_time": "dimension",
+                                    "region": "dimension",
+                                    "brand": "dimension",
+                                    "price": "measure",
+                                },
+                                "field_metadata": {
+                                    "collect_id": {"field_id": "collect_id", "label": "采集编号", "role": "dimension"},
+                                    "collect_time": {
+                                        "field_id": "collect_time",
+                                        "label": "采集时间",
+                                        "role": "dimension",
+                                    },
+                                    "region": {"field_id": "region", "label": "区域", "role": "dimension"},
+                                    "brand": {"field_id": "brand", "label": "品牌", "role": "dimension"},
+                                    "price": {"field_id": "price", "label": "价格", "role": "measure"},
+                                },
+                            },
+                        },
+                    },
+                )
+                assert r_timed.status_code == 200, r_timed.text
+                ds_timed_id = str(r_timed.json()["id"])
                 emp_ds = client.post(
                     f"{ANALYSIS}/datasets",
                     headers=admin_hdr,
@@ -417,6 +502,37 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                         },
                     )
                     assert pr.status_code == 200, pr.text
+
+                timed_pv = client.get(f"{ANALYSIS}/datasets/{ds_timed_id}/policies", headers=admin_hdr).json()[
+                    "version"
+                ]
+                timed_pr = client.put(
+                    f"{ANALYSIS}/datasets/{ds_timed_id}/policies",
+                    headers=admin_hdr,
+                    json={
+                        "version": timed_pv,
+                        "policies": [
+                            {
+                                "project_id": None,
+                                "grantee_type": "employee",
+                                "grantee_id": str(wf_emp_id),
+                                "effect": "allow",
+                                "row_scope_mode": "all_rows",
+                                "row_scope_config": {},
+                                "field_policies": {
+                                    "collect_id": "plain",
+                                    "collect_time": "plain",
+                                    "region": "plain",
+                                    "brand": "plain",
+                                    "price": "plain",
+                                },
+                                "allowed_operations": ["read", "run", "edit"],
+                                "model_access_level": "summary",
+                            }
+                        ],
+                    },
+                )
+                assert timed_pr.status_code == 200, timed_pr.text
 
                 emp_pv = client.get(f"{ANALYSIS}/datasets/{emp_ds_id}/policies", headers=admin_hdr).json()["version"]
                 emp_pol_r = client.put(
@@ -703,15 +819,173 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                 # 真实计算结果（非空）：品牌甲 3 条(20,20,90)、品牌乙 2 条(30,50)、品牌丙 1 条(800)
                 assert or_counts == {"品牌甲": 3, "品牌乙": 2, "品牌丙": 1}
 
-                # --- 场景 5：资料不足澄清（含未解析筛选子句、重叠/混用 OR、带量纲/百分比数值与隐藏列，零模型调用）---
+                # --- 场景 4C（Codex R1 阻塞 #1/#2 端到端实测）：保留最新绑定真实时间列，且先去重再筛选绝不倒置 ---
+                b_f_then_d = make_ds_base(ds_timed_id)
+                r_ftd = client.post(
+                    chat_blank,
+                    headers=wf_hdr,
+                    json={
+                        "question": "只看华东区按采集编号去重保留最新按品牌统计平均价格",
+                        "proposal": b_f_then_d,
+                    },
+                )
+                assert r_ftd.status_code == 200, r_ftd.text
+                rev_ftd = client.post(
+                    review_blank, headers=wf_hdr, json={"action": "inspect", "base": b_f_then_d}
+                ).json()
+                assert rev_ftd["state"] == "ready"
+                dedup_ftd = next(n for n in rev_ftd["candidate"]["nodes"] if n["type"] == "deduplicate")
+                assert dedup_ftd["config"]["order_by"] == "collect_time"
+                assert dedup_ftd["config"]["descending"] is True
+                agg_ftd = next(n for n in rev_ftd["candidate"]["nodes"] if n["type"] == "aggregate")
+                prev_ftd = client.post(
+                    f"{ANALYSIS}/draft/preview",
+                    headers=wf_hdr,
+                    json={
+                        **b_f_then_d["draft"],
+                        "definition": rev_ftd["candidate"],
+                        "node_id": agg_ftd["id"],
+                        "port": "output",
+                    },
+                )
+                assert prev_ftd.status_code == 200, prev_ftd.text
+                ftd_avgs = {row["brand"]: float(row["total"]) for row in prev_ftd.json()["nodes"][-1]["rows"]}
+                # 先筛选华东区再去重保留最新：X001(华东 20) 保留，X002 保留较新 60
+                assert ftd_avgs == {"品牌甲": 20.0, "品牌乙": 60.0}
+
+                b_d_then_f = make_ds_base(ds_timed_id)
+                r_dtf = client.post(
+                    chat_blank,
+                    headers=wf_hdr,
+                    json={
+                        "question": "先按采集编号去重保留最新，再只看华东区按品牌统计平均价格",
+                        "proposal": b_d_then_f,
+                    },
+                )
+                assert r_dtf.status_code == 200, r_dtf.text
+                rev_dtf = client.post(
+                    review_blank, headers=wf_hdr, json={"action": "inspect", "base": b_d_then_f}
+                ).json()
+                assert rev_dtf["state"] == "ready"
+                agg_dtf = next(n for n in rev_dtf["candidate"]["nodes"] if n["type"] == "aggregate")
+                prev_dtf = client.post(
+                    f"{ANALYSIS}/draft/preview",
+                    headers=wf_hdr,
+                    json={
+                        **b_d_then_f["draft"],
+                        "definition": rev_dtf["candidate"],
+                        "node_id": agg_dtf["id"],
+                        "port": "output",
+                    },
+                )
+                assert prev_dtf.status_code == 200, prev_dtf.text
+                dtf_avgs = {row["brand"]: float(row["total"]) for row in prev_dtf.json()["nodes"][-1]["rows"]}
+                # 先按采集编号去重保留最新（X001 留 华南区 90），再只看华东区：仅剩品牌乙 60，品牌甲不出现
+                assert dtf_avgs == {"品牌乙": 60.0}
+
+                # --- 场景 4D（Codex R1 阻塞 #3）：三张 Excel 表多候选右表未指定澄清、错接 D3 拦截、正接 D2 放行 ---
+                def make_three_excel_base() -> dict[str, Any]:
+                    return {
+                        "dataset_id": None,
+                        "source_node_id": "excel_1",
+                        "workspace_id": str(uuid4()),
+                        "revision": str(uuid4()),
+                        "turn_id": str(uuid4()),
+                        "anchor": "excel_1",
+                        "anchor_port": "output",
+                        "draft": {
+                            "dataset_versions": {},
+                            "definition": {
+                                "schema_version": 2,
+                                "nodes": [
+                                    {
+                                        "id": "excel_1",
+                                        "type": "excel",
+                                        "label": "采价主表",
+                                        "config_version": 1,
+                                        "config": {
+                                            "columns": {
+                                                "store_id": "dimension",
+                                                "brand": "dimension",
+                                                "price": "measure",
+                                            }
+                                        },
+                                    },
+                                    {
+                                        "id": "excel_2",
+                                        "type": "excel",
+                                        "label": "门店主表",
+                                        "config_version": 1,
+                                        "config": {"columns": {"store_id": "dimension", "city": "dimension"}},
+                                    },
+                                    {
+                                        "id": "excel_3",
+                                        "type": "excel",
+                                        "label": "历史对照表",
+                                        "config_version": 1,
+                                        "config": {"columns": {"store_id": "dimension", "region": "dimension"}},
+                                    },
+                                ],
+                                "edges": [],
+                            },
+                        },
+                    }
+
+                captured_wire.clear()
+                r_3x_ambig = client.post(
+                    chat_blank,
+                    headers=wf_hdr,
+                    json={"question": "按 store_id 左关联两张表按 brand 统计数量", "proposal": make_three_excel_base()},
+                )
+                assert r_3x_ambig.status_code == 200, r_3x_ambig.text
+                assert captured_wire == []
+                evs_3x = _parse_sse_events(r_3x_ambig.text)
+                clar_3x = next((e["data"] for e in evs_3x if e.get("type") == "data-analysis-clarification"), None)
+                assert clar_3x is not None
+                assert clar_3x["reason_code"] == "missing_join_key"
+
+                force_wrong_right_source = True
+                r_3x_bad = client.post(
+                    chat_blank,
+                    headers=wf_hdr,
+                    json={
+                        "question": "按 store_id 左关联门店主表按 brand 统计数量",
+                        "proposal": make_three_excel_base(),
+                    },
+                )
+                assert r_3x_bad.status_code == 200, r_3x_bad.text
+                assert "data-analysis-proposal" not in r_3x_bad.text
+                force_wrong_right_source = False
+
+                b_3x_ok = make_three_excel_base()
+                r_3x_ok = client.post(
+                    chat_blank,
+                    headers=wf_hdr,
+                    json={"question": "按 store_id 左关联门店主表按 brand 统计数量", "proposal": b_3x_ok},
+                )
+                assert r_3x_ok.status_code == 200, r_3x_ok.text
+                assert "data-analysis-proposal" in r_3x_ok.text
+                rev_3x = client.post(review_blank, headers=wf_hdr, json={"action": "inspect", "base": b_3x_ok}).json()
+                assert rev_3x["state"] == "ready"
+                join_node_3x = next(n for n in rev_3x["candidate"]["nodes"] if n["type"] == "join")
+                right_edge_3x = next(
+                    e
+                    for e in rev_3x["candidate"]["edges"]
+                    if e["target"] == join_node_3x["id"] and e["target_port"] == "right"
+                )
+                assert right_edge_3x["source"] == "excel_2"
+
+                # --- 场景 5：资料不足澄清（含未解析子句、OR/量纲、缺时间列与交替顺序，零模型调用）---
                 for clar_q, expected_reason in (
                     ("只看华东区计算门店覆盖率", "missing_denominator"),
                     ("只看华东区画柱状图", "missing_dimension"),
                     ("按月趋势对比价格", "missing_time_window"),
+                    ("按采集编号去重保留最新按品牌统计数量", "missing_time_window"),
                     ("只看 secret_cost 大于 100 统计各品牌均价", "unresolved_field"),
                     ("只看华东区并筛选未知条件按品牌统计平均价格", "unresolved_field"),
                     ("对比未知甲和未知乙的均价", "unresolved_field"),
                     ("关联两张表统计品牌均价", "missing_join_key"),
+                    ("只看华东区后按采集编号去重再排除价格大于 500 按品牌统计平均价格", "ambiguous_filter_logic"),
                     ("price > 100 或 price < 500 按品牌统计数量", "ambiguous_filter_logic"),
                     ("region = 华东区 或 price > 500 按品牌统计数量", "ambiguous_filter_logic"),
                     ("region = 华东区 且 price > 500 或 price < 100 按品牌统计数量", "ambiguous_filter_logic"),

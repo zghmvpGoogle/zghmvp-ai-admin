@@ -58,6 +58,181 @@ _PERSON_FILTER_OR_BYPASS_RE: Final[re.Pattern[str]] = re.compile(
 _ORG_NAME_MATCH_RE: Final[re.Pattern[str]] = re.compile(
     r"按(?:员工|经办人?)?(?:姓名|人名|名字)(?:匹配|关联)|(?:姓名|人名)(?:模糊)?匹配员工"
 )
+_EXACT_TIME_NAMES: Final[frozenset[str]] = frozenset(
+    {
+        "date",
+        "dt",
+        "time",
+        "datetime",
+        "timestamp",
+        "ts",
+        "day",
+        "week",
+        "month",
+        "quarter",
+        "year",
+        "period",
+        "created_at",
+        "updated_at",
+        "collected_at",
+        "recorded_at",
+        "event_time",
+        "biz_date",
+    }
+)
+_TIME_LAST_TOKENS: Final[frozenset[str]] = frozenset(
+    {"date", "dt", "time", "datetime", "timestamp", "ts", "day", "week", "month", "quarter", "year", "period"}
+)
+_TIME_AT_PREFIX_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "created",
+        "updated",
+        "collected",
+        "recorded",
+        "published",
+        "submitted",
+        "occurred",
+        "captured",
+        "synced",
+        "logged",
+        "modified",
+        "sent",
+        "paid",
+        "ordered",
+        "delivered",
+        "visited",
+    }
+)
+_NON_TIME_LAST_TOKENS: Final[frozenset[str]] = frozenset(
+    {
+        "id",
+        "no",
+        "code",
+        "key",
+        "count",
+        "cnt",
+        "num",
+        "qty",
+        "amount",
+        "price",
+        "cost",
+        "rate",
+        "ratio",
+        "flag",
+        "status",
+        "type",
+        "name",
+        "zone",
+        "tz",
+        "diff",
+        "span",
+        "duration",
+        "seconds",
+        "minutes",
+        "hours",
+    }
+)
+_ZH_TIME_SUFFIXES: Final[tuple[str, ...]] = (
+    "时间戳",
+    "日期",
+    "时间",
+    "年月",
+    "月份",
+    "周次",
+    "季度",
+    "年份",
+    "周期",
+    "时刻",
+)
+_ZH_NON_TIME_SUFFIXES: Final[tuple[str, ...]] = (
+    "编号",
+    "单号",
+    "工号",
+    "标识",
+    "编码",
+    "数量",
+    "次数",
+    "金额",
+    "价格",
+    "天数",
+    "时长",
+    "状态",
+    "类型",
+    "名称",
+    "标志",
+)
+_DEDUP_ORDER_STOP_PREFIXES: Final[str] = (
+    "统计|汇总|计算|求|画|绘制|生成|做|展示|按|后|再|并|且|只看|仅看|筛选|过滤|限定|只要|排除|去掉|剔除"
+    "|排序|降序|升序|从高到低|从低到高|对比|比较|关联|去重|分流|匹配"
+)
+
+
+def _identifier_tokens(raw: str) -> list[str]:
+    """拆分下划线、连字符与驼峰标识符为小写词元，禁止子串匹配误伤 candidate_id 等非时间列。"""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", raw)
+    return [tok.lower() for tok in re.findall(r"[A-Za-z]+|\d+", spaced)]
+
+
+def _is_time_binding(binding: ColumnBinding) -> bool:
+    if binding.role != "dimension":
+        return False
+    col_low = binding.column.strip().lower()
+    lbl = binding.label.strip()
+    tokens = _identifier_tokens(binding.column)
+    if tokens:
+        if tokens[-1] in _NON_TIME_LAST_TOKENS:
+            return False
+        if col_low in _EXACT_TIME_NAMES:
+            return True
+        if tokens[-1] in _TIME_LAST_TOKENS:
+            return True
+        if len(tokens) >= 2 and tokens[-1] == "at" and tokens[-2] in _TIME_AT_PREFIX_TOKENS:
+            return True
+    return bool(lbl and not lbl.endswith(_ZH_NON_TIME_SUFFIXES) and lbl.endswith(_ZH_TIME_SUFFIXES))
+
+
+def _find_explicit_secondary_codes(
+    text: str,
+    secondary_codes: list[str],
+    vocabulary: Vocabulary,
+) -> list[str]:
+    """在全部辅助来源中识别用户显式点名的目标表（按表名/节点标签/节点 ID/D 代号精确匹配，不做猜测）。"""
+    cand_spans: list[tuple[str, list[tuple[int, int]]]] = []
+    for ds_code in secondary_codes:
+        sec_bindings = _bindings_for_dataset(vocabulary, ds_code)
+        tokens: list[str] = [ds_code]
+        seen_toks: set[str] = {ds_code.lower()}
+        for b in sec_bindings:
+            if b.source_node_id and b.source_node_id.lower() not in seen_toks:
+                tokens.append(b.source_node_id)
+                seen_toks.add(b.source_node_id.lower())
+        if (label := vocabulary.source_labels.get(ds_code, "").strip()) and label.lower() not in seen_toks:
+            tokens.append(label)
+            seen_toks.add(label.lower())
+        spans: list[tuple[int, int]] = []
+        for tok in tokens:
+            is_ascii = bool(re.fullmatch(r"[A-Za-z0-9_.-]+", tok))
+            if is_ascii:
+                pat = rf"(?<![A-Za-z0-9_]){re.escape(tok)}(?![A-Za-z0-9_])"
+                spans.extend(m.span() for m in re.finditer(pat, text, re.IGNORECASE))
+            else:
+                spans.extend(m.span() for m in re.finditer(re.escape(tok), text))
+        if spans:
+            cand_spans.append((ds_code, spans))
+    if not cand_spans:
+        return []
+    # 仅剔除命中区间完全被另一候选表更长名称包含的伪子串命中；若同时提及两张独立表则全部保留供调用方澄清。
+    surviving: list[str] = []
+    for idx, (ds_code, spans) in enumerate(cand_spans):
+        other_spans = [sp for jdx, (_, ospans) in enumerate(cand_spans) if jdx != idx for sp in ospans]
+        has_independent_span = any(
+            not any(os0 <= s0 and e0 <= oe0 and (oe0 - os0) > (e0 - s0) for os0, oe0 in other_spans) for s0, e0 in spans
+        )
+        if has_independent_span:
+            surviving.append(ds_code)
+    return surviving
+
+
 _TIME_TREND_RE: Final[re.Pattern[str]] = re.compile(
     r"同比|环比|按时间(?:统计|汇总|看|分组)|月度趋势|时间趋势|按月(?:趋势|对比|统计|汇总|看)|按周(?:趋势|对比)|按日(?:趋势|对比)"
 )
@@ -523,15 +698,7 @@ def analyze_nl_proposal_question(
 
     # 5. 时间趋势/同环比检查：若当前无可见时间列或未指明时间列，直接返回 missing_time_window 澄清
     if _TIME_TREND_RE.search(text):
-        time_matches = [
-            b
-            for b in bindings
-            if b.role == "dimension"
-            and any(
-                k in b.column.lower() or k in b.label
-                for k in ("date", "month", "week", "day", "time", "period", "日期", "月份", "时间", "周期")
-            )
-        ]
+        time_matches = [b for b in bindings if b.role == "dimension" and _is_time_binding(b)]
         if not time_matches:
             return NlPlanResolution(
                 hints=None,
@@ -546,10 +713,17 @@ def analyze_nl_proposal_question(
                 ),
             )
 
-    # 6. 跨表关联检查（支持显式指定关联键；缺第二表或未指定键时返回 missing_join_key 澄清）
+    consumed_spans: list[tuple[int, int]] = []
+
+    def _overlaps(span: tuple[int, int]) -> bool:
+        s0, e0 = span
+        return any(not (e0 <= s1 or s0 >= e1) for s1, e1 in consumed_spans)
+
+    # 6. 跨表关联检查（支持显式指定关联键与多右表消歧；缺第二表、未指定键或多候选右表未指定时返回澄清）
     join_hint: NlJoinHint | None = None
     if _JOIN_INTENT_RE.search(text) and not re.search(r"经办|员工|部门(?:标识|编码|名称)", text):
-        if len(catalog.datasets) < 2:
+        secondary_codes = [ds.code for ds in catalog.datasets if ds.code != "D1"]
+        if not secondary_codes:
             return NlPlanResolution(
                 hints=None,
                 value_literals={},
@@ -581,13 +755,104 @@ def analyze_nl_proposal_question(
             )
         raw_jk = join_key_m.group(1)
         d1_bindings = _bindings_for_dataset(vocabulary, "D1")
-        d2_bindings = _bindings_for_dataset(vocabulary, "D2")
         left_b, left_clar = _resolve_unique_binding(raw_jk, d1_bindings)
         if left_clar is not None or left_b is None:
             return NlPlanResolution(hints=None, value_literals={}, clarification=left_clar)
-        right_b, right_clar = _resolve_unique_binding(raw_jk, d2_bindings)
-        if right_clar is not None or right_b is None:
-            return NlPlanResolution(hints=None, value_literals={}, clarification=right_clar)
+
+        # 先检查用户是否显式点名了未登记的辅助来源代号（如 D4、D10）或某个具体辅助表，排除合法主表 D1；
+        # 严禁在指定表不存在或缺键时静默改换到其他表！
+        known_ds_codes = {"D1", *secondary_codes}
+        mentioned_unknown_codes = [
+            code.upper()
+            for code in re.findall(r"(?<![A-Za-z0-9_])D[1-9][0-9]*(?![A-Za-z0-9_])", text, re.IGNORECASE)
+            if code.upper() not in known_ds_codes
+        ]
+        if mentioned_unknown_codes:
+            avail_names = [f"{vocabulary.source_labels.get(c, c)}({c})" for c in secondary_codes]
+            return NlPlanResolution(
+                hints=None,
+                value_literals={},
+                clarification=ClarificationPrompt(
+                    reason_code="missing_join_key",
+                    missing_items=(f"不存在的右表来源「{mentioned_unknown_codes[0]}」",),
+                    questions=(
+                        f"当前画布中不存在辅助来源「{mentioned_unknown_codes[0]}」（系统禁止自动改换为其他表）。",
+                        f"请从当前已引入的辅助来源中选择：{'、'.join(avail_names)}。",
+                    ),
+                ),
+            )
+
+        explicit_secondary = _find_explicit_secondary_codes(text, secondary_codes, vocabulary)
+        if len(explicit_secondary) > 1:
+            cand_names = [f"{vocabulary.source_labels.get(c, c)}({c})" for c in explicit_secondary]
+            return NlPlanResolution(
+                hints=None,
+                value_literals={},
+                clarification=ClarificationPrompt(
+                    reason_code="missing_join_key",
+                    missing_items=("唯一右表关联来源（同时提及多个辅助来源）",),
+                    questions=(
+                        f"提问同时提及了多个辅助来源（{'、'.join(cand_names)}），单次关联只能指定一个右表。",
+                        f"请明确指定本次关联的唯一右表（如「按 {raw_jk} 左关联 {cand_names[0]}」）。",
+                    ),
+                ),
+            )
+
+        target_secondary_codes = explicit_secondary if len(explicit_secondary) == 1 else secondary_codes
+        candidate_rights: list[tuple[str, ColumnBinding]] = []
+        all_target_bindings: list[ColumnBinding] = []
+        for ds_code in target_secondary_codes:
+            sec_bindings = _bindings_for_dataset(vocabulary, ds_code)
+            all_target_bindings.extend(sec_bindings)
+            matches = _match_field_in_bindings(raw_jk, sec_bindings)
+            if len(matches) > 1:
+                return NlPlanResolution(
+                    hints=None, value_literals={}, clarification=_ambiguous_clarification(raw_jk, matches)
+                )
+            if len(matches) == 1:
+                candidate_rights.append((ds_code, matches[0]))
+
+        if not candidate_rights:
+            if len(explicit_secondary) == 1:
+                target_code = explicit_secondary[0]
+                target_label = f"{vocabulary.source_labels.get(target_code, target_code)}({target_code})"
+                return NlPlanResolution(
+                    hints=None,
+                    value_literals={},
+                    clarification=ClarificationPrompt(
+                        reason_code="unresolved_field",
+                        missing_items=(f"右表「{target_label}」中的匹配字段「{raw_jk}」",),
+                        questions=(
+                            f"指定的右表「{target_label}」中未找到匹配字段「{raw_jk}」（系统禁止自动改换为其他表）。",
+                            f"请核对右表选择或从「{target_label}」可见字段中选择匹配键：{_format_available_hint(all_target_bindings)}。",
+                        ),
+                    ),
+                )
+            return NlPlanResolution(
+                hints=None,
+                value_literals={},
+                clarification=_unresolved_clarification(raw_jk, all_target_bindings),
+            )
+        if len(candidate_rights) == 1:
+            right_b = candidate_rights[0][1]
+        else:
+            cand_names = [
+                f"{vocabulary.source_labels.get(ds_code, b.source_node_id or ds_code)}({ds_code})"
+                for ds_code, b in candidate_rights
+            ]
+            return NlPlanResolution(
+                hints=None,
+                value_literals={},
+                clarification=ClarificationPrompt(
+                    reason_code="missing_join_key",
+                    missing_items=("右表关联来源（多个辅助来源均含匹配键）",),
+                    questions=(
+                        f"画布中有多个辅助来源均包含匹配字段「{raw_jk}」（{'、'.join(cand_names)}），"
+                        "系统禁止自动猜测右表以免关联到错误来源。",
+                        f"请明确指定要关联的右表名称或代号（如「按 {raw_jk} 左关联 {cand_names[0]}」）。",
+                    ),
+                ),
+            )
         how: Literal["inner", "left", "right", "full"] = (
             "inner"
             if "内关联" in text or "内连接" in text
@@ -598,6 +863,7 @@ def analyze_nl_proposal_question(
             else "left"
         )
         join_hint = NlJoinHint(left_key=left_b.code, right_key=right_b.code, how=how)
+        consumed_spans.append(join_key_m.span())
 
     # 7. 初始化本地字面值批准代号本（仅驻留服务端，绝不外发）
     value_literals: dict[str, str | int | float | bool] = {}
@@ -615,12 +881,7 @@ def analyze_nl_proposal_question(
     filters: list[NlFilterHint] = []
     filter_records: list[tuple[tuple[int, int], bool]] = []
     filter_combine: Literal["and", "union"] = "and"
-    consumed_spans: list[tuple[int, int]] = []
     inferred_groups_from_compare: list[str] = []
-
-    def _overlaps(span: tuple[int, int]) -> bool:
-        s0, e0 = span
-        return any(not (e0 <= s1 or s0 >= e1) for s1, e1 in consumed_spans)
 
     # 8. 提取筛选条件（优先显式比较式 -> 对比双值 -> 简洁只看/排除）
     op_pat = "|".join(re.escape(op) for op in sorted(_OP_TOKENS, key=len, reverse=True))
@@ -860,16 +1121,27 @@ def analyze_nl_proposal_question(
             ),
         )
 
-    # 9. 提取去重（deduplicate）
+    # 9. 提取去重（deduplicate）：指定保留最新/最早/最大/最小时必须绑定非键排序列，缺失或歧义须澄清。
     dedup_keys: list[str] = []
     dedup_order_by: str | None = None
     dedup_descending = False
+    dedup_spans: list[tuple[int, int]] = []
+    order_col_pat = (
+        r"(?:[A-Za-z_][A-Za-z0-9_]*"
+        rf"|(?:(?!(?:{_DEDUP_ORDER_STOP_PREFIXES}|最新|最早|最大|最高|最小|最低|的|一行|一条|记录|数据|结果))[\u4e00-\u9fff]){{1,10}})"
+    )
     dedup_re = re.compile(
-        r"按\s*(?P<cols>[^，,。；;\s]+?)\s*去重(?:\s*(?:并|且)?\s*保留(?P<keep>最新|最大|最高|最早|最小|最低))?"
+        r"(?:先\s*)?按\s*(?P<cols>[^，,。；;\s]+?)\s*去重"
+        r"(?:\s*(?:并|且|，|,)?\s*(?:"
+        rf"按\s*(?P<order_pre>{order_col_pat})\s*(?:降序|升序)?\s*保留\s*(?P<keep_a>最新|最大|最高|最早|最小|最低)(?:的?(?:一行|一条|记录|数据|结果))?"
+        rf"|保留\s*(?P<order_mid>{order_col_pat})\s*(?P<keep_b>最新|最大|最高|最早|最小|最低)(?:的?(?:一行|一条|记录|数据|结果))?"
+        rf"|保留\s*(?P<keep_c>最新|最大|最高|最早|最小|最低)(?:\s*(?:的)?\s*(?:一行|一条|记录|数据|结果|(?P<order_post>{order_col_pat})(?:的?(?:一行|一条|记录|数据|结果))?))?"
+        r"))?"
     )
     for m in dedup_re.finditer(text):
         if _overlaps(m.span()):
             continue
+        dedup_spans.append(m.span())
         raw_cols = _split_multi_field_tokens(m.group("cols"))
         for raw_c in raw_cols:
             col_b, col_clar = _resolve_unique_binding(raw_c, bindings)
@@ -877,12 +1149,108 @@ def analyze_nl_proposal_question(
                 return NlPlanResolution(hints=None, value_literals={}, clarification=col_clar)
             if col_b.short_code not in dedup_keys:
                 dedup_keys.append(col_b.short_code)
-        keep = m.group("keep") or ""
-        if keep in {"最新", "最大", "最高"}:
-            dedup_descending = True
-        if dedup_keys:
+        keep = (m.group("keep_a") or m.group("keep_b") or m.group("keep_c") or "").strip()
+        raw_order_col = (m.group("order_pre") or m.group("order_mid") or m.group("order_post") or "").strip()
+        if keep:
+            dedup_descending = keep in {"最新", "最大", "最高"}
+            if raw_order_col:
+                order_b, order_clar = _resolve_unique_binding(raw_order_col, bindings)
+                if order_clar is not None or order_b is None or order_b.short_code is None:
+                    return NlPlanResolution(hints=None, value_literals={}, clarification=order_clar)
+                if order_b.short_code in dedup_keys:
+                    return NlPlanResolution(
+                        hints=None,
+                        value_literals={},
+                        clarification=ClarificationPrompt(
+                            reason_code="ambiguous_field",
+                            missing_items=(f"去重保留「{keep}」所依据的非去重键排序字段",),
+                            questions=(
+                                f"去重保留「{keep}」不能按去重键「{order_b.label}」自身排序（同一去重键下值恒等，无法选出{keep}一行）。",
+                                f"请指定其他排序字段（如时间列或数值列），当前可用字段：{_format_available_hint(bindings)}。",
+                            ),
+                        ),
+                    )
+                dedup_order_by = order_b.short_code
+            elif keep in {"最新", "最早"}:
+                time_cands = [b for b in bindings if b.short_code not in dedup_keys and _is_time_binding(b)]
+                if len(time_cands) == 1 and time_cands[0].short_code is not None:
+                    dedup_order_by = time_cands[0].short_code
+                elif not time_cands:
+                    return NlPlanResolution(
+                        hints=None,
+                        value_literals={},
+                        clarification=ClarificationPrompt(
+                            reason_code="missing_time_window",
+                            missing_items=(f"去重保留「{keep}」所依据的时间/日期排序字段",),
+                            questions=(
+                                f"去重保留「{keep}」需要明确的时间或版本排序字段，当前未找到可用时间列（系统禁止用去重键自身替代排序列）。",
+                                f"请补充时间列或显式指明排序字段（如「按采集编号去重并按采集时间保留{keep}」），当前可用字段：{_format_available_hint(bindings)}。",
+                            ),
+                        ),
+                    )
+                else:
+                    return NlPlanResolution(
+                        hints=None,
+                        value_literals={},
+                        clarification=_ambiguous_clarification(f"保留{keep}的排序时间字段", time_cands),
+                    )
+            else:
+                measure_cands = [b for b in bindings if b.short_code not in dedup_keys and b.role == "measure"]
+                if len(measure_cands) == 1 and measure_cands[0].short_code is not None:
+                    dedup_order_by = measure_cands[0].short_code
+                elif not measure_cands:
+                    return NlPlanResolution(
+                        hints=None,
+                        value_literals={},
+                        clarification=_unresolved_clarification(f"保留{keep}的排序字段", bindings, role="measure"),
+                    )
+                else:
+                    return NlPlanResolution(
+                        hints=None,
+                        value_literals={},
+                        clarification=_ambiguous_clarification(f"保留{keep}的排序字段", measure_cands),
+                    )
+        elif dedup_keys:
             dedup_order_by = dedup_keys[0]
         consumed_spans.append(m.span())
+
+    if len(dedup_spans) > 1:
+        return NlPlanResolution(
+            hints=None,
+            value_literals={},
+            clarification=ClarificationPrompt(
+                reason_code="ambiguous_filter_logic",
+                missing_items=("多步去重的阶段拆分",),
+                questions=(
+                    "检测到多条独立的去重指令，单次规划无法无损合并为单个去重节点。",
+                    "请合并为一次去重键集合，或分步逐步构建画布。",
+                ),
+            ),
+        )
+
+    # 9B. 核对筛选与去重的显式先后顺序：支持「先筛选再去重」与「先去重再筛选」，交替顺序禁止倒置须澄清。
+    dedup_before_filter = False
+    if filters and dedup_keys:
+        d_start, d_end = dedup_spans[0]
+        f_starts = [rec[0][0] for rec in filter_records]
+        f_ends = [rec[0][1] for rec in filter_records]
+        if max(f_ends) <= d_start:
+            dedup_before_filter = False
+        elif d_end <= min(f_starts):
+            dedup_before_filter = True
+        else:
+            return NlPlanResolution(
+                hints=None,
+                value_literals={},
+                clarification=ClarificationPrompt(
+                    reason_code="ambiguous_filter_logic",
+                    missing_items=("筛选与去重的先后执行顺序",),
+                    questions=(
+                        "检测到筛选条件同时出现在去重之前和去重之后，无法压缩为单一顺序且倒置顺序会改变统计样本。",
+                        "请将全部筛选统一放在去重之前或去重之后，或分两步逐步构建画布。",
+                    ),
+                ),
+            )
 
     # 10. 提取经办/部门匹配（org_match，Q56）
     org_match_hint: NlOrgMatchHint | None = None
@@ -916,12 +1284,17 @@ def analyze_nl_proposal_question(
     # 11. 提取分流意图（split）
     wants_split = bool(re.search(r"分流|拆分(?:为|成)?匹配", text)) and len(filters) == 1 and filter_combine == "and"
 
-    # 12. 提取分组维度（支持多维分组，如「按城市和品牌画柱状图」「统计各品牌平均价格」）
+    # 12. 提取分组维度（在屏蔽已消费的筛选/去重/关联片段后扫描，避免前段「按...去重」吞掉紧随其后的「按品牌统计」）
     group_by: list[str] = list(inferred_groups_from_compare)
+    pre_group_chars = list(text)
+    for s0, e0 in consumed_spans:
+        for idx in range(max(0, s0), min(len(pre_group_chars), e0)):
+            pre_group_chars[idx] = " "
+    pre_group_text = "".join(pre_group_chars)
 
     # 12A. 「按 <维度1[和维度2]> (分组|统计|汇总|计算|求|画|绘制|生成|做|展示)」
-    group_by_re = re.compile(r"按\s*(?P<dims>[^，,。；;\s]+?)(?=(?:分组|统计|汇总|计算|求|画|绘制|生成|做|展示))")
-    for m in group_by_re.finditer(text):
+    group_by_re = re.compile(r"按\s*(?P<dims>[^，,。；;\s按]+?)\s*(?=(?:分组|统计|汇总|计算|求|画|绘制|生成|做|展示))")
+    for m in group_by_re.finditer(pre_group_text):
         if _overlaps(m.span()):
             continue
         raw_seg = m.group("dims").strip()
@@ -953,7 +1326,7 @@ def analyze_nl_proposal_question(
     each_dim_re = re.compile(
         r"(?:各|每个)\s*(?P<dim>[A-Za-z_][A-Za-z0-9_]*|[\u4e00-\u9fff]{1,8}?)(?=(?:的|平均|均值|均价|总和|合计|总额|求和|数量|计数|条数|笔数|记录数|价格|销售额|金额|销量|柱状图|折线图|饼图|并|和|与|、|，|,|$))"
     )
-    for m in each_dim_re.finditer(text):
+    for m in each_dim_re.finditer(pre_group_text):
         if _overlaps(m.span()):
             continue
         tok = m.group("dim").translate(_STRIP_WRAP).strip()
@@ -979,7 +1352,13 @@ def analyze_nl_proposal_question(
             group_by.append(col_b.short_code)
         consumed_spans.append(m.span())
 
-    # 13. 图表与排序意图
+    # 13. 图表与残余文本排序意图（先剔除筛选/去重/关联等已消费片段，避免去重子句中的降序/升序误触额外排序节点）
+    residual_chars = list(text)
+    for s0, e0 in consumed_spans:
+        for idx in range(max(0, s0), min(len(residual_chars), e0)):
+            residual_chars[idx] = " "
+    residual_text = "".join(residual_chars)
+
     chart_type: ChartKind | None = None
     if re.search(r"柱状图|条形图", text):
         chart_type = "bar"
@@ -991,17 +1370,12 @@ def analyze_nl_proposal_question(
         chart_type = "table"
 
     sort_descending: bool | None = None
-    if re.search(r"降序|从高到低|从大到小|由高到低|倒序", text):
+    if re.search(r"降序|从高到低|从大到小|由高到低|倒序", residual_text):
         sort_descending = True
-    elif re.search(r"升序|从低到高|从小到大|由低到高", text):
+    elif re.search(r"升序|从低到高|从小到大|由低到高", residual_text):
         sort_descending = False
 
     # 14. 聚合方式与度量列解析（在未被筛选/去重消费的剩余片段中优先扫描度量列，避免把筛选列误认成聚合度量）
-    residual_chars = list(text)
-    for s0, e0 in consumed_spans:
-        for idx in range(max(0, s0), min(len(residual_chars), e0)):
-            residual_chars[idx] = " "
-    residual_text = "".join(residual_chars)
 
     agg_op: AggOp | None = None
     measure_ref: str | None = None
@@ -1107,6 +1481,7 @@ def analyze_nl_proposal_question(
         dedup_keys=tuple(dedup_keys),
         dedup_order_by=dedup_order_by,
         dedup_descending=dedup_descending,
+        dedup_before_filter=dedup_before_filter,
         org_match=org_match_hint,
         join=join_hint,
         group_by=tuple(group_by),

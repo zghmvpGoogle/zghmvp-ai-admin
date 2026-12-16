@@ -24,6 +24,7 @@ PROMPT = PromptVersion(
         "筛选节点条件值仅允许使用 parameter（P 代号）或 value_code（V 代号），"
         "严禁输出任何原始常量 value 或 number_value；"
         "当 filter_combine 为 union 时，从来源节点分出多个 filter 节点并用 union 合并后再接后续去重或汇总；"
+        "当 dedup_before_filter 为 true 时，必须先接 deduplicate 再接筛选节点，严禁倒置去重与筛选顺序；"
         "每个下游节点必须真实连接上游已批准节点的输出端口，"
         "严禁孤立筛选、绕过去重、非指定字段排序或擅自添加未请求节点；"
         "严禁编造未在 catalog 或 nl_plan_hints 中出现的代号，也严禁私自替换或猜测其他维度。"

@@ -78,6 +78,7 @@ class Vocabulary:
     primary_source_nodes: tuple[str, ...] = ()
     source_versions: dict[str, int] = field(default_factory=dict)
     source_access_inputs: tuple[SourceAccessInput, ...] = ()
+    source_labels: dict[str, str] = field(default_factory=dict)
 
 
 def fingerprint(value: object) -> str:
@@ -672,6 +673,25 @@ def _check_nl_proposal(
         actual_join = (_norm_primary_code(join_cfg.left_key), _norm_primary_code(join_cfg.right_key), join_cfg.how)
         if actual_join != expected_join:
             raise ValueError("提案关联配置与已绑定的匹配键不一致")
+        right_binding = vocabulary.bindings.get(nl_hints.join.right_key)
+        if right_binding is None:
+            raise ValueError("提案关联右键缺少有效的来源绑定")
+        if right_binding.source_kind == "excel" or right_binding.dataset_id is None:
+            expected_right_sources = (
+                {right_binding.source_node_id} & secondary_sources
+                if right_binding.source_node_id is not None
+                else set()
+            )
+        else:
+            expected_right_sources = {
+                n.id
+                for n in base.draft.definition.nodes
+                if n.type == "dataset"
+                and str(n.config.get("dataset_id")) == str(right_binding.dataset_id)
+                and n.id in secondary_sources
+            }
+        if not expected_right_sources:
+            raise ValueError("提案关联右键所属来源节点不在当前画布辅助来源中")
         j_edges = incoming_by_target.get(join_id, [])
         left_in = [e for e in j_edges if e[2] == "left"]
         right_in = [e for e in j_edges if e[2] == "right"]
@@ -680,10 +700,10 @@ def _check_nl_proposal(
             or len(left_in) != 1
             or len(right_in) != 1
             or (left_in[0][0], left_in[0][1]) not in stage_heads
-            or right_in[0][1] != "output"
-            or right_in[0][0] not in secondary_sources
         ):
             raise ValueError("提案关联节点的左右输入端口必须分别连接主来源与辅助来源")
+        if right_in[0][1] != right_binding.port or right_in[0][0] not in expected_right_sources:
+            raise ValueError("提案关联右输入端口所连来源节点与右键所属来源不一致")
         verified_nodes.add(join_id)
         verified_edges.append((left_in[0][0], left_in[0][1], join_id, "left"))
         verified_edges.append((right_in[0][0], right_in[0][1], join_id, "right"))
@@ -691,50 +711,53 @@ def _check_nl_proposal(
     elif added_joins:
         raise ValueError("未请求跨表关联时禁止擅自添加 join 节点")
 
-    # 阶段 1：筛选 / 分流 + 双值 union（严格校验配置多重集、来源端口与串/并联拓扑）
-    if nl_hints.filters:
-        expected_counter = Counter(
-            (_norm_primary_code(f.column), f.op, f.value_code, f.parameter) for f in nl_hints.filters
-        )
-        actual_counter = Counter(
-            (_norm_primary_code(cfg.column), cfg.op, cfg.value_code, cfg.parameter) for _, cfg in added_conditions
-        )
-        if len(added_conditions) != len(nl_hints.filters) or actual_counter != expected_counter:
-            raise ValueError("提案筛选条件节点数量或列/算子/批准值代号与已解析条件不一致")
+    def _verify_filter_stage(current_stage_heads: set[tuple[str, str]]) -> set[tuple[str, str]]:
+        if nl_hints.filters:
+            expected_counter = Counter(
+                (_norm_primary_code(f.column), f.op, f.value_code, f.parameter) for f in nl_hints.filters
+            )
+            actual_counter = Counter(
+                (_norm_primary_code(cfg.column), cfg.op, cfg.value_code, cfg.parameter) for _, cfg in added_conditions
+            )
+            if len(added_conditions) != len(nl_hints.filters) or actual_counter != expected_counter:
+                raise ValueError("提案筛选条件节点数量或列/算子/批准值代号与已解析条件不一致")
 
-        if nl_hints.wants_split:
-            if added_unions or len(added_conditions) != 1 or added_conditions[0][1].type != "split":
-                raise ValueError("分流提案必须恰好包含一个 split 节点且不包含 union")
-            split_id = added_conditions[0][0]
-            _require_single_input(split_id, stage_heads, err_msg="分流节点必须直接连接上游来源端口")
-            verified_nodes.add(split_id)
-            stage_heads = {(split_id, "matched"), (split_id, "unmatched")}
-        elif nl_hints.filter_combine == "union":
-            if any(cfg.type != "filter" for _, cfg in added_conditions):
-                raise ValueError("双值对比提案的各分支必须为 filter 节点")
-            if len(added_unions) != 1:
-                raise ValueError("双值对比提案必须恰好包含一个 union 节点合并两支筛选结果")
-            cond_ids = {nid for nid, _ in added_conditions}
-            for nid in cond_ids:
-                _require_single_input(nid, stage_heads, err_msg="双值对比各筛选分支必须直接连接主来源输出端口")
-                verified_nodes.add(nid)
-            union_id = added_unions[0][0]
-            u_edges = incoming_by_target.get(union_id, [])
-            u_sources = [src for src, src_port, tgt_port in u_edges if src_port == "output" and tgt_port == "main"]
-            if len(u_edges) != len(cond_ids) or len(u_sources) != len(cond_ids) or set(u_sources) != cond_ids:
-                raise ValueError("双值对比 union 节点必须精确合并全部筛选分支，禁止遗漏、重复或绕过筛选")
-            for src, src_port, tgt_port in u_edges:
-                verified_edges.append((src, src_port, union_id, tgt_port))
-            verified_nodes.add(union_id)
-            stage_heads = {(union_id, "output")}
-        else:
+            if nl_hints.wants_split:
+                if added_unions or len(added_conditions) != 1 or added_conditions[0][1].type != "split":
+                    raise ValueError("分流提案必须恰好包含一个 split 节点且不包含 union")
+                split_id = added_conditions[0][0]
+                _require_single_input(split_id, current_stage_heads, err_msg="分流节点必须直接连接上游来源端口")
+                verified_nodes.add(split_id)
+                return {(split_id, "matched"), (split_id, "unmatched")}
+            if nl_hints.filter_combine == "union":
+                if any(cfg.type != "filter" for _, cfg in added_conditions):
+                    raise ValueError("双值对比或互斥 OR 提案的各分支必须为 filter 节点")
+                if len(added_unions) != 1:
+                    raise ValueError("双值对比或互斥 OR 提案必须恰好包含一个 union 节点合并筛选分支")
+                cond_ids = {nid for nid, _ in added_conditions}
+                for nid in cond_ids:
+                    _require_single_input(
+                        nid,
+                        current_stage_heads,
+                        err_msg="并联合并筛选分支必须直接连接上游阶段输出端口",
+                    )
+                    verified_nodes.add(nid)
+                union_id = added_unions[0][0]
+                u_edges = incoming_by_target.get(union_id, [])
+                u_sources = [src for src, src_port, tgt_port in u_edges if src_port == "output" and tgt_port == "main"]
+                if len(u_edges) != len(cond_ids) or len(u_sources) != len(cond_ids) or set(u_sources) != cond_ids:
+                    raise ValueError("双值对比 union 节点必须精确合并全部筛选分支，禁止遗漏、重复或绕过筛选")
+                for src, src_port, tgt_port in u_edges:
+                    verified_edges.append((src, src_port, union_id, tgt_port))
+                verified_nodes.add(union_id)
+                return {(union_id, "output")}
             if added_unions:
                 raise ValueError("非双值对比提案禁止擅自添加 union 节点")
             if any(cfg.type != "filter" for _, cfg in added_conditions):
                 raise ValueError("筛选提案必须使用 filter 节点")
-            # 所有 AND 筛选节点必须构成唯一无分支串行链，从 stage_heads 出发并经过全部 filter 节点
+            # 所有 AND 筛选节点必须构成唯一无分支串行链，从 current_stage_heads 出发并经过全部 filter 节点
             remaining = {nid for nid, _ in added_conditions}
-            current_heads = set(stage_heads)
+            current_heads = set(current_stage_heads)
             tail_id: str | None = None
             while remaining:
                 next_candidates = [
@@ -745,7 +768,7 @@ def _check_nl_proposal(
                     and (incoming_by_target[nid][0][0], incoming_by_target[nid][0][1]) in current_heads
                 ]
                 if len(next_candidates) != 1:
-                    raise ValueError("筛选节点必须串联接入主数据流，禁止孤立筛选或旁路分叉")
+                    raise ValueError("筛选节点必须串联接入主数据流且遵守声明的筛选/去重顺序，禁止孤立筛选或倒置顺序")
                 step_id = next_candidates[0]
                 src, src_port, tgt_port = incoming_by_target[step_id][0]
                 verified_nodes.add(step_id)
@@ -754,31 +777,44 @@ def _check_nl_proposal(
                 current_heads = {(step_id, "output")}
                 tail_id = step_id
             assert tail_id is not None
-            stage_heads = {(tail_id, "output")}
-    else:
+            return {(tail_id, "output")}
         if added_conditions or added_unions:
             raise ValueError("未声明筛选条件时禁止模型擅自添加 filter/split/union 节点")
+        return current_stage_heads
 
-    # 阶段 2：去重（deduplicate）
-    if nl_hints.dedup_keys:
-        if len(added_dedups) != 1:
-            raise ValueError("提案必须恰好包含一个去重节点")
-        dedup_id, dedup_cfg = added_dedups[0]
-        expected_keys = tuple(_norm_primary_code(k) for k in nl_hints.dedup_keys)
-        actual_keys = tuple(_norm_primary_code(k) for k in dedup_cfg.keys)
-        expected_order = _norm_primary_code(nl_hints.dedup_order_by) or expected_keys[0]
-        actual_order = _norm_primary_code(dedup_cfg.order_by) or (actual_keys[0] if actual_keys else None)
-        if (
-            actual_keys != expected_keys
-            or actual_order != expected_order
-            or dedup_cfg.descending != nl_hints.dedup_descending
-        ):
-            raise ValueError("提案去重键、排序列或保留方向与已绑定配置不一致")
-        _require_single_input(dedup_id, stage_heads, err_msg="去重节点必须承接上游筛选/来源输出，禁止孤立或绕过")
-        verified_nodes.add(dedup_id)
-        stage_heads = {(dedup_id, "output")}
-    elif added_dedups:
-        raise ValueError("未请求去重时禁止擅自添加 deduplicate 节点")
+    def _verify_dedup_stage(current_stage_heads: set[tuple[str, str]]) -> set[tuple[str, str]]:
+        if nl_hints.dedup_keys:
+            if len(added_dedups) != 1:
+                raise ValueError("提案必须恰好包含一个去重节点")
+            dedup_id, dedup_cfg = added_dedups[0]
+            expected_keys = tuple(_norm_primary_code(k) for k in nl_hints.dedup_keys)
+            actual_keys = tuple(_norm_primary_code(k) for k in dedup_cfg.keys)
+            expected_order = _norm_primary_code(nl_hints.dedup_order_by) or expected_keys[0]
+            actual_order = _norm_primary_code(dedup_cfg.order_by) or (actual_keys[0] if actual_keys else None)
+            if (
+                actual_keys != expected_keys
+                or actual_order != expected_order
+                or dedup_cfg.descending != nl_hints.dedup_descending
+            ):
+                raise ValueError("提案去重键、排序列或保留方向与已绑定配置不一致")
+            _require_single_input(
+                dedup_id,
+                current_stage_heads,
+                err_msg="去重节点必须严格承接声明顺序的上游输出，禁止孤立、绕过或倒置筛选与去重顺序",
+            )
+            verified_nodes.add(dedup_id)
+            return {(dedup_id, "output")}
+        if added_dedups:
+            raise ValueError("未请求去重时禁止擅自添加 deduplicate 节点")
+        return current_stage_heads
+
+    # 阶段 1–2：严格按已解析的显式顺序校验筛选与去重（支持「先筛选再去重」与「先去重再筛选」，严禁倒置）
+    if nl_hints.dedup_before_filter:
+        stage_heads = _verify_dedup_stage(stage_heads)
+        stage_heads = _verify_filter_stage(stage_heads)
+    else:
+        stage_heads = _verify_filter_stage(stage_heads)
+        stage_heads = _verify_dedup_stage(stage_heads)
 
     # 阶段 3：经办/部门匹配（org_match）
     if nl_hints.org_match is not None:
