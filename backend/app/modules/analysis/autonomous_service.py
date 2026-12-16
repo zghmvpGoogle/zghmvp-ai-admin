@@ -119,14 +119,29 @@ from app.modules.analysis import schemas as dto
 from app.modules.analysis.cache_service import compute_scope_signature_sha256
 from app.modules.analysis.model_access import (
     ModelAccessCandidate,
+    ModelAccessPurpose,
     SourceAccessInput,
     build_model_candidate_from_route_target,
     ensure_model_target_authorized,
+    level_rank,
     min_model_access_level,
     model_access_label_zh,
     parse_model_access_level,
     read_tenant_allowed_model_access_levels,
+    select_allowed_tier_within_ceiling,
     select_qualified_model_candidate,
+)
+from app.modules.analysis.model_payloads import (
+    AUTONOMOUS_DETAIL_MAX_ROWS,
+    AUTONOMOUS_SAMPLE_MAX_ROWS,
+    DETAIL_MAX_BYTES,
+    SAMPLE_MAX_BYTES,
+    ModelDataScopeKind,
+    build_sanitized_row_slice,
+    decrypt_autonomous_sample_rows,
+    detect_autonomous_requested_tier,
+    encrypt_autonomous_sample_rows,
+    sanitize_rows_for_sealed_storage,
 )
 from app.modules.analysis.node_evidence import EvidenceContext
 from app.modules.analysis.org_match_service import capture_org_match_scope_flags, load_org_match_lookups
@@ -218,6 +233,10 @@ class _AutonomousCanvasContext:
     auth_scope_sha256: str | None = None
     evidence_freshness_sha256: str | None = None
     can_reuse_execution_evidence: bool = False
+    hidden_columns: frozenset[str] = frozenset()
+    masked_columns: frozenset[str] = frozenset()
+    has_temp_excel: bool = False
+    tenant_allowed_levels: frozenset[DatasetModelAccessLevel] | None = None
 
 
 def _require_autonomous_employee(ctx: TenantContext) -> tuple[UUID, UUID]:
@@ -643,6 +662,9 @@ async def _load_autonomous_canvas_context(
     seen_dims: set[str] = set()
     seen_measures: set[str] = set()
     any_person_related = False
+    any_temp_excel = False
+    hidden_columns: set[str] = set()
+    masked_columns: set[str] = set()
     primary_source_node_id: str | None = None
     seen_dataset_ids: set[UUID] = set()
 
@@ -687,6 +709,30 @@ async def _load_autonomous_canvas_context(
             )
             if is_person:
                 any_person_related = True
+            hidden_columns.update(policy_access.hidden_columns)
+            hidden_columns.update(policy_access.partially_hidden_columns)
+            masked_columns.update(policy_access.masked_columns)
+            effective_policy_level = policy_access.model_access_level
+            if not policy_access.uses_legacy_object_grants:
+                run_access = await evaluate_dataset_access(
+                    db,
+                    ctx=ctx,
+                    dataset=ds_row,
+                    target_project_id=row.project_id,
+                    required_operation="run",
+                    all_columns=all_cols,
+                )
+                hidden_columns.update(run_access.hidden_columns)
+                hidden_columns.update(run_access.partially_hidden_columns)
+                masked_columns.update(run_access.masked_columns)
+                if run_access.allowed:
+                    effective_policy_level = min_model_access_level(
+                        effective_policy_level, run_access.model_access_level
+                    )
+                else:
+                    effective_policy_level = min_model_access_level(
+                        effective_policy_level, DatasetModelAccessLevel.SCHEMA
+                    )
             source_nodes.append(
                 _AutonomousSourceSpec(
                     node_id=node.id,
@@ -701,7 +747,7 @@ async def _load_autonomous_canvas_context(
                 SourceAccessInput(
                     source_id=f"dataset:{ds_row.id}",
                     source_kind=definition.kind,
-                    policy_model_access_level=policy_access.model_access_level,
+                    policy_model_access_level=effective_policy_level,
                     has_explicit_policy=not policy_access.uses_legacy_object_grants,
                     uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
                     person_related=is_person,
@@ -714,6 +760,7 @@ async def _load_autonomous_canvas_context(
                 )
             )
         elif isinstance(node, ExcelNode):
+            any_temp_excel = True
             if primary_source_node_id is None:
                 primary_source_node_id = node.id
             node_dims = []
@@ -806,6 +853,7 @@ async def _load_autonomous_canvas_context(
         plan=effective_plan,
         limits=analysis_limits(ctx),
     )
+    tenant_allowed_levels = read_tenant_allowed_model_access_levels(ctx.tenant_id)
     return _AutonomousCanvasContext(
         canvas=row,
         plan=canvas_plan,
@@ -827,6 +875,10 @@ async def _load_autonomous_canvas_context(
         auth_scope_sha256=auth_scope_sha256,
         evidence_freshness_sha256=evidence_freshness_sha256,
         can_reuse_execution_evidence=can_reuse_execution_evidence,
+        hidden_columns=frozenset(hidden_columns),
+        masked_columns=frozenset(masked_columns),
+        has_temp_excel=any_temp_excel,
+        tenant_allowed_levels=tenant_allowed_levels,
     )
 
 
@@ -910,6 +962,9 @@ def _serialize_step(
     )
     execution_run_id = _parse_optional_uuid(evidence.get("execution_run_id"))
     raw_exec_summary_obj = evidence.get("execution_summary")
+    if isinstance(raw_exec_summary_obj, dict):
+        # 绝不向前端或只读响应暴露加密脱敏行切片密文
+        raw_exec_summary_obj.pop("sanitized_rows_ciphertext", None)
     summary_text_out = row.summary
     auth_redacted = False
 
@@ -952,6 +1007,8 @@ def _serialize_step(
             # 同时隐藏可能经代号还原携带已撤权区域名或均值的决策理由、筛选字面量
             # 与全部执行/模型生成发现（含 scope_summary 与行数）
             evidence.pop("decision_rationale", None)
+            evidence.pop("sample_limitation", None)
+            evidence.pop("data_scope_kind", None)
             raw_bf = evidence.get("bound_filter")
             if isinstance(raw_bf, dict):
                 evidence["bound_filter"] = {
@@ -1001,6 +1058,20 @@ def _serialize_step(
     decision_rationale = (
         str(raw_rationale).strip() if isinstance(raw_rationale, str) and raw_rationale.strip() else None
     )
+    raw_eff_level = evidence.get("effective_model_access_level")
+    effective_model_access_level = (
+        parse_model_access_level(raw_eff_level) if isinstance(raw_eff_level, str) and raw_eff_level.strip() else None
+    )
+    raw_scope_kind = evidence.get("data_scope_kind")
+    data_scope_kind: ModelDataScopeKind | None = (
+        cast(ModelDataScopeKind, raw_scope_kind)
+        if isinstance(raw_scope_kind, str) and raw_scope_kind in ("schema_only", "full", "sample", "detail_slice")
+        else None
+    )
+    raw_sample_lim = evidence.get("sample_limitation")
+    sample_limitation = (
+        str(raw_sample_lim).strip()[:240] if isinstance(raw_sample_lim, str) and raw_sample_lim.strip() else None
+    )
     ai_run_id = _parse_optional_uuid(evidence.get("ai_run_id"))
     return (
         p3.AutonomousStepItem(
@@ -1025,6 +1096,9 @@ def _serialize_step(
             decision_source=decision_source,
             model_id=model_id,
             model_name=model_name,
+            effective_model_access_level=effective_model_access_level,
+            data_scope_kind=data_scope_kind,
+            sample_limitation=sample_limitation,
             decision_rationale=decision_rationale,
             ai_run_id=ai_run_id,
             created_at=row.created_at,
@@ -3343,6 +3417,9 @@ class _AutonomousCodebook:
     col_name_to_code: dict[str, str]
     col_code_to_name: dict[str, str]
     value_code_to_literal: dict[str, str | int | float | bool]
+    actual_data_scope_kind: ModelDataScopeKind = "schema_only"
+    sample_limitation: str | None = None
+    tier_downgrade_limitation: str | None = None
 
 
 def _is_key_column_name(col: str) -> bool:
@@ -3454,6 +3531,9 @@ def _build_autonomous_decision_context(
     completed_steps: Sequence[AnalysisAutonomousStep],
     fresh_execution_steps: Sequence[AnalysisAutonomousStep] | None = None,
     evidence_ceiling: DatasetModelAccessLevel | None = None,
+    secret_box: SecretBox | None = None,
+    tenant_id: UUID | None = None,
+    task_id: UUID | None = None,
 ) -> tuple[AutonomousEncodedContext, _AutonomousCodebook]:
     """在服务端本地解析字段/目标/筛选语义并构造严格批准代号上下文（零真实列名、表头、别名、摘要或自由文本外发）。"""
     active_ev_ceiling = evidence_ceiling if evidence_ceiling is not None else effective_ceiling
@@ -3845,9 +3925,28 @@ def _build_autonomous_decision_context(
     )
     requested_source_code = node_id_to_code[requested_source_node_id] if requested_source_node_id is not None else None
 
-    # 3. 仅当生效档位 >= summary 时，将通过实时授权/版本/TTL 校验的已执行中间汇总编码为批准代号（N/F/M/V）
+    # 3. 四档按需选档（最小必要原则 + 默认优先汇总 + 严格租户档位集合成员判定，禁止缺口反推与越档外发）
+    requested_tier = detect_autonomous_requested_tier(goal, instruction)
+    # 严禁将显式空集合 frozenset() 因 falsy 退回全部档位：仅未传入 None 时回退全集
+    tenant_allowed: frozenset[DatasetModelAccessLevel] = (
+        canvas_ctx.tenant_allowed_levels
+        if canvas_ctx.tenant_allowed_levels is not None
+        else frozenset(DatasetModelAccessLevel)
+    )
+    summary_allowed = DatasetModelAccessLevel.SUMMARY in tenant_allowed
+    selected_tier = select_allowed_tier_within_ceiling(
+        ceiling=active_ev_ceiling,
+        requested=requested_tier,
+        tenant_allowed_levels=tenant_allowed,
+    )
+
     encoded_execution_evidence: list[AutonomousEncodedExecutionEvidence] = []
-    if active_ev_ceiling in (
+    actual_effective_level = DatasetModelAccessLevel.SCHEMA
+    actual_scope_kind: ModelDataScopeKind = "schema_only"
+    last_slice_limitation: str | None = None
+    rows_attached_tier: DatasetModelAccessLevel | None = None
+
+    if selected_tier in (
         DatasetModelAccessLevel.SUMMARY,
         DatasetModelAccessLevel.SAMPLE,
         DatasetModelAccessLevel.DETAIL,
@@ -3860,6 +3959,15 @@ def _build_autonomous_decision_context(
             and bool(s.evidence_json.get("nodes_executed", False))
             and isinstance(s.evidence_json.get("execution_summary"), dict)
         ]
+        can_send_rows = (
+            selected_tier in (DatasetModelAccessLevel.SAMPLE, DatasetModelAccessLevel.DETAIL)
+            and not canvas_ctx.person_related
+            and not canvas_ctx.has_temp_excel
+            and secret_box is not None
+            and tenant_id is not None
+            and task_id is not None
+            and bool(canvas_ctx.auth_scope_sha256)
+        )
         for s in executed_steps[-_MAX_EXECUTION_EVIDENCE_STEPS:]:
             ex = cast(dict[str, Any], s.evidence_json["execution_summary"])
             target_nid = ex.get("target_node_id")
@@ -3872,82 +3980,194 @@ def _build_autonomous_decision_context(
                 continue
             suppressed = bool(ex.get("suppressed", False))
             schema_only = bool(ex.get("schema_only", False))
-            small_groups = _parse_nonneg_int(ex.get("small_groups"))
+            small_groups = _parse_nonneg_int(ex.get("small_groups")) if summary_allowed else 0
             row_count = _parse_nonneg_int(ex.get("output_row_count"))
             raw_delta = ex.get("row_delta")
-            row_delta = raw_delta if type(raw_delta) is int else None
+            row_delta = raw_delta if (summary_allowed and type(raw_delta) is int) else None
             encoded_groups: list[AutonomousEncodedGroupMetric] = []
+            ev_scope_kind: Literal["full", "sample", "detail_slice"] = "full"
+            ev_sample_limitation: str | None = None
+            ev_sample_rows: tuple[dict[str, str | int | float | bool | None], ...] = ()
             if not suppressed and not schema_only:
-                raw_groups = ex.get("group_rows")
-                if isinstance(raw_groups, list) and raw_groups:
-                    for g_row in raw_groups[:_MAX_EXECUTION_EVIDENCE_GROUPS]:
-                        if not isinstance(g_row, dict):
-                            continue
-                        raw_keys = g_row.get("keys")
-                        raw_metrics = g_row.get("metrics")
-                        if not isinstance(raw_metrics, dict):
-                            continue
-                        kv_encoded: dict[str, str] = {}
-                        key_overflow = False
-                        if isinstance(raw_keys, dict):
-                            for dim_name, dim_val in raw_keys.items():
-                                if not isinstance(dim_name, str):
+                # 仅当租户显式开放 summary 档位时才外发分组汇总、统计均值、行数与行差；
+                # 若租户为缺口子集（如仅开 schema+detail 未开 summary），严禁混发任何未授权汇总指标！
+                if summary_allowed:
+                    raw_groups = ex.get("group_rows")
+                    if isinstance(raw_groups, list) and raw_groups:
+                        for g_row in raw_groups[:_MAX_EXECUTION_EVIDENCE_GROUPS]:
+                            if not isinstance(g_row, dict):
+                                continue
+                            raw_keys = g_row.get("keys")
+                            raw_metrics = g_row.get("metrics")
+                            if not isinstance(raw_metrics, dict):
+                                continue
+                            kv_encoded: dict[str, str] = {}
+                            key_overflow = False
+                            if isinstance(raw_keys, dict):
+                                for dim_name, dim_val in raw_keys.items():
+                                    if not isinstance(dim_name, str):
+                                        continue
+                                    fcode = col_name_to_code.get(dim_name)
+                                    if fcode is None or not fcode.startswith("F"):
+                                        continue
+                                    if isinstance(dim_val, (str, int, float, bool)):
+                                        vcode = _intern_value_code(dim_val)
+                                        if vcode is None:
+                                            key_overflow = True
+                                            break
+                                        kv_encoded[fcode] = vcode
+                            if key_overflow:
+                                break
+                            mv_encoded: dict[str, int | float] = {}
+                            for m_name, m_val in raw_metrics.items():
+                                if not isinstance(m_name, str) or isinstance(m_val, bool):
                                     continue
-                                fcode = col_name_to_code.get(dim_name)
-                                if fcode is None or not fcode.startswith("F"):
+                                mcode = col_name_to_code.get(m_name)
+                                if mcode is None or not (mcode.startswith("F") or mcode.startswith("M")):
                                     continue
-                                if isinstance(dim_val, (str, int, float, bool)):
-                                    vcode = _intern_value_code(dim_val)
-                                    if vcode is None:
-                                        key_overflow = True
-                                        break
-                                    kv_encoded[fcode] = vcode
-                        if key_overflow:
-                            break
-                        mv_encoded: dict[str, int | float] = {}
-                        for m_name, m_val in raw_metrics.items():
-                            if not isinstance(m_name, str) or isinstance(m_val, bool):
-                                continue
-                            mcode = col_name_to_code.get(m_name)
-                            if mcode is None or not (mcode.startswith("F") or mcode.startswith("M")):
-                                continue
-                            if isinstance(m_val, (int, float)) and math.isfinite(float(m_val)):
-                                mv_encoded[mcode] = m_val
-                        if mv_encoded:
-                            encoded_groups.append(
-                                AutonomousEncodedGroupMetric(key_values=kv_encoded, metrics=mv_encoded)
-                            )
-                else:
-                    raw_stats = ex.get("metric_stats")
-                    if isinstance(raw_stats, dict) and raw_stats and not canvas_ctx.person_related:
-                        scalar_metrics: dict[str, int | float] = {}
-                        for m_name, stat_obj in raw_stats.items():
-                            if not isinstance(m_name, str) or not isinstance(stat_obj, dict):
-                                continue
-                            mcode = col_name_to_code.get(m_name)
-                            if mcode is None or not (mcode.startswith("F") or mcode.startswith("M")):
-                                continue
-                            avg_v = stat_obj.get("avg")
-                            if (
-                                isinstance(avg_v, (int, float))
-                                and not isinstance(avg_v, bool)
-                                and math.isfinite(float(avg_v))
-                            ):
-                                scalar_metrics[mcode] = avg_v
-                        if scalar_metrics:
-                            encoded_groups.append(AutonomousEncodedGroupMetric(key_values={}, metrics=scalar_metrics))
+                                if isinstance(m_val, (int, float)) and math.isfinite(float(m_val)):
+                                    mv_encoded[mcode] = m_val
+                            if mv_encoded:
+                                encoded_groups.append(
+                                    AutonomousEncodedGroupMetric(key_values=kv_encoded, metrics=mv_encoded)
+                                )
+                    else:
+                        raw_stats = ex.get("metric_stats")
+                        if isinstance(raw_stats, dict) and raw_stats and not canvas_ctx.person_related:
+                            scalar_metrics: dict[str, int | float] = {}
+                            for m_name, stat_obj in raw_stats.items():
+                                if not isinstance(m_name, str) or not isinstance(stat_obj, dict):
+                                    continue
+                                mcode = col_name_to_code.get(m_name)
+                                if mcode is None or not (mcode.startswith("F") or mcode.startswith("M")):
+                                    continue
+                                avg_v = stat_obj.get("avg")
+                                if (
+                                    isinstance(avg_v, (int, float))
+                                    and not isinstance(avg_v, bool)
+                                    and math.isfinite(float(avg_v))
+                                ):
+                                    scalar_metrics[mcode] = avg_v
+                            if scalar_metrics:
+                                encoded_groups.append(
+                                    AutonomousEncodedGroupMetric(key_values={}, metrics=scalar_metrics)
+                                )
+                # 仅当目标明确需 sample/detail 且加密行切片经实时 auth_scope_sha256 解密通过，二次消毒后附带
+                raw_cipher = ex.get("sanitized_rows_ciphertext")
+                if (
+                    can_send_rows
+                    and isinstance(raw_cipher, str)
+                    and raw_cipher.strip()
+                    and secret_box is not None
+                    and tenant_id is not None
+                    and task_id is not None
+                    and canvas_ctx.auth_scope_sha256 is not None
+                ):
+                    decrypted = decrypt_autonomous_sample_rows(
+                        secret_box,
+                        raw_cipher,
+                        tenant_id=tenant_id,
+                        task_id=task_id,
+                        step_no=int(s.step_no),
+                        auth_scope_sha256=canvas_ctx.auth_scope_sha256,
+                    )
+                    if decrypted is not None:
+                        dec_rows, dec_total, dec_cols, _ = decrypted
+                        slice_tier: Literal["sample", "detail"] = (
+                            "detail" if selected_tier is DatasetModelAccessLevel.DETAIL else "sample"
+                        )
+                        visible_for_slice = [c for c in dec_cols if c not in canvas_ctx.hidden_columns]
+                        sliced = build_sanitized_row_slice(
+                            rows=dec_rows,
+                            col_to_code=col_name_to_code,
+                            visible_columns=visible_for_slice,
+                            hidden_columns=canvas_ctx.hidden_columns,
+                            masked_columns=canvas_ctx.masked_columns,
+                            tier=slice_tier,
+                            total_rows=max(dec_total, row_count) if summary_allowed else None,
+                            max_rows=(
+                                AUTONOMOUS_DETAIL_MAX_ROWS if slice_tier == "detail" else AUTONOMOUS_SAMPLE_MAX_ROWS
+                            ),
+                            max_bytes=DETAIL_MAX_BYTES if slice_tier == "detail" else SAMPLE_MAX_BYTES,
+                            person_related=canvas_ctx.person_related,
+                            has_temp_excel=canvas_ctx.has_temp_excel,
+                            include_total_rows=summary_allowed,
+                        )
+                        if sliced.rows:
+                            ev_scope_kind = sliced.scope_kind
+                            ev_sample_limitation = sliced.sample_limitation
+                            ev_sample_rows = sliced.rows
+                            rows_attached_tier = selected_tier
+                            last_slice_limitation = sliced.sample_limitation
+            # 未开放 summary 档位时，严禁保留不带合法 sample/detail 行切片的旧步骤（如历史 full 汇总步骤）
+            if not summary_allowed and not ev_sample_rows:
+                continue
+            ev_row_count: int | None = (0 if suppressed else row_count) if summary_allowed else None
             encoded_execution_evidence.append(
                 AutonomousEncodedExecutionEvidence(
                     step_no=int(s.step_no),
                     node=node_id_to_code[target_nid],
                     node_kind=cast(NodeKind, raw_kind),
-                    row_count=0 if suppressed else row_count,
-                    row_delta=None if suppressed else row_delta,
+                    row_count=ev_row_count,
+                    row_delta=None if (suppressed or not summary_allowed) else row_delta,
                     suppressed=suppressed,
                     small_groups=small_groups,
                     groups=tuple(encoded_groups),
+                    scope_kind=ev_scope_kind,
+                    sample_limitation=ev_sample_limitation,
+                    sample_rows=ev_sample_rows,
                 )
             )
+        if encoded_execution_evidence:
+            if rows_attached_tier is DatasetModelAccessLevel.DETAIL:
+                actual_effective_level = DatasetModelAccessLevel.DETAIL
+                actual_scope_kind = "detail_slice"
+            elif rows_attached_tier is DatasetModelAccessLevel.SAMPLE:
+                actual_effective_level = DatasetModelAccessLevel.SAMPLE
+                actual_scope_kind = "sample"
+            elif summary_allowed:
+                actual_effective_level = DatasetModelAccessLevel.SUMMARY
+                actual_scope_kind = "full"
+            else:
+                encoded_execution_evidence.clear()
+                actual_effective_level = DatasetModelAccessLevel.SCHEMA
+                actual_scope_kind = "schema_only"
+
+    # 基于实际发送档位与行切片事实生成降档/采样局限说明，绝不在已发送样本切片时误报“未外发任何行数据”
+    tier_downgrade_limitation: str | None = None
+    if level_rank(requested_tier) > level_rank(DatasetModelAccessLevel.SUMMARY) and (
+        level_rank(selected_tier) < level_rank(requested_tier) or canvas_ctx.person_related or canvas_ctx.has_temp_excel
+    ):
+        req_zh = model_access_label_zh(requested_tier)
+        if canvas_ctx.person_related:
+            cause = "涉人来源禁止升档至样本或明细"
+        elif canvas_ctx.has_temp_excel:
+            cause = "临时本地表格最高仅允许结构级外发"
+        elif requested_tier not in tenant_allowed:
+            cause = f"租户未开放「{req_zh}」模型访问档位"
+        else:
+            cause = f"当前有效模型访问上限为「{model_access_label_zh(selected_tier)}」"
+        if rows_attached_tier is DatasetModelAccessLevel.SAMPLE:
+            tier_downgrade_limitation = (
+                f"本步请求「{req_zh}」诊断，但{cause}，"
+                "已按安全边界降档至「样本」档仅发送有界脱敏样本切片（未发送明细级切片）。"
+            )
+        else:
+            actual_zh = model_access_label_zh(actual_effective_level)
+            tier_downgrade_limitation = (
+                f"本步请求「{req_zh}」诊断，但{cause}，已按安全边界停留在「{actual_zh}」档且未外发任何行数据。"
+            )
+
+    if tier_downgrade_limitation and last_slice_limitation:
+        step_sample_limitation: str | None = f"{tier_downgrade_limitation}{last_slice_limitation}"[:240]
+    elif last_slice_limitation:
+        step_sample_limitation = last_slice_limitation
+    else:
+        step_sample_limitation = tier_downgrade_limitation
+
+    eff_level_str = actual_effective_level.value
+    if eff_level_str not in ("schema", "summary", "sample", "detail"):
+        eff_level_str = "schema"
 
     encoded = AutonomousEncodedContext(
         mode=mode,
@@ -3955,6 +4175,7 @@ def _build_autonomous_decision_context(
         requested_source_node=requested_source_code,
         requested_source_port=valid_port,
         ceiling=cast(Any, ceiling_str),
+        effective_level=cast(Any, eff_level_str),
         protected=canvas_ctx.person_related,
         used_steps=used_steps,
         max_steps=max_steps,
@@ -3980,6 +4201,9 @@ def _build_autonomous_decision_context(
         col_name_to_code=col_name_to_code,
         col_code_to_name=col_code_to_name,
         value_code_to_literal=value_code_to_literal,
+        actual_data_scope_kind=actual_scope_kind,
+        sample_limitation=step_sample_limitation,
+        tier_downgrade_limitation=tier_downgrade_limitation,
     )
     return encoded, codebook
 
@@ -4020,7 +4244,29 @@ async def _invoke_autonomous_model_decision(
     evidence_earliest_expires_at: datetime | None = None,
 ) -> AutonomousDecisionResult:
     """在无数据库行锁状态下通过核准模型网关（GatewayModel）执行一次自主探索决策与每次发送前实时重验（含重试与主备切换）。"""
-    requires_summary_access = bool(decision_context.execution_evidence)
+    requires_execution_evidence = bool(decision_context.execution_evidence)
+    has_detail_rows = any(
+        ev.scope_kind == "detail_slice" and ev.sample_rows for ev in decision_context.execution_evidence
+    )
+    has_sample_rows = any(ev.scope_kind == "sample" and ev.sample_rows for ev in decision_context.execution_evidence)
+    has_summary_evidence = any(
+        ev.scope_kind == "full" or bool(ev.groups) or ev.row_count is not None or ev.row_delta is not None
+        for ev in decision_context.execution_evidence
+    )
+    required_purpose: ModelAccessPurpose
+    required_tier: DatasetModelAccessLevel
+    if has_detail_rows:
+        required_purpose = "detail_analysis"
+        required_tier = DatasetModelAccessLevel.DETAIL
+    elif has_sample_rows:
+        required_purpose = "sample_inspect"
+        required_tier = DatasetModelAccessLevel.SAMPLE
+    elif requires_execution_evidence:
+        required_purpose = "summary_qa"
+        required_tier = DatasetModelAccessLevel.SUMMARY
+    else:
+        required_purpose = "structure_proposal"
+        required_tier = DatasetModelAccessLevel.SCHEMA
 
     def _verify_live_send_freshness(live_canvas_ctx: _AutonomousCanvasContext, live_now: datetime) -> None:
         if expected_canvas_version is not None:
@@ -4028,7 +4274,7 @@ async def _invoke_autonomous_model_decision(
                 live_canvas_version=live_canvas_ctx.canvas_version,
                 base_canvas_version=expected_canvas_version,
             )
-        if requires_summary_access and (
+        if requires_execution_evidence and (
             not live_canvas_ctx.can_reuse_execution_evidence
             or not expected_evidence_freshness_sha256
             or live_canvas_ctx.evidence_freshness_sha256 != expected_evidence_freshness_sha256
@@ -4104,6 +4350,17 @@ async def _invoke_autonomous_model_decision(
             )
             _verify_live_send_freshness(live_canvas_ctx, live_now)
             live_sources = live_canvas_ctx.source_access_inputs
+        if has_summary_evidence and required_tier is not DatasetModelAccessLevel.SUMMARY:
+            ensure_model_target_authorized(
+                model_id=model_id,
+                model_name=model_name,
+                provider_code=provider_code,
+                is_backup=is_backup,
+                tenant_id=ctx.tenant_id,
+                sources=live_sources,
+                purpose="summary_qa",
+                requested_level=DatasetModelAccessLevel.SUMMARY,
+            )
         decision = ensure_model_target_authorized(
             model_id=model_id,
             model_name=model_name,
@@ -4111,10 +4368,8 @@ async def _invoke_autonomous_model_decision(
             is_backup=is_backup,
             tenant_id=ctx.tenant_id,
             sources=live_sources,
-            purpose="summary_qa" if requires_summary_access else "structure_proposal",
-            requested_level=(
-                DatasetModelAccessLevel.SUMMARY if requires_summary_access else DatasetModelAccessLevel.SCHEMA
-            ),
+            purpose=required_purpose,
+            requested_level=required_tier,
         )
         assert decision.used_model_id is not None
         return decision.effective_level.value, decision.used_model_id
@@ -5381,6 +5636,13 @@ def _build_execution_summary_and_findings(
     auth_scope_sha256: str,
     freshness_sha256: str,
     freshness_expires_at: datetime,
+    has_temp_excel: bool = False,
+    hidden_columns: frozenset[str] = frozenset(),
+    masked_columns: frozenset[str] = frozenset(),
+    box: SecretBox | None = None,
+    tenant_id: UUID | None = None,
+    task_id: UUID | None = None,
+    step_no: int = 1,
 ) -> _WorkingPlanExecutionOutcome:
     """从隔离引擎产出的 NodeResult 提取受控、脱敏执行摘要与可追溯统计发现（绝不泄露被抑制分组或涉人明细）。"""
     freshness_meta: dict[str, Any] = {
@@ -5555,6 +5817,41 @@ def _build_execution_summary_and_findings(
         stat_parts.append(f"另有 {nr.small_groups} 个小样本分组（<{nr.min_group_size} 人）已按保护规则抑制")
 
     summary_text = "；".join(stat_parts)[:360]
+    sanitized_rows_ciphertext: str | None = None
+    if (
+        not is_grouped_summary_output
+        and not person_related
+        and not has_temp_excel
+        and nr.rows
+        and box is not None
+        and tenant_id is not None
+        and task_id is not None
+    ):
+        visible_cols = [c for c in nr.columns if c not in hidden_columns]
+        if visible_cols:
+            col_roles: dict[str, Literal["dimension", "measure"]] = {
+                c: ("dimension" if c in dim_set else "measure") for c in visible_cols
+            }
+            cleaned_rows, byte_trunc = sanitize_rows_for_sealed_storage(
+                rows=nr.rows,
+                visible_columns=visible_cols,
+                hidden_columns=hidden_columns,
+                masked_columns=masked_columns,
+                max_rows=AUTONOMOUS_DETAIL_MAX_ROWS,
+                max_bytes=DETAIL_MAX_BYTES,
+            )
+            if cleaned_rows:
+                sanitized_rows_ciphertext = encrypt_autonomous_sample_rows(
+                    box,
+                    tenant_id=tenant_id,
+                    task_id=task_id,
+                    step_no=step_no,
+                    auth_scope_sha256=auth_scope_sha256,
+                    rows=cleaned_rows,
+                    total_rows=output_row_count,
+                    columns=col_roles,
+                    byte_truncated=byte_trunc,
+                )
     summary_dict = {
         **freshness_meta,
         "run_id": str(run_id),
@@ -5572,6 +5869,7 @@ def _build_execution_summary_and_findings(
         "metric_stats": metric_stats,
         "summary_text": summary_text,
         "scope_summary": scope_summary,
+        **({"sanitized_rows_ciphertext": sanitized_rows_ciphertext} if sanitized_rows_ciphertext else {}),
     }
 
     stat_finding = p3.AutonomousFindingItem(
@@ -5641,6 +5939,10 @@ async def _execute_working_plan_node_isolated(
     settings: Settings,
     clock: UtcClock,
     task_id: UUID | None = None,
+    step_no: int = 1,
+    has_temp_excel: bool = False,
+    hidden_columns: frozenset[str] = frozenset(),
+    masked_columns: frozenset[str] = frozenset(),
 ) -> _WorkingPlanExecutionOutcome:
     """复用既有 RunTracker、授权读数与独立隔离分析进程执行工作副本目标节点（零临时文件落盘、零权限降级）。"""
     plan = Plan.model_validate(plan_dict)
@@ -5931,6 +6233,13 @@ async def _execute_working_plan_node_isolated(
         auth_scope_sha256=exec_auth_scope_sha256,
         freshness_sha256=exec_freshness_sha256,
         freshness_expires_at=read_clock(clock) + _AUTONOMOUS_EVIDENCE_TTL,
+        has_temp_excel=has_temp_excel,
+        hidden_columns=hidden_columns,
+        masked_columns=masked_columns,
+        box=box,
+        tenant_id=ctx.tenant_id,
+        task_id=task_id,
+        step_no=step_no,
     )
 
 
@@ -6279,6 +6588,9 @@ async def step_autonomous_task(
         completed_steps=completed_steps,
         fresh_execution_steps=fresh_executed_steps,
         evidence_ceiling=evidence_ceiling,
+        secret_box=secret_box,
+        tenant_id=ctx.tenant_id,
+        task_id=task_id,
     )
     phase1_auth_scope_sha256 = canvas_ctx.auth_scope_sha256
     phase1_freshness_sha256 = canvas_ctx.evidence_freshness_sha256
@@ -6355,6 +6667,24 @@ async def step_autonomous_task(
         existing_param_names=existing_param_names,
     )
     raw_added_node_id = evidence.get("added_node_id")
+    # 记录本步实际生效的模型访问档位、数据范围类型与样本/越档停档局限说明
+    evidence["effective_model_access_level"] = (
+        decision_result.effective_model_access_level or decision_context.effective_level
+    )
+    evidence["data_scope_kind"] = codebook.actual_data_scope_kind
+    if codebook.sample_limitation:
+        evidence["sample_limitation"] = codebook.sample_limitation
+    if codebook.tier_downgrade_limitation:
+        tier_lim_item = p3.AutonomousFindingItem(
+            category="limitation",
+            title="模型数据访问档位受限说明",
+            detail=codebook.tier_downgrade_limitation,
+            evidence_node_id=None,
+            confidence="high",
+            execution_verified=False,
+        )
+        step_findings = [*step_findings, tier_lim_item]
+        evidence["step_findings"] = [item.model_dump(mode="json") for item in step_findings]
     exec_outcome: _WorkingPlanExecutionOutcome | None = None
     if isinstance(raw_added_node_id, str) and raw_added_node_id.strip():
         declared_params_for_run, run_param_values = _collect_working_plan_parameters(
@@ -6380,6 +6710,10 @@ async def step_autonomous_task(
             settings=settings,
             clock=clock,
             task_id=task_id,
+            step_no=next_step_no,
+            has_temp_excel=canvas_ctx.has_temp_excel,
+            hidden_columns=canvas_ctx.hidden_columns,
+            masked_columns=canvas_ctx.masked_columns,
         )
         summary, step_findings, evidence = _merge_execution_outcome_into_step(
             summary=summary,
@@ -7341,6 +7675,23 @@ async def generate_proactive_insights(
         existing_param_names={p.name for p in proactive_existing_params},
     )
     proactive_added_id = evidence.get("added_node_id")
+    evidence["effective_model_access_level"] = (
+        decision_result.effective_model_access_level or decision_context.effective_level
+    )
+    evidence["data_scope_kind"] = codebook.actual_data_scope_kind
+    if codebook.sample_limitation:
+        evidence["sample_limitation"] = codebook.sample_limitation
+    if codebook.tier_downgrade_limitation:
+        tier_lim_item = p3.AutonomousFindingItem(
+            category="limitation",
+            title="模型数据访问档位受限说明",
+            detail=codebook.tier_downgrade_limitation,
+            evidence_node_id=None,
+            confidence="high",
+            execution_verified=False,
+        )
+        step_findings = [*step_findings, tier_lim_item]
+        evidence["step_findings"] = [item.model_dump(mode="json") for item in step_findings]
     pro_exec_outcome: _WorkingPlanExecutionOutcome | None = None
     if isinstance(proactive_added_id, str) and proactive_added_id.strip():
         pro_declared_params, pro_run_values = _collect_working_plan_parameters(

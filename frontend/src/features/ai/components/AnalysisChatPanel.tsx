@@ -2,6 +2,7 @@ import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import type {
+  AnalysisAnswerDataScopeKind,
   AnalysisContextSummary,
   AnalysisPlanOutline,
   DatasetModelAccessLevel,
@@ -18,6 +19,7 @@ import {
   type ProposalEditor,
 } from '@/features/canvas/proposal'
 import {
+  dataScopeKindLabel,
   excelSourceColumns,
   hasConfirmedDepartmentDimension,
   hasPureFileSources,
@@ -77,6 +79,8 @@ interface ClarificationState {
 
 interface AnswerMetadata {
   accessLevel?: DatasetModelAccessLevel | null
+  dataScopeKind?: AnalysisAnswerDataScopeKind | null
+  sampleLimitation?: string | null
   citations: FactCitationSummary[]
 }
 
@@ -386,8 +390,24 @@ function Conversation({
             typeof data.effective_model_access_level === 'string'
               ? (data.effective_model_access_level as DatasetModelAccessLevel)
               : null
+          const dataScopeKind =
+            typeof data.data_scope_kind === 'string' &&
+            (data.data_scope_kind === 'schema_only' ||
+              data.data_scope_kind === 'full' ||
+              data.data_scope_kind === 'sample' ||
+              data.data_scope_kind === 'detail_slice')
+              ? (data.data_scope_kind as AnalysisAnswerDataScopeKind)
+              : null
+          const sampleLimitation =
+            typeof data.sample_limitation === 'string' && data.sample_limitation.trim()
+              ? data.sample_limitation.trim()
+              : null
           const citations = Array.isArray(data.fact_citations) ? (data.fact_citations as FactCitationSummary[]) : []
-          setAnswerMeta(accessLevel || citations.length ? { accessLevel, citations } : undefined)
+          setAnswerMeta(
+            accessLevel || dataScopeKind || sampleLimitation || citations.length
+              ? { accessLevel, dataScopeKind, sampleLimitation, citations }
+              : undefined,
+          )
         }
       }
     },
@@ -498,7 +518,12 @@ function Conversation({
     if (canvasId) {
       list.push({ command: '/结构', label: '解释当前画布结构', prompt: '解释当前画布结构' })
     }
-    if (evidence) {
+    if (evidence && context?.rowEvidenceApproved) {
+      list.push(
+        { command: '/抽样诊断', label: '抽样检查异常记录和脏值', prompt: '抽样检查异常记录和脏值' },
+        { command: '/明细分片', label: '核对明细分片记录', prompt: '核对明细分片记录' },
+      )
+    } else if (evidence) {
       list.push({ command: '/解读结果', label: '解读本次汇总结果', prompt: '解读本次汇总结果' })
     }
     return list
@@ -512,6 +537,7 @@ function Conversation({
     pureFileSource,
     canAddPython,
     evidence,
+    context?.rowEvidenceApproved,
   ])
 
   const slashQuery = input.startsWith('/') ? input.slice(1).trim().toLowerCase() : null
@@ -957,7 +983,7 @@ function Conversation({
             context={context}
             editor={editor}
             locateNode={locateNode}
-            canAsk={!!evidence}
+            canAsk={Boolean(evidence && context.approved)}
             disabled={pending || streaming}
             choose={setInput}
           />
@@ -981,6 +1007,7 @@ function Conversation({
               '有哪些可用字段',
               '支持哪些节点类型',
               ...(canvasId ? ['解释当前画布结构'] : []),
+              ...(evidence && context?.rowEvidenceApproved ? ['抽样检查异常记录和脏值', '核对明细分片记录'] : []),
               ...(evidence && !context ? ['解读本次汇总结果'] : []),
             ].map((question) => (
               <Button
@@ -1102,9 +1129,33 @@ function Conversation({
         {answerMeta && !clarification && !pendingPlan && (
           <section
             aria-label="回答依据与模型档位"
-            className="grid gap-1 rounded-md border border-separator bg-surface-secondary/70 p-2 text-xs text-muted"
+            className="grid gap-1.5 rounded-md border border-separator bg-surface-secondary/70 p-2 text-xs text-muted"
           >
-            {answerMeta.accessLevel && <p>本次模型数据访问档位：{modelAccessLevelLabel(answerMeta.accessLevel)}</p>}
+            <div className="flex flex-wrap items-center gap-1.5">
+              {answerMeta.accessLevel && (
+                <p className="text-foreground">本次模型数据访问档位：{modelAccessLevelLabel(answerMeta.accessLevel)}</p>
+              )}
+              {answerMeta.dataScopeKind && (
+                <span
+                  data-testid="analysis-answer-scope-badge"
+                  className={
+                    answerMeta.dataScopeKind === 'sample' || answerMeta.dataScopeKind === 'detail_slice'
+                      ? 'rounded-sm border border-warning-border bg-warning-soft px-1.5 py-0.5 text-[11px] text-warning-soft-foreground'
+                      : 'rounded-sm border border-separator bg-surface px-1.5 py-0.5 text-[11px] text-muted'
+                  }
+                >
+                  数据范围：{dataScopeKindLabel(answerMeta.dataScopeKind)}
+                </span>
+              )}
+            </div>
+            {answerMeta.sampleLimitation && (
+              <p
+                data-testid="analysis-answer-sample-limitation"
+                className="rounded-sm border border-warning-border bg-warning-soft/70 px-2 py-1 text-[11px] leading-relaxed text-warning-soft-foreground"
+              >
+                范围局限：{answerMeta.sampleLimitation}
+              </p>
+            )}
             {answerMeta.citations.length > 0 && (
               <ul className="grid gap-0.5">
                 {answerMeta.citations.slice(0, 6).map((c, idx) => (
@@ -1151,7 +1202,9 @@ function Conversation({
       {canvasId && (!context || evidence) && (
         <p className="text-xs text-muted">
           {evidence
-            ? `仅依据${context ? ` ${context.title} ` : ''}本次运行的可见汇总。`
+            ? context?.rowEvidenceApproved
+              ? `已就绪 ${context.title} 的脱敏行切片依据，可在已授权档位内发起抽样诊断或明细分片核对。`
+              : `仅依据${context ? ` ${context.title} ` : ''}本次运行的可见汇总。`
             : '运行并选中分组汇总节点后，可询问结果。'}
         </p>
       )}

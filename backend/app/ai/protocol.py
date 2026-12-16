@@ -238,7 +238,7 @@ class AnalysisFactCitation(BaseModel):
     numerator: str | None = None
     denominator: str | None = None
     unit: str | None = None
-    scope_kind: Literal["full", "sample"] = "full"
+    scope_kind: Literal["full", "sample", "detail_slice"] = "full"
     sample_limitation: str | None = None
 
 
@@ -334,6 +334,8 @@ class AnalysisAnswer(BaseModel):
     clarification_questions: list[str] = Field(default_factory=list)
     effective_model_access_level: DatasetModelAccessLevel | None = None
     used_model_id: UUID | None = None
+    data_scope_kind: Literal["schema_only", "full", "sample", "detail_slice"] | None = None
+    sample_limitation: str | None = None
     fact_citations: list[AnalysisFactCitation] = Field(default_factory=list)
 
 

@@ -28,7 +28,7 @@ export function useAnalysisBinding(
   aiControls?: { open: boolean; toggle: () => void },
 ) {
   const started = context?.started
-  const approved = context?.approved
+  const approved = Boolean(context?.approved || context?.rowEvidenceApproved)
   const aiPanelOpen = aiControls?.open
   const toggleAiTab = aiControls?.toggle
 

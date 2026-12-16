@@ -13,7 +13,7 @@ from pydantic import JsonValue
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Facts
+from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Facts, RowSliceEvidence
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_dataset_access, evaluate_project_access
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
@@ -170,10 +170,21 @@ from app.modules.analysis.model_access import (
     SourceAccessInput,
     TenantModelTierGrants,
     ensure_model_target_authorized,
+    level_allows,
     min_model_access_level,
+    model_access_label_zh,
     parse_model_access_level,
+    read_tenant_allowed_model_access_levels,
+    required_level_for_purpose,
     resolve_effective_model_access,
+    select_allowed_tier_within_ceiling,
     select_qualified_model_candidate,
+    source_purpose_ceiling,
+)
+from app.modules.analysis.model_payloads import (
+    RowSliceTier,
+    build_sanitized_row_slice,
+    compute_evidence_policy_scope_digest,
 )
 from app.modules.analysis.nl_planner import analyze_nl_proposal_question
 from app.modules.analysis.node_evidence import EvidenceContext
@@ -344,6 +355,7 @@ __all__ = [
     "PendingAnalysisPlan",
     "PendingClarificationState",
     "PlanExecutionSpec",
+    "RowSliceTier",
     "SourceAccessInput",
     "TenantModelTierGrants",
     "Vocabulary",
@@ -361,6 +373,8 @@ __all__ = [
     "build_pending_clarification_state",
     "build_plan_outline",
     "build_public_share_security_headers",
+    "build_row_slice_evidence_from_receipt",
+    "build_sanitized_row_slice",
     "canvases",
     "change",
     "cleanup_expired_cache",
@@ -424,6 +438,7 @@ __all__ = [
     "heartbeat_canvas_presence",
     "is_followup_question",
     "iter_autonomous_task_stream",
+    "level_allows",
     "list_analysis_exports",
     "list_autonomous_tasks",
     "list_canvas_cache_entries",
@@ -444,6 +459,8 @@ __all__ = [
     "list_share_link_access_logs",
     "list_share_links",
     "list_subflows",
+    "min_model_access_level",
+    "model_access_label_zh",
     "modify_canvas",
     "node_input",
     "node_types",
@@ -464,11 +481,13 @@ __all__ = [
     "purge_proposals",
     "query_dashboard_data",
     "read_analysis_facts",
+    "read_tenant_allowed_model_access_levels",
     "receive_proposal",
     "refresh_derived_dataset",
     "render_dynamic_report",
     "replace_dataset_policies",
     "replace_project_members",
+    "required_level_for_purpose",
     "resolve_effective_model_access",
     "resolve_fixed_combine_plan",
     "resolve_multi_turn_followup",
@@ -485,7 +504,9 @@ __all__ = [
     "save",
     "save_canvas",
     "save_draft",
+    "select_allowed_tier_within_ceiling",
     "select_qualified_model_candidate",
+    "source_purpose_ceiling",
     "start_autonomous_task",
     "step_autonomous_task",
     "stop_autonomous_task",
@@ -972,6 +993,122 @@ async def inspect_excel(
     return result
 
 
+async def _collect_evidence_policy_scope(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    dataset_ids: Sequence[UUID] | frozenset[UUID] | set[UUID],
+    project_id: UUID | None,
+) -> tuple[str | None, frozenset[str], frozenset[str], dict[str, str], frozenset[UUID], frozenset[UUID]]:
+    """收集画布依赖数据集的实时 run 策略摘要、隐藏/脱敏列、可见列标签、涉人数据集与禁签发行切片数据集集合。"""
+    ids = sorted(set(dataset_ids))
+    if not ids:
+        return None, frozenset(), frozenset(), {}, frozenset(), frozenset()
+    rows = list(
+        await db.scalars(sa.select(AnalysisDataset).where(AnalysisDataset.id.in_(ids)).order_by(AnalysisDataset.id))
+    )
+    entries: list[dict[str, Any]] = []
+    hidden_cols: set[str] = set()
+    masked_cols: set[str] = set()
+    col_labels: dict[str, str] = {}
+    person_ds_ids: set[UUID] = set()
+    row_slice_denied_ds_ids: set[UUID] = set()
+    for row in rows:
+        definition = DatasetDefinition.model_validate(row.definition)
+        binding_cfg = definition.external
+        is_person = bool(binding_cfg.person_related) if binding_cfg else definition.kind == "employees"
+        if is_person:
+            person_ds_ids.add(row.id)
+        all_cols = all_columns_for_definition(definition)
+        run_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=row,
+            target_project_id=project_id,
+            required_operation="run",
+            all_columns=all_cols,
+        )
+        # 最小必要原则：仅显式策略且模型访问档位 >= sample 的非涉人来源才允许签发脱敏行切片加密凭据
+        if (
+            is_person
+            or not run_access.allowed
+            or run_access.uses_legacy_object_grants
+            or not level_allows(run_access.model_access_level, DatasetModelAccessLevel.SAMPLE)
+        ):
+            row_slice_denied_ds_ids.add(row.id)
+        hidden_cols.update(run_access.hidden_columns)
+        hidden_cols.update(run_access.partially_hidden_columns)
+        masked_cols.update(run_access.masked_columns)
+        if run_access.allowed:
+            for col in visible_fields_for_definition(definition, policy_access=run_access):
+                col_labels.setdefault(col, col)
+        entries.append(
+            {
+                "dataset_id": str(row.id),
+                "allowed": bool(run_access.allowed),
+                "uses_legacy": bool(run_access.uses_legacy_object_grants),
+                "row_scope_mode": run_access.row_scope_mode.value,
+                "allowed_row_groups": [
+                    [[f.column, list(f.values)] for f in g.filters] for g in run_access.allowed_row_groups
+                ],
+                "allowed_dept_ids": (
+                    sorted(str(d) for d in run_access.allowed_department_ids)
+                    if run_access.allowed_department_ids is not None
+                    else None
+                ),
+                "denied_dept_ids": sorted(str(d) for d in run_access.denied_department_ids),
+                "denied_row_groups": [
+                    [[f.column, list(f.values)] for f in g.filters] for g in run_access.denied_row_groups
+                ],
+                "hidden": sorted(run_access.hidden_columns),
+                "partial_hidden": sorted(run_access.partially_hidden_columns),
+                "masked": sorted(run_access.masked_columns),
+                "model_level": run_access.model_access_level.value,
+            }
+        )
+    digest = compute_evidence_policy_scope_digest(entries)
+    return (
+        digest,
+        frozenset(hidden_cols),
+        frozenset(masked_cols),
+        col_labels,
+        frozenset(person_ds_ids),
+        frozenset(row_slice_denied_ds_ids),
+    )
+
+
+def _ancestor_flagged_nodes(
+    plan: Plan,
+    *,
+    person_dataset_ids: frozenset[UUID],
+    row_slice_denied_dataset_ids: frozenset[UUID] = frozenset(),
+) -> tuple[frozenset[str], frozenset[str], frozenset[str]]:
+    """沿画布拓扑传播识别祖先含涉人数据集、临时本地 Excel 或无样本/明细策略授权的全部节点。"""
+    adj: dict[str, list[str]] = {}
+    for edge in plan.edges:
+        adj.setdefault(edge.source, []).append(edge.target)
+    person_seeds = {
+        n.id for n in plan.nodes if isinstance(n, DatasetNode) and n.config.dataset_id in person_dataset_ids
+    }
+    denied_seeds = {
+        n.id for n in plan.nodes if isinstance(n, DatasetNode) and n.config.dataset_id in row_slice_denied_dataset_ids
+    }
+    excel_seeds = {n.id for n in plan.nodes if isinstance(n, ExcelNode)}
+
+    def _propagate(seeds: set[str]) -> frozenset[str]:
+        visited = set(seeds)
+        stack = list(seeds)
+        while stack:
+            curr = stack.pop()
+            for nxt in adj.get(curr, ()):
+                if nxt not in visited:
+                    visited.add(nxt)
+                    stack.append(nxt)
+        return frozenset(visited)
+
+    return _propagate(person_seeds), _propagate(excel_seeds), _propagate(denied_seeds)
+
+
 async def analysis_snapshot_with_access(
     ctx: TenantContext,
     db: AsyncSession,
@@ -1003,18 +1140,32 @@ async def analysis_snapshot_with_access(
     if token is not None:
         require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
         if canvas is None or box is None:
-            raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行当前画布的汇总节点")
+            raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行当前画布节点")
         versions = await dataset_versions(db, canvas.dataset_ids)
+        ev_policy_digest, _, _, _, _, _ = await _collect_evidence_policy_scope(
+            ctx,
+            db,
+            dataset_ids=canvas.dataset_ids,
+            project_id=canvas.project_id,
+        )
         receipt = evidence.open_evidence(
             token,
             box,
-            evidence.binding(ctx, canvas.id, canvas.version, versions, analysis_limits(ctx).threshold),
+            evidence.binding(
+                ctx,
+                canvas.id,
+                canvas.version,
+                versions,
+                analysis_limits(ctx).threshold,
+                policy_scope_digest=ev_policy_digest,
+            ),
             clock,
         )
     datasets: list[Dataset] = []
     source_access_inputs: list[SourceAccessInput] = []
     target_project_id = canvas.project_id if canvas is not None else None
-    summary_ready = receipt is not None and not receipt.facts.suppressed
+    summary_ready = receipt is not None and receipt.facts is not None and not receipt.facts.suppressed
+    has_exec_receipt = receipt is not None and (summary_ready or receipt.row_slice is not None)
     if can_read_datasets and (canvas is None or bool(canvas.dataset_ids)):
         query = sa.select(AnalysisDataset).order_by(AnalysisDataset.id)
         if canvas is not None:
@@ -1040,7 +1191,7 @@ async def analysis_snapshot_with_access(
                 continue
             is_person_related = binding.person_related if binding else definition.kind == "employees"
             effective_policy_model = policy_access.model_access_level
-            if summary_ready and not policy_access.uses_legacy_object_grants:
+            if has_exec_receipt and not policy_access.uses_legacy_object_grants:
                 run_access = await evaluate_dataset_access(
                     db,
                     ctx=ctx,
@@ -1118,18 +1269,81 @@ async def analysis_snapshot(
     return catalog, receipt
 
 
+async def build_row_slice_evidence_from_receipt(
+    ctx: TenantContext,
+    db: AsyncSession,
+    canvas_id: UUID | None,
+    receipt: evidence.Receipt,
+    *,
+    tier: RowSliceTier,
+) -> tuple[RowSliceEvidence, dict[str, str]]:
+    """基于实时字段策略对短时加密凭据中的脱敏行切片执行二次纵深消毒与批准列代号（F1..Fn）编码。"""
+    if canvas_id is None or receipt.row_slice is None:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中非汇总明细输出节点后发起抽样或明细核对")
+    canvas = await db.get(AnalysisCanvas, canvas_id)
+    if canvas is None:
+        raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    plan = stored_plan(canvas)
+    has_temp_excel = plan_has_temp_excel(plan)
+    _, hidden_cols, masked_cols, col_labels, person_ds_ids, _ = await _collect_evidence_policy_scope(
+        ctx,
+        db,
+        dataset_ids=canvas.dataset_ids,
+        project_id=canvas.project_id,
+    )
+    is_person = bool(person_ds_ids)
+    # 若租户缺口子集关闭了 summary 档位，严禁在样本/明细分片报文与 limitation 中夹带全表总行数统计
+    summary_allowed = DatasetModelAccessLevel.SUMMARY in read_tenant_allowed_model_access_levels(ctx.tenant_id)
+    sealed = receipt.row_slice
+    visible_cols = [c for c in sealed.columns if c not in hidden_cols]
+    col_to_code = {col: f"F{idx}" for idx, col in enumerate(visible_cols, 1) if idx <= 99}
+    sliced = build_sanitized_row_slice(
+        rows=sealed.rows,
+        col_to_code=col_to_code,
+        visible_columns=visible_cols,
+        hidden_columns=hidden_cols,
+        masked_columns=masked_cols,
+        tier=tier,
+        total_rows=sealed.total_rows if summary_allowed else None,
+        person_related=is_person,
+        has_temp_excel=has_temp_excel,
+        include_total_rows=summary_allowed,
+    )
+    code_roles = {col_to_code[col]: sealed.columns[col] for col in visible_cols if col in col_to_code}
+    code_labels = {col_to_code[col]: col_labels.get(col, col) for col in visible_cols if col in col_to_code}
+    return (
+        RowSliceEvidence(
+            source="sample_records" if tier == "sample" else "detail_records",
+            node=sealed.node,
+            scope_kind=sliced.scope_kind,
+            total_rows=sliced.total_rows if summary_allowed else None,
+            returned_rows=sliced.returned_rows,
+            truncated=sliced.truncated or sealed.byte_truncated,
+            sample_limitation=sliced.sample_limitation,
+            columns=code_roles,
+            rows=sliced.rows,
+        ),
+        code_labels,
+    )
+
+
 async def describe_analysis(turn: AnalysisTurn | None) -> Catalog:
-    if turn is None or turn.intent == "facts":
+    if turn is None or turn.intent in ("facts", "sample_inspect", "detail_inspect"):
         raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取结构")
     await turn.check()
     return turn.catalog
 
 
 async def read_analysis_facts(turn: AnalysisTurn | None) -> Facts:
-    if turn is None or turn.intent != "facts" or turn.facts is None:
-        raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取汇总")
-    await turn.check()
-    return turn.facts
+    if turn is None:
+        raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取分析数据")
+    if turn.intent == "facts" and turn.facts is not None:
+        await turn.check()
+        return turn.facts
+    if turn.intent in ("sample_inspect", "detail_inspect") and turn.row_slice is not None:
+        await turn.check()
+        return Facts(node=turn.row_slice.node, suppressed=False, items=(), row_slice=turn.row_slice)
+    raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取汇总或明细切片")
 
 
 NODE_TYPES_EXAMPLE = dto.NodeTypes(items=registry.specs(manage=True, author=True))
@@ -1942,6 +2156,10 @@ async def _run(
             org_lookups=org_lookups,
         )
         # Excel 仅供本次在线查看。草稿也可能沿用正式画布编号和版本，两者均不签发问答凭据。
+        ev_hidden_cols: frozenset[str] = frozenset()
+        ev_masked_cols: frozenset[str] = frozenset()
+        ev_person_nodes: frozenset[str] = frozenset()
+        ev_excel_nodes: frozenset[str] = frozenset()
         if (
             not request.excel_inputs
             and not candidate
@@ -1949,7 +2167,32 @@ async def _run(
             and has_permission(ctx, AI_ASSISTANT_USE)
             and not ctx.is_service_account
         ):
-            binding = evidence.binding(ctx, identifier, request.version, versions, limits.threshold)
+            (
+                ev_policy_digest,
+                ev_hidden_cols,
+                ev_masked_cols,
+                _,
+                ev_person_ds_ids,
+                ev_row_slice_denied_ds_ids,
+            ) = await _collect_evidence_policy_scope(
+                ctx,
+                db,
+                dataset_ids=plan.dataset_ids,
+                project_id=project_id,
+            )
+            ev_person_nodes, ev_excel_nodes, ev_row_slice_denied_nodes = _ancestor_flagged_nodes(
+                plan,
+                person_dataset_ids=ev_person_ds_ids,
+                row_slice_denied_dataset_ids=ev_row_slice_denied_ds_ids,
+            )
+            binding = evidence.binding(
+                ctx,
+                identifier,
+                request.version,
+                versions,
+                limits.threshold,
+                policy_scope_digest=ev_policy_digest,
+            )
     cache_eligible = (
         request.use_cache
         and not schema_only
@@ -2146,7 +2389,18 @@ async def _run(
             if stored_any:
                 await db.commit()
         if binding is not None:
-            evidence.attach_evidence(result, plan, box, binding, clock)
+            evidence.attach_evidence(
+                result,
+                plan,
+                box,
+                binding,
+                clock,
+                person_related_nodes=ev_person_nodes,
+                excel_ancestor_nodes=ev_excel_nodes,
+                row_slice_denied_nodes=ev_row_slice_denied_nodes,
+                hidden_columns=ev_hidden_cols,
+                masked_columns=ev_masked_cols,
+            )
         if tracker.stream:
             tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)
         else:

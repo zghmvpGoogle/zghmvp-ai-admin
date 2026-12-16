@@ -68,6 +68,7 @@ import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import type { sessionManager } from '@/lib/session-manager'
+import { dataScopeKindLabel } from './assistant'
 import {
   STREAM_STOP_REASON_LABELS,
   streamAutonomousTaskSteps,
@@ -1578,6 +1579,25 @@ function AutonomousExploreContent({
                                   模型：{step.model_name ?? '核准模型'}
                                 </Chip>
                               )}
+                              {step.effective_model_access_level && (
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color={
+                                    step.effective_model_access_level === 'sample' ||
+                                    step.effective_model_access_level === 'detail'
+                                      ? 'warning'
+                                      : step.effective_model_access_level === 'summary'
+                                        ? 'accent'
+                                        : 'default'
+                                  }
+                                  data-testid={`autonomous-step-model-tier-${String(step.step_no)}`}
+                                  className="text-[11px]"
+                                >
+                                  档位：{MODEL_ACCESS_LABELS[step.effective_model_access_level]}
+                                  {step.data_scope_kind ? ` · ${dataScopeKindLabel(step.data_scope_kind)}` : ''}
+                                </Chip>
+                              )}
                               {step.nodes_executed === true ? (
                                 <Chip
                                   size="sm"
@@ -1625,6 +1645,14 @@ function AutonomousExploreContent({
                               className="rounded-sm border border-success-border/60 bg-success-soft/25 px-2 py-1 text-[11px] leading-relaxed text-foreground/90 tabular-nums"
                             >
                               实测指标摘要：{step.execution_summary}
+                            </p>
+                          )}
+                          {step.sample_limitation && (
+                            <p
+                              data-testid={`autonomous-step-sample-limitation-${String(step.step_no)}`}
+                              className="rounded-sm border border-warning-border bg-warning-soft/50 px-2 py-1 text-[11px] leading-relaxed text-warning-soft-foreground"
+                            >
+                              采样与档位局限：{step.sample_limitation}
                             </p>
                           )}
                           {step.decision_rationale && (

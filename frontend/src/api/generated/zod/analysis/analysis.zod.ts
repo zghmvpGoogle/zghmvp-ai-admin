@@ -1026,7 +1026,7 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "numerator": zod.union([zod.string(),zod.null()]).optional(),
   "denominator": zod.union([zod.string(),zod.null()]).optional(),
   "unit": zod.union([zod.string(),zod.null()]).optional(),
-  "scope_kind": zod.enum(['full', 'sample']).default(reviewAnalysisProposal200ResponseFactCitationsItemScopeKindDefault),
+  "scope_kind": zod.enum(['full', 'sample', 'detail_slice']).default(reviewAnalysisProposal200ResponseFactCitationsItemScopeKindDefault),
   "sample_limitation": zod.union([zod.string(),zod.null()]).optional()
 }).describe('单条可核查数值依据：只能引用同次获准运行事实，附来源、分子/分母、单位与样本局限。')).optional()
 })
@@ -9907,6 +9907,8 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemOutputToken
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault = false;
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemSampleLimitationOneMax = 240;
+
 export const listAnalysisAutonomousTasks200ResponseTotalMin = 0;
 
 
@@ -9966,6 +9968,9 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10052,6 +10057,9 @@ export const startAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
 
 export const startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
+export const startAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const StartAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10107,6 +10115,9 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10175,6 +10186,9 @@ export const getAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
 
 export const getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
+export const getAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const GetAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10230,6 +10244,9 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10315,6 +10332,9 @@ export const stepAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
 
 export const stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
+export const stepAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const StepAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10370,6 +10390,9 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10465,6 +10488,9 @@ export const pauseAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
 
 export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
+export const pauseAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const PauseAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10520,6 +10546,9 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10588,6 +10617,9 @@ export const resumeAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0
 
 export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
+export const resumeAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10643,6 +10675,9 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10711,6 +10746,9 @@ export const stopAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
 
 export const stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
+export const stopAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const StopAnalysisAutonomousTask200Response = zod.object({
   "id": zod.uuid(),
@@ -10766,6 +10804,9 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10834,6 +10875,9 @@ export const undoAnalysisAutonomousStep200ResponseStepsItemOutputTokensMin = 0;
 
 export const undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault = false;
+export const undoAnalysisAutonomousStep200ResponseStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const UndoAnalysisAutonomousStep200Response = zod.object({
   "id": zod.uuid(),
@@ -10889,6 +10933,9 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})
@@ -10968,6 +11015,9 @@ export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemOutputTokensMin
 
 export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault = false;
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemSampleLimitationOneMax = 240;
+
+
 
 export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "task_id": zod.uuid(),
@@ -11029,6 +11079,9 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
   "model_name": zod.union([zod.string(),zod.null()]).optional().describe('执行本次决策的核准模型名称'),
+  "effective_model_access_level": zod.union([zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),zod.null()]).optional().describe('本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail）'),
+  "data_scope_kind": zod.union([zod.enum(['schema_only', 'full', 'sample', 'detail_slice']),zod.null()]).optional().describe('本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片）'),
+  "sample_limitation": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskStepsItemSampleLimitationOneMax),zod.null()]).optional().describe('本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明'),
   "decision_rationale": zod.union([zod.string(),zod.null()]).optional().describe('模型给出的简体中文决策理由'),
   "ai_run_id": zod.union([zod.uuid(),zod.null()]).optional().describe('关联的 AI 网关运行编号'),
   "created_at": zod.iso.datetime({"offset":true})

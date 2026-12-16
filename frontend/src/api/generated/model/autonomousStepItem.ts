@@ -4,11 +4,13 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AutonomousStepItemDataScopeKind } from './autonomousStepItemDataScopeKind';
 import type { AutonomousStepItemEvidenceJson } from './autonomousStepItemEvidenceJson';
 import type { AutonomousStepItemExecutionStatus } from './autonomousStepItemExecutionStatus';
 import type { AutonomousStepItemPlanAfterJson } from './autonomousStepItemPlanAfterJson';
 import type { AutonomousStepItemPlanBeforeJson } from './autonomousStepItemPlanBeforeJson';
 import type { AutonomousStepItemStatus } from './autonomousStepItemStatus';
+import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
 
 /**
  * 单个自主探索步骤的工作副本前后快照与核查证据。
@@ -57,6 +59,12 @@ export interface AutonomousStepItem {
   model_id?: string | null;
   /** 执行本次决策的核准模型名称 */
   model_name?: string | null;
+  /** 本步实际发往核准模型时生效的数据访问档位（schema / summary / sample / detail） */
+  effective_model_access_level?: DatasetModelAccessLevel | null;
+  /** 本步外发给核准模型的数据范围类型（仅结构 / 全量汇总 / 有界样本 / 有界明细分片） */
+  data_scope_kind?: AutonomousStepItemDataScopeKind;
+  /** 本步有界样本/明细分片局限或因权限封顶停留在已获准档位时的说明 */
+  sample_limitation?: string | null;
   /** 模型给出的简体中文决策理由 */
   decision_rationale?: string | null;
   /** 关联的 AI 网关运行编号 */

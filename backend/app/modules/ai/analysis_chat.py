@@ -553,6 +553,7 @@ class AnalysisChat:
             return self.plan_outline_reply(run_id)
         await self.turn.check()
         facts = self.turn.facts
+        row_slice = self.turn.row_slice
         text = self.turn.answer(output, comparison=self.comparison, aliases=self.aliases, groups=self.groups)
         citations = (
             _build_fact_citations(self.turn, comparison=self.comparison, aliases=self.aliases, groups=self.groups)
@@ -564,19 +565,33 @@ class AnalysisChat:
             if self.turn.effective_model_access_level
             else None
         )
+        data_scope_kind: Literal["schema_only", "full", "sample", "detail_slice"]
+        if row_slice is not None:
+            data_scope_kind = row_slice.scope_kind
+        elif facts is not None:
+            data_scope_kind = "full"
+        else:
+            data_scope_kind = "schema_only"
         answer = AnalysisAnswer(
             run_id=run_id,
             text=text,
-            node_code=facts.node if facts else None,
+            node_code=facts.node if facts else (row_slice.node if row_slice else None),
             suppressed=bool(facts and facts.suppressed),
             status="answered",
             clarification_questions=[],
             effective_model_access_level=effective_level,
             used_model_id=self.turn.used_model_id,
+            data_scope_kind=data_scope_kind,
+            sample_limitation=row_slice.sample_limitation if row_slice is not None else None,
             fact_citations=citations,
         )
-        # 分析历史只保存受控意图与结构答复，不留存原问题、工具载荷、模型文本或旧数值。
-        safe_reply = "历史汇总不保留数值，请重新运行节点查看。" if facts else answer.text
+        # 分析历史只保存受控意图与结构答复，不留存原问题、工具载荷、模型文本、样本/明细行或旧数值。
+        if row_slice is not None:
+            safe_reply = "历史对话不保留样本或明细分片，请重新运行节点核查。"
+        elif facts is not None:
+            safe_reply = "历史汇总不保留数值，请重新运行节点查看。"
+        else:
+            safe_reply = answer.text
         return answer, [
             ModelRequest(parts=[UserPromptPart(self.question)]),
             ModelResponse(parts=[TextPart(safe_reply)]),
@@ -1182,7 +1197,7 @@ async def prepare_analysis_chat(
                 assert legacy_intent_error is not None
                 raise legacy_intent_error
 
-            token = request.evidence if intent == "facts" else None
+            token = request.evidence if intent in ("facts", "sample_inspect", "detail_inspect") else None
 
         if intent in PROPOSAL_INTENTS:
             if not followup_resolved:
@@ -1443,9 +1458,86 @@ async def prepare_analysis_chat(
             if intent == "facts":
                 if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
                     raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
-                if receipt is None:
-                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中汇总节点")
-            purpose = "summary_qa" if intent == "facts" else "structure_proposal"
+                if receipt is None or receipt.facts is None:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中分组汇总节点")
+                purpose = "summary_qa"
+            elif intent in ("sample_inspect", "detail_inspect"):
+                if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "抽样诊断与明细分片核对需要画布执行权限")
+                purpose = "sample_inspect" if intent == "sample_inspect" else "detail_analysis"
+                required_lvl = analysis_service.required_level_for_purpose(purpose)
+                # 先执行来源保护与策略档位预检：涉人来源、临时 Excel、策略仅汇总或租户缺口子集一律立即 403 阻断
+                src_cap = analysis_service.source_purpose_ceiling(source_access_inputs, purpose=purpose)
+                if not analysis_service.level_allows(src_cap, required_lvl):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        (
+                            f"当前数据来源与安全保护规则上限为「{analysis_service.model_access_label_zh(src_cap)}」，"
+                            f"不支持按「{analysis_service.model_access_label_zh(required_lvl)}」级别发送给模型"
+                        ),
+                        detail={
+                            "reason": "model_access_denied",
+                            "denied_reason": "source_purpose_cap_exceeded",
+                            "required_level": required_lvl.value,
+                            "ceiling_level": src_cap.value,
+                        },
+                    )
+                tenant_allowed = analysis_service.read_tenant_allowed_model_access_levels(ctx.tenant_id)
+                if required_lvl not in tenant_allowed:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        f"当前租户未开放「{analysis_service.model_access_label_zh(required_lvl)}」模型数据访问档位，已停止发送",
+                        detail={
+                            "reason": "model_access_denied",
+                            "denied_reason": "tenant_tier_not_allowed",
+                            "required_level": required_lvl.value,
+                        },
+                    )
+                policy_levels = [
+                    src.policy_model_access_level
+                    for src in source_access_inputs
+                    if src.source_kind != "excel" and not src.uses_legacy_object_grants
+                ]
+                if not source_access_inputs or any(
+                    not src.has_explicit_policy and src.source_kind != "excel" for src in source_access_inputs
+                ):
+                    policy_cap = DatasetModelAccessLevel.NONE
+                elif policy_levels:
+                    policy_cap = analysis_service.min_model_access_level(*policy_levels)
+                else:
+                    policy_cap = DatasetModelAccessLevel.SCHEMA
+                if not analysis_service.level_allows(policy_cap, required_lvl):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        (
+                            f"当前运行者的数据集策略仅允许「{analysis_service.model_access_label_zh(policy_cap)}」模型访问，"
+                            f"不足以承载本次所需的「{analysis_service.model_access_label_zh(required_lvl)}」级别，已停止发送"
+                        ),
+                        detail={
+                            "reason": "model_access_denied",
+                            "denied_reason": "policy_tier_insufficient",
+                            "required_level": required_lvl.value,
+                            "ceiling_level": policy_cap.value,
+                        },
+                    )
+                if receipt is None or receipt.row_slice is None:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "请先运行并选中非汇总明细输出节点后发起抽样诊断或明细分片核对",
+                    )
+            else:
+                purpose = "structure_proposal"
+
+    row_slice_ev = None
+    row_slice_labels: dict[str, str] = {}
+    if intent in ("sample_inspect", "detail_inspect") and receipt is not None:
+        row_slice_ev, row_slice_labels = await analysis_service.build_row_slice_evidence_from_receipt(
+            fresh,
+            tenant,
+            canvas_id,
+            receipt,
+            tier="sample" if intent == "sample_inspect" else "detail",
+        )
 
     policy_version = fresh.grants.policy_version
 
@@ -1505,6 +1597,18 @@ async def prepare_analysis_chat(
                 _, _, live_sources = await analysis_service.analysis_snapshot_with_access(
                     current, ts, canvas_id, token=token, box=secret_box, clock=deps.clock
                 )
+        if row_slice_ev is not None and row_slice_ev.total_rows is not None:
+            # 载荷携带全表总行数统计时，每次外发、重试与主备切换均同步重验 summary 档位
+            analysis_service.ensure_model_target_authorized(
+                model_id=model_id,
+                model_name=model_name,
+                provider_code=provider_code,
+                is_backup=is_backup,
+                tenant_id=ctx.tenant_id,
+                sources=live_sources,
+                purpose="summary_qa",
+                requested_level=DatasetModelAccessLevel.SUMMARY,
+            )
         decision = analysis_service.ensure_model_target_authorized(
             model_id=model_id,
             model_name=model_name,
@@ -1520,9 +1624,11 @@ async def prepare_analysis_chat(
     turn = AnalysisTurn(
         intent,
         catalog,
-        receipt.facts if receipt else None,
+        receipt.facts if receipt and intent == "facts" else None,
         recheck,
         retry_limit=retry_limit,
+        row_slice=row_slice_ev,
+        row_slice_column_labels=row_slice_labels,
         anchor=anchor,
         anchor_port=base.anchor_port if base else None,
         department_field=vocabulary.department_ref if vocabulary else None,

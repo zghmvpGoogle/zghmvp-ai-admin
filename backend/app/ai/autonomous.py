@@ -147,16 +147,19 @@ class AutonomousEncodedGroupMetric(_StrictOutboundFragment):
 
 
 class AutonomousEncodedExecutionEvidence(_StrictOutboundFragment):
-    """已执行工作副本节点的受控中间计算摘要（零真实列名/表头/分组名/明细行外发，遵循四档上限与小样本抑制）。"""
+    """已执行工作副本节点的受控中间摘要（支持汇总/脱敏样本/脱敏明细分片，零真实列名或未脱敏原文）。"""
 
     step_no: int = Field(ge=1, le=100)
     node: NodeCode
     node_kind: NodeKind
-    row_count: int = Field(ge=0)
+    row_count: int | None = Field(default=None, ge=0)
     row_delta: int | None = None
     suppressed: bool = False
     small_groups: int = Field(default=0, ge=0)
     groups: tuple[AutonomousEncodedGroupMetric, ...] = ()
+    scope_kind: Literal["full", "sample", "detail_slice"] = "full"
+    sample_limitation: str | None = Field(default=None, max_length=240)
+    sample_rows: tuple[dict[FieldCode, str | int | float | bool | None], ...] = Field(default=(), max_length=25)
 
 
 class AutonomousEncodedContext(_StrictOutboundFragment):
@@ -168,6 +171,7 @@ class AutonomousEncodedContext(_StrictOutboundFragment):
     requested_source_node: NodeCode | None = None
     requested_source_port: AutonomousPortName | None = None
     ceiling: Literal["schema", "summary", "sample", "detail"]
+    effective_level: Literal["schema", "summary", "sample", "detail"] = "schema"
     protected: bool
     used_steps: int = Field(ge=0, le=100)
     max_steps: int = Field(ge=1, le=100)

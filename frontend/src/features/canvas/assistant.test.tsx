@@ -10,11 +10,13 @@ import { AnalysisGuide } from '@/features/ai/components/AnalysisGuide'
 import { ProposalCard, type PendingNodeProposal } from '@/features/ai/components/ProposalCard'
 import { isProposalQuestion } from '@/features/ai/components/AnalysisChatPanel'
 import {
+  dataScopeKindLabel,
   describeSelection,
   hasPureFileSources,
   isClarificationCandidateQuestion,
   isFieldProposalQuestion,
   isNaturalLanguageProposalQuestion,
+  isReadOnlyAnalysisQuestion,
   modelAccessLevelLabel,
 } from './assistant'
 import { createWorkspace, type Draft } from './model'
@@ -537,4 +539,42 @@ it('上游字段、文件输入批次版本或服务端标记过期后，旧提�
   expect(alert).toHaveTextContent('上游已变更，提案已过期，请重新生成')
   expect(alert).toHaveTextContent('上游字段结构已变更，请重新生成提案。')
   expect(screen.getByRole('button', { name: '应用到草稿' })).toBeDisabled()
+})
+
+it('Q2-08：四档数据范围标签、非涉人行切片凭据准入与抽样/明细只读问法识别', () => {
+  expect(dataScopeKindLabel('schema_only')).toBe('仅结构')
+  expect(dataScopeKindLabel('full')).toBe('全量汇总')
+  expect(dataScopeKindLabel('sample')).toBe('有界样本')
+  expect(dataScopeKindLabel('detail_slice')).toBe('有界明细分片')
+  expect(modelAccessLevelLabel('sample')).toBe('样本')
+  expect(modelAccessLevelLabel('detail')).toBe('明细')
+
+  // 只读抽样与明细分片问法识别：不误判为改图提案，但带分组/画图子句仍走提案
+  expect(isReadOnlyAnalysisQuestion('抽样检查异常记录和脏值')).toBe(true)
+  expect(isReadOnlyAnalysisQuestion('核对明细分片记录')).toBe(true)
+  expect(isReadOnlyAnalysisQuestion('逐行核对明细数据')).toBe(true)
+  expect(isProposalQuestion('抽样检查异常记录和脏值')).toBe(false)
+  expect(isProposalQuestion('核对明细分片记录')).toBe(false)
+  expect(isReadOnlyAnalysisQuestion('按品牌统计均价并排查异常')).toBe(false)
+
+  // 非涉人、非 Excel 的已完成数据来源节点允许透传行切片凭据（approved 仍仅限汇总节点）
+  const rawSelection = {
+    ...selection,
+    current: { ...current, selected: 'source' },
+    result: { ...output, node_id: 'source' },
+    progress: [{ node_id: 'source', state: 'succeeded' as const, duration_ms: 0 }],
+  }
+  const rawCtx = describeSelection(rawSelection)
+  expect(rawCtx?.approved).toBe(false)
+  expect(rawCtx?.rowEvidenceApproved).toBe(true)
+  // 涉人或草稿或含 Excel 上游一律禁止行切片凭据
+  expect(describeSelection({ ...rawSelection, personal: true })?.rowEvidenceApproved).toBeUndefined()
+  expect(describeSelection({ ...rawSelection, candidate: true })?.rowEvidenceApproved).toBeUndefined()
+  const excelSpec = specs.dataset
+  if (excelSpec) {
+    expect(
+      describeSelection({ ...rawSelection, specs: { ...specs, dataset: { ...excelSpec, type: 'excel' } } })
+        ?.rowEvidenceApproved,
+    ).toBeUndefined()
+  }
 })

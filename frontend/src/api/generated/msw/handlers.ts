@@ -254,6 +254,9 @@ export const responseExamples = {
             "decision_source": "model",
             "model_id": "00000000-0000-0000-0000-000000000050",
             "model_name": "deepseek-chat",
+            "effective_model_access_level": null,
+            "data_scope_kind": null,
+            "sample_limitation": null,
             "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
             "ai_run_id": "00000000-0000-0000-0000-000000000051",
             "created_at": "2026-12-16T09:00:00Z"
@@ -4104,6 +4107,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -6420,6 +6426,9 @@ export const responseExamples = {
               "decision_source": "model",
               "model_id": "00000000-0000-0000-0000-000000000050",
               "model_name": "deepseek-chat",
+              "effective_model_access_level": null,
+              "data_scope_kind": null,
+              "sample_limitation": null,
               "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
               "ai_run_id": "00000000-0000-0000-0000-000000000051",
               "created_at": "2026-12-16T09:00:00Z"
@@ -12579,6 +12588,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -13288,6 +13300,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -14229,6 +14244,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -14308,6 +14326,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -14387,6 +14408,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -14520,6 +14544,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"
@@ -14871,6 +14898,9 @@ export const responseExamples = {
           "decision_source": "model",
           "model_id": "00000000-0000-0000-0000-000000000050",
           "model_name": "deepseek-chat",
+          "effective_model_access_level": null,
+          "data_scope_kind": null,
+          "sample_limitation": null,
           "decision_rationale": "核准模型判定先按品牌汇总销售额，为后续异常排查建立基线。",
           "ai_run_id": "00000000-0000-0000-0000-000000000051",
           "created_at": "2026-12-16T09:00:00Z"

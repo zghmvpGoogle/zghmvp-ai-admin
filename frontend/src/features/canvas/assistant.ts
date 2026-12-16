@@ -43,6 +43,7 @@ export interface AssistantContext {
   proposal?: string
   failedNode?: string
   approved: boolean
+  rowEvidenceApproved?: boolean
   started?: number
 }
 
@@ -64,6 +65,18 @@ const MODEL_ACCESS_LABELS: Record<DatasetModelAccessLevel, string> = {
 export function modelAccessLevelLabel(level?: string | null): string {
   if (!level) return '未标注'
   return Object.hasOwn(MODEL_ACCESS_LABELS, level) ? MODEL_ACCESS_LABELS[level as DatasetModelAccessLevel] : level
+}
+
+const DATA_SCOPE_KIND_LABELS: Record<string, string> = {
+  schema_only: '仅结构',
+  full: '全量汇总',
+  sample: '有界样本',
+  detail_slice: '有界明细分片',
+}
+
+export function dataScopeKindLabel(scopeKind?: string | null): string {
+  if (!scopeKind) return '未标注'
+  return Object.hasOwn(DATA_SCOPE_KIND_LABELS, scopeKind) ? (DATA_SCOPE_KIND_LABELS[scopeKind] ?? scopeKind) : scopeKind
 }
 
 /** 提取画布中当前选中或首个已批准列结构的本地文件（excel）节点信息。 */
@@ -144,9 +157,25 @@ export function isFieldProposalQuestion(question: string): boolean {
 export function isReadOnlyAnalysisQuestion(question: string): boolean {
   const normalized = normalizeQuestion(question)
   if (!normalized) return false
-  return /^(?:(?:当前|这个|这张)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的|有哪些节点)?|(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?(?:数据集|字段|列|维度|度量)(?:有哪些|有什么)?|(?:支持|可以使用|有)?(?:哪些|什么)?节点(?:类型)?(?:有哪些|有什么)?|(?:本次|当前|这个)?(?:节点|分组汇总|汇总|运行|执行|分析)?(?:结果|数据|人数|去重人数|计数)(?:是多少|是什么|如何|有多少|怎么样)?)$/.test(
-    normalized,
-  )
+  if (
+    /^(?:(?:当前|这个|这张)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的|有哪些节点)?|(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?(?:数据集|字段|列|维度|度量)(?:有哪些|有什么)?|(?:支持|可以使用|有)?(?:哪些|什么)?节点(?:类型)?(?:有哪些|有什么)?|(?:本次|当前|这个)?(?:节点|分组汇总|汇总|运行|执行|分析)?(?:结果|数据|人数|去重人数|计数)(?:是多少|是什么|如何|有多少|怎么样)?)$/.test(
+      normalized,
+    )
+  ) {
+    return true
+  }
+  // 抽样诊断与明细分片只读核对（不含分组/汇总/画图/改图子句时直接走只读 evidence 通道）
+  if (
+    /(?:抽样(?:诊断|检查|核查|排查|分析|查看)|样本(?:诊断|检查|核查|分析)|明细分片|核对明细|核查明细|逐行核对|逐行检查|逐行核查|检查异常记录|排查异常记录|检查脏值|排查脏值)/.test(
+      normalized,
+    ) &&
+    !/(?:按.+?(?:统计|汇总|计算|求|画|绘制|去重|匹配|关联|排序)|画.*图|柱状图|折线图|饼图|改为|换成|改成|追加|关联|合并)/.test(
+      normalized,
+    )
+  ) {
+    return true
+  }
+  return false
 }
 
 export function isNaturalLanguageProposalQuestion(question: string): boolean {
@@ -256,6 +285,7 @@ export function describeSelection(selection: Selection): AssistantContext | unde
   const sampled = complete && result.truncated
   const excel = safeAncestors(plan, selected).some((n) => specs[n.type]?.type === 'excel')
   const approved = !!complete && !candidate && !sampled && !excel && node.type === 'aggregate'
+  const rowEvidenceApproved = !!complete && !candidate && !excel && node.type !== 'aggregate' && node.type !== 'chart'
   const diagnosis = sampled
     ? '当前仅展示明细样本，不能据此判断总体异常。'
     : candidate
@@ -287,12 +317,14 @@ export function describeSelection(selection: Selection): AssistantContext | unde
   if (node.type === 'dataset')
     return {
       ...context,
+      ...(rowEvidenceApproved ? { rowEvidenceApproved: true } : {}),
       diagnosis,
       next: '先分组汇总，再比较各组指标。',
       proposal: hasConfirmedDepartmentDimension(selection.dataset) ? '按部门统计数量并画柱状图' : undefined,
     }
   return {
     ...context,
+    ...(rowEvidenceApproved ? { rowEvidenceApproved: true } : {}),
     diagnosis,
     next: selection.grouped ? '可从当前端口添加输出，对照上游汇总。' : '检查上游连线，按所需维度添加分组汇总。',
     proposal:
