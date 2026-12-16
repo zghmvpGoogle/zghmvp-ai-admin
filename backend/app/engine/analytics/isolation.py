@@ -146,6 +146,13 @@ class Job:
         )
         self._lock = Lock()
         self._groups: dict[subprocess.Popen[bytes], int | None] = {}
+        self._baselines: dict[int, int] = {}
+        self.worker_pids: list[int] = []
+        self.worker_baseline_rss_bytes: int = 0
+        self.peak_worker_rss_bytes: int = 0
+        self.peak_worker_delta_rss_bytes: int = 0
+        self.peak_disk_bytes: int = 0
+        self.peak_spill_bytes: int = 0
         self.cancelled = False
         self._failure: IsolationError | LimitExceeded | None = None
         self._closed = Event()
@@ -191,7 +198,13 @@ class Job:
                     if cap is None:
                         continue
                     try:
-                        if _resident(proc.pid) > cap:
+                        rss = _resident(proc.pid)
+                        if rss > self.peak_worker_rss_bytes:
+                            self.peak_worker_rss_bytes = rss
+                        delta = rss - self._baselines.get(proc.pid, rss)
+                        if delta > self.peak_worker_delta_rss_bytes:
+                            self.peak_worker_delta_rss_bytes = delta
+                        if rss > cap:
                             self._failure = LimitExceeded("分析工作内存超过上限")
                             break
                     except IsolationError as exc:
@@ -222,9 +235,15 @@ class Job:
                     and tick % 2 == 0
                     and self._workspace is not None
                     and not self._workspace.is_closed
-                    and self._workspace.measure_disk_bytes() > self._spill_limit_bytes
                 ):
-                    self._failure = LimitExceeded("分析外存临时目录超过容量上限")
+                    spill_used = self._workspace.measure_spill_bytes()
+                    disk_used = self._workspace.measure_disk_bytes()
+                    if spill_used > self.peak_spill_bytes:
+                        self.peak_spill_bytes = spill_used
+                    if disk_used > self.peak_disk_bytes:
+                        self.peak_disk_bytes = disk_used
+                    if disk_used > self._spill_limit_bytes:
+                        self._failure = LimitExceeded("分析外存临时目录超过容量上限")
                 if self._failure or monotonic() >= self.deadline:
                     for proc in tuple(self._groups):
                         self._stop_watched_group(proc)
@@ -330,6 +349,7 @@ class Job:
             raise IsolationError("无法启动隔离分析进程") from exc
         with self._lock:
             self._groups[proc] = None
+            self.worker_pids.append(proc.pid)
         ready = False
         try:
             self.check()
@@ -345,6 +365,11 @@ class Job:
                 baseline = _resident(proc.pid)
                 if baseline <= 0:
                     raise IsolationError("无法测量分析进程内存")
+                self._baselines[proc.pid] = baseline
+                if baseline > self.worker_baseline_rss_bytes:
+                    self.worker_baseline_rss_bytes = baseline
+                if baseline > self.peak_worker_rss_bytes:
+                    self.peak_worker_rss_bytes = baseline
                 self._groups[proc] = baseline + budget.memory
             ready = True
             yield pipe

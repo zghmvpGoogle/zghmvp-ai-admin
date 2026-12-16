@@ -114,6 +114,13 @@ class OutOfCoreConfig(BaseModel):
         # 低内存限额（如 64MiB）下限制 DuckDB 并发线程数，避免每线程基线缓冲叠加触发误报 OOM。
         return max(1, min(self.threads, max(1, self.memory_mb // 64)))
 
+    @property
+    def effective_duckdb_memory_mb(self) -> int:
+        """为隔离工作进程内 DuckDB 非托管堆、Parquet 解压缓冲与运行时预留安全余量，避免未及溢盘即触发 OS RSS 看门狗。"""
+        if self.memory_mb <= 64:
+            return self.memory_mb
+        return max(48, int(self.memory_mb * 0.60))
+
 
 def _quote_ident(name: str) -> str:
     if _SAFE_IDENT_RE.fullmatch(name) is None:
@@ -364,11 +371,13 @@ class OutOfCoreWorkspace:
                 verified_files.append(posix)
 
         eff_threads = self.config.effective_duckdb_threads
+        eff_mem_mb = self.config.effective_duckdb_memory_mb
         con = duckdb.connect(":memory:")
         try:
+            con.execute("SET enable_progress_bar = false")
             con.execute(f"SET threads = {eff_threads}")
             con.execute(f"SET async_threads = {eff_threads}")
-            con.execute(f"SET memory_limit = '{self.config.memory_mb}MiB'")
+            con.execute(f"SET memory_limit = '{eff_mem_mb}MiB'")
             con.execute(f"SET temp_directory = {_sql_string_literal(spill_str)}")
             con.execute(f"SET max_temp_directory_size = '{self.config.max_temp_mb}MiB'")
             con.execute(f"SET preserve_insertion_order = {'true' if self.config.preserve_insertion_order else 'false'}")
@@ -1122,18 +1131,16 @@ def _execute_single_node_ooc(
             f"{_quote_ident(order_col)} {order_dir} NULLS LAST",
             *(f"{_quote_ident(c)} ASC NULLS LAST" for c in rest),
         ]
-        pack_items = ", ".join(f"{_quote_ident(c)} := {_quote_ident(c)}" for c in all_cols)
+        cols_sql = ", ".join(_quote_ident(c) for c in all_cols)
         grp_sql = ", ".join(_quote_ident(c) for c in subset)
-        # 两阶段解耦外存去重，避免单条 SQL 内哈希聚合与全量排序同时争抢内存预算：
-        # 阶段 1：分区哈希聚合 + first(struct_pack(...) ORDER BY ...) 落盘释放聚合缓冲；
+        # 两阶段解耦外存去重，避免单条 SQL 内窗口分区与全量排序同时争抢内存预算：
+        # 阶段 1：QUALIFY row_number() OVER (PARTITION BY ... ORDER BY ...) = 1 落盘释放分区缓冲；
         # 阶段 2：按相同确定性排序键外存归并排序（与 processing.py maintain_order=True 一致），
         # 完成后立即删除阶段 1 临时文件。
         order_clause = ", ".join(order_items)
         stage1_sql = (
-            f"SELECT __r.* FROM ("
-            f"SELECT first(struct_pack({pack_items}) ORDER BY {order_clause}) AS __r "
-            f"FROM {_quote_ident(upstream.view_name)} GROUP BY {grp_sql}"
-            f")"
+            f"SELECT {cols_sql} FROM {_quote_ident(upstream.view_name)} "
+            f"QUALIFY row_number() OVER (PARTITION BY {grp_sql} ORDER BY {order_clause}) = 1"
         )
         stage1_path = ws.allocate_output_parquet(f"{node.id}_s1")
         rg_size = _parquet_row_group_size(ws)
