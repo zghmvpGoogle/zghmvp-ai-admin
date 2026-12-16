@@ -525,6 +525,8 @@ async def prepare_proposal(
             target_group_ref=turn.target_group_ref,
             target_measure_ref=turn.target_measure_ref,
             target_operation=turn.target_operation,
+            nl_hints=turn.nl_hints,
+            value_literals=turn.value_literals,
         )
     else:
         raise _conflict()

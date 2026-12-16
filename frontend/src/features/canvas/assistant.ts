@@ -141,6 +141,24 @@ export function isFieldProposalQuestion(question: string): boolean {
   return false
 }
 
+export function isNaturalLanguageProposalQuestion(question: string): boolean {
+  const normalized = normalizeQuestion(question)
+  if (!normalized) return false
+  if (isDepartmentProposalQuestion(question) || isFieldProposalQuestion(question)) return true
+  if (isClarificationCandidateQuestion(question)) return false
+  // 排除明确只读问答（结构/字段/节点类型/纯汇总结果解读），其余含业务筛选/去重/分流/分组/对比/排序/图表/关联的提问走提案基线
+  if (
+    /^(?:(?:当前|这个|这张)?画布(?:的)?(?:结构|流程|节点关系|有什么|做了什么|是怎么连接的|有哪些节点)?|(?:当前|这个)?(?:数据集)?(?:有|包含)?(?:哪些|什么)?(?:可用|可用的|授权的)?(?:数据集|字段|列|维度|度量)(?:有哪些|有什么)?|(?:支持|可以使用|有)?(?:哪些|什么)?节点(?:类型)?(?:有哪些|有什么)?|(?:本次|当前|这个)?(?:节点|分组汇总|汇总|运行|执行|分析)?(?:结果|数据|人数|去重人数|计数)(?:是多少|是什么|如何|有多少|怎么样)?)$/.test(
+      normalized,
+    )
+  ) {
+    return false
+  }
+  return /(?:只看|仅看|筛选|过滤|限定|只要|排除|去掉|剔除|去重|判重|分流|对比|比较|匹配员工|匹配部门|经办|左关联|内关联|关联两张表|降序|升序|从高到低|从低到高|柱状图|折线图|饼图|条形图|分组|统计各|>=|<=|!=|<>|==|[=><]|大于|小于|高于|低于|超过|不超过|不少于|不低于|等于|不等于|按.+?(?:统计|汇总|计算|求|画|绘制|去重|匹配|关联|排序|降序|升序))/.test(
+    normalized,
+  )
+}
+
 export function isClarificationCandidateQuestion(question: string): boolean {
   const normalized = normalizeQuestion(question)
   if (!normalized) return false

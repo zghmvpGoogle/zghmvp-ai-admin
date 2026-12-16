@@ -14,6 +14,7 @@ import {
   hasPureFileSources,
   isClarificationCandidateQuestion,
   isFieldProposalQuestion,
+  isNaturalLanguageProposalQuestion,
   modelAccessLevelLabel,
 } from './assistant'
 import { createWorkspace, type Draft } from './model'
@@ -328,6 +329,11 @@ it('区分只读问答与改图提案问题，避免 draftError 误阻断只读�
   expect(isProposalQuestion('起草 SQL 按维度统计数量')).toBe(true)
   expect(isProposalQuestion('删除选中节点')).toBe(true)
   expect(isFieldProposalQuestion('按 brand 统计 price 平均值并画柱状图')).toBe(true)
+  expect(isNaturalLanguageProposalQuestion('只看华东区按采集编号去重后统计各品牌平均价格并降序')).toBe(true)
+  expect(isNaturalLanguageProposalQuestion('price > 500 或 price < 100 按品牌统计数量')).toBe(true)
+  expect(isNaturalLanguageProposalQuestion('价格大于 5万元 按品牌统计数量')).toBe(true)
+  expect(isNaturalLanguageProposalQuestion('price > 5%')).toBe(true)
+  expect(isProposalQuestion('price > 500 或 price < 100 按品牌统计数量')).toBe(true)
   expect(isClarificationCandidateQuestion('计算门店覆盖率')).toBe(true)
   expect(modelAccessLevelLabel('schema')).toBe('结构')
   expect(modelAccessLevelLabel('summary')).toBe('汇总')

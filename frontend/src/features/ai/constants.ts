@@ -132,7 +132,9 @@ export function routePromptOption(prompt: AiPromptVersionItem) {
         ? '不支持代码起草与自主规划'
         : prompt.version === 'v3'
           ? '不支持自主规划'
-          : null
+          : prompt.version === 'v4'
+            ? '不支持自然语言条件提案'
+            : null
       : null
   const disabled = unsupportedReason !== null
   return {
@@ -267,7 +269,7 @@ const VALIDATION_FIELD_CODE_MESSAGES: Readonly<Record<string, string>> = {
   ai_route_same_model: '备用模型不能与主用模型相同',
   ai_tenant_key_missing: '所选模型所属供应商尚未配置本租户自有密钥，请先在「自有密钥」页签完成配置',
   ai_tenant_key_in_use: '该租户自有密钥正在被场景模型路由引用，请先将对应场景改回平台额度或其他模型后再清除',
-  ai_prompt_version_incompatible: '该版本不支持分析代码起草与自主探索规划，请选择 v4。',
+  ai_prompt_version_incompatible: '该版本不支持自然语言条件提案与自主探索规划，请选择 v5。',
   ai_prompt_version_unknown: '所选提示词版本未登记，请刷新后重新选择',
   ai_secret_too_short: 'API 密钥长度不足，至少需要 12 个字符',
   ai_page_key_unknown: '未登记的页面 AI 能力键',

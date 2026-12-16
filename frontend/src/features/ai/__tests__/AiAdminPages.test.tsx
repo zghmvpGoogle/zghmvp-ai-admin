@@ -186,7 +186,7 @@ const SAMPLE_PLATFORM_ROUTES: PlatformAiSceneRoutesResponse = {
     backup_model_id: MODEL_QWEN_ID,
     backup_model_name: '通义千问 Plus',
     backup_provider_code: AiProviderCode.dashscope_cn,
-    prompt_version: scene === AiScene.analysis_chat ? 'v4' : 'v1',
+    prompt_version: scene === AiScene.analysis_chat ? 'v5' : 'v1',
     version: 1,
     updated_at: '2026-12-05T10:00:00Z',
   })),
@@ -201,13 +201,13 @@ const SAMPLE_PROMPTS: AiPromptVersionsResponse = {
     AiScene.form_fill,
     AiScene.announcement_draft,
   ].flatMap((scene) =>
-    (scene === AiScene.analysis_chat ? ['v1', 'v2', 'v3', 'v4'] : ['v1']).map((version) => ({
+    (scene === AiScene.analysis_chat ? ['v1', 'v2', 'v3', 'v4', 'v5'] : ['v1']).map((version) => ({
       scene,
       version,
       title: `${scene} ${version}`,
       released_at: '2026-12-01',
       instructions: `【只读提示词全文】场景=${scene}，严格遵守租户隔离与字段脱敏边界。`,
-      is_default: scene === AiScene.analysis_chat ? version === 'v4' : true,
+      is_default: scene === AiScene.analysis_chat ? version === 'v5' : true,
     })),
   ),
 }
@@ -340,7 +340,7 @@ const SAMPLE_TENANT_SETTINGS: TenantAiSettingsResponse = {
       backup_model_id: null,
       backup_model_name: null,
       backup_provider_code: null,
-      prompt_version: scene === AiScene.analysis_chat ? 'v4' : 'v1',
+      prompt_version: scene === AiScene.analysis_chat ? 'v5' : 'v1',
       version: 0,
       updated_at: null,
     })),
@@ -528,7 +528,8 @@ describe('PlatformAiProvidersPage (F1 平台 AI 供应商与模型管理)', () =
       'true',
     )
     expect(screen.getByRole('option', { name: 'v3 · 不支持自主规划' })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('option', { name: /^v4/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('option', { name: 'v4 · 不支持自然语言条件提案' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('option', { name: /^v5/ })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{Escape}')
     await user.click(screen.getByTestId('platform-view-prompt-assistant_chat'))
     expect(await screen.findByTestId('prompt-readonly-content')).toHaveTextContent('【只读提示词全文】')
@@ -654,7 +655,8 @@ describe('TenantAiSettingsPage (F1 租户 AI 管理页)', () => {
       'true',
     )
     expect(screen.getByRole('option', { name: 'v3 · 不支持自主规划' })).toHaveAttribute('aria-disabled', 'true')
-    expect(screen.getByRole('option', { name: /^v4/ })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByRole('option', { name: 'v4 · 不支持自然语言条件提案' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('option', { name: /^v5/ })).toHaveAttribute('aria-selected', 'true')
     await user.keyboard('{Escape}')
     expect(within(chatRoute).getByText('租户覆盖')).toBeInTheDocument()
     await user.click(screen.getByTestId('tenant-route-reset-assistant_chat'))

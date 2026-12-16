@@ -14,6 +14,8 @@ export const AnalysisFieldBindingUsage = {
   axis: 'axis',
   join_key: 'join_key',
   filter: 'filter',
+  deduplicate: 'deduplicate',
+  org_match: 'org_match',
   sort: 'sort',
   select: 'select',
   code_input: 'code_input',

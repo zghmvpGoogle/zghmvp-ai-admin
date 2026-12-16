@@ -1014,7 +1014,7 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "column": zod.string(),
   "label": zod.string(),
   "role": zod.enum(['dimension', 'measure']),
-  "usage": zod.enum(['group_by', 'measure', 'axis', 'join_key', 'filter', 'sort', 'select', 'code_input', 'candidate']).default(reviewAnalysisProposal200ResponseFieldBindingsItemUsageDefault)
+  "usage": zod.enum(['group_by', 'measure', 'axis', 'join_key', 'filter', 'deduplicate', 'org_match', 'sort', 'select', 'code_input', 'candidate']).default(reviewAnalysisProposal200ResponseFieldBindingsItemUsageDefault)
 }).describe('已绑定的业务字段元信息：显式绑定来源节点/数据集、输出端口与稳定字段标识。')).optional(),
   "fact_citations": zod.array(zod.object({
   "node_code": zod.string(),

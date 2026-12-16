@@ -17,6 +17,8 @@ from app.ai.analysis import (
     AnalysisTurn,
     Catalog,
     ClarificationPrompt,
+    NlPlanHints,
+    detect_injection_or_unauthorized_code,
     detect_question_clarification,
     parse_field_proposal_request,
     parse_question,
@@ -321,6 +323,10 @@ async def prepare_analysis_chat(
     ctx = deps.tenant_context
     fresh = await refresh_tenant_grants(ctx, tenant, platform_session=platform, now=now)
 
+    # 0. 先拦截 SQL/Python 注入、越权代码执行或试图绕过签章/保护的指令（不干扰既有合法「起草 SQL/Python/公式」）
+    if inject_msg := detect_injection_or_unauthorized_code(request.question):
+        raise AppError(ErrorCode.VALIDATION_FAILED, inject_msg)
+
     # 先识别缺失业务维度、分母（如门店覆盖率缺目标门店全集分母）、时间口径或跨表匹配关系的提问，零模型调用直接澄清。
     if question_clarification := detect_question_clarification(request.question):
         available_dims: list[AnalysisFieldBinding] = []
@@ -341,9 +347,16 @@ async def prepare_analysis_chat(
             retry_limit=retry_limit,
         )
 
-    intent, comparison = parse_question(request.question)
-    field_spec = parse_field_proposal_request(request.question) if intent in {"field_summary", "field_bar"} else None
-    token = request.evidence if intent == "facts" else None
+    legacy_intent_error: AppError | None = None
+    parsed_intent: str | None = None
+    comparison: Comparison | None = None
+    try:
+        parsed_intent, comparison = parse_question(request.question)
+    except AppError as exc:
+        legacy_intent_error = exc
+
+    nl_hints: NlPlanHints | None = None
+    value_literals: dict[str, str | int | float | bool] = {}
     base = None
     anchor = None
     vocabulary = None
@@ -352,6 +365,34 @@ async def prepare_analysis_chat(
     target_group_ref: str | None = None
     target_measure_ref: str | None = None
     target_operation: str | None = None
+
+    if parsed_intent is not None:
+        # 当用户未传汇总凭据且处于可编辑画布协作态发起「对比 A 和 B 的均价」类提问时，
+        # 不应被既有 facts 对比正则误吞而报缺凭据，应转入受控自然语言条件提案路径。
+        if (
+            parsed_intent == "facts"
+            and comparison is not None
+            and request.evidence is None
+            and request.proposal is not None
+            and any(k in request.question for k in ("对比", "比较"))
+        ):
+            intent = "nl_proposal"
+            comparison = None
+            field_spec = None
+        else:
+            intent = parsed_intent
+            field_spec = (
+                parse_field_proposal_request(request.question) if intent in {"field_summary", "field_bar"} else None
+            )
+    elif request.proposal is not None:
+        # 协作编辑态：未命中固定句式时进入受控自然语言条件提案解析（经核准模型网关+批准代号协议，不再一刀切拒筛选）
+        intent = "nl_proposal"
+        field_spec = None
+    else:
+        assert legacy_intent_error is not None
+        raise legacy_intent_error
+
+    token = request.evidence if intent == "facts" else None
 
     if intent in PROPOSAL_INTENTS:
         base = request.proposal
@@ -367,6 +408,23 @@ async def prepare_analysis_chat(
             catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, tenant, canvas_id, base)
         except KeyError, ValueError:
             raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+        if intent == "nl_proposal":
+            nl_resolution = analysis_service.analyze_nl_proposal_question(
+                request.question,
+                vocabulary=vocabulary,
+                catalog=catalog,
+            )
+            if nl_resolution.clarification is not None:
+                available_dims, available_measures = _candidate_bindings_from_vocabulary(vocabulary.bindings)
+                return _build_clarification_chat(
+                    nl_resolution.clarification,
+                    available_dims=available_dims,
+                    available_measures=available_measures,
+                    retry_limit=retry_limit,
+                )
+            assert nl_resolution.hints is not None
+            nl_hints = nl_resolution.hints
+            value_literals = dict(nl_resolution.value_literals)
         if intent in {"summary", "bar"} and not vocabulary.department_ref:
             raise AppError(
                 ErrorCode.VALIDATION_FAILED,
@@ -463,7 +521,7 @@ async def prepare_analysis_chat(
         return decision.effective_level.value, decision.used_model_id
 
     turn = AnalysisTurn(
-        intent,
+        intent,  # type: ignore[arg-type]
         catalog,
         receipt.facts if receipt else None,
         recheck,
@@ -474,6 +532,8 @@ async def prepare_analysis_chat(
         target_group_ref=target_group_ref,
         target_measure_ref=target_measure_ref,
         target_operation=target_operation,  # type: ignore[arg-type]
+        nl_hints=nl_hints,
+        value_literals=value_literals,
         authorize_target=authorize_target,
     )
     if base is not None:

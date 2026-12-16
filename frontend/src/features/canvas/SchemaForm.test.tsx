@@ -200,6 +200,43 @@ describe('按节点目录生成表单', () => {
     expect(screen.getByDisplayValue('condition')).toBeVisible()
     expect(screen.queryByText('筛选值')).toBeNull()
   })
+  it('无部门域映射的外部业务数据集文本筛选支持切换并编辑字面量', async () => {
+    const user = userEvent.setup()
+    const businessDataset: DatasetItem = {
+      ...dataset,
+      name: '市场采价业务表',
+      has_department_mapping: false,
+      columns: { region: 'dimension', price: 'measure' },
+      group_by: ['region'],
+    }
+    const businessSource = structure(draftOf().plan, '', [businessDataset], {}, specs)
+    function BusinessFilterForm() {
+      const spec = specFor(specs, 'filter')
+      const [values, change] = useState<Values>(() => ({
+        ...createNode(spec, 'node', businessDataset, { main: businessSource }).config,
+      }))
+      const [kind, setKind] = useState<Parameter['kind']>('dimension')
+      return (
+        <SchemaForm
+          spec={spec}
+          fields={spec.form.properties}
+          inputs={{ main: businessSource }}
+          dataset={businessDataset}
+          kind={kind}
+          setKind={setKind}
+          values={values}
+          change={change}
+          readOnly={false}
+        />
+      )
+    }
+    render(<BusinessFilterForm />)
+    await user.click(screen.getByText('运行时填写参数'))
+    const literalInput = screen.getByRole('textbox', { name: '筛选值' })
+    expect(literalInput).toBeVisible()
+    await user.type(literalInput, '华东区')
+    expect(literalInput).toHaveValue('华东区')
+  })
   it('只读查看已连线的空配置时不显示默认筛选列与参数', async () => {
     const root = placeNode(draftOf(), specFor(specs, 'dataset'), undefined, dataset)
     const draft = placeNode({ ...root, port: 'output' }, specFor(specs, 'filter'))

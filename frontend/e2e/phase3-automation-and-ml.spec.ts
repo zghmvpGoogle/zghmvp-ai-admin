@@ -149,7 +149,7 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
         data: {
           primary_model_id: realModelId,
           backup_model_id: null,
-          prompt_version: 'v4',
+          prompt_version: 'v5',
           expected_version: 0,
         },
       })
@@ -396,7 +396,9 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
 
     // 流式连续探索：自动连续推进并在左侧画布实时新增节点
     await autoDialog.getByTestId('stream-autonomous-task-btn').click()
-    await expect(previewBanner.getByTestId('canvas-preview-metrics')).toContainText('新增 1 节点', { timeout: 25000 })
+    await expect(previewBanner.getByTestId('canvas-preview-metrics')).toContainText(/新增 [1-9]\d* 节点/, {
+      timeout: 25000,
+    })
     // 终止任务后核验正式画布版本与节点定义全程零改动
     const stopPreviewBtn = previewBanner.getByTestId('canvas-preview-stop-btn')
     if (await stopPreviewBtn.isVisible()) {

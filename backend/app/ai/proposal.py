@@ -1,11 +1,13 @@
 """分析提案的固定工具签名。只有代号、枚举和端口序号能跨模型边界。"""
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 type Ref = Annotated[str, Field(pattern=r"^N[1-9][0-9]?$", max_length=3)]
 type Column = Annotated[str, Field(pattern=r"^(?:(?:D[1-9][0-9]?\.)?F|M)[1-9][0-9]?$", max_length=7)]
+type ValueRef = Annotated[str, Field(pattern=r"^V[1-9][0-9]?$", max_length=3)]
+type ParamRef = Annotated[str, Field(pattern=r"^P[1-9][0-9]?$", max_length=3)]
 
 
 class Closed(BaseModel):
@@ -21,7 +23,32 @@ class Join(Closed):
     type: Literal["join"]
     left_key: Column
     right_key: Column
-    how: Literal["inner", "left"]
+    how: Literal["inner", "left", "right", "full"]
+
+
+class Deduplicate(Closed):
+    type: Literal["deduplicate"]
+    keys: list[Column] = Field(min_length=1, max_length=16)
+    order_by: Column | None = None
+    descending: bool = False
+
+
+class OrgMatch(Closed):
+    type: Literal["org_match"]
+    mode: Literal["staff_code", "department"] = "staff_code"
+    left_key: Column
+    department_match_by: Literal["id", "code", "name"] = "id"
+    include_primary_department: bool = False
+    include_status: bool = False
+    on_conflict: Literal["reject", "mark_pending"] = "reject"
+
+    @model_validator(mode="after")
+    def _validate_org_match(self) -> Self:
+        if self.mode == "department" and (self.include_primary_department or self.include_status):
+            raise ValueError("部门匹配模式不支持员工专属选项")
+        if self.mode == "staff_code" and self.department_match_by != "id":
+            raise ValueError("经办工号匹配模式不使用部门匹配依据")
+        return self
 
 
 class Lookup(Closed):
@@ -75,14 +102,35 @@ class Condition(Closed):
     type: Literal["filter", "split"]
     column: Column
     op: Literal["eq", "ne", "gt", "ge", "lt", "le"]
-    parameter: str = Field(pattern=r"^P[1-9][0-9]?$", description="已有配方参数代号")
+    parameter: ParamRef | None = Field(default=None, description="已有配方参数代号")
+    value_code: ValueRef | None = Field(
+        default=None, description="本地筛选值批准代号（V1..V99，文本与数值常量均须用 V 代号）"
+    )
+
+    @model_validator(mode="after")
+    def _validate_single_value_source(self) -> Self:
+        if (self.parameter is None) == (self.value_code is None):
+            raise ValueError("筛选条件必须在 parameter 与 value_code 中精确选择一项")
+        return self
 
 
 class Configure(Closed):
     op: Literal["add_node", "update_node"]
     node: Ref = Field(description="已有节点或本批新节点代号")
     config: Annotated[
-        Source | Join | Lookup | Union | Summary | Chart | Output | Sort | Select | Ratio | Condition,
+        Source
+        | Join
+        | Lookup
+        | Union
+        | Deduplicate
+        | OrgMatch
+        | Summary
+        | Chart
+        | Output
+        | Sort
+        | Select
+        | Ratio
+        | Condition,
         Field(discriminator="type"),
     ]
 
@@ -108,7 +156,7 @@ class Disconnect(Closed):
 
 class ProposalBatch(Closed):
     operations: list[Annotated[Configure | Remove | Connect | Disconnect, Field(discriminator="op")]] = Field(
-        min_length=1, max_length=12, description="一次提交全部改动，先声明节点，再连接端口"
+        min_length=1, max_length=20, description="一次提交全部改动，先声明节点，再连接端口"
     )
 
 

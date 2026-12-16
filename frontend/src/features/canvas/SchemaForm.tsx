@@ -597,16 +597,31 @@ export function SchemaForm(props: Props) {
         }
         case 'param': {
           const literal = f['x-literal']
-          const numeric = s.measures.includes(String(values[f['x-column'] ?? '']))
+          const rawCol = values[f['x-column'] ?? '']
+          const colName = typeof rawCol === 'string' ? rawCol : ''
+          const numeric = s.measures.includes(colName)
+          const allowTextLiteral =
+            !numeric &&
+            (!props.dataset ||
+              (!props.dataset.person_related &&
+                props.dataset.kind !== 'departments' &&
+                props.dataset.has_department_mapping === false))
+          const canToggleLiteral = Boolean(
+            literal && (numeric || allowTextLiteral || typeof values[literal] === 'string'),
+          )
           return (
             <div key={key} className="grid gap-3">
-              {numeric && literal && (
+              {canToggleLiteral && literal && (
                 <ProCheckbox
                   label="运行时填写参数"
                   disabled={readOnly}
                   checked={value != null}
                   onChange={(checked) => {
-                    change({ ...values, [key]: checked ? f['x-initial'] : null, [literal]: checked ? null : 0 })
+                    change({
+                      ...values,
+                      [key]: checked ? f['x-initial'] : null,
+                      [literal]: checked ? null : numeric ? 0 : '',
+                    })
                   }}
                 />
               )}
@@ -620,13 +635,32 @@ export function SchemaForm(props: Props) {
                     options={parameterLabels}
                     change={setKind}
                   />
-                  <p className="text-xs text-muted">含参数的画布会保存为配方。文本条件只在运行时填写。</p>
+                  <p className="text-xs text-muted">
+                    {allowTextLiteral
+                      ? '含参数的画布会保存为配方；也可取消勾选改为业务筛选字面值。'
+                      : '含参数的画布会保存为配方。文本条件只在运行时填写。'}
+                  </p>
                 </>
               )}
             </div>
           )
         }
-        case 'number':
+        case 'number': {
+          const colName = typeof values.column === 'string' ? values.column : ''
+          const isTextCondition =
+            (props.spec.type === 'filter' || props.spec.type === 'split') &&
+            (typeof value === 'string' || (Boolean(colName) && !s.measures.includes(colName)))
+          if (isTextCondition) {
+            return (
+              <Text
+                key={key}
+                label={label}
+                value={typeof value === 'string' ? value : ''}
+                disabled={readOnly}
+                change={set}
+              />
+            )
+          }
           return (
             <ProNumberInput
               key={key}
@@ -636,6 +670,7 @@ export function SchemaForm(props: Props) {
               onChange={set}
             />
           )
+        }
         case 'formula':
           return (
             <div key={key} className="grid min-w-0 gap-2">
