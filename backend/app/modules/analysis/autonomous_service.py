@@ -22,6 +22,7 @@ import copy
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from typing import Any, Final, cast
 from uuid import UUID, uuid4
 
@@ -109,20 +110,9 @@ from app.modules.analysis.validation import (
 )
 from app.tenancy import TenantEnginePool, open_tenant_session
 
-# 估算单价：3 微美元 / Token（Q2-02 将全面切换为网关真实计量单价）
-_ESTIMATED_MICRO_USD_PER_TOKEN: Final[int] = 3
-
-# 各类探索动作的基础估算 Token（Q2-01 仅用于预算预估；Q2-02 切换为网关真实计量）
-_ACTION_BASE_TOKENS: Final[dict[p3.AutonomousActionKind, int]] = {
-    "profile_schema": 450,
-    "add_filter": 550,
-    "add_deduplicate": 550,
-    "add_summary": 650,
-    "add_anomaly_check": 750,
-    "add_forecast": 850,
-    "synthesize_findings": 600,
-    "complete": 400,
-}
+# 执行前最小必要预检令牌阈值（避免已耗尽或明显不足的预算发出无效外发；执行后按网关实测 Token 严格累计结算）
+_MIN_STEP_PREFLIGHT_TOKENS: Final[int] = 250
+_COST_CNY_QUANT: Final[Decimal] = Decimal("0.000001")
 
 _CANVAS_UNAVAILABLE_MESSAGE: Final[str] = "画布不可用"
 _TASK_NOT_FOUND_MESSAGE: Final[str] = "自主探索任务不存在"
@@ -501,10 +491,43 @@ def _parse_optional_uuid(raw: object) -> UUID | None:
     return None
 
 
+def _parse_nonneg_int(raw: object) -> int:
+    if isinstance(raw, bool):
+        return 0
+    if isinstance(raw, int):
+        return max(0, raw)
+    if isinstance(raw, str) and raw.strip().isdigit():
+        return int(raw.strip())
+    return 0
+
+
+def _parse_cost_cny(raw: object) -> Decimal | None:
+    if isinstance(raw, Decimal):
+        return max(Decimal("0"), raw)
+    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        return max(Decimal("0"), Decimal(str(raw)))
+    if isinstance(raw, str) and raw.strip():
+        try:
+            return max(Decimal("0"), Decimal(raw.strip()))
+        except InvalidOperation:
+            return None
+    return None
+
+
+def _format_cost_cny(amount: Decimal) -> str:
+    return f"{max(Decimal('0'), amount).quantize(_COST_CNY_QUANT):.6f}"
+
+
 def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
     evidence = row.evidence_json if isinstance(row.evidence_json, dict) else {}
     nodes_executed = bool(evidence.get("nodes_executed", False))
-    tokens_is_estimated = evidence.get("tokens_accounting_mode", "estimated") != "actual"
+    is_actual = evidence.get("tokens_accounting_mode") == "actual"
+    tokens_is_estimated = not is_actual
+    input_tokens = _parse_nonneg_int(evidence.get("gateway_input_tokens")) if is_actual else 0
+    output_tokens = _parse_nonneg_int(evidence.get("gateway_output_tokens")) if is_actual else 0
+    actual_cost_cny = (
+        _format_cost_cny(_parse_cost_cny(evidence.get("gateway_cost_cny")) or Decimal("0")) if is_actual else None
+    )
     raw_source = evidence.get("decision_source")
     if raw_source is None:
         decision_source: p3.AutonomousDecisionSource | None = None
@@ -535,6 +558,9 @@ def _serialize_step(row: AnalysisAutonomousStep) -> p3.AutonomousStepItem:
         plan_after_json=copy.deepcopy(row.plan_after_json),
         evidence_json=copy.deepcopy(row.evidence_json),
         tokens_used=int(row.tokens_used),
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        actual_cost_cny=actual_cost_cny,
         tokens_is_estimated=tokens_is_estimated,
         nodes_executed=nodes_executed,
         decision_source=decision_source,
@@ -559,7 +585,26 @@ def _serialize_task(
     remaining_tokens = max(0, int(row.token_budget) - int(row.used_tokens))
     serialized_steps = [_serialize_step(s) for s in steps]
     nodes_executed = any(s.nodes_executed for s in serialized_steps)
-    tokens_is_estimated = all(s.tokens_is_estimated for s in serialized_steps) if serialized_steps else True
+    if serialized_steps:
+        has_actual = any(not s.tokens_is_estimated for s in serialized_steps)
+        has_estimated = any(s.tokens_is_estimated for s in serialized_steps)
+        tokens_is_estimated = has_estimated and not has_actual
+        if has_actual:
+            # 累加全部真实计量步骤（含已撤销步骤），确保撤销不退还已产生的真实费用
+            total_cny = sum(
+                (
+                    _parse_cost_cny(s.actual_cost_cny) or Decimal("0")
+                    for s in serialized_steps
+                    if not s.tokens_is_estimated
+                ),
+                Decimal("0"),
+            )
+            actual_cost_cny: str | None = _format_cost_cny(total_cny)
+        else:
+            actual_cost_cny = None
+    else:
+        tokens_is_estimated = int(row.estimated_cost_micro_usd) > 0
+        actual_cost_cny = None if tokens_is_estimated else _format_cost_cny(Decimal("0"))
     return p3.AutonomousTaskItem(
         id=row.id,
         canvas_id=row.canvas_id,
@@ -573,6 +618,7 @@ def _serialize_task(
         token_budget=int(row.token_budget),
         used_tokens=int(row.used_tokens),
         remaining_tokens=remaining_tokens,
+        actual_cost_cny=actual_cost_cny,
         estimated_cost_micro_usd=int(row.estimated_cost_micro_usd),
         tokens_is_estimated=tokens_is_estimated,
         nodes_executed=nodes_executed,
@@ -662,23 +708,9 @@ async def _audit_autonomous_task(
     )
 
 
-def _estimate_step_tokens(
-    action_kind: p3.AutonomousActionKind,
-    *,
-    working_plan: dict[str, Any],
-    instruction: str | None,
-) -> int:
-    base = _ACTION_BASE_TOKENS[action_kind]
-    node_count = len(working_plan.get("nodes", [])) if isinstance(working_plan.get("nodes"), list) else 0
-    instruction_extra = min(len(instruction) * 2, 400) if instruction else 0
-    return base + node_count * 25 + instruction_extra
-
-
-def _min_step_preflight_tokens(working_plan: dict[str, Any], instruction: str | None) -> int:
-    """调用核准模型前的最小预算准入估算（避免已明显超预算时发出无效模型请求）。"""
-    node_count = len(working_plan.get("nodes", [])) if isinstance(working_plan.get("nodes"), list) else 0
-    instruction_extra = min(len(instruction) * 2, 400) if instruction else 0
-    return min(_ACTION_BASE_TOKENS.values()) + node_count * 25 + instruction_extra
+def _min_step_preflight_tokens() -> int:
+    """调用核准模型前的最小必要预算准入门槛（避免剩余预算已耗尽或明显不足时发出无效外发）。"""
+    return _MIN_STEP_PREFLIGHT_TOKENS
 
 
 def _next_unique_key(existing: set[str], prefix: str, step_no: int) -> str:
@@ -2590,10 +2622,10 @@ def _apply_exploration_step(
         findings.append(
             p3.AutonomousFindingItem(
                 category="limitation",
-                title="未执行节点与估算 Token 边界说明",
+                title="未执行节点计算边界说明",
                 detail=(
                     f"本次探索受租户预算与「{ceiling_zh}」模型访问上限约束；当前步骤仅修改工作副本节点定义而未执行真实数据计算，"
-                    "因此不产出真实统计发现；步骤记录的 Token 与成本为确定性预算估算值，非真实大模型账单消费。"
+                    "因此不产出真实统计发现；步骤 Token 与费用已按核准模型网关实际返回计量核算。"
                 ),
                 evidence_node_id=evidence_anchor,
                 confidence="high",
@@ -2618,7 +2650,7 @@ def _apply_exploration_step(
         "person_related": canvas_ctx.person_related,
         "nodes_executed": False,
         "execution_status": "plan_only_unexecuted",
-        "tokens_accounting_mode": "estimated",
+        "tokens_accounting_mode": "actual",
         "step_findings": [item.model_dump(mode="json") for item in findings],
         **extra_evidence,
     }
@@ -3680,8 +3712,9 @@ def _apply_model_decision_to_plan(
                 "ai_run_id": str(ai_run_id),
                 "gateway_input_tokens": decision_result.input_tokens,
                 "gateway_output_tokens": decision_result.output_tokens,
-                "gateway_cost_cny": str(decision_result.cost_cny),
+                "gateway_cost_cny": _format_cost_cny(decision_result.cost_cny),
                 "gateway_latency_ms": decision_result.latency_ms,
+                "tokens_accounting_mode": "actual",
                 "step_findings": [item.model_dump(mode="json") for item in step_findings],
             }
         )
@@ -3722,7 +3755,7 @@ def _apply_model_decision_to_plan(
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
-                "tokens_accounting_mode": "estimated",
+                "tokens_accounting_mode": "actual",
             },
             action="complete",
             step_findings=step_findings,
@@ -3863,7 +3896,7 @@ def _apply_model_decision_to_plan(
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
-                "tokens_accounting_mode": "estimated",
+                "tokens_accounting_mode": "actual",
             },
             action="add_filter",
             step_findings=step_findings,
@@ -3978,7 +4011,7 @@ def _apply_model_decision_to_plan(
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
-                "tokens_accounting_mode": "estimated",
+                "tokens_accounting_mode": "actual",
             },
             action="add_deduplicate",
             step_findings=step_findings,
@@ -4132,7 +4165,7 @@ def _apply_model_decision_to_plan(
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
-                "tokens_accounting_mode": "estimated",
+                "tokens_accounting_mode": "actual",
             },
             action="add_summary",
             step_findings=step_findings,
@@ -4248,7 +4281,7 @@ def _apply_model_decision_to_plan(
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
-                "tokens_accounting_mode": "estimated",
+                "tokens_accounting_mode": "actual",
             },
             action="add_anomaly_check",
             step_findings=step_findings,
@@ -4437,7 +4470,7 @@ def _apply_model_decision_to_plan(
                 "person_related": canvas_ctx.person_related,
                 "nodes_executed": False,
                 "execution_status": "plan_only_unexecuted",
-                "tokens_accounting_mode": "estimated",
+                "tokens_accounting_mode": "actual",
             },
             action="add_forecast",
             step_findings=step_findings,
@@ -4674,14 +4707,14 @@ async def step_autonomous_task(
 
     effective_max_steps = min(int(task.max_steps), limits.max_steps_limit)
     effective_token_budget = min(int(task.token_budget), limits.token_budget_limit)
-    preflight_tokens = (
-        _estimate_step_tokens(req.action_kind, working_plan=task.working_plan_json, instruction=req.instruction)
-        if req.action_kind is not None
-        else _min_step_preflight_tokens(task.working_plan_json, req.instruction)
-    )
+    preflight_tokens = _min_step_preflight_tokens()
     now = read_clock(clock)
 
-    if int(task.used_steps) >= effective_max_steps or int(task.used_tokens) + preflight_tokens > effective_token_budget:
+    if (
+        int(task.used_steps) >= effective_max_steps
+        or int(task.used_tokens) >= effective_token_budget
+        or int(task.used_tokens) + preflight_tokens > effective_token_budget
+    ):
         task.status = AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
         task.finished_at = now
         task.updated_at = now
@@ -4704,7 +4737,7 @@ async def step_autonomous_task(
                 "used_steps": int(task.used_steps),
                 "max_steps": effective_max_steps,
                 "used_tokens": int(task.used_tokens),
-                "estimated_step_tokens": preflight_tokens,
+                "min_preflight_tokens": preflight_tokens,
                 "token_budget": effective_token_budget,
             },
         )
@@ -4852,45 +4885,13 @@ async def step_autonomous_task(
         effective_ceiling=effective_ceiling_live,
     )
 
-    estimated_tokens = _estimate_step_tokens(
-        resolved_action,
-        working_plan=plan_before,
-        instruction=req.instruction,
-    )
+    actual_tokens = max(0, int(decision_result.input_tokens)) + max(0, int(decision_result.output_tokens))
     effective_max_steps_live = min(int(task_live.max_steps), limits.max_steps_limit)
     effective_token_budget_live = min(int(task_live.token_budget), limits.token_budget_limit)
     now_commit = read_clock(clock)
-    if (
-        int(task_live.used_steps) >= effective_max_steps_live
-        or int(task_live.used_tokens) + estimated_tokens > effective_token_budget_live
-    ):
-        task_live.status = AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
-        task_live.finished_at = now_commit
-        task_live.updated_at = now_commit
-        task_live.version = int(task_live.version) + 1
-        await db.flush()
-        await _audit_autonomous_task(
-            db,
-            account_id=account_id,
-            employee_id=employee_id,
-            task=task_live,
-            operation="budget_exhausted",
-            outcome=TenantAuditOutcome.DENIED,
-        )
-        await db.commit()
-        raise AppError(
-            ErrorCode.ANALYSIS_LIMIT,
-            "自主探索任务已达步数或令牌预算上限，已自动停止新增执行",
-            detail={
-                "reason": "budget_exhausted",
-                "used_steps": int(task_live.used_steps),
-                "max_steps": effective_max_steps_live,
-                "used_tokens": int(task_live.used_tokens),
-                "estimated_step_tokens": estimated_tokens,
-                "token_budget": effective_token_budget_live,
-            },
-        )
 
+    # 先按网关实测消耗落盘本步记账，再根据累计真实 Token/步数是否触顶决定是否立即锁入 budget_exhausted，
+    # 防止单步真实消耗超剩余预算时丢账或允许继续超额推进。
     step = AnalysisAutonomousStep(
         id=uuid4(),
         task_id=task_live.id,
@@ -4901,7 +4902,7 @@ async def step_autonomous_task(
         plan_before_json=plan_before,
         plan_after_json=plan_after,
         evidence_json=evidence,
-        tokens_used=estimated_tokens,
+        tokens_used=actual_tokens,
         created_at=now_commit,
     )
     db.add(step)
@@ -4910,16 +4911,19 @@ async def step_autonomous_task(
     task_live.working_plan_json = plan_after
     task_live.model_access_level_ceiling = effective_ceiling_live.value
     task_live.used_steps = int(task_live.used_steps) + 1
-    task_live.used_tokens = int(task_live.used_tokens) + estimated_tokens
-    task_live.estimated_cost_micro_usd = int(task_live.estimated_cost_micro_usd) + (
-        estimated_tokens * _ESTIMATED_MICRO_USD_PER_TOKEN
-    )
+    task_live.used_tokens = int(task_live.used_tokens) + actual_tokens
     task_live.findings_json = [
         *(task_live.findings_json or []),
         *(item.model_dump(mode="json") for item in step_findings),
     ]
     task_live.applied_to_draft = False
-    if mark_completed:
+
+    token_exhausted = int(task_live.used_tokens) >= effective_token_budget_live
+    step_exhausted = (not mark_completed) and int(task_live.used_steps) >= effective_max_steps_live
+    if token_exhausted or step_exhausted:
+        task_live.status = AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
+        task_live.finished_at = now_commit
+    elif mark_completed:
         task_live.status = AnalysisAutonomousStatus.COMPLETED.value
         task_live.finished_at = now_commit
     task_live.version = int(task_live.version) + 1
@@ -4933,6 +4937,15 @@ async def step_autonomous_task(
         task=task_live,
         operation="step",
     )
+    if token_exhausted or step_exhausted:
+        await _audit_autonomous_task(
+            db,
+            account_id=account_id,
+            employee_id=employee_id,
+            task=task_live,
+            operation="budget_exhausted",
+            outcome=TenantAuditOutcome.DENIED,
+        )
     item = _serialize_task(task_live, steps=all_steps)
     await db.commit()
     return item
@@ -5562,12 +5575,12 @@ async def generate_proactive_insights(
     goal = req.goal or f"主动巡检画布「{canvas_ctx.canvas.name}」的口径、潜在异常与分析建议"
 
     working_plan = copy.deepcopy(canvas_ctx.canvas.definition)
-    preflight_tokens = _min_step_preflight_tokens(working_plan, None)
+    preflight_tokens = _min_step_preflight_tokens()
     if preflight_tokens > effective_token_budget:
         raise AppError(
             ErrorCode.ANALYSIS_LIMIT,
             "当前主动洞察令牌预算不足以执行结构巡检",
-            detail={"reason": "budget_exhausted", "estimated_step_tokens": preflight_tokens},
+            detail={"reason": "budget_exhausted", "min_preflight_tokens": preflight_tokens},
         )
 
     raw_route = await resolve_scene_route(
@@ -5667,13 +5680,12 @@ async def generate_proactive_insights(
         canvas_ctx=canvas_ctx_live,
         effective_ceiling=canvas_ctx_live.model_access_level_ceiling,
     )
-    est = _estimate_step_tokens(resolved_action, working_plan=plan_before, instruction=None)
-    if est > effective_token_budget:
-        raise AppError(
-            ErrorCode.ANALYSIS_LIMIT,
-            "当前主动洞察令牌预算不足以完成本次巡检",
-            detail={"reason": "budget_exhausted", "estimated_step_tokens": est},
-        )
+    actual_tokens = max(0, int(decision_result.input_tokens)) + max(0, int(decision_result.output_tokens))
+    proactive_status = (
+        AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
+        if actual_tokens >= effective_token_budget
+        else AnalysisAutonomousStatus.COMPLETED.value
+    )
 
     now = read_clock(clock)
     task = AnalysisAutonomousTask(
@@ -5682,12 +5694,12 @@ async def generate_proactive_insights(
         project_id=canvas_ctx_live.canvas.project_id,
         goal=goal,
         mode=AnalysisAutonomousMode.PROACTIVE_INSIGHT.value,
-        status=AnalysisAutonomousStatus.COMPLETED.value,
+        status=proactive_status,
         max_steps=effective_max_steps,
         used_steps=1,
         token_budget=effective_token_budget,
-        used_tokens=est,
-        estimated_cost_micro_usd=est * _ESTIMATED_MICRO_USD_PER_TOKEN,
+        used_tokens=actual_tokens,
+        estimated_cost_micro_usd=0,
         model_access_level_ceiling=canvas_ctx_live.model_access_level_ceiling.value,
         working_plan_json=plan_after,
         base_canvas_version=int(canvas_ctx_live.canvas.version),
@@ -5714,7 +5726,7 @@ async def generate_proactive_insights(
             plan_before_json=plan_before,
             plan_after_json=plan_after,
             evidence_json=evidence,
-            tokens_used=est,
+            tokens_used=actual_tokens,
             created_at=now,
         )
     )
@@ -5837,6 +5849,18 @@ async def get_autonomous_budget_summary(
             if can_read_proj:
                 visible_rows.append(row)
 
+    step_map: dict[UUID, list[AnalysisAutonomousStep]] = {row.id: [] for row in visible_rows}
+    if visible_rows:
+        budget_steps = (
+            await db.scalars(
+                sa.select(AnalysisAutonomousStep)
+                .where(AnalysisAutonomousStep.task_id.in_([row.id for row in visible_rows]))
+                .order_by(AnalysisAutonomousStep.step_no.asc(), AnalysisAutonomousStep.id.asc())
+            )
+        ).all()
+        for st in budget_steps:
+            step_map[st.task_id].append(st)
+
     status_counts: dict[str, int] = {
         AnalysisAutonomousStatus.RUNNING.value: 0,
         AnalysisAutonomousStatus.PAUSED.value: 0,
@@ -5847,12 +5871,20 @@ async def get_autonomous_budget_summary(
     }
     total_used_steps = 0
     total_used_tokens = 0
+    total_actual_tokens = 0
+    total_legacy_estimated_tokens = 0
+    total_actual_cost_cny = Decimal("0")
     total_cost = 0
     personal_used_steps = 0
     personal_used_tokens = 0
+    personal_actual_tokens = 0
+    personal_legacy_estimated_tokens = 0
+    personal_actual_cost_cny = Decimal("0")
     personal_cost = 0
     personal_running = 0
     personal_completed = 0
+    actual_metered_tasks = 0
+    legacy_estimated_tasks = 0
 
     for row in visible_rows:
         if row.status in status_counts:
@@ -5860,18 +5892,55 @@ async def get_autonomous_budget_summary(
         steps_used = int(row.used_steps)
         tokens_used = int(row.used_tokens)
         cost_used = int(row.estimated_cost_micro_usd)
+        row_steps = step_map.get(row.id, ())
+
+        row_actual_tokens = 0
+        row_legacy_tokens = 0
+        row_actual_cny = Decimal("0")
+        has_actual_step = False
+        has_legacy_step = False
+        for st in row_steps:
+            ev = st.evidence_json if isinstance(st.evidence_json, dict) else {}
+            st_tokens = int(st.tokens_used)
+            if ev.get("tokens_accounting_mode") == "actual":
+                has_actual_step = True
+                row_actual_tokens += st_tokens
+                row_actual_cny += _parse_cost_cny(ev.get("gateway_cost_cny")) or Decimal("0")
+            else:
+                has_legacy_step = True
+                row_legacy_tokens += st_tokens
+        if not row_steps and tokens_used > 0:
+            if cost_used > 0:
+                has_legacy_step = True
+                row_legacy_tokens = tokens_used
+            else:
+                has_actual_step = True
+                row_actual_tokens = tokens_used
+
+        if has_actual_step:
+            actual_metered_tasks += 1
+        elif has_legacy_step:
+            legacy_estimated_tasks += 1
+
         total_used_steps += steps_used
         total_used_tokens += tokens_used
+        total_actual_tokens += row_actual_tokens
+        total_legacy_estimated_tokens += row_legacy_tokens
+        total_actual_cost_cny += row_actual_cny
         total_cost += cost_used
         if row.owner_employee_id == employee_id and row.owner_account_id == account_id:
             personal_used_steps += steps_used
             personal_used_tokens += tokens_used
+            personal_actual_tokens += row_actual_tokens
+            personal_legacy_estimated_tokens += row_legacy_tokens
+            personal_actual_cost_cny += row_actual_cny
             personal_cost += cost_used
             if row.status == AnalysisAutonomousStatus.RUNNING.value:
                 personal_running += 1
             elif row.status == AnalysisAutonomousStatus.COMPLETED.value:
                 personal_completed += 1
 
+    tokens_is_estimated = legacy_estimated_tasks > 0 and actual_metered_tasks == 0
     return p3.AutonomousBudgetSummaryResponse(
         max_steps_limit=limits.max_steps_limit,
         token_budget_limit=limits.token_budget_limit,
@@ -5887,13 +5956,21 @@ async def get_autonomous_budget_summary(
         failed_tasks=status_counts[AnalysisAutonomousStatus.FAILED.value],
         total_used_steps=total_used_steps,
         total_used_tokens=total_used_tokens,
+        total_actual_tokens=total_actual_tokens,
+        total_legacy_estimated_tokens=total_legacy_estimated_tokens,
+        total_actual_cost_cny=_format_cost_cny(total_actual_cost_cny),
         total_estimated_cost_micro_usd=total_cost,
         personal_used_steps=personal_used_steps,
         personal_used_tokens=personal_used_tokens,
+        personal_actual_tokens=personal_actual_tokens,
+        personal_legacy_estimated_tokens=personal_legacy_estimated_tokens,
+        personal_actual_cost_cny=_format_cost_cny(personal_actual_cost_cny),
         personal_estimated_cost_micro_usd=personal_cost,
         personal_running_tasks=personal_running,
         personal_completed_tasks=personal_completed,
-        tokens_is_estimated=True,
+        actual_metered_tasks=actual_metered_tasks,
+        legacy_estimated_tasks=legacy_estimated_tasks,
+        tokens_is_estimated=tokens_is_estimated,
     )
 
 

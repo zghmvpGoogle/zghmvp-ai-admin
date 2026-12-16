@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from pydantic import SecretStr
 from pydantic_ai.messages import ModelMessage, ModelResponse, ToolCallPart
 from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.usage import RequestUsage
 
 from app.ai.gateway import InnerModelBuilder
 from app.core.errors import ErrorCode
@@ -94,7 +95,10 @@ def _build_phase3_autonomous_model_builder() -> InnerModelBuilder:
                 "proposed_findings": [],
             }
         tool_name = info.output_tools[0].name if info.output_tools else "final_result"
-        return ModelResponse(parts=[ToolCallPart(tool_name=tool_name, args=payload)])
+        return ModelResponse(
+            parts=[ToolCallPart(tool_name=tool_name, args=payload)],
+            usage=RequestUsage(input_tokens=260, output_tokens=140),
+        )
 
     return lambda _target, _timeout: (FunctionModel(_respond), None)
 
@@ -429,7 +433,9 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 )
                 assert t_step.status_code == 200, t_step.text
                 assert t_step.json()["used_steps"] == 1
-                assert t_step.json()["tokens_is_estimated"] is True
+                assert t_step.json()["used_tokens"] == 400
+                assert t_step.json()["tokens_is_estimated"] is False
+                assert t_step.json()["actual_cost_cny"] is not None
                 assert t_step.json()["nodes_executed"] is False
                 assert t_step.json()["steps"][-1]["decision_source"] == "model"
                 assert t_step.json()["steps"][-1]["model_id"] == str(real_model_id)

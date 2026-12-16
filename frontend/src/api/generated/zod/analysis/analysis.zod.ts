@@ -9875,7 +9875,7 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemRemainingTokensMin =
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemEstimatedCostMicroUsdMin = 0;
 
-export const listAnalysisAutonomousTasks200ResponseItemsItemTokensIsEstimatedDefault = true;
+export const listAnalysisAutonomousTasks200ResponseItemsItemTokensIsEstimatedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemNodesExecutedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemBaseCanvasVersionMin = 1;
 
@@ -9896,7 +9896,13 @@ export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemStepNoMin =
 
 export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin = 0;
 
-export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault = true;
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemInputTokensDefault = 0;
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemInputTokensMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemOutputTokensDefault = 0;
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemOutputTokensMin = 0;
+
+export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault = false;
 export const listAnalysisAutonomousTasks200ResponseTotalMin = 0;
 
@@ -9914,10 +9920,11 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "used_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedStepsMin),
   "remaining_steps": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemRemainingStepsMin),
   "token_budget": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemTokenBudgetMin),
-  "used_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -9943,8 +9950,11 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemInputTokensMin).default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemOutputTokensMin).default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10003,7 +10013,7 @@ export const startAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const startAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const startAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const startAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = false;
 export const startAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const startAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
@@ -10024,7 +10034,13 @@ export const startAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-export const startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const startAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault = 0;
+export const startAnalysisAutonomousTask200ResponseStepsItemInputTokensMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault = 0;
+export const startAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
+
+export const startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const StartAnalysisAutonomousTask200Response = zod.object({
@@ -10038,10 +10054,11 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(startAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(startAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(startAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(startAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(startAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10067,8 +10084,11 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemInputTokensMin).default(startAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(startAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin).default(startAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(startAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10109,7 +10129,7 @@ export const getAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const getAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const getAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const getAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = false;
 export const getAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const getAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
@@ -10130,7 +10150,13 @@ export const getAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-export const getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const getAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault = 0;
+export const getAnalysisAutonomousTask200ResponseStepsItemInputTokensMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault = 0;
+export const getAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
+
+export const getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const GetAnalysisAutonomousTask200Response = zod.object({
@@ -10144,10 +10170,11 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(getAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(getAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(getAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(getAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10173,8 +10200,11 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemInputTokensMin).default(getAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(getAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin).default(getAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(getAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10232,7 +10262,7 @@ export const stepAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const stepAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const stepAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const stepAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
@@ -10253,7 +10283,13 @@ export const stepAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-export const stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const stepAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault = 0;
+export const stepAnalysisAutonomousTask200ResponseStepsItemInputTokensMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault = 0;
+export const stepAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
+
+export const stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const StepAnalysisAutonomousTask200Response = zod.object({
@@ -10267,10 +10303,11 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(stepAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(stepAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(stepAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10296,8 +10333,11 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemInputTokensMin).default(stepAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(stepAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin).default(stepAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(stepAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10338,7 +10378,7 @@ export const pauseAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const pauseAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const pauseAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const pauseAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
@@ -10359,7 +10399,13 @@ export const pauseAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const pauseAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault = 0;
+export const pauseAnalysisAutonomousTask200ResponseStepsItemInputTokensMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault = 0;
+export const pauseAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
+
+export const pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const PauseAnalysisAutonomousTask200Response = zod.object({
@@ -10373,10 +10419,11 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(pauseAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(pauseAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(pauseAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10402,8 +10449,11 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemInputTokensMin).default(pauseAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(pauseAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin).default(pauseAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10444,7 +10494,7 @@ export const resumeAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const resumeAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const resumeAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const resumeAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
@@ -10465,7 +10515,13 @@ export const resumeAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const resumeAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault = 0;
+export const resumeAnalysisAutonomousTask200ResponseStepsItemInputTokensMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault = 0;
+export const resumeAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
+
+export const resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const ResumeAnalysisAutonomousTask200Response = zod.object({
@@ -10479,10 +10535,11 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(resumeAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(resumeAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(resumeAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10508,8 +10565,11 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemInputTokensMin).default(resumeAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(resumeAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin).default(resumeAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10550,7 +10610,7 @@ export const stopAnalysisAutonomousTask200ResponseRemainingTokensMin = 0;
 
 export const stopAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const stopAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = true;
+export const stopAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseNodesExecutedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseBaseCanvasVersionMin = 1;
 
@@ -10571,7 +10631,13 @@ export const stopAnalysisAutonomousTask200ResponseStepsItemStepNoMin = 1;
 
 export const stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin = 0;
 
-export const stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const stopAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault = 0;
+export const stopAnalysisAutonomousTask200ResponseStepsItemInputTokensMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault = 0;
+export const stopAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin = 0;
+
+export const stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault = false;
 
 export const StopAnalysisAutonomousTask200Response = zod.object({
@@ -10585,10 +10651,11 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "used_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(stopAnalysisAutonomousTask200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(stopAnalysisAutonomousTask200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(stopAnalysisAutonomousTask200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10614,8 +10681,11 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemInputTokensMin).default(stopAnalysisAutonomousTask200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(stopAnalysisAutonomousTask200ResponseStepsItemOutputTokensMin).default(stopAnalysisAutonomousTask200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(stopAnalysisAutonomousTask200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10656,7 +10726,7 @@ export const undoAnalysisAutonomousStep200ResponseRemainingTokensMin = 0;
 
 export const undoAnalysisAutonomousStep200ResponseEstimatedCostMicroUsdMin = 0;
 
-export const undoAnalysisAutonomousStep200ResponseTokensIsEstimatedDefault = true;
+export const undoAnalysisAutonomousStep200ResponseTokensIsEstimatedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseNodesExecutedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseBaseCanvasVersionMin = 1;
 
@@ -10677,7 +10747,13 @@ export const undoAnalysisAutonomousStep200ResponseStepsItemStepNoMin = 1;
 
 export const undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin = 0;
 
-export const undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault = true;
+export const undoAnalysisAutonomousStep200ResponseStepsItemInputTokensDefault = 0;
+export const undoAnalysisAutonomousStep200ResponseStepsItemInputTokensMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseStepsItemOutputTokensDefault = 0;
+export const undoAnalysisAutonomousStep200ResponseStepsItemOutputTokensMin = 0;
+
+export const undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault = false;
 export const undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault = false;
 
 export const UndoAnalysisAutonomousStep200Response = zod.object({
@@ -10691,10 +10767,11 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "used_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedStepsMin),
   "remaining_steps": zod.int().min(undoAnalysisAutonomousStep200ResponseRemainingStepsMin),
   "token_budget": zod.int().min(undoAnalysisAutonomousStep200ResponseTokenBudgetMin),
-  "used_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(undoAnalysisAutonomousStep200ResponseEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10720,8 +10797,11 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemInputTokensMin).default(undoAnalysisAutonomousStep200ResponseStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(undoAnalysisAutonomousStep200ResponseStepsItemOutputTokensMin).default(undoAnalysisAutonomousStep200ResponseStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(undoAnalysisAutonomousStep200ResponseStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10773,7 +10853,7 @@ export const applyAnalysisAutonomousDraft200ResponseTaskRemainingTokensMin = 0;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskEstimatedCostMicroUsdMin = 0;
 
-export const applyAnalysisAutonomousDraft200ResponseTaskTokensIsEstimatedDefault = true;
+export const applyAnalysisAutonomousDraft200ResponseTaskTokensIsEstimatedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskNodesExecutedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskBaseCanvasVersionMin = 1;
 
@@ -10794,7 +10874,13 @@ export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemStepNoMin = 1;
 
 export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin = 0;
 
-export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault = true;
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemInputTokensDefault = 0;
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemInputTokensMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemOutputTokensDefault = 0;
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemOutputTokensMin = 0;
+
+export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault = false;
 export const applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault = false;
 
 export const ApplyAnalysisAutonomousDraft200Response = zod.object({
@@ -10814,10 +10900,11 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "used_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedStepsMin),
   "remaining_steps": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskRemainingStepsMin),
   "token_budget": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskTokenBudgetMin),
-  "used_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedTokensMin).describe('任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
+  "used_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskUsedTokensMin).describe('任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）'),
   "remaining_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskRemainingTokensMin),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空'),
   "estimated_cost_micro_usd": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskEstimatedCostMicroUsdMin),
-  "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskTokensIsEstimatedDefault).describe('used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）'),
+  "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskTokensIsEstimatedDefault).describe('任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）'),
   "nodes_executed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskNodesExecutedDefault).describe('当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算）'),
   "model_access_level_ceiling": zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。'),
   "working_plan_json": zod.record(zod.string(), zod.unknown()),
@@ -10843,8 +10930,11 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "plan_before_json": zod.record(zod.string(), zod.unknown()),
   "plan_after_json": zod.record(zod.string(), zod.unknown()),
   "evidence_json": zod.record(zod.string(), zod.unknown()),
-  "tokens_used": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin).describe('步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）'),
-  "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）'),
+  "tokens_used": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensUsedMin).describe('步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）'),
+  "input_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemInputTokensMin).default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemInputTokensDefault).describe('网关实测输入 Token 数（历史估算步骤为 0）'),
+  "output_tokens": zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskStepsItemOutputTokensMin).default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemOutputTokensDefault).describe('网关实测输出 Token 数（历史估算步骤为 0）'),
+  "actual_cost_cny": zod.union([zod.string(),zod.null()]).optional().describe('按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空'),
+  "tokens_is_estimated": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemTokensIsEstimatedDefault).describe('tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）'),
   "nodes_executed": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskStepsItemNodesExecutedDefault).describe('该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行）'),
   "decision_source": zod.union([zod.literal("model"),zod.null()]).optional().describe('决策来源：model 表示经核准模型网关自主决策；为空表示历史存量步骤尚未记录决策来源'),
   "model_id": zod.union([zod.uuid(),zod.null()]).optional().describe('执行本次决策的核准模型编号'),
@@ -10988,19 +11078,39 @@ export const getAnalysisAutonomousBudget200ResponseTotalUsedStepsMin = 0;
 
 export const getAnalysisAutonomousBudget200ResponseTotalUsedTokensMin = 0;
 
+export const getAnalysisAutonomousBudget200ResponseTotalActualTokensDefault = 0;
+export const getAnalysisAutonomousBudget200ResponseTotalActualTokensMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseTotalLegacyEstimatedTokensDefault = 0;
+export const getAnalysisAutonomousBudget200ResponseTotalLegacyEstimatedTokensMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseTotalActualCostCnyDefault = `0.000000`;
 export const getAnalysisAutonomousBudget200ResponseTotalEstimatedCostMicroUsdMin = 0;
 
 export const getAnalysisAutonomousBudget200ResponsePersonalUsedStepsMin = 0;
 
 export const getAnalysisAutonomousBudget200ResponsePersonalUsedTokensMin = 0;
 
+export const getAnalysisAutonomousBudget200ResponsePersonalActualTokensDefault = 0;
+export const getAnalysisAutonomousBudget200ResponsePersonalActualTokensMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalLegacyEstimatedTokensDefault = 0;
+export const getAnalysisAutonomousBudget200ResponsePersonalLegacyEstimatedTokensMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponsePersonalActualCostCnyDefault = `0.000000`;
 export const getAnalysisAutonomousBudget200ResponsePersonalEstimatedCostMicroUsdMin = 0;
 
 export const getAnalysisAutonomousBudget200ResponsePersonalRunningTasksMin = 0;
 
 export const getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin = 0;
 
-export const getAnalysisAutonomousBudget200ResponseTokensIsEstimatedDefault = true;
+export const getAnalysisAutonomousBudget200ResponseActualMeteredTasksDefault = 0;
+export const getAnalysisAutonomousBudget200ResponseActualMeteredTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseLegacyEstimatedTasksDefault = 0;
+export const getAnalysisAutonomousBudget200ResponseLegacyEstimatedTasksMin = 0;
+
+export const getAnalysisAutonomousBudget200ResponseTokensIsEstimatedDefault = false;
 
 export const GetAnalysisAutonomousBudget200Response = zod.object({
   "max_steps_limit": zod.int().min(getAnalysisAutonomousBudget200ResponseMaxStepsLimitMin).describe('当前租户生效的单任务最大步数上限'),
@@ -11017,13 +11127,21 @@ export const GetAnalysisAutonomousBudget200Response = zod.object({
   "failed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseFailedTasksMin),
   "total_used_steps": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalUsedStepsMin),
   "total_used_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalUsedTokensMin),
+  "total_actual_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalActualTokensMin).default(getAnalysisAutonomousBudget200ResponseTotalActualTokensDefault).describe('网关真实计量任务累计消耗 Token 总数'),
+  "total_legacy_estimated_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalLegacyEstimatedTokensMin).default(getAnalysisAutonomousBudget200ResponseTotalLegacyEstimatedTokensDefault).describe('存量历史估算任务累计估算 Token 总数'),
+  "total_actual_cost_cny": zod.string().default(getAnalysisAutonomousBudget200ResponseTotalActualCostCnyDefault).describe('网关真实计量任务累计人民币费用（CNY）'),
   "total_estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousBudget200ResponseTotalEstimatedCostMicroUsdMin),
   "personal_used_steps": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalUsedStepsMin),
   "personal_used_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalUsedTokensMin),
+  "personal_actual_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalActualTokensMin).default(getAnalysisAutonomousBudget200ResponsePersonalActualTokensDefault).describe('本人网关真实计量任务累计消耗 Token 总数'),
+  "personal_legacy_estimated_tokens": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalLegacyEstimatedTokensMin).default(getAnalysisAutonomousBudget200ResponsePersonalLegacyEstimatedTokensDefault).describe('本人存量历史估算任务累计估算 Token 总数'),
+  "personal_actual_cost_cny": zod.string().default(getAnalysisAutonomousBudget200ResponsePersonalActualCostCnyDefault).describe('本人网关真实计量任务累计人民币费用（CNY）'),
   "personal_estimated_cost_micro_usd": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalEstimatedCostMicroUsdMin),
   "personal_running_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalRunningTasksMin),
   "personal_completed_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponsePersonalCompletedTasksMin),
-  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousBudget200ResponseTokensIsEstimatedDefault).describe('汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费）')
+  "actual_metered_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseActualMeteredTasksMin).default(getAnalysisAutonomousBudget200ResponseActualMeteredTasksDefault).describe('采用网关真实计量的任务数'),
+  "legacy_estimated_tasks": zod.int().min(getAnalysisAutonomousBudget200ResponseLegacyEstimatedTasksMin).default(getAnalysisAutonomousBudget200ResponseLegacyEstimatedTasksDefault).describe('仅含历史估算步骤的存量任务数'),
+  "tokens_is_estimated": zod.boolean().default(getAnalysisAutonomousBudget200ResponseTokensIsEstimatedDefault).describe('汇总是否仅含历史估算消费（False 表示已包含真实网关计量或无历史估算任务）')
 }).describe('AI 自主探索与主动洞察预算看板汇总响应（Q54）。')
 
 export const GetAnalysisAutonomousBudgetDefaultResponse = zod.object({

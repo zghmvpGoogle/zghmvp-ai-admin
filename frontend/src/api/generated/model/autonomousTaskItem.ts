@@ -30,15 +30,17 @@ export interface AutonomousTaskItem {
   /** @minimum 1000 */
   token_budget: number;
   /**
-     * 任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）
+     * 任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）
      * @minimum 0
      */
   used_tokens: number;
   /** @minimum 0 */
   remaining_tokens: number;
+  /** 任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空 */
+  actual_cost_cny?: string | null;
   /** @minimum 0 */
   estimated_cost_micro_usd: number;
-  /** used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费） */
+  /** 任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量） */
   tokens_is_estimated?: boolean;
   /** 当前任务工作副本中的节点是否已真实执行验证（False 表示仅完成配置规划、尚未执行计算） */
   nodes_executed?: boolean;

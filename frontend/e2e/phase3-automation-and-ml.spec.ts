@@ -346,6 +346,10 @@ test('第三阶段自动化与高级分析全链路 · ML/异常算子与缓存�
     await stepBtn.click()
     await expect(autoDialog.getByTestId('autonomous-step-model-1')).toContainText('mock-chat', { timeout: 15000 })
     await expect(autoDialog.getByTestId('autonomous-step-rationale-1')).toBeVisible({ timeout: 15000 })
+    await expect(autoDialog.getByTestId('budget-tokens-actual-badge')).toContainText('网关真实计量', { timeout: 10000 })
+    await expect(autoDialog.getByTestId('autonomous-step-tokens-1')).toContainText('实际消耗 48 Token', {
+      timeout: 10000,
+    })
     await expect(autoDialog.getByText(/客观事实|统计发现|待验假设|行动建议|方法局限/).first()).toBeVisible({
       timeout: 15000,
     })

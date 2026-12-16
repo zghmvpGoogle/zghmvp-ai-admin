@@ -201,11 +201,17 @@ class AutonomousStepItem(_StrictAutonomousSchema):
     evidence_json: dict[str, Any]
     tokens_used: int = Field(
         ge=0,
-        description="步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）",
+        description="步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）",
+    )
+    input_tokens: int = Field(default=0, ge=0, description="网关实测输入 Token 数（历史估算步骤为 0）")
+    output_tokens: int = Field(default=0, ge=0, description="网关实测输出 Token 数（历史估算步骤为 0）")
+    actual_cost_cny: str | None = Field(
+        default=None,
+        description="按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空",
     )
     tokens_is_estimated: bool = Field(
-        default=True,
-        description="tokens_used 是否为确定性估算值（True 表示非真实模型实际消费）",
+        default=False,
+        description="tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量）",
     )
     nodes_executed: bool = Field(
         default=False,
@@ -237,13 +243,17 @@ class AutonomousTaskItem(_StrictAutonomousSchema):
     token_budget: int = Field(ge=1000)
     used_tokens: int = Field(
         ge=0,
-        description="任务累计预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）",
+        description="任务累计消耗令牌总数（tokens_is_estimated=False 时为网关真实计量累计值）",
     )
     remaining_tokens: int = Field(ge=0)
+    actual_cost_cny: str | None = Field(
+        default=None,
+        description="任务累计真实人民币费用（CNY，6 位小数，撤销不退还）；纯历史估算任务为空",
+    )
     estimated_cost_micro_usd: int = Field(ge=0)
     tokens_is_estimated: bool = Field(
-        default=True,
-        description="used_tokens 与 estimated_cost_micro_usd 是否为确定性估算值（非真实模型账单消费）",
+        default=False,
+        description="任务是否仅包含历史估算消费（False 表示已接入网关真实 Token 与定价计量）",
     )
     nodes_executed: bool = Field(
         default=False,
@@ -297,15 +307,27 @@ class AutonomousBudgetSummaryResponse(_StrictAutonomousSchema):
     failed_tasks: int = Field(ge=0)
     total_used_steps: int = Field(ge=0)
     total_used_tokens: int = Field(ge=0)
+    total_actual_tokens: int = Field(default=0, ge=0, description="网关真实计量任务累计消耗 Token 总数")
+    total_legacy_estimated_tokens: int = Field(default=0, ge=0, description="存量历史估算任务累计估算 Token 总数")
+    total_actual_cost_cny: str = Field(default="0.000000", description="网关真实计量任务累计人民币费用（CNY）")
     total_estimated_cost_micro_usd: int = Field(ge=0)
     personal_used_steps: int = Field(ge=0)
     personal_used_tokens: int = Field(ge=0)
+    personal_actual_tokens: int = Field(default=0, ge=0, description="本人网关真实计量任务累计消耗 Token 总数")
+    personal_legacy_estimated_tokens: int = Field(
+        default=0,
+        ge=0,
+        description="本人存量历史估算任务累计估算 Token 总数",
+    )
+    personal_actual_cost_cny: str = Field(default="0.000000", description="本人网关真实计量任务累计人民币费用（CNY）")
     personal_estimated_cost_micro_usd: int = Field(ge=0)
     personal_running_tasks: int = Field(ge=0)
     personal_completed_tasks: int = Field(ge=0)
+    actual_metered_tasks: int = Field(default=0, ge=0, description="采用网关真实计量的任务数")
+    legacy_estimated_tasks: int = Field(default=0, ge=0, description="仅含历史估算步骤的存量任务数")
     tokens_is_estimated: bool = Field(
-        default=True,
-        description="汇总中的已用 Token 与成本是否为确定性估算值（非真实模型实际消费）",
+        default=False,
+        description="汇总是否仅含历史估算消费（False 表示已包含真实网关计量或无历史估算任务）",
     )
 
 

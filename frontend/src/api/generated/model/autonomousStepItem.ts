@@ -24,11 +24,23 @@ export interface AutonomousStepItem {
   plan_after_json: AutonomousStepItemPlanAfterJson;
   evidence_json: AutonomousStepItemEvidenceJson;
   /**
-     * 步骤预算令牌数（当 tokens_is_estimated=True 时为确定性估算值，非真实账单消费）
+     * 步骤实际消耗或历史估算令牌数（tokens_is_estimated=False 时为网关实测 input+output）
      * @minimum 0
      */
   tokens_used: number;
-  /** tokens_used 是否为确定性估算值（True 表示非真实模型实际消费） */
+  /**
+     * 网关实测输入 Token 数（历史估算步骤为 0）
+     * @minimum 0
+     */
+  input_tokens?: number;
+  /**
+     * 网关实测输出 Token 数（历史估算步骤为 0）
+     * @minimum 0
+     */
+  output_tokens?: number;
+  /** 按模型单价核算的真实人民币费用（CNY，6 位小数）；历史估算步骤为空 */
+  actual_cost_cny?: string | null;
+  /** tokens_used 是否为历史估算值（False 表示来自核准模型网关真实计量） */
   tokens_is_estimated?: boolean;
   /** 该步骤涉及或新增的工作副本节点是否已真实执行计算（False 表示仅配置尚未执行） */
   nodes_executed?: boolean;
