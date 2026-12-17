@@ -565,14 +565,14 @@ def test_out_of_core_join_unique_key_collision_rename_union_and_errors(tmp_path:
 
 
 def test_out_of_core_spills_under_tight_memory_limit_matches_fraction_truth_and_cleans_up(tmp_path: Path) -> None:
-    """超过单次内存窗口的大规模数据在受限 64MiB 下触发真实外存溢盘，结果与 Fraction 真值一致且退出后零残留。"""
+    """受限 96MiB 工作内存（DuckDB 内部预算 57MiB）下触发真实外存溢盘，结果与 Fraction 真值一致且退出零残留。"""
     # 1,000,000 原始报价行 -> 500,000 唯一采集编号（每个编号 2 批，batch_seq=2 胜出）
     # 构造确定性整数价格以便用 Python Fraction 闭式精确计算真值：
     # 对唯一键 cid in [0, 500_000):
     #   brand = f"B{cid % 10}"
     #   store_id = f"S{cid % 100}"  (注意 store_id % 10 == brand index，每品牌恰好 10 家门店)
     #   batch_seq=1 价格为 9999.0（被去重淘汰），batch_seq=2 价格为 float((cid % 50) + 1)
-    #   附加 64 字节 payload 使内存足迹远超 64MiB，强制触发外存溢盘！
+    #   附加 64 字节 payload 使内存足迹远超 96MiB 工作内存与 DuckDB 57MiB 内部预算，强制触发外存溢盘！
     ds_id = uuid4()
     ws_root: Path | None = None
     peak_spill_bytes = 0

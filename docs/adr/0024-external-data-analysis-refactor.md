@@ -1,6 +1,6 @@
 # 外部数据分析平台定向重构与第一阶段开工决策
 
-已签定（2026-12-15）。负责人已确认[外部数据分析平台重构计划](../architecture/外部数据分析重构/README.md)全部内容（汇总[六轮复审 58 项决定](../reviews/2026-12-15-产品初衷与全项目架构复审.md) Q1–Q58）。**实施与验收状态**：第一阶段（PR `#318`–`#332`，基线 `d21684d3`，`#307` 已关闭）、第二阶段（PR `#342`–`#346`，基线 `25112459`，`#333` 已关闭）、第三阶段（PR `#354`–`#359`，基线 `4ce7ef79`，`#334` 已关闭）与第四阶段（PR `#367`–`#370`，基线 `e52a0d14`，`#335` 已关闭）**全部四个阶段均已通过 GPT-6.3-Astra（medium）终审验收并闭环**。
+已签定（2026-12-15）。负责人已确认[外部数据分析平台重构计划](../architecture/外部数据分析重构/README.md)全部内容（汇总[六轮复审 58 项决定](../reviews/2026-12-15-产品初衷与全项目架构复审.md) Q1–Q58）。**实施与验收状态**：第一阶段（PR `#318`–`#332`，基线 `d21684d3`，`#307` 已关闭）、第二阶段（PR `#342`–`#346`，基线 `25112459`，`#333` 已关闭）、第三阶段（PR `#354`–`#359`，基线 `4ce7ef79`，`#334` 已关闭）与第四阶段（PR `#367`–`#370`，基线 `e52a0d14`，`#335` 已关闭）**全部四个阶段均已通过 GPT-6.3-Astra（medium）终审验收并闭环**；随后基于全项目复审整改总规格（`#375`，子工单 `#376`–`#390`）补齐 AI 核心自主协作、千万行真实执行链路外存计算与三场景全栈端到端验收，并输出[58 项决定终审验收报告](../reviews/2026-12-17-全项目复审后续整改58项决定终审验收报告.md)。
 
 > **过渡期底线**：在相应替代契约落地并通过行为测试与安全网验收前，[ADR 0003](0003-permission-evaluated-per-department-domain.md)、ADR 0004、[ADR 0006](0006-v1-maintenance-window-upgrades.md)、ADR 0008、ADR 0010、ADR 0011、[ADR 0012](0012-backend-domain-modules-and-dev-phase-rules.md)、ADR 0015 与 [ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md) 至 [ADR 0023](0023-analysis-canvas-hub-and-studio-ux.md) 中现行的安全、权限、小样本保护、零落盘、模型外发、导出及服务账号禁区约束**继续全部生效**。严禁仅删除旧限制而不落替代保护。
 
@@ -84,8 +84,8 @@
 | 关联决策 | 保留项 | 本决策新增/替代方向 | 适用阶段 | 当前状态 |
 | --- | --- | --- | --- | --- |
 | [ADR 0003](0003-permission-evaluated-per-department-domain.md)、ADR 0015、[ADR 0020](0020-remove-v2-assessments.md) | 内部数据逐域判定、服务账号 `analysis:`/`data_source:` 禁区、考核移除、员工与部门可读 | 外部业务数据可独立五级授权，取消强制部门/工号映射，Q56 支持按需可选经办匹配 | 第一阶段 | 第一阶段已验收签定（`d21684d3`） |
-| [ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md)、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md) | 端口图、隔离执行、代码签章、小样本与防推断保护目标 | 取消强制涉人二分，按来源与授权范围细化组合与操作；多对多/窗口/排名/缓存/调度按批次调整 | 第一至三阶段 | 第一至三阶段已验收闭环（`4ce7ef79`） |
-| [ADR 0022](0022-runtime-excel-input.md) | 自由本地表格、隔离无网解析与临时零落盘路径 | 新增显式保存为可复用数据集、批次版本与授权跨来源组合 | 第一阶段 | 第一阶段已验收签定（`d21684d3`） |
-| ADR 0008、0010、0011、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md) | 核准网关、一次性写入确认、最小外发与审计 | 字段绑定提案、模型访问四档（默认汇总、主备重验）与三类协作模式（自主进三期） | 第一、三阶段 | 第一、三阶段已验收闭环（`4ce7ef79`） |
-| ADR 0004、[ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md)、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md)、[ADR 0023](0023-analysis-canvas-hub-and-studio-ux.md) | 后端生成导出、下载复核、画布主入口与专注编辑器 | 先开放可复核 Excel/CSV 表格导出与项目/独立双入口；报告/回滚/外链归二至四阶段 | 第一至四阶段 | 第一至三阶段已验收；四期开工中 |
+| [ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md)、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md) | 端口图、隔离执行、代码签章、小样本与防推断保护目标 | 取消强制涉人二分，按来源与授权范围细化组合与操作；多对多/窗口/排名/缓存/调度按批次调整 | 第一至三阶段 | 第一至三阶段已验收闭环（`4ce7ef79`），`#386`–`#388` 已闭环千万行外存执行链路 |
+| [ADR 0022](0022-runtime-excel-input.md) | 自由本地表格、隔离无网解析与临时零落盘路径 | 新增显式保存为可复用数据集、批次版本与授权跨来源组合 | 第一阶段 | 第一阶段已验收签定（`d21684d3`），`#389` 已完成三场景回归 |
+| ADR 0008、0010、0011、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md) | 核准网关、一次性写入确认、最小外发与审计 | 字段绑定提案、模型访问四档（默认汇总、主备重验）与三类协作模式（自主进三期） | 第一、三阶段 | 第一、三阶段已验收闭环（`4ce7ef79`），`#376`–`#385` 已闭环真实模型自主协作与四档追溯 |
+| ADR 0004、[ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md)、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md)、[ADR 0023](0023-analysis-canvas-hub-and-studio-ux.md) | 后端生成导出、下载复核、画布主入口与专注编辑器 | 先开放可复核 Excel/CSV 表格导出与项目/独立双入口；报告/回滚/外链归二至四阶段 | 第一至四阶段 | 第一至四阶段均已验收闭环（`e52a0d14`），`#375` 后续整改已完成 58 项决定终审 |
 | [ADR 0006](0006-v1-maintenance-window-upgrades.md)、[ADR 0012](0012-backend-domain-modules-and-dev-phase-rules.md) 与工程规则 | 维护窗口、租户续跑、一步到位、Fail-Fast、契约闭环、安全网测试、高风险独立审核 | agy Neon XHigh 统一承担开发、测试、提交与合并，高风险经 Claude Opus 5.5（high）独立审核，阶段终审交 GPT-6.3-Astra（medium） | 全阶段 | 规则已生效 |
