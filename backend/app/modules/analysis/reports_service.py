@@ -74,6 +74,10 @@ from app.modules.analysis.validation import (
     require_permission,
     stored_plan,
 )
+from app.modules.analysis.versions_service import (
+    extract_rule_versions_from_definition,
+    parse_rule_versions_map,
+)
 from app.modules.files import service as files_service
 
 _DENIED_BLOCK_MESSAGE = "当前账号无权查看该报告块引用的数据或结果未完成涉人保护"
@@ -834,9 +838,10 @@ async def _collect_business_rule_versions(
     canvas_versions_map: Mapping[UUID, int],
     plans: list[Plan],
 ) -> dict[str, Any]:
-    """收集关联画布历史版本及节点中引用的业务标准化规则集版本快照（用于冻结复核依据）。"""
-    canvas_rule_versions: dict[str, dict[str, int]] = {}
-    referenced_rule_set_ids: dict[UUID, int | None] = {}
+    """收集关联画布历史版本及节点（含子流程步骤）引用的全部业务标准化规则集版本快照（用于冻结复核依据）。"""
+    canvas_rule_versions: dict[str, dict[str, list[int]]] = {}
+    referenced_versions: dict[UUID, set[int]] = {}
+    unlocked_rule_ids: set[UUID] = set()
 
     if canvas_versions_map:
         for cid, cver in canvas_versions_map.items():
@@ -847,43 +852,56 @@ async def _collect_business_rule_versions(
                 )
             )
             if cv_row is not None and cv_row.rule_versions:
-                canvas_rule_versions[str(cid)] = {str(k): int(v) for k, v in cv_row.rule_versions.items()}
-                for raw_rs_id, ver_no in cv_row.rule_versions.items():
-                    try:
-                        referenced_rule_set_ids[UUID(str(raw_rs_id))] = int(ver_no)
-                    except ValueError:
-                        continue
+                parsed = parse_rule_versions_map(cv_row.rule_versions, field_name="canvas_version.rule_versions")
+                if parsed:
+                    canvas_rule_versions[str(cid)] = parsed
+                    for raw_rs_id, ver_list in parsed.items():
+                        referenced_versions.setdefault(UUID(raw_rs_id), set()).update(ver_list)
 
-    # 兼容后续阶段节点配置中的 rule_set_id / rule_version 引用
+    # 递归提取所有运行计划（含子流程嵌套步骤）中的 standardize 规则版本引用
     for plan in plans:
+        extracted = extract_rule_versions_from_definition(plan.model_dump(mode="json"))
+        for raw_rs_id, ver_list in extracted.items():
+            try:
+                rs_uuid = UUID(raw_rs_id)
+            except ValueError:
+                continue
+            referenced_versions.setdefault(rs_uuid, set()).update(ver_list)
         for node in plan.nodes:
             cfg = node.model_dump(mode="json").get("config")
-            if isinstance(cfg, Mapping) and cfg.get("rule_set_id"):
+            if isinstance(cfg, Mapping) and cfg.get("rule_set_id") and cfg.get("rule_version") is None:
                 try:
-                    rs_id = UUID(str(cfg["rule_set_id"]))
+                    unlocked_rule_ids.add(UUID(str(cfg["rule_set_id"])))
                 except ValueError:
                     continue
-                raw_ver = cfg.get("rule_version")
-                referenced_rule_set_ids.setdefault(rs_id, int(raw_ver) if isinstance(raw_ver, int) else None)
 
+    all_rule_ids = sorted(set(referenced_versions) | unlocked_rule_ids, key=str)
     business_rule_sets: dict[str, dict[str, Any]] = {}
-    for rs_id, pinned_ver in sorted(referenced_rule_set_ids.items(), key=lambda item: str(item[0])):
+    for rs_id in all_rule_ids:
         rs = await db.get(AnalysisRuleSet, rs_id)
         if rs is None:
             continue
-        target_ver = pinned_ver if pinned_ver is not None else rs.latest_version
-        rv = await db.scalar(
-            sa.select(AnalysisRuleVersion).where(
-                AnalysisRuleVersion.rule_set_id == rs.id,
-                AnalysisRuleVersion.version_no == target_ver,
+        pinned_vers = sorted(referenced_versions.get(rs_id, ()))
+        if not pinned_vers:
+            pinned_vers = [rs.latest_version]
+        rv_rows = (
+            await db.scalars(
+                sa.select(AnalysisRuleVersion).where(
+                    AnalysisRuleVersion.rule_set_id == rs.id,
+                    AnalysisRuleVersion.version_no.in_(pinned_vers),
+                )
             )
-        )
+        ).all()
+        sha_by_ver = {int(row.version_no): row.rules_sha256 for row in rv_rows}
+        primary_ver = pinned_vers[-1]
         business_rule_sets[str(rs.id)] = {
             "rule_set_id": str(rs.id),
             "name": rs.name,
             "rule_kind": rs.rule_kind,
-            "version_no": target_ver,
-            "rules_sha256": rv.rules_sha256 if rv is not None else None,
+            "version_no": primary_ver,
+            "versions": pinned_vers,
+            "rules_sha256": sha_by_ver.get(primary_ver),
+            "version_hashes": {str(v): sha_by_ver.get(v) for v in pinned_vers},
         }
 
     return {

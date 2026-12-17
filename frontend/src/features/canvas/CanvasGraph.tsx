@@ -307,6 +307,7 @@ function buildNodeDetailedMeta(
 interface Props {
   diff?: ReturnType<typeof import('./proposal').difference>
   density?: CanvasDensity
+  onZoomChange?: (zoom: number) => void
   fitRequest: number
   revealRequest?: { id: string }
   draft: Draft
@@ -1080,7 +1081,8 @@ const Flow = lazy(async () => {
     onToggleSnap,
     showMiniMap,
     onToggleMiniMap,
-  }: Pick<Props, 'fitRequest' | 'revealRequest'> & {
+    onZoomChange,
+  }: Pick<Props, 'fitRequest' | 'revealRequest' | 'onZoomChange'> & {
     snapToGrid: boolean
     onToggleSnap: () => void
     showMiniMap: boolean
@@ -1139,6 +1141,12 @@ const Flow = lazy(async () => {
         cancelAnimationFrame(frame)
       }
     }, [fitView, getNodesBounds, revealRequest, viewportStore])
+
+    useEffect(() => {
+      if (typeof zoom === 'number' && Number.isFinite(zoom) && zoom > 0) {
+        onZoomChange?.(zoom)
+      }
+    }, [onZoomChange, zoom])
 
     const zoomPercent = Math.round((typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 1) * 100)
 
@@ -1199,6 +1207,7 @@ const Flow = lazy(async () => {
   function Graph({
     diff,
     density = 'standard',
+    onZoomChange,
     specs,
     draft,
     fitRequest,
@@ -2145,6 +2154,7 @@ const Flow = lazy(async () => {
           <Navigation
             fitRequest={fitRequest}
             revealRequest={revealRequest}
+            onZoomChange={onZoomChange}
             snapToGrid={snapToGrid}
             showMiniMap={showMiniMap}
             onToggleMiniMap={() => {

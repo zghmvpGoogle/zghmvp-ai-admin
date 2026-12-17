@@ -44,7 +44,7 @@ const sampleLineage: DatasetLineageAndImpact = {
   source_node_id: 'agg_region',
   source_port: 'output',
   plan_sha256: 'c'.repeat(64),
-  rule_versions: { 'rule-std-01': 3 },
+  rule_versions: { 'rule-std-01': [1, 3] },
   upstream_sources: [
     {
       dataset_id: UPSTREAM_FILE_ID,
@@ -147,7 +147,7 @@ describe('LineageDrawer（数据集血缘、影响面与派生快照刷新）', 
     expect(upstreamList).toHaveTextContent('门店月报文件集')
     expect(upstreamList).toHaveTextContent('持久文件集')
     expect(screen.getByText(/华东季度汇总画布/)).toBeVisible()
-    expect(screen.getByText(/规则集 rule-std · v3/)).toBeVisible()
+    expect(screen.getByText(/规则集 rule-std · v1 \/ v3/)).toBeVisible()
 
     // 点击打开来源画布
     const summarySection = screen.getByRole('region', { name: '数据集血缘摘要' })

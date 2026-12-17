@@ -301,10 +301,13 @@ export function parseSnapshotEvidence(evidence: Record<string, unknown> | undefi
   if (isRecord(ruleVersions) && isRecord(ruleVersions.business_rule_sets)) {
     for (const [key, item] of Object.entries(ruleVersions.business_rule_sets)) {
       if (!isRecord(item)) continue
+      const rawVersions = Array.isArray(item.versions)
+        ? item.versions.filter((v): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 1)
+        : []
       ruleSets.push({
         ruleSetId: readStr(item, 'rule_set_id') || key,
         name: readStr(item, 'name') || key.slice(0, 8),
-        versionNo: readStr(item, 'version_no') || '1',
+        versionNo: rawVersions.length > 0 ? rawVersions.join(' / ') : readStr(item, 'version_no') || '1',
       })
     }
   }

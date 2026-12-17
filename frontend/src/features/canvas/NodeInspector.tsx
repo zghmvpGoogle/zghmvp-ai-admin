@@ -16,7 +16,16 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { createElement, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  createElement,
+  type CSSProperties,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import type { CanvasItem, CanvasRunRecord, DatasetItem, Parameter, RuleSetItem } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
@@ -84,6 +93,7 @@ export interface NodeInspectorProps {
   activeTab?: InspectorTab
   onTabChange?: (tab: InspectorTab) => void
   hidden?: boolean
+  panelWidth?: number
   aiPanel?: ReactNode
   commentsPanel?: ReactNode
   unresolvedCommentCount?: number
@@ -750,6 +760,7 @@ export function NodeInspector({
   activeTab,
   onTabChange,
   hidden = false,
+  panelWidth,
   aiPanel,
   commentsPanel,
   unresolvedCommentCount = 0,
@@ -784,7 +795,8 @@ export function NodeInspector({
       id="canvas-inspector"
       aria-label="节点属性面板"
       hidden={hidden}
-      className={`${hidden ? 'hidden' : 'flex'} max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[1024px]:max-h-none @min-[1024px]:w-[340px] @min-[1024px]:border-s @min-[1024px]:border-t-0`}
+      style={panelWidth != null ? ({ '--canvas-right-width': `${String(panelWidth)}px` } as CSSProperties) : undefined}
+      className={`${hidden ? 'hidden' : 'flex'} max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[1024px]:max-h-none @min-[1024px]:w-(--canvas-right-width,340px) @min-[1024px]:border-s @min-[1024px]:border-t-0`}
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-separator px-2.5">
         <Tabs

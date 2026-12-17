@@ -99,6 +99,7 @@ from app.modules.analysis.versions_service import (
     compute_canonical_plan_sha256,
     extract_dataset_ids_from_definition,
     extract_rule_versions_from_definition,
+    parse_rule_versions_map,
 )
 from app.modules.files import service as files_service
 
@@ -152,7 +153,7 @@ class _PreparedDerivation:
     extra_ops_by_source: dict[UUID, tuple[str, ...]]
     evaluated_sources: list[export_service._EvaluatedSource]
     evaluated_by_id: dict[UUID, export_service._EvaluatedSource]
-    rule_versions: dict[str, int]
+    rule_versions: dict[str, list[int]]
     plan_sha256: str
     org_match_scope: dict[str, Any]
     columns: dict[str, dto.Classification]
@@ -989,7 +990,7 @@ async def get_lineage_and_impact(
     source_node_id: str | None = None
     source_port: str | None = None
     plan_sha256: str | None = None
-    rule_versions: dict[str, int] = {}
+    rule_versions: dict[str, list[int]] = {}
     upstream_sources: list[p2.LineageUpstreamSourceItem] = []
 
     if is_derived:
@@ -1008,11 +1009,10 @@ async def get_lineage_and_impact(
             lineage = latest_snap.lineage_json if isinstance(latest_snap.lineage_json, Mapping) else {}
             raw_sha = lineage.get("plan_sha256")
             plan_sha256 = str(raw_sha) if isinstance(raw_sha, str) else None
-            raw_rv = lineage.get("rule_versions")
-            if isinstance(raw_rv, Mapping):
-                rule_versions = {
-                    str(k): int(v) for k, v in raw_rv.items() if isinstance(v, int) and not isinstance(v, bool)
-                }
+            if "rule_versions" in lineage:
+                rule_versions = parse_rule_versions_map(
+                    lineage["rule_versions"], field_name="derived_snapshot.lineage_json.rule_versions"
+                )
             if (
                 source_canvas_id is not None
                 and (src_canvas := await db.get(AnalysisCanvas, source_canvas_id)) is not None

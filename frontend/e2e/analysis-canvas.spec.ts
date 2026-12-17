@@ -1414,6 +1414,117 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await expect(panel.locator('tbody')).not.toContainText('部门_51')
     await shot('分页回退验证')
 
+    // 7. BL-016 & BL-023：全屏专注模式、左右侧栏拖拽调宽、缩放自动密度（保留手动优先）与多视口/亮暗模式零溢出
+    await page.setViewportSize({ width: 1440, height: 900 })
+    const canvasRoot = page.getByTestId('canvas-page-root')
+    const fullscreenToggle = page.getByTestId('canvas-fullscreen-toggle')
+    await expect(canvasRoot).toHaveAttribute('data-canvas-fullscreen', 'false')
+
+    await fullscreenToggle.click()
+    await expect(canvasRoot).toHaveAttribute('data-canvas-fullscreen', 'true')
+    await expect(fullscreenToggle).toHaveAttribute('aria-pressed', 'true')
+    const fsBox = await canvasRoot.boundingBox()
+    expect(fsBox?.width).toBeGreaterThanOrEqual(1430)
+    expect(fsBox?.height).toBeGreaterThanOrEqual(890)
+    // 验证全屏覆盖时背景导航被 inert 隔离、Tab 焦点不会落到壳层导航
+    const shellInertCheck = await page.evaluate(() => {
+      const topHeader = document.querySelector('header')
+      return topHeader instanceof HTMLElement ? topHeader.inert : false
+    })
+    expect(shellInertCheck).toBe(true)
+    await shot('全屏专注模式')
+
+    await page.keyboard.press('Escape')
+    await expect(canvasRoot).toHaveAttribute('data-canvas-fullscreen', 'false')
+
+    // 左右侧栏真实鼠标指针拖拽调宽 + 1024px 中等宽屏保留可操作中央画布 + 刷新持久化校验
+    const leftAside = page.locator('#canvas-library')
+    const leftHandle = page.getByTestId('canvas-left-resize-handle')
+    await expect(leftHandle).toBeVisible()
+    const leftBefore = Math.round((await leftAside.boundingBox())?.width ?? 0)
+    const leftHandleBox = await leftHandle.boundingBox()
+    if (!leftHandleBox) throw new Error('左侧侧栏拖拽手柄未渲染有效边界')
+    await page.mouse.move(leftHandleBox.x + leftHandleBox.width / 2, leftHandleBox.y + 120)
+    await page.mouse.down()
+    await page.mouse.move(leftHandleBox.x + leftHandleBox.width / 2 + 54, leftHandleBox.y + 120, { steps: 6 })
+    await page.mouse.up()
+    await expect
+      .poll(async () => Math.round((await leftAside.boundingBox())?.width ?? 0))
+      .toBeGreaterThanOrEqual(leftBefore + 48)
+    const leftAfterDrag = Math.round((await leftAside.boundingBox())?.width ?? 0)
+
+    const rightAside = page.locator('#canvas-inspector')
+    if (await rightAside.isHidden()) {
+      await page.getByRole('button', { name: '展开属性面板' }).click()
+    }
+    const rightHandle = page.getByTestId('canvas-right-resize-handle')
+    await expect(rightHandle).toBeVisible()
+    const rightBefore = Math.round((await rightAside.boundingBox())?.width ?? 0)
+    const rightHandleBox = await rightHandle.boundingBox()
+    if (!rightHandleBox) throw new Error('右侧侧栏拖拽手柄未渲染有效边界')
+    await page.mouse.move(rightHandleBox.x + rightHandleBox.width / 2, rightHandleBox.y + 120)
+    await page.mouse.down()
+    await page.mouse.move(rightHandleBox.x + rightHandleBox.width / 2 - 64, rightHandleBox.y + 120, { steps: 6 })
+    await page.mouse.up()
+    await expect
+      .poll(async () => Math.round((await rightAside.boundingBox())?.width ?? 0))
+      .toBeGreaterThanOrEqual(rightBefore + 56)
+    const rightAfterDrag = Math.round((await rightAside.boundingBox())?.width ?? 0)
+
+    // 验证 localStorage 仅存纯数值偏好且重载后恢复
+    const persisted = await page.evaluate(() => window.localStorage.getItem('zghmvp:ui:canvas-panel-widths:v1'))
+    if (!persisted) throw new Error('侧栏宽度偏好未持久化至 localStorage')
+    const parsedWidths = JSON.parse(persisted) as { left: number; right: number }
+    expect(parsedWidths.left).toBe(leftAfterDrag)
+    expect(parsedWidths.right).toBe(rightAfterDrag)
+
+    // 1024px 中等宽屏下，即使左右侧栏都展开且调宽，中央画布仍留出 >= 360px 可操作空间
+    await page.setViewportSize({ width: 1024, height: 820 })
+    const centerBox1024 = await page.locator('section[aria-label="分析计划"]').boundingBox()
+    expect(Math.round(centerBox1024?.width ?? 0)).toBeGreaterThanOrEqual(356)
+    await page.setViewportSize({ width: 1440, height: 900 })
+
+    // 缩放自动密度：缩小进入简洁，放大进入详细；手动点选简洁后继续放大仍保持简洁
+    const densitySwitcher = page.getByTestId('canvas-density-switcher')
+    const firstNodeCard = page.locator('[data-density]').first()
+    await expect(firstNodeCard).toBeVisible()
+    await densitySwitcher.getByTestId('density-auto').click()
+    await expect(densitySwitcher.getByTestId('density-auto')).toHaveAttribute('aria-pressed', 'true')
+
+    const zoomOutBtn = page.getByRole('button', { name: '缩小' })
+    const zoomInBtn = page.getByRole('button', { name: '放大' })
+    for (let i = 0; i < 6; i += 1) {
+      await zoomOutBtn.click()
+    }
+    await expect(firstNodeCard).toHaveAttribute('data-density', 'compact', { timeout: 10000 })
+
+    for (let i = 0; i < 10; i += 1) {
+      await zoomInBtn.click()
+    }
+    await expect(firstNodeCard).toHaveAttribute('data-density', 'detailed', { timeout: 10000 })
+
+    await densitySwitcher.getByTestId('density-compact').click()
+    await expect(firstNodeCard).toHaveAttribute('data-density', 'compact')
+    await zoomInBtn.click()
+    await zoomInBtn.click()
+    await expect(firstNodeCard).toHaveAttribute('data-density', 'compact')
+
+    // 暗色主题与 390px 窄视口验证：无横向溢出、窄视口自动隐藏左右拖拽手柄
+    await page.evaluate(() => {
+      document.documentElement.classList.add('dark')
+    })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(leftHandle).toBeHidden()
+    await expect(rightHandle).toBeHidden()
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    )
+    expect(mobileOverflow).toBeLessThanOrEqual(2)
+    await page.evaluate(() => {
+      document.documentElement.classList.remove('dark')
+    })
+    await page.setViewportSize({ width: 1280, height: 860 })
+
     expect(errors).toEqual([])
   } catch (error) {
     await shot('P0P1失败')

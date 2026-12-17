@@ -33,7 +33,7 @@ export interface NodeEvidence {
   formula_or_metric_summary?: string[]
   plan_digest?: string | null
   canvas_version?: number | null
-  rule_versions?: Record<string, number | null>
+  rule_versions?: Record<string, Array<number | null>>
 }
 
 export type PortResultWithEvidence = PortResult & {
@@ -310,19 +310,23 @@ export function NodeEvidencePanel({ evidence, displayedRows, compact = false }: 
             <div className="flex flex-col gap-1" data-testid="node-evidence-rule-versions">
               <span className="font-medium text-muted">标准化规则版本</span>
               <div className="flex flex-wrap gap-1.5">
-                {ruleEntries.map(([ruleId, ver]) => (
-                  <Chip
-                    key={ruleId}
-                    size="sm"
-                    variant="soft"
-                    color={ver == null ? 'warning' : 'accent'}
-                    className="font-mono text-[11px] tabular-nums"
-                  >
-                    <Chip.Label>
-                      规则 {ruleId.slice(0, 8)} · {ver == null ? '未锁定' : `v${formatNumber(ver)}`}
-                    </Chip.Label>
-                  </Chip>
-                ))}
+                {ruleEntries.map(([ruleId, vers]) => {
+                  const hasUnlocked = vers.some((v) => v == null)
+                  const versionLabel = vers.map((v) => (v == null ? '未锁定' : `v${formatNumber(v)}`)).join(' / ')
+                  return (
+                    <Chip
+                      key={ruleId}
+                      size="sm"
+                      variant="soft"
+                      color={hasUnlocked ? 'warning' : 'accent'}
+                      className="font-mono text-[11px] tabular-nums"
+                    >
+                      <Chip.Label>
+                        规则 {ruleId.slice(0, 8)} · {versionLabel}
+                      </Chip.Label>
+                    </Chip>
+                  )
+                })}
               </div>
             </div>
           )}

@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -2153,29 +2153,53 @@ async def _run(
                 source_full_counts[key] = source.frame.height
             # 全表映射核验、授权和逐域裁剪完成后再截取，样例仍经过隔离执行和逐节点审计。
             views[key] = replace(source, frame=source.frame.head(min(sample_size, limits.max_rows)))
-        executed_rule_versions: dict[UUID, int] = {}
         cache_rule_versions: dict[UUID, int] = {}
+        fallback_rule_versions: dict[UUID, int] = {}
         rule_ids: set[UUID] = set()
+
+        def _collect_subflow_rule_ids(steps: Sequence[object], depth: int = 0) -> None:
+            if depth > 16:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "子流程嵌套层级超过上限（最多 16 层）",
+                    detail={"reason": "subflow_max_depth_exceeded"},
+                )
+            for sub_node in steps:
+                if not isinstance(sub_node, Mapping):
+                    continue
+                sub_type = sub_node.get("type")
+                sub_cfg = sub_node.get("config")
+                if not isinstance(sub_cfg, Mapping):
+                    continue
+                if sub_type == "standardize":
+                    raw_rid = sub_cfg.get("rule_set_id")
+                    if raw_rid is None:
+                        continue
+                    if not isinstance(raw_rid, str) or not raw_rid.strip():
+                        raise AppError(ErrorCode.VALIDATION_FAILED, "子流程标准化步骤包含非法 rule_set_id")
+                    try:
+                        rid = UUID(raw_rid.strip())
+                    except ValueError as exc:
+                        raise AppError(ErrorCode.VALIDATION_FAILED, "子流程标准化步骤包含无效 rule_set_id") from exc
+                    rule_ids.add(rid)
+                    raw_ver = sub_cfg.get("rule_version")
+                    if raw_ver is not None:
+                        if not isinstance(raw_ver, int) or isinstance(raw_ver, bool) or raw_ver < 1:
+                            raise AppError(ErrorCode.VALIDATION_FAILED, "子流程标准化步骤包含非法 rule_version")
+                        fallback_rule_versions[rid] = max(fallback_rule_versions.get(rid, 0), int(raw_ver))
+                elif sub_type == "subflow":
+                    nested = sub_cfg.get("steps")
+                    if isinstance(nested, Sequence) and not isinstance(nested, (str, bytes)):
+                        _collect_subflow_rule_ids(nested, depth + 1)
+
         for node in graph.order:
             if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
                 rid = node.config.rule_set_id
                 rule_ids.add(rid)
                 if node.config.rule_version is not None:
-                    executed_rule_versions[rid] = int(node.config.rule_version)
+                    fallback_rule_versions[rid] = max(fallback_rule_versions.get(rid, 0), int(node.config.rule_version))
             elif isinstance(node, SubflowNode):
-                for sub_node in node.config.steps:
-                    if isinstance(sub_node, dict) and sub_node.get("type") == "standardize":
-                        sub_cfg = sub_node.get("config")
-                        raw_rid = sub_cfg.get("rule_set_id") if isinstance(sub_cfg, dict) else None
-                        if isinstance(raw_rid, str) and raw_rid:
-                            try:
-                                rid = UUID(raw_rid)
-                            except ValueError:
-                                continue
-                            rule_ids.add(rid)
-                            raw_ver = sub_cfg.get("rule_version") if isinstance(sub_cfg, dict) else None
-                            if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
-                                executed_rule_versions[rid] = int(raw_ver)
+                _collect_subflow_rule_ids(node.config.steps)
         if rule_ids:
             rule_rows = (
                 await db.execute(
@@ -2188,8 +2212,8 @@ async def _run(
             for rid in rule_ids:
                 if rid in db_rule_vers:
                     cache_rule_versions[rid] = db_rule_vers[rid]
-                elif rid in executed_rule_versions:
-                    cache_rule_versions[rid] = executed_rule_versions[rid]
+                elif rid in fallback_rule_versions:
+                    cache_rule_versions[rid] = fallback_rule_versions[rid]
 
         plan_digest = compute_plan_digest(plan)
         execution_mode: dto.ExecutionMode = "schema_only" if schema_only else "sample_preview" if candidate else "full"
@@ -2201,7 +2225,7 @@ async def _run(
             source_full_counts=source_full_counts,
             canvas_version=request.version if not candidate else None,
             plan_digest=plan_digest,
-            rule_versions=executed_rule_versions,
+            rule_versions={},
         )
         binding = None
         execution = None
@@ -2469,7 +2493,7 @@ async def _run(
                     run_id=request.run_id,
                     canvas_version=request.version,
                     source_refs=source_refs,
-                    live_rule_versions=executed_rule_versions,
+                    live_rule_versions={},
                 )
             if tracker.stream:
                 tracker.stream.prepare(result, tracker.status, candidate, limits.output_bytes)

@@ -75,8 +75,8 @@ function makeSampleEvidence(overrides: Partial<CalculationEvidenceRef> = {}): Ca
       },
     ],
     rule_versions: {
-      [RULE_LOCKED_ID]: 2,
-      [RULE_UNLOCKED_ID]: null,
+      [RULE_LOCKED_ID]: [1, 2],
+      [RULE_UNLOCKED_ID]: [null],
     },
     caliber_summary: ['[flt_1] 筛选条件：region = 华东区', '[agg_1] 聚合口径：avg_price = avg(price)'],
     numerator: '价格总和',
@@ -358,13 +358,13 @@ describe('EpistemicFindingCard 与 NodeEvidencePanel 扩展', () => {
           output_row_count: 2,
           canvas_version: 3,
           plan_digest: DIGEST_A,
-          rule_versions: { [RULE_LOCKED_ID]: 1, [RULE_UNLOCKED_ID]: null },
+          rule_versions: { [RULE_LOCKED_ID]: [1, 2], [RULE_UNLOCKED_ID]: [null] },
         }}
       />,
     )
 
     const rulesBox = screen.getByTestId('node-evidence-rule-versions')
-    expect(rulesBox).toHaveTextContent('v1')
+    expect(rulesBox).toHaveTextContent('v1 / v2')
     expect(rulesBox).toHaveTextContent('未锁定')
     expect(screen.getByText(new RegExp(`画布 v3 · 摘要 ${DIGEST_A.slice(0, 12)}`))).toBeInTheDocument()
   })

@@ -102,6 +102,7 @@ export interface AutonomousExploreDrawerProps {
   previewTaskId?: string | null
   previewWorkingPlanJson?: unknown
   onOpenModelAccessRecords?: (opts?: { taskId?: string }) => void
+  panelWidth?: number
 }
 
 export const EPISTEMIC_CATEGORY_META: Readonly<
@@ -550,6 +551,7 @@ function AutonomousExploreContent({
   previewTaskId,
   previewWorkingPlanJson,
   onOpenModelAccessRecords,
+  panelWidth,
 }: AutonomousExploreDrawerProps) {
   const isSide = presentation === 'side'
   const queryClient = useQueryClient()
@@ -1936,9 +1938,14 @@ function AutonomousExploreContent({
         aria-modal="false"
         aria-label={canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
         data-testid="autonomous-side-workbench"
+        style={
+          panelWidth != null
+            ? ({ '--canvas-right-width': `${String(panelWidth)}px` } as React.CSSProperties)
+            : undefined
+        }
         // React Flow 约定类名，防止画布拦截侧栏键盘输入
         // eslint-disable-next-line better-tailwindcss/no-unknown-classes
-        className="nokey flex max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface xl:w-[420px] @min-[640px]:max-h-none @min-[640px]:w-[376px] @min-[640px]:border-s @min-[640px]:border-t-0"
+        className="nokey flex max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[640px]:max-h-none @min-[640px]:w-(--canvas-right-width,376px) @min-[640px]:border-s @min-[640px]:border-t-0"
       >
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-separator px-3.5 py-2.5">
           <div className="flex min-w-0 items-center gap-2">

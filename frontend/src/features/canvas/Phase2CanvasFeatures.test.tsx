@@ -467,7 +467,7 @@ describe('P2-05 画布历史版本、结构化差异、安全回滚与保存备�
       version: 3,
       name: '华东门店分析',
       note: '新增清洗规则并切换标准化 v2',
-      rule_versions: { 'rule-city': 2 },
+      rule_versions: { 'rule-city': [2] },
       plan_sha256: '3'.repeat(64),
       restored_from_version: null,
       created_by: 'emp-1',
@@ -480,7 +480,7 @@ describe('P2-05 画布历史版本、结构化差异、安全回滚与保存备�
       version: 2,
       name: '华东门店分析',
       note: '首次回滚校验版本',
-      rule_versions: { 'rule-city': 1 },
+      rule_versions: { 'rule-city': [1] },
       plan_sha256: '2'.repeat(64),
       restored_from_version: 1,
       created_by: 'emp-1',
@@ -525,7 +525,9 @@ describe('P2-05 画布历史版本、结构化差异、安全回滚与保存备�
     removed_edges: [],
     modified_edges: [],
     parameter_changes: [{ name: 'region', change_type: 'added', before_kind: null, after_kind: 'dimension' }],
-    rule_version_changes: [{ rule_set_id: 'rule-city', from_version: 1, to_version: 2, change_type: 'modified' }],
+    rule_version_changes: [
+      { rule_set_id: 'rule-city', from_versions: [1], to_versions: [1, 2], change_type: 'modified' },
+    ],
     summary: '新增 1 个节点，修改 1 个节点，规则版本变更 1 项',
   }
 

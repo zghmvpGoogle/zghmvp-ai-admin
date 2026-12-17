@@ -367,13 +367,13 @@ def test_canvas_versions_snapshot_diff_rollback_and_python_confirmation_reset(
                         snap_v2 = await versions_service.record_canvas_version_snapshot(
                             ts, canvas=cv, actor_employee_id=alice_emp, note="新增区域标准化步骤"
                         )
-                        assert snap_v2.rule_versions == {fake_rule_id: 2}
+                        assert snap_v2.rule_versions == {fake_rule_id: [2]}
                         await ts.commit()
 
                         # 3. 列表降序 + 差异对比 v1 -> v2
                         ver_list = await versions_service.list_canvas_versions(alice_ctx, ts, ps, canvas_id=canvas_id)
                         assert [v.version for v in ver_list.items] == [2, 1]
-                        assert ver_list.items[0].rule_versions == {fake_rule_id: 2}
+                        assert ver_list.items[0].rule_versions == {fake_rule_id: [2]}
                         await ts.rollback()
                         await ps.rollback()
 
@@ -386,7 +386,7 @@ def test_canvas_versions_snapshot_diff_rollback_and_python_confirmation_reset(
                         assert [p.name for p in diff_1_2.parameter_changes] == ["target_city"]
                         assert len(diff_1_2.rule_version_changes) == 1
                         assert diff_1_2.rule_version_changes[0].rule_set_id == fake_rule_id
-                        assert diff_1_2.rule_version_changes[0].to_version == 2
+                        assert diff_1_2.rule_version_changes[0].to_versions == [2]
                         await ts.rollback()
                         await ps.rollback()
 
@@ -857,7 +857,7 @@ def test_rule_sets_v1_to_v2_diff_permissions_and_private_project_impact_isolatio
                                         "edges": [],
                                         "positions": {},
                                     },
-                                    rule_versions={str(rule_set_id): 1},
+                                    rule_versions={str(rule_set_id): [1]},
                                     owner_employee_id=alice_emp,
                                     created_at=now,
                                     updated_at=now,
@@ -950,7 +950,7 @@ def test_rule_sets_v1_to_v2_diff_permissions_and_private_project_impact_isolatio
                                             "total_rows": 1,
                                             "refresh_mode": "manual",
                                             "upstream_dataset_ids": [],
-                                            "rule_versions": {str(rule_set_id): 1},
+                                            "rule_versions": {str(rule_set_id): [1]},
                                             "plan_sha256": "b" * 64,
                                         },
                                     },
@@ -971,7 +971,7 @@ def test_rule_sets_v1_to_v2_diff_permissions_and_private_project_impact_isolatio
                                     source_sha256="a" * 64,
                                     row_count=1,
                                     column_schema={"city": "dimension"},
-                                    lineage_json={"rule_versions": {str(rule_set_id): 1}, "dataset_ids": []},
+                                    lineage_json={"rule_versions": {str(rule_set_id): [1]}, "dataset_ids": []},
                                     refresh_mode="manual",
                                     created_by_employee_id=alice_emp,
                                     created_at=now,
@@ -1294,7 +1294,7 @@ def test_subflows_forbid_temp_excel_cycles_bad_ports_and_enforce_project_roles(
                         )
                         # 验证嵌套子流程自动继承上游规则版本依赖
                         item_b = await subflows_service.get_subflow(alice_ctx, ts, ps, subflow_id=sf_b.id)
-                        assert item_b.rule_versions == {rule_id: 1}
+                        assert item_b.rule_versions == {rule_id: [1]}
                         await ts.rollback()
                         await ps.rollback()
 

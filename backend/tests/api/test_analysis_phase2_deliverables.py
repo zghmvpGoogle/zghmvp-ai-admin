@@ -1420,7 +1420,7 @@ def test_dynamic_report_refresh_static_snapshot_zero_drift_temp_excel_block_and_
                                 AnalysisCanvasVersion.version == 1,
                             )
                             .values(
-                                rule_versions={str(rule_set_id): 1},
+                                rule_versions={str(rule_set_id): [1]},
                             )
                         )
                 finally:

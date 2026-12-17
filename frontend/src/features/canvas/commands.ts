@@ -72,7 +72,7 @@ export const CANVAS_SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       { keys: '⇧Delete', label: '删除选中节点及其分支' },
       { keys: '⌘Z', label: '撤销上一步操作' },
       { keys: '⇧⌘Z', label: '重做操作' },
-      { keys: 'Esc', label: '取消连线 / 关闭菜单 / 取消选中' },
+      { keys: 'Esc', label: '取消连线 / 关闭菜单 / 退出全屏专注' },
     ],
   },
   {

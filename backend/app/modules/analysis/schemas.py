@@ -603,7 +603,18 @@ class NodeEvidence(Strict):
     formula_or_metric_summary: list[str] = Field(default_factory=list)
     plan_digest: str | None = None
     canvas_version: int | None = None
-    rule_versions: dict[str, int | None] = Field(default_factory=dict)
+    rule_versions: dict[str, list[int | None]] = Field(default_factory=dict)
+
+    @field_validator("rule_versions", mode="after")
+    @classmethod
+    def _validate_rule_versions(cls, value: dict[str, list[int | None]]) -> dict[str, list[int | None]]:
+        for key, vers in value.items():
+            if not key.strip() or not vers:
+                raise ValueError("node_evidence.rule_versions 键与版本列表均不能为空")
+            for item in vers:
+                if item is not None and (isinstance(item, bool) or item < 1):
+                    raise ValueError("node_evidence.rule_versions 版本号必须为正整数或 None")
+        return value
 
 
 class NodeResult(BaseModel):

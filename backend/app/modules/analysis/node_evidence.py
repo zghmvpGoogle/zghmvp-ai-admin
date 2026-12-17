@@ -184,50 +184,99 @@ def _collect_ancestor_ports(graph: PlanGraph, target_node_id: str, target_port: 
     return ports_by_node
 
 
+def _record_traced_rule_version(
+    locked_buckets: dict[str, set[int]],
+    unlocked_keys: set[str],
+    rid: UUID,
+    raw_ver: object,
+    resolved_map: Mapping[UUID, int],
+) -> None:
+    key = str(rid)
+    if raw_ver is not None:
+        if not isinstance(raw_ver, int) or isinstance(raw_ver, bool) or raw_ver < 1:
+            raise ValueError(f"标准化节点包含非法规则版本号：{raw_ver!r}")
+        locked_buckets.setdefault(key, set()).add(int(raw_ver))
+    elif rid in resolved_map:
+        resolved_ver = resolved_map[rid]
+        if not isinstance(resolved_ver, int) or isinstance(resolved_ver, bool) or resolved_ver < 1:
+            raise ValueError(f"运行期解析的规则版本号非法：{resolved_ver!r}")
+        locked_buckets.setdefault(key, set()).add(int(resolved_ver))
+    else:
+        unlocked_keys.add(key)
+
+
+def _trace_subflow_steps_rule_versions(
+    steps: Sequence[object],
+    locked_buckets: dict[str, set[int]],
+    unlocked_keys: set[str],
+    resolved_map: Mapping[UUID, int],
+    *,
+    depth: int = 0,
+) -> None:
+    if depth > 16:
+        raise ValueError("子流程嵌套层级超过上限（最多 16 层）")
+    for sub_node in steps:
+        if not isinstance(sub_node, Mapping):
+            continue
+        sub_type = sub_node.get("type")
+        sub_cfg = sub_node.get("config")
+        if not isinstance(sub_cfg, Mapping):
+            continue
+        if sub_type == "standardize":
+            raw_rid = sub_cfg.get("rule_set_id")
+            if raw_rid is None:
+                continue
+            if not isinstance(raw_rid, str) or not raw_rid.strip():
+                raise ValueError(f"子流程标准化步骤包含非法 rule_set_id：{raw_rid!r}")
+            try:
+                rid_uuid = UUID(raw_rid.strip())
+            except ValueError as exc:
+                raise ValueError(f"子流程标准化步骤包含无效 UUID rule_set_id：{raw_rid!r}") from exc
+            _record_traced_rule_version(
+                locked_buckets, unlocked_keys, rid_uuid, sub_cfg.get("rule_version"), resolved_map
+            )
+        elif sub_type == "subflow":
+            nested_steps = sub_cfg.get("steps")
+            if isinstance(nested_steps, Sequence) and not isinstance(nested_steps, (str, bytes)):
+                _trace_subflow_steps_rule_versions(
+                    nested_steps, locked_buckets, unlocked_keys, resolved_map, depth=depth + 1
+                )
+
+
 def trace_rule_versions(
     graph: PlanGraph,
     node: Node,
     resolved_rule_versions: Mapping[UUID, int] | None = None,
     *,
     port: str = "output",
-) -> dict[str, int | None]:
-    """按上游血缘追溯本节点实际使用的标准化规则集版本映射（有锁定/执行版本记整数，无依据记 None 表示未锁定）。"""
+) -> dict[str, list[int | None]]:
+    """按上游血缘递归追溯本节点实际使用的标准化规则集版本列表（保留同规则集多版本与子流程内嵌版本，无依据记 None）。"""
     ancestor_ports = _collect_ancestor_ports(graph, node.id, port)
-    versions: dict[str, int | None] = {}
+    locked_buckets: dict[str, set[int]] = {}
+    unlocked_keys: set[str] = set()
     resolved_map = resolved_rule_versions or {}
     for candidate in graph.order:
         if candidate.id not in ancestor_ports:
             continue
         if isinstance(candidate, StandardizeNode) and candidate.config.rule_set_id is not None:
-            rid = candidate.config.rule_set_id
-            # 执行器严格运行节点锁定的 rule_version；若未锁定再查运行期解析值；两者均无则诚实记 None（未锁定）
-            ver: int | None = (
-                int(candidate.config.rule_version)
-                if candidate.config.rule_version is not None
-                else (int(resolved_map[rid]) if rid in resolved_map else None)
+            _record_traced_rule_version(
+                locked_buckets,
+                unlocked_keys,
+                candidate.config.rule_set_id,
+                candidate.config.rule_version,
+                resolved_map,
             )
-            versions[str(rid)] = ver
         elif isinstance(candidate, SubflowNode):
-            for sub_node in candidate.config.steps:
-                if not isinstance(sub_node, dict) or sub_node.get("type") != "standardize":
-                    continue
-                sub_cfg = sub_node.get("config")
-                if not isinstance(sub_cfg, dict):
-                    continue
-                raw_rid = sub_cfg.get("rule_set_id")
-                if isinstance(raw_rid, str) and raw_rid:
-                    try:
-                        rid_uuid = UUID(raw_rid)
-                    except ValueError:
-                        continue
-                    raw_ver = sub_cfg.get("rule_version")
-                    if isinstance(raw_ver, int) and not isinstance(raw_ver, bool) and raw_ver >= 1:
-                        versions[str(rid_uuid)] = int(raw_ver)
-                    elif rid_uuid in resolved_map:
-                        versions[str(rid_uuid)] = int(resolved_map[rid_uuid])
-                    else:
-                        versions[str(rid_uuid)] = None
-    return dict(sorted(versions.items()))
+            _trace_subflow_steps_rule_versions(candidate.config.steps, locked_buckets, unlocked_keys, resolved_map)
+
+    all_keys = sorted(set(locked_buckets) | unlocked_keys)
+    versions: dict[str, list[int | None]] = {}
+    for key in all_keys:
+        items: list[int | None] = [*sorted(locked_buckets.get(key, ()))]
+        if key in unlocked_keys:
+            items.append(None)
+        versions[key] = items
+    return versions
 
 
 def build_lineage_caliber_summary(
