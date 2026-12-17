@@ -15,22 +15,24 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import io
 import json
+import logging
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import polars as pl
 import sqlalchemy as sa
+from sqlalchemy import event as sa_event
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
@@ -40,7 +42,7 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_READ,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
-from app.core.config_registry import ANALYSIS_CACHE_TTL_SECONDS_KEY
+from app.core.config_registry import ANALYSIS_CACHE_MAX_MB_KEY, ANALYSIS_CACHE_TTL_SECONDS_KEY
 from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisNodeCache
@@ -58,6 +60,7 @@ from app.modules.analysis.validation import canvas_access, has_permission, requi
 from app.modules.files import service as files_service
 
 CACHE_BOUND_OBJECT_TYPE = "analysis_node_cache"
+logger = logging.getLogger(__name__)
 _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 _ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,62}$")
 
@@ -106,6 +109,13 @@ def _get_tenant_cache_ttl_seconds(tenant_id: UUID) -> int:
     if isinstance(raw, bool) or not isinstance(raw, int) or raw < 60:
         raise RuntimeError(f"配置项 {ANALYSIS_CACHE_TTL_SECONDS_KEY} 必须为不小于 60 的整数")
     return raw
+
+
+def _get_tenant_cache_max_bytes(tenant_id: UUID) -> int:
+    raw = get_tenant_config_value(ANALYSIS_CACHE_MAX_MB_KEY, tenant_id)
+    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 1:
+        raise RuntimeError(f"配置项 {ANALYSIS_CACHE_MAX_MB_KEY} 必须为正整数（单位 MB）")
+    return raw * 1024 * 1024
 
 
 def _entry_to_schema(row: AnalysisNodeCache) -> NodeCacheEntryItem:
@@ -211,6 +221,95 @@ def build_node_cache_key(
     return hashlib.sha256(encoded).hexdigest()
 
 
+_JOURNAL_INFO_KEY = "_analysis_node_cache_disk_journal"
+_CACHE_QUOTA_LOCK_SQL = sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_node_cache_quota', 0))")
+
+
+def _unlink_paths_after_tx(paths: Sequence[Path], *, stage: Literal["post_commit", "post_rollback"]) -> None:
+    """在事务提交或回滚后物理清理缓存文件：FileNotFoundError 视为幂等完成，其余 OSError 记录脱敏告警待孤儿巡检兜底。"""
+    seen: set[Path] = set()
+    for p in paths:
+        if p in seen:
+            continue
+        seen.add(p)
+        try:
+            p.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning(
+                "节点缓存磁盘文件清理失败，将在后续孤儿文件巡检中回收",
+                extra={"stage": stage, "error_type": type(exc).__name__},
+            )
+
+
+class _TxDiskJournal:
+    """事务与嵌套保存点感知的节点缓存磁盘文件日志（BL-038）：
+
+    - on_commit_unlink：仅在最外层事务真正提交后才物理删除旧/被淘汰/删画布的托管 Parquet 文件；
+      若外层或内层 SAVEPOINT 回滚，原文件完好保留，绝不出现“DB 回滚但磁盘已删”；
+    - on_rollback_unlink：记录同事务内新落盘的 Parquet 文件；若任一后续节点失败或外层/SAVEPOINT 回滚，
+      立即清理全部已写入新文件，绝不残留孤儿文件。
+    """
+
+    def __init__(self, sync_session: Session) -> None:
+        self._by_tx: dict[int, tuple[list[Path], list[Path]]] = {}
+        self._last_outcome: Literal["commit", "rollback"] | None = None
+        sa_event.listen(sync_session, "after_commit", self._on_commit)
+        sa_event.listen(sync_session, "after_rollback", self._on_rollback)
+        sa_event.listen(sync_session, "after_transaction_end", self._on_transaction_end)
+
+    def _on_commit(self, _session: Session) -> None:
+        self._last_outcome = "commit"
+
+    def _on_rollback(self, _session: Session) -> None:
+        self._last_outcome = "rollback"
+
+    def _on_transaction_end(self, _session: Session, tx: SessionTransaction) -> None:
+        outcome = self._last_outcome
+        self._last_outcome = None
+        entry = self._by_tx.pop(id(tx), None)
+        if entry is None:
+            return
+        on_commit, on_rollback = entry
+        if outcome == "commit":
+            if tx.nested and tx.parent is not None:
+                parent_commit, parent_rollback = self._by_tx.setdefault(id(tx.parent), ([], []))
+                parent_commit.extend(on_commit)
+                parent_rollback.extend(on_rollback)
+            else:
+                _unlink_paths_after_tx(on_commit, stage="post_commit")
+        else:
+            _unlink_paths_after_tx(on_rollback, stage="post_rollback")
+
+    def register(
+        self,
+        sync_session: Session,
+        *,
+        on_commit: Path | None = None,
+        on_rollback: Path | None = None,
+    ) -> None:
+        tx = sync_session.get_nested_transaction() or sync_session.get_transaction()
+        if tx is None:
+            if on_commit is not None:
+                _unlink_paths_after_tx([on_commit], stage="post_commit")
+            return
+        commit_list, rollback_list = self._by_tx.setdefault(id(tx), ([], []))
+        if on_commit is not None:
+            commit_list.append(on_commit)
+        if on_rollback is not None:
+            rollback_list.append(on_rollback)
+
+
+def _get_tx_disk_journal(db: AsyncSession) -> _TxDiskJournal:
+    sync_session = db.sync_session
+    journal = sync_session.info.get(_JOURNAL_INFO_KEY)
+    if not isinstance(journal, _TxDiskJournal):
+        journal = _TxDiskJournal(sync_session)
+        sync_session.info[_JOURNAL_INFO_KEY] = journal
+    return journal
+
+
 async def _recycle_unreferenced_cache_files(
     db: AsyncSession,
     *,
@@ -219,13 +318,18 @@ async def _recycle_unreferenced_cache_files(
     storage_root: Path | None,
     now: datetime,
 ) -> int:
-    """安全回收不再被任何缓存行引用的托管文件（传 storage_root 时立即物理清理并退还配额，否则标记释放）。"""
+    """事务安全回收不再被任何缓存行引用的托管文件：
+
+    - 传 storage_root 时，在事务内按 StoredFile.id 升序加锁标记 purged 并回减配额，
+      物理 unlink 严格延后至最外层事务提交后执行（回滚时不丢失原文件；若提交后崩溃可由留存孤儿巡检兜底）；
+    - 未传 storage_root 时，经既有托管释放接口 release_specific_files 标记为 deleted 交留存任务回收。
+    """
     if not file_canvas_pairs:
         return 0
     unique_pairs: dict[UUID, UUID] = {}
     for file_id, canvas_id in file_canvas_pairs:
         unique_pairs.setdefault(file_id, canvas_id)
-    candidate_ids = list(unique_pairs)
+    candidate_ids = sorted(unique_pairs)
 
     still_used = set(
         (
@@ -236,41 +340,196 @@ async def _recycle_unreferenced_cache_files(
         .scalars()
         .all()
     )
-    orphan_ids = [fid for fid in candidate_ids if fid not in still_used]
+    orphan_ids = sorted(fid for fid in candidate_ids if fid not in still_used)
     if not orphan_ids:
         return 0
 
     if storage_root is not None:
-        records = await files_service.get_stored_files_by_ids(db, orphan_ids)
+        records = await files_service.get_stored_files_by_ids(db, orphan_ids, for_update=True)
+        journal = _get_tx_disk_journal(db)
         purged = 0
         for fid in orphan_ids:
             record = records.get(fid)
             if record is None:
                 continue
-            if await files_service.purge_file(
+            changed, deferred_path = await files_service.purge_file_defer_unlink(
                 db,
                 file_record=record,
                 tenant_id=tenant_id,
                 storage_root=storage_root,
                 now=now,
-            ):
+            )
+            if changed:
                 purged += 1
+                if deferred_path is not None:
+                    journal.register(db.sync_session, on_commit=deferred_path)
         return purged
 
     by_canvas: dict[UUID, list[UUID]] = defaultdict(list)
     for fid in orphan_ids:
         by_canvas[unique_pairs[fid]].append(fid)
     released = 0
-    for cid, fids in by_canvas.items():
+    for cid in sorted(by_canvas):
         released += await files_service.release_specific_files(
             db,
-            file_ids=fids,
+            file_ids=by_canvas[cid],
             tenant_id=tenant_id,
             object_type=CACHE_BOUND_OBJECT_TYPE,
             object_id=str(cid),
             now=now,
         )
     return released
+
+
+# 不注册为 AI 工具：仅在执行验证实际采纳缓存帧后递增命中计数与最近命中时间（BL-038）。
+async def record_node_cache_hits(
+    db: AsyncSession,
+    *,
+    entry_ids: Sequence[UUID],
+    now: datetime,
+) -> int:
+    """为本轮已通过校验并被执行引擎实际采纳的缓存条目批量递增 hit_count 并刷新 last_hit_at。"""
+    unique_ids = list(dict.fromkeys(entry_ids))
+    if not unique_ids:
+        return 0
+    result = await db.execute(
+        sa.update(AnalysisNodeCache)
+        .where(AnalysisNodeCache.id.in_(unique_ids))
+        .values(hit_count=AnalysisNodeCache.hit_count + 1, last_hit_at=now)
+        .returning(AnalysisNodeCache.id)
+    )
+    updated = len(result.scalars().all())
+    await db.flush()
+    return updated
+
+
+# 不注册为 AI 工具：删除画布事务内显式清除全部成员的关联节点缓存行并返回待回收托管文件列表（BL-038）。
+async def detach_canvas_cache_for_delete(
+    db: AsyncSession,
+    *,
+    canvas_id: UUID,
+) -> list[tuple[UUID, UUID]]:
+    """在已持 AnalysisCanvas FOR UPDATE 锁后按统一锁序获取缓存配额锁，清除该画布全部缓存行。"""
+    await db.execute(_CACHE_QUOTA_LOCK_SQL)
+    rows = list(
+        (
+            await db.execute(
+                sa.select(AnalysisNodeCache)
+                .where(AnalysisNodeCache.canvas_id == canvas_id)
+                .order_by(AnalysisNodeCache.id.asc())
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if not rows:
+        return []
+    pairs = [(row.stored_file_id, row.canvas_id) for row in rows]
+    await db.execute(sa.delete(AnalysisNodeCache).where(AnalysisNodeCache.id.in_([row.id for row in rows])))
+    await db.flush()
+    return pairs
+
+
+# 不注册为 AI 工具：在画布删除外键校验 flush 成功后回收已解绑的节点缓存托管 Parquet 文件（BL-038）。
+async def recycle_detached_cache_files(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    file_canvas_pairs: Sequence[tuple[UUID, UUID]],
+    storage_root: Path | None,
+    now: datetime,
+) -> int:
+    """回收已从 analysis_node_cache 解绑且不再被引用的托管 Parquet 文件，防止孤儿文件与配额泄漏。"""
+    return await _recycle_unreferenced_cache_files(
+        db,
+        tenant_id=tenant_id,
+        file_canvas_pairs=file_canvas_pairs,
+        storage_root=storage_root,
+        now=now,
+    )
+
+
+async def _evict_cache_entries_for_capacity(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    incoming_bytes: int,
+    max_cache_bytes: int,
+    exclude_entry_id: UUID | None,
+    storage_root: Path,
+    now: datetime,
+) -> int:
+    """在租户缓存容量咨询锁内按 TTL 优先 + LRU 顺序淘汰超限缓存并同步回收无引用托管文件（BL-038）。"""
+    evicted_pairs: list[tuple[UUID, UUID]] = []
+    evicted_ids: list[UUID] = []
+
+    # 1. 优先清理已过期（expires_at <= now）的缓存条目
+    expired_stmt = (
+        sa.select(AnalysisNodeCache)
+        .where(AnalysisNodeCache.expires_at <= now)
+        .order_by(AnalysisNodeCache.expires_at.asc(), AnalysisNodeCache.id.asc())
+        .with_for_update()
+    )
+    if exclude_entry_id is not None:
+        expired_stmt = expired_stmt.where(AnalysisNodeCache.id != exclude_entry_id)
+    expired_rows = list((await db.execute(expired_stmt)).scalars().all())
+    for row in expired_rows:
+        evicted_ids.append(row.id)
+        evicted_pairs.append((row.stored_file_id, row.canvas_id))
+
+    if evicted_ids:
+        await db.execute(sa.delete(AnalysisNodeCache).where(AnalysisNodeCache.id.in_(evicted_ids)))
+        await db.flush()
+
+    # 2. 按最近最少使用（COALESCE(last_hit_at, created_at) ASC, created_at ASC, id ASC）淘汰至满足总容量上限
+    active_stmt = (
+        sa.select(AnalysisNodeCache)
+        .where(AnalysisNodeCache.expires_at > now)
+        .order_by(
+            sa.func.coalesce(AnalysisNodeCache.last_hit_at, AnalysisNodeCache.created_at).asc(),
+            AnalysisNodeCache.created_at.asc(),
+            AnalysisNodeCache.id.asc(),
+        )
+        .with_for_update()
+    )
+    if exclude_entry_id is not None:
+        active_stmt = active_stmt.where(AnalysisNodeCache.id != exclude_entry_id)
+    active_rows = list((await db.execute(active_stmt)).scalars().all())
+
+    if active_rows:
+        file_map = await files_service.get_stored_files_by_ids(db, [row.stored_file_id for row in active_rows])
+        ref_counts: dict[UUID, int] = defaultdict(int)
+        for row in active_rows:
+            ref_counts[row.stored_file_id] += 1
+        active_bytes = sum(int(file_map[fid].size_bytes) for fid in ref_counts if fid in file_map)
+
+        lru_delete_ids: list[UUID] = []
+        for row in active_rows:
+            if active_bytes + incoming_bytes <= max_cache_bytes:
+                break
+            lru_delete_ids.append(row.id)
+            evicted_pairs.append((row.stored_file_id, row.canvas_id))
+            ref_counts[row.stored_file_id] -= 1
+            if ref_counts[row.stored_file_id] <= 0:
+                f_rec = file_map.get(row.stored_file_id)
+                if f_rec is not None:
+                    active_bytes = max(0, active_bytes - int(f_rec.size_bytes))
+
+        if lru_delete_ids:
+            await db.execute(sa.delete(AnalysisNodeCache).where(AnalysisNodeCache.id.in_(lru_delete_ids)))
+            await db.flush()
+            evicted_ids.extend(lru_delete_ids)
+
+    if evicted_pairs:
+        await _recycle_unreferenced_cache_files(
+            db,
+            tenant_id=tenant_id,
+            file_canvas_pairs=evicted_pairs,
+            storage_root=storage_root,
+            now=now,
+        )
+    return len(evicted_ids)
 
 
 # 不注册为 AI 工具：增量缓存查询仅供受控执行引擎在权限重验后读取。
@@ -450,7 +709,11 @@ async def store_node_cache(
             detail={"reason": "suppressed_frame_not_empty"},
         )
 
-    canvas = await db.get(AnalysisCanvas, canvas_id)
+    # 统一死锁免疫锁序：先按 FOR KEY SHARE 锁定目标画布，再取租户缓存配额咨询锁，
+    # 随后按 id 升序锁定待淘汰缓存与托管文件，避免与删画布（Canvas FOR UPDATE -> 配额锁 -> 缓存行）锁序反转。
+    canvas = await db.scalar(
+        sa.select(AnalysisCanvas).where(AnalysisCanvas.id == canvas_id).with_for_update(key_share=True)
+    )
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不存在，无法写入节点增量缓存")
 
@@ -487,6 +750,18 @@ async def store_node_cache(
     target_frame.rechunk().write_parquet(parquet_buf)
     parquet_bytes = parquet_buf.getvalue()
 
+    max_cache_bytes = _get_tenant_cache_max_bytes(ctx.tenant_id)
+    if len(parquet_bytes) > max_cache_bytes:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "单条节点缓存体积超过租户节点缓存总容量上限，已跳过写入",
+            detail={
+                "reason": "cache_entry_exceeds_capacity",
+                "entry_bytes": len(parquet_bytes),
+                "max_bytes": max_cache_bytes,
+            },
+        )
+
     column_schema = {col: str(dtype) for col, dtype in target_frame.schema.items()}
     merged_metadata: dict[str, Any] = {
         **state_meta,
@@ -498,7 +773,23 @@ async def store_node_cache(
         "min_group_size": min_group_size,
     }
 
+    # 租户库内按缓存配额咨询锁串行化容量淘汰与写入，防止并发写入越过 analysis.cache_max_mb 上限
+    await db.execute(_CACHE_QUOTA_LOCK_SQL)
+    existing = await db.scalar(
+        sa.select(AnalysisNodeCache).where(AnalysisNodeCache.cache_key_sha256 == cache_key).with_for_update().limit(1)
+    )
+    await _evict_cache_entries_for_capacity(
+        db,
+        tenant_id=ctx.tenant_id,
+        incoming_bytes=len(parquet_bytes),
+        max_cache_bytes=max_cache_bytes,
+        exclude_entry_id=existing.id if existing is not None else None,
+        storage_root=storage_root,
+        now=now,
+    )
+
     final_path: Path | None = None
+    registered_rollback = False
     try:
         stored_file, final_path = await files_service.store_generated(
             db,
@@ -515,13 +806,10 @@ async def store_node_cache(
             bound_object_id=str(canvas_id),
             now=now,
         )
+        # 立即登记到当前事务/保存点磁盘日志：若同事务后续写入失败或外层回滚，自动清理新写文件（BL-038）
+        _get_tx_disk_journal(db).register(db.sync_session, on_rollback=final_path)
+        registered_rollback = True
 
-        existing = await db.scalar(
-            sa.select(AnalysisNodeCache)
-            .where(AnalysisNodeCache.cache_key_sha256 == cache_key)
-            .with_for_update()
-            .limit(1)
-        )
         old_file_pair: tuple[UUID, UUID] | None = None
         if existing is not None:
             old_file_pair = (existing.stored_file_id, existing.canvas_id)
@@ -573,9 +861,8 @@ async def store_node_cache(
             await db.commit()
         return _entry_to_schema(entry)
     except BaseException:
-        if final_path is not None:
-            with contextlib.suppress(OSError):
-                final_path.unlink()
+        if final_path is not None and not registered_rollback:
+            _unlink_paths_after_tx([final_path], stage="post_rollback")
         raise
 
 
@@ -656,7 +943,9 @@ async def purge_canvas_cache(
         if not (has_permission(ctx, ANALYSIS_CANVAS_MANAGE) or has_permission(ctx, ANALYSIS_CANVAS_EXECUTE)):
             raise AppError(ErrorCode.PERMISSION_DENIED, "缺少清理画布增量缓存所需权限")
 
-    canvas = await db.get(AnalysisCanvas, canvas_id)
+    canvas = await db.scalar(
+        sa.select(AnalysisCanvas).where(AnalysisCanvas.id == canvas_id).with_for_update(key_share=True)
+    )
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     if verify_access:
@@ -666,6 +955,7 @@ async def purge_canvas_cache(
         if not owner_only and not access.can_edit:
             raise AppError(ErrorCode.PERMISSION_DENIED, "仅画布编辑者或项目分析编辑者可清除整张画布的节点缓存")
 
+    await db.execute(_CACHE_QUOTA_LOCK_SQL)
     now = read_clock(clock)
     stmt = sa.select(AnalysisNodeCache).where(AnalysisNodeCache.canvas_id == canvas_id)
     if owner_only:
@@ -803,9 +1093,12 @@ __all__ = [
     "cleanup_expired_cache_for_tenant",
     "compute_frame_sha256",
     "compute_scope_signature_sha256",
+    "detach_canvas_cache_for_delete",
     "list_canvas_cache_entries",
     "lookup_node_cache",
     "plan_has_temp_excel",
     "purge_canvas_cache",
+    "record_node_cache_hits",
+    "recycle_detached_cache_files",
     "store_node_cache",
 ]

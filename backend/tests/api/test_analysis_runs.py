@@ -370,7 +370,6 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
     ctx.require_human_account_id.return_value = uuid4()
     identifier = uuid4()
     limits = Limits(5, 64, 1, 5, 100, per_user=1)
-    platform_stub = Mock(spec=AsyncSession)
     plan_limits_stub = PlanAnalysisLimits(
         plan_id=uuid4(),
         plan_code="lease_test",
@@ -385,11 +384,16 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
     async def _load_stub_plan_limits(*_args: object, **_kwargs: object) -> PlanAnalysisLimits:
         return plan_limits_stub
 
-    async def exercise(url: str) -> None:
+    async def exercise(platform_url: str, url: str) -> None:
+        platform_engine = create_async_engine(platform_url, poolclass=NullPool)
         engine = create_async_engine(url, poolclass=NullPool)
         with patch("app.modules.analysis.runs.quotas_service.load_tenant_plan_analysis_limits", _load_stub_plan_limits):
-            async with AsyncSession(engine) as db, AsyncSession(engine) as other:
-                tracker = RunTracker(ctx, db, identifier, limits, None, candidate=True, platform=platform_stub)
+            async with (
+                AsyncSession(platform_engine) as platform_db,
+                AsyncSession(engine) as db,
+                AsyncSession(engine) as other,
+            ):
+                tracker = RunTracker(ctx, db, identifier, limits, None, candidate=True, platform=platform_db)
                 cancellation = asyncio.CancelledError("取消请求")
 
                 async def run_and_disconnect() -> None:
@@ -400,7 +404,7 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
                         await other.commit()
                         with pytest.raises(AppError) as busy:
                             await RunTracker(
-                                ctx, other, uuid4(), limits, None, candidate=True, platform=platform_stub
+                                ctx, other, uuid4(), limits, None, candidate=True, platform=platform_db
                             ).__aenter__()
                         assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
                         await other.rollback()
@@ -429,9 +433,7 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
                 await other.execute(text("UPDATE analysis_runs SET active=true, expires_at=now()-interval '2 minutes'"))
                 await other.commit()
                 with pytest.raises(AppError) as busy:
-                    await RunTracker(
-                        ctx, db, uuid4(), limits, None, candidate=True, platform=platform_stub
-                    ).__aenter__()
+                    await RunTracker(ctx, db, uuid4(), limits, None, candidate=True, platform=platform_db).__aenter__()
                 assert busy.value.code == ErrorCode.ANALYSIS_USER_BUSY
                 assert await other.scalar(
                     text("SELECT pg_try_advisory_xact_lock(hashtextextended(id::text, 1)) FROM analysis_runs")
@@ -439,14 +441,18 @@ def test_run_lease_and_task_cancellation(platform_admin_url: str) -> None:
                 await db.rollback()
                 await other.execute(text("UPDATE analysis_runs SET expires_at=now()-interval '4 minutes'"))
                 await other.commit()
-                async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True, platform=platform_stub):
+                async with RunTracker(ctx, db, uuid4(), limits, None, candidate=True, platform=platform_db):
                     assert not await other.scalar(
                         text("SELECT count(*) FROM analysis_runs WHERE id=:id"), {"id": identifier}
                     )
         await engine.dispose()
+        await platform_engine.dispose()
 
-    with temporary_tenant_database(platform_admin_url) as (_, url):
-        asyncio.run(exercise(url))
+    with (
+        temporary_platform_database(platform_admin_url) as (_, platform_url),
+        temporary_tenant_database(platform_admin_url) as (_, url),
+    ):
+        asyncio.run(exercise(platform_url, url))
 
 
 def test_list_canvas_runs_metadata_and_isolation(platform_admin_url: str) -> None:

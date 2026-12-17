@@ -133,12 +133,12 @@ def test_lookup_formula_rechecks_released_labels_serially_in_one_job(
     active = False
 
     @contextmanager
-    def track(job: Job, kind: Literal["plan", "python"]) -> Generator[Pipe]:
+    def track(job: Job, kind: Literal["plan", "python"], *, cache_input_bytes: int = 0) -> Generator[Pipe]:
         nonlocal active
         assert not active
         active = True
         jobs.append(job)
-        with process(job, kind) as pipe:
+        with process(job, kind, cache_input_bytes=cache_input_bytes) as pipe:
             yield pipe
         active = False
 

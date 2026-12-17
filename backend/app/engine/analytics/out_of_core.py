@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import math
 import os
 import re
 import shutil
 import tempfile
+import unicodedata  # noqa: F401  隔离前预载，供 ast.parse 解析中文标识符
 from collections import defaultdict
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
@@ -30,6 +32,7 @@ import duckdb
 import polars as pl
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.engine.analytics.arrow import ArrowStreamAdapter
 from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.isolation import LimitExceeded
@@ -39,6 +42,7 @@ from app.engine.analytics.nodes import (
     DatasetNode,
     ExcelNode,
     FilterNode,
+    FormulaNode,
     JoinNode,
     Node,
     OutputNode,
@@ -48,27 +52,68 @@ from app.engine.analytics.nodes import (
     SortNode,
     SourceNode,
     SplitNode,
+    StandardizeNode,
     UnionNode,
 )
 from app.engine.analytics.plan import Plan
 from app.engine.analytics.processing import (
+    CleanNode,
+    ConvertNode,
     DeduplicateNode,
     MissingNode,
     ProcessingError,
     TrimNode,
     UniqueNode,
 )
+from app.engine.analytics.registry import FIELD_NAME_PATTERN, OOC_SUPPORTED_TYPE_NAMES
+from app.engine.analytics.rules import (
+    MAX_FUZZY_UNIQUE_VALUES,
+    StandardizationStats,
+    _fuzzy_lookup_frame,
+)
 from app.engine.analytics.sandbox import (
     COMBINED_BUSINESS_SCOPE,
+    DEPARTMENT_KEY,
     ROW_DEPARTMENT,
     Limits,
     ScopeKind,
 )
 
 _SAFE_IDENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_\u4e00-\u9fff][A-Za-z_0-9\u4e00-\u9fff]{0,62}$")
+_FIELD_NAME_RE: Final[re.Pattern[str]] = re.compile(FIELD_NAME_PATTERN)
 _SAFE_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _PII_LITERAL_RE: Final[re.Pattern[str]] = re.compile(r"[0-9]{7,}|@")
 _ISO_DATE_RE: Final[re.Pattern[str]] = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+# 与 Polars str.strip_chars() / Rust regex \s 完全对齐的全部 25 个 Unicode White_Space 字符
+_UNICODE_WHITESPACE_CHARS: Final[str] = (
+    "\t\n\x0b\x0c\r \x85\xa0\u1680"
+    "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+    "\u2028\u2029\u202f\u205f\u3000"
+)
+_RE2_SAFE_ESCAPES: Final[frozenset[str]] = frozenset(r"tnr\.^$*+?()[]{}|-/")
+
+# 受控外存引擎支持算子清单（与 registry.OOC_SUPPORTED_TYPE_NAMES 严格同源）
+OOC_SUPPORTED_NODE_TYPES: Final[tuple[type[Node], ...]] = (
+    DatasetNode,
+    FilterNode,
+    SplitNode,
+    JoinNode,
+    UnionNode,
+    AggregateNode,
+    RatioNode,
+    SelectNode,
+    SortNode,
+    OutputNode,
+    ChartNode,
+    DeduplicateNode,
+    TrimNode,
+    MissingNode,
+    UniqueNode,
+    ConvertNode,
+    CleanNode,
+    StandardizeNode,
+    FormulaNode,
+)
 
 _SQL_CMP_OPS: Final[dict[str, str]] = {
     "eq": "=",
@@ -462,6 +507,7 @@ class _PortMeta:
     code_allowed: bool
     restricted: bool
     parquet_path: Path | None = None
+    notes: tuple[str, ...] = ()
 
     @property
     def public_columns(self) -> list[str]:
@@ -480,6 +526,7 @@ class OutOfCorePortOutput:
     parquet_path: Path | None = None
     restricted: bool = False
     schema_only: bool = False
+    notes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1074,6 +1121,864 @@ def _execute_join_ooc(
     )
 
 
+def rust_regex_replacement_to_re2(replacement: str) -> str | None:
+    """将 Polars Rust regex 替换模板（$1 / ${1} / $$）确定性翻译为 DuckDB RE2 替换语法（\\1）。
+
+    若包含 RE2 不支持的命名捕获或 >=10 号捕获组，返回 None 以便外存路由安全回落内存模式。
+    """
+    out: list[str] = []
+    i = 0
+    n = len(replacement)
+    while i < n:
+        ch = replacement[i]
+        if ch == "\\":
+            out.append("\\\\")
+            i += 1
+            continue
+        if ch == "$":
+            if i + 1 >= n:
+                out.append("$")
+                i += 1
+                continue
+            nxt = replacement[i + 1]
+            if nxt == "$":
+                out.append("$")
+                i += 2
+                continue
+            if nxt == "{":
+                end = replacement.find("}", i + 2)
+                if end == -1:
+                    return None
+                token = replacement[i + 2 : end]
+                if len(token) == 1 and token.isdigit():
+                    out.append(f"\\{token}")
+                    i = end + 1
+                    continue
+                return None
+            if nxt.isdigit():
+                if i + 2 < n and (replacement[i + 2].isalnum() or replacement[i + 2] == "_"):
+                    return None
+                out.append(f"\\{nxt}")
+                i += 2
+                continue
+            if nxt.isalpha() or nxt == "_":
+                return None
+            out.append("$")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def is_re2_pattern_equivalent_to_rust_regex(pattern: str) -> bool:
+    """判定正则表达式在 DuckDB RE2 与 Polars Rust regex 下是否保证 100% 语义等价。
+
+    DuckDB RE2 的 \\s/\\w/\\d/\\b 与 (?i) 仅按 ASCII 处理，而 Polars Rust regex 按 Unicode 处理
+    （例如 \\s 匹配全角空格 \\u3000、\\w 匹配中文字符）；因此含上述简写、Unicode 属性、POSIX 类、
+    内联标志（非捕获组 (?:...) 除外）或 Rust 嵌套字符类集合运算的正则必须明确判为仅内存执行，
+    防止同一份市场数据因行数跨阈值而出现不同清洗/标准化结果。
+    """
+    n = len(pattern)
+    i = 0
+    in_class = False
+    class_start = False
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            if i + 1 >= n:
+                return False
+            nxt = pattern[i + 1]
+            if nxt not in _RE2_SAFE_ESCAPES:
+                return False
+            i += 2
+            if in_class:
+                class_start = False
+            continue
+        if in_class:
+            if ch == "]" and not class_start:
+                in_class = False
+                i += 1
+                continue
+            if ch == "^" and class_start:
+                i += 1
+                continue
+            if ch == "[":
+                # 拒绝 POSIX [:...:] 与 Rust 嵌套字符类
+                return False
+            if i + 1 < n and pattern[i : i + 2] in {"&&", "--", "~~"}:
+                return False
+            class_start = False
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            class_start = True
+            i += 1
+            continue
+        if ch == "(" and i + 1 < n and pattern[i + 1] == "?":
+            # 仅放行非捕获组 (?:...)；拒绝 (?i)/(?u)/(?m)/(?s)/(?x)/(?P<...>) 等差异构造
+            if i + 2 >= n or pattern[i + 2] != ":":
+                return False
+            i += 3
+            continue
+        i += 1
+    return not in_class
+
+
+def is_re2_extract_equivalent_to_rust_regex(pattern: str, group_index: int) -> bool:
+    """判定正则提取在 DuckDB RE2 与 Polars 下是否完全等价（含可选捕获组 NULL vs '' 边界）。"""
+    if not is_re2_pattern_equivalent_to_rust_regex(pattern):
+        return False
+    if group_index <= 0:
+        return True
+    # group_index > 0 时，若正则含可选/分支/零次量词（?、*、|、{0），DuckDB 对未参与匹配的捕获组
+    # 返回空串 '' 而非 Polars 的 NULL，因此此类提取明确判为仅内存执行。
+    n = len(pattern)
+    i = 0
+    in_class = False
+    class_start = False
+    while i < n:
+        ch = pattern[i]
+        if ch == "\\":
+            i += 2
+            if in_class:
+                class_start = False
+            continue
+        if in_class:
+            if ch == "]" and not class_start:
+                in_class = False
+            elif not (ch == "^" and class_start):
+                class_start = False
+            i += 1
+            continue
+        if ch == "[":
+            in_class = True
+            class_start = True
+            i += 1
+            continue
+        if ch == "(" and i + 2 < n and pattern[i + 1] == "?" and pattern[i + 2] == ":":
+            i += 3
+            continue
+        if ch in {"?", "*", "|"}:
+            return False
+        if ch == "{" and i + 1 < n and pattern[i + 1] == "0":
+            return False
+        i += 1
+    return True
+
+
+def node_config_supports_out_of_core(node: Node) -> bool:
+    """结合算子白名单与 DuckDB RE2/Polars 等价正则子集检查单节点是否可安全走受控外存引擎。"""
+    if isinstance(node, ExcelNode) or not isinstance(node, OOC_SUPPORTED_NODE_TYPES):
+        return False
+    if isinstance(node, CleanNode):
+        if node.config.action == "regex_replace":
+            return (
+                node.config.pattern is not None
+                and is_re2_pattern_equivalent_to_rust_regex(node.config.pattern)
+                and rust_regex_replacement_to_re2(node.config.replacement) is not None
+            )
+        if node.config.action == "regex_extract":
+            return node.config.pattern is not None and is_re2_extract_equivalent_to_rust_regex(
+                node.config.pattern, node.config.group_index
+            )
+    if isinstance(node, StandardizeNode):
+        for rule in node.config.rules:
+            if rule.kind == "regex_replace" and (
+                rule.pattern is None
+                or not is_re2_pattern_equivalent_to_rust_regex(rule.pattern)
+                or rust_regex_replacement_to_re2(rule.replacement) is None
+            ):
+                return False
+    return True
+
+
+def _unique_internal_col(existing: set[str], base: str) -> str:
+    candidate = base
+    idx = 0
+    while candidate in existing:
+        candidate = f"{base}_{idx}"
+        idx += 1
+    existing.add(candidate)
+    return candidate
+
+
+_FORMULA_BIN_SQL: Final[dict[type[ast.operator], str]] = {
+    ast.Add: "+",
+    ast.Sub: "-",
+    ast.Mult: "*",
+}
+_FORMULA_CMP_SQL: Final[dict[type[ast.cmpop], str]] = {
+    ast.Eq: "=",
+    ast.NotEq: "!=",
+    ast.Gt: ">",
+    ast.GtE: ">=",
+    ast.Lt: "<",
+    ast.LtE: "<=",
+}
+
+
+def _compile_formula_sql(text: str, columns: set[str]) -> str:
+    """将白名单公式 AST 编译为与 formula.py 语义及类型 100% 等价的 DuckDB SQL 表达式。"""
+    if len(text) > 1024 or not re.fullmatch(r"[a-zA-Z0-9_\u4e00-\u9fff ()+*/.,<>=!\t\n-]+", text):
+        raise ValueError("公式包含不支持的字符")
+    try:
+        root = ast.parse(re.sub(r"\bif\s*\(", "case(", text.strip()), mode="eval")
+    except (SyntaxError, RecursionError, ValueError) as exc:
+        raise ValueError("公式语法错误") from exc
+    if sum(1 for _ in ast.walk(root)) > 96:
+        raise ValueError("公式过长")
+
+    def translate(expr_node: ast.expr, depth: int) -> str:
+        if depth > 12:
+            raise ValueError("公式嵌套过深")
+
+        def sub(child: ast.expr) -> str:
+            return translate(child, depth + 1)
+
+        match expr_node:
+            case ast.Name(id=key) if key in columns:
+                return _quote_ident(key)
+            case ast.Constant(value=value) if (
+                isinstance(value, int | float)
+                and not isinstance(value, bool)
+                and abs(value) < 1_000_000
+                and math.isfinite(value)
+            ):
+                return f"CAST({float(value)!r} AS DOUBLE)"
+            case ast.UnaryOp(op=ast.USub(), operand=item):
+                return f"(-({sub(item)}))"
+            case ast.BinOp(left=a, op=ast.Div(), right=b):
+                return f"(CAST({sub(a)} AS DOUBLE) / NULLIF(CAST({sub(b)} AS DOUBLE), 0.0))"
+            case ast.BinOp(left=a, op=op, right=b) if type(op) in _FORMULA_BIN_SQL:
+                return f"({sub(a)} {_FORMULA_BIN_SQL[type(op)]} {sub(b)})"
+            case ast.Compare(left=a, ops=[cmp], comparators=[b]) if type(cmp) in _FORMULA_CMP_SQL:
+                return f"({sub(a)} {_FORMULA_CMP_SQL[type(cmp)]} {sub(b)})"
+            case ast.Call(func=ast.Name(id=name), args=args, keywords=[]):
+                compiled_args = [sub(arg) for arg in args]
+                match name, compiled_args:
+                    case "case", [condition, yes, no]:
+                        return f"(CASE WHEN {condition} THEN {yes} ELSE {no} END)"
+                    case "coalesce", [a, b]:
+                        return f"COALESCE({a}, {b})"
+                    case "is_null", [a]:
+                        return f"({a} IS NULL)"
+                    case "upper", [a]:
+                        return f"upper({a})"
+                    case "lower", [a]:
+                        return f"lower({a})"
+                    case "length", [a]:
+                        return f"CAST(length({a}) AS UINTEGER)"
+                    case "year", [a]:
+                        return f"CAST(extract('year' FROM {a}) AS INTEGER)"
+                    case "month", [a]:
+                        return f"CAST(extract('month' FROM {a}) AS TINYINT)"
+        raise ValueError("公式仅支持授权列、数值和白名单函数")
+
+    return translate(root.body, 0)
+
+
+def _execute_convert_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: ConvertNode,
+    upstream: _PortMeta,
+    *,
+    view_name: str,
+    materialize: bool,
+) -> _PortMeta:
+    cfg = node.config
+    col = cfg.column
+    allowed = set(upstream.dimensions) | upstream.measures
+    if col not in allowed:
+        raise ProcessingError("invalid_config", "column", node_id=node.id)
+    dtype = upstream.schema[col]
+    q = _quote_ident(col)
+
+    if cfg.target == "text":
+        conv_expr = f"CAST({q} AS VARCHAR)"
+    elif cfg.target == "date":
+        if dtype == pl.String:
+            fmt = {"iso": "%Y-%m-%d", "slash": "%Y/%m/%d", "compact": "%Y%m%d"}[cfg.date_format]
+            fmt_lit = _sql_string_literal(fmt)
+            bad = _fetch_one(
+                con,
+                f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                f"WHERE {q} IS NOT NULL AND try_strptime({q}, {fmt_lit}) IS NULL LIMIT 1",
+            )
+            if bad is not None:
+                raise ProcessingError("conversion_failed", "column", node_id=node.id)
+            conv_expr = f"CAST(try_strptime({q}, {fmt_lit}) AS DATE)"
+        elif dtype == pl.Date or isinstance(dtype, pl.Datetime):
+            conv_expr = f"CAST({q} AS DATE)"
+        else:
+            raise ProcessingError("unsupported_conversion", "target", node_id=node.id)
+    elif dtype.is_numeric() or dtype == pl.String:
+        if cfg.target == "float":
+            if dtype == pl.String:
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND ("
+                    f"trim({q}) != {q} OR TRY_CAST({q} AS DOUBLE) IS NULL OR NOT isfinite(TRY_CAST({q} AS DOUBLE))"
+                    f") LIMIT 1",
+                )
+            elif _is_float_dtype(dtype):
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND NOT isfinite(CAST({q} AS DOUBLE)) LIMIT 1",
+                )
+            else:
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND ("
+                    f"TRY_CAST({q} AS DOUBLE) IS NULL OR NOT isfinite(TRY_CAST({q} AS DOUBLE))"
+                    f") LIMIT 1",
+                )
+            if bad is not None:
+                raise ProcessingError("conversion_failed", "column", node_id=node.id)
+            conv_expr = f"CAST({q} AS DOUBLE)"
+        else:  # integer
+            if dtype == pl.String:
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND ("
+                    f"NOT regexp_full_match({q}, '^[+-]?[0-9]+$') OR TRY_CAST({q} AS BIGINT) IS NULL"
+                    f") LIMIT 1",
+                )
+                conv_expr = f"CAST({q} AS BIGINT)"
+            elif _is_float_dtype(dtype):
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND ("
+                    f"NOT isfinite({q}) OR {q} != floor({q}) OR TRY_CAST({q} AS BIGINT) IS NULL"
+                    f") LIMIT 1",
+                )
+                conv_expr = f"CAST({q} AS BIGINT)"
+            elif isinstance(dtype, pl.Decimal):
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND TRY_CAST(trunc({q}) AS BIGINT) IS NULL LIMIT 1",
+                )
+                conv_expr = f"CAST(trunc({q}) AS BIGINT)"
+            else:
+                bad = _fetch_one(
+                    con,
+                    f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+                    f"WHERE {q} IS NOT NULL AND TRY_CAST({q} AS BIGINT) IS NULL LIMIT 1",
+                )
+                conv_expr = f"CAST({q} AS BIGINT)"
+            if bad is not None:
+                raise ProcessingError("conversion_failed", "column", node_id=node.id)
+    else:
+        raise ProcessingError("unsupported_conversion", "target", node_id=node.id)
+
+    exprs = [f"{conv_expr} AS {q}" if c == col else _quote_ident(c) for c in upstream.schema]
+    sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+    pq_path = None
+    if materialize:
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+    else:
+        out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+
+    measures = upstream.measures
+    dimensions = upstream.dimensions
+    if col in measures and not out_schema[col].is_numeric():
+        measures = measures - {col}
+        dimensions = (*dimensions, col)
+    return replace(
+        upstream,
+        view_name=view_name,
+        schema=out_schema,
+        measures=measures,
+        dimensions=dimensions,
+        parquet_path=pq_path,
+        notes=(),
+    )
+
+
+def _execute_clean_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: CleanNode,
+    upstream: _PortMeta,
+    *,
+    view_name: str,
+    materialize: bool,
+) -> _PortMeta:
+    cfg = node.config
+    col = cfg.column
+    allowed = set(upstream.dimensions) | upstream.measures
+    if col not in allowed:
+        raise ProcessingError("invalid_config", "column", node_id=node.id)
+    dtype = upstream.schema[col]
+    q = _quote_ident(col)
+    public_width = len(upstream.dimensions) + len(upstream.measures)
+
+    def _validate_target(target: str, *, allow_inplace: bool) -> bool:
+        if not _FIELD_NAME_RE.fullmatch(target) or target == "suppressed":
+            raise ProcessingError("invalid_config", "output_column", node_id=node.id)
+        if target == col:
+            if not allow_inplace:
+                raise ProcessingError("invalid_config", "output_column", node_id=node.id)
+            return False
+        if target in upstream.schema or public_width + 1 > 64:
+            raise ProcessingError("invalid_config", "output_column", node_id=node.id)
+        return True
+
+    if cfg.action in {"regex_replace", "regex_extract"}:
+        if dtype != pl.String:
+            raise ProcessingError("text_required", "column", node_id=node.id)
+        assert cfg.pattern is not None
+        too_long = _fetch_one(
+            con,
+            f"SELECT 1 FROM {_quote_ident(upstream.view_name)} "
+            f"WHERE {q} IS NOT NULL AND length({q}) > {int(cfg.max_input_length)} LIMIT 1",
+        )
+        if too_long is not None:
+            raise ProcessingError("regex_input_too_long", "column", node_id=node.id)
+        default_target = col if cfg.action == "regex_replace" else f"{col}_extracted"
+        target = cfg.output_column or default_target
+        is_new = _validate_target(target, allow_inplace=True)
+        pat_lit = _sql_string_literal(cfg.pattern)
+        if cfg.action == "regex_replace":
+            if not is_re2_pattern_equivalent_to_rust_regex(cfg.pattern):
+                raise OutOfCoreError(
+                    "unsupported_node",
+                    "当前正则表达式含 Unicode/扩展语法，仅支持内存模式",
+                    node_id=node.id,
+                )
+            re2_repl = rust_regex_replacement_to_re2(cfg.replacement)
+            if re2_repl is None:
+                raise OutOfCoreError("unsupported_node", "当前正则替换语法暂不支持外存引擎", node_id=node.id)
+            repl_lit = _sql_string_literal(re2_repl)
+            target_expr = f"regexp_replace({q}, {pat_lit}, {repl_lit}, 'g')"
+        else:
+            if not is_re2_extract_equivalent_to_rust_regex(cfg.pattern, cfg.group_index):
+                raise OutOfCoreError(
+                    "unsupported_node",
+                    "当前正则提取含 Unicode/可选捕获语法，仅支持内存模式",
+                    node_id=node.id,
+                )
+            grp_idx = int(cfg.group_index)
+            target_expr = (
+                f"CASE WHEN {q} IS NOT NULL AND regexp_matches({q}, {pat_lit}) "
+                f"THEN regexp_extract({q}, {pat_lit}, {grp_idx}) ELSE NULL END"
+            )
+        target_q = _quote_ident(target)
+        if is_new:
+            exprs = [*(_quote_ident(c) for c in upstream.schema), f"{target_expr} AS {target_q}"]
+            new_dims = (*upstream.dimensions, target)
+        else:
+            exprs = [f"{target_expr} AS {target_q}" if c == col else _quote_ident(c) for c in upstream.schema]
+            new_dims = upstream.dimensions
+        sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+        pq_path = None
+        try:
+            if materialize:
+                pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+            else:
+                out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+        except duckdb.Error as exc:
+            raise ProcessingError("conversion_failed", "column", node_id=node.id) from exc
+        return replace(
+            upstream,
+            view_name=view_name,
+            schema=out_schema,
+            dimensions=new_dims,
+            parquet_path=pq_path,
+            notes=(),
+        )
+
+    # outlier_flag
+    if not dtype.is_numeric():
+        raise ProcessingError("numeric_required", "column", node_id=node.id)
+    target = cfg.output_column or f"{col}_is_outlier"
+    _validate_target(target, allow_inplace=False)
+    target_q = _quote_ident(target)
+    k = float(cfg.threshold if cfg.threshold is not None else (3.0 if cfg.method == "zscore" else 1.5))
+    val_d = f"CAST({q} AS DOUBLE)"
+    valid_sql = f"({q} IS NOT NULL AND isfinite({val_d}))"
+
+    if cfg.method == "zscore":
+        stats_row = _fetch_one(
+            con,
+            f"SELECT avg({val_d}), stddev_samp({val_d}) FROM {_quote_ident(upstream.view_name)} WHERE {valid_sql}",
+        )
+        mean_val = float(stats_row[0]) if stats_row is not None and stats_row[0] is not None else None
+        std_val = float(stats_row[1]) if stats_row is not None and stats_row[1] is not None else None
+        if mean_val is not None and std_val is not None and math.isfinite(std_val) and std_val > 0.0:
+            flag_expr = (
+                f"CASE WHEN {valid_sql} AND (abs({val_d} - {mean_val!r}) / {std_val!r}) > {k!r} "
+                f"THEN TRUE ELSE FALSE END"
+            )
+        else:
+            flag_expr = "FALSE"
+    else:
+        stats_row = _fetch_one(
+            con,
+            f"SELECT quantile_cont({val_d}, 0.25), quantile_cont({val_d}, 0.75) "
+            f"FROM {_quote_ident(upstream.view_name)} WHERE {valid_sql}",
+        )
+        q1 = float(stats_row[0]) if stats_row is not None and stats_row[0] is not None else None
+        q3 = float(stats_row[1]) if stats_row is not None and stats_row[1] is not None else None
+        if q1 is not None and q3 is not None and math.isfinite(q1) and math.isfinite(q3):
+            iqr = q3 - q1
+            lo = q1 - k * iqr
+            hi = q3 + k * iqr
+            flag_expr = f"CASE WHEN {valid_sql} AND ({val_d} < {lo!r} OR {val_d} > {hi!r}) THEN TRUE ELSE FALSE END"
+        else:
+            flag_expr = "FALSE"
+
+    base_exprs = [*(_quote_ident(c) for c in upstream.schema), f"{flag_expr} AS {target_q}"]
+    base_sql = f"SELECT {', '.join(base_exprs)} FROM {_quote_ident(upstream.view_name)}"
+    sql = f"SELECT * FROM ({base_sql}) AS _clean_flagged WHERE NOT {target_q}" if cfg.filter_outliers else base_sql
+    pq_path = None
+    if materialize or cfg.filter_outliers:
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+    else:
+        out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+    return replace(
+        upstream,
+        view_name=view_name,
+        schema=out_schema,
+        dimensions=(*upstream.dimensions, target),
+        parquet_path=pq_path,
+        notes=(),
+    )
+
+
+def _normalize_sql_expr(expr_sql: str, operations: Sequence[str]) -> str:
+    ws_lit = _sql_string_literal(_UNICODE_WHITESPACE_CHARS)
+    ws_re_lit = _sql_string_literal(f"[{_UNICODE_WHITESPACE_CHARS}]+")
+    cur = expr_sql
+    for op in operations:
+        if op == "strip":
+            cur = f"trim({cur}, {ws_lit})"
+        elif op == "lower":
+            cur = f"lower({cur})"
+        elif op == "upper":
+            cur = f"upper({cur})"
+        elif op == "collapse_space":
+            cur = f"regexp_replace({cur}, {ws_re_lit}, ' ', 'g')"
+    return cur
+
+
+def _execute_standardize_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: StandardizeNode,
+    upstream: _PortMeta,
+    *,
+    view_name: str,
+    step_seq: int,
+) -> _PortMeta:
+    cfg = node.config
+    col = cfg.column
+    allowed = set(upstream.dimensions) | upstream.measures
+    if col not in allowed:
+        raise ValueError("标准化目标列不存在")
+    if upstream.schema[col] != pl.String:
+        raise ValueError("标准化目标列必须为文本类型")
+    if not cfg.rules:
+        raise ValueError("标准化规则列表不能为空")
+
+    target = cfg.output_column or col
+    if not _FIELD_NAME_RE.fullmatch(target) or target == "suppressed":
+        raise ValueError("标准化输出列名无效")
+    if target != col and target in upstream.schema:
+        raise ValueError("标准化输出列与既有列冲突")
+
+    conf_col = f"{target}_confidence"
+    cand_col = f"{target}_candidates"
+    if cfg.include_confidence:
+        for extra_col in (conf_col, cand_col):
+            if not _FIELD_NAME_RE.fullmatch(extra_col) or extra_col in upstream.schema or extra_col == target:
+                raise ValueError("置信度或候选输出列名无效或与既有列冲突")
+
+    existing_cols = set(upstream.schema)
+    work_val = _unique_internal_col(existing_cols, "__ooc_std_val__")
+    work_conf = _unique_internal_col(existing_cols, "__ooc_std_conf__")
+    work_cand = _unique_internal_col(existing_cols, "__ooc_std_cand__")
+    work_matched = _unique_internal_col(existing_cols, "__ooc_std_matched__")
+
+    wv_q = _quote_ident(work_val)
+    wc_q = _quote_ident(work_conf)
+    wk_q = _quote_ident(work_cand)
+    wm_q = _quote_ident(work_matched)
+    orig_cols_sql = ", ".join(_quote_ident(c) for c in upstream.schema)
+    orig_q = _quote_ident(col)
+
+    cur_view = f"v_std_{step_seq}_0"
+    con.execute(
+        f"CREATE OR REPLACE TEMP VIEW {_quote_ident(cur_view)} AS "
+        f"SELECT {orig_cols_sql}, "
+        f"{orig_q} AS {wv_q}, "
+        f"CAST(NULL AS DOUBLE) AS {wc_q}, "
+        f"CAST(NULL AS VARCHAR) AS {wk_q}, "
+        f"FALSE AS {wm_q} "
+        f"FROM {_quote_ident(upstream.view_name)}"
+    )
+
+    has_lookup_rule = any(r.kind in {"exact_map", "fuzzy_synonym"} for r in cfg.rules)
+    temp_tables: list[str] = []
+    temp_stage_files: list[Path] = []
+    try:
+        for r_idx, rule in enumerate(cfg.rules, start=1):
+            next_view = f"v_std_{step_seq}_{r_idx}"
+            if rule.kind == "normalize":
+                norm_expr = _normalize_sql_expr(wv_q, rule.operations)
+                changed = f"({wv_q} IS NOT NULL AND {norm_expr} != {wv_q})"
+                step_sql = (
+                    f"SELECT {orig_cols_sql}, "
+                    f"{norm_expr} AS {wv_q}, "
+                    f"{wc_q}, {wk_q}, "
+                    f"({wm_q} OR {changed}) AS {wm_q} "
+                    f"FROM {_quote_ident(cur_view)}"
+                )
+            elif rule.kind == "regex_replace":
+                assert rule.pattern is not None
+                if not is_re2_pattern_equivalent_to_rust_regex(rule.pattern):
+                    raise OutOfCoreError(
+                        "unsupported_node",
+                        "当前标准化正则含 Unicode/扩展语法，仅支持内存模式",
+                        node_id=node.id,
+                    )
+                re2_repl = rust_regex_replacement_to_re2(rule.replacement)
+                if re2_repl is None:
+                    raise OutOfCoreError("unsupported_node", "当前正则替换语法暂不支持外存引擎", node_id=node.id)
+                rep_expr = (
+                    f"regexp_replace({wv_q}, {_sql_string_literal(rule.pattern)}, {_sql_string_literal(re2_repl)}, 'g')"
+                )
+                changed = f"({wv_q} IS NOT NULL AND {rep_expr} != {wv_q})"
+                step_sql = (
+                    f"SELECT {orig_cols_sql}, "
+                    f"{rep_expr} AS {wv_q}, "
+                    f"{wc_q}, {wk_q}, "
+                    f"({wm_q} OR {changed}) AS {wm_q} "
+                    f"FROM {_quote_ident(cur_view)}"
+                )
+            elif rule.kind == "exact_map":
+                canonical_targets = list(dict.fromkeys(rule.mapping.values()))
+                map_tbl = f"_std_map_{step_seq}_{r_idx}"
+                tgt_tbl = f"_std_tgt_{step_seq}_{r_idx}"
+                if rule.case_sensitive:
+                    map_df = pl.DataFrame(
+                        {"_k": list(rule.mapping.keys()), "_v": list(rule.mapping.values())},
+                        schema={"_k": pl.String, "_v": pl.String},
+                    )
+                    tgt_df = pl.DataFrame({"_t": canonical_targets}, schema={"_t": pl.String})
+                    key_expr = f"src.{wv_q}"
+                else:
+                    lower_map = {k.lower(): v for k, v in rule.mapping.items()}
+                    lower_targets = list(dict.fromkeys(v.lower() for v in canonical_targets))
+                    map_df = pl.DataFrame(
+                        {"_k": list(lower_map.keys()), "_v": list(lower_map.values())},
+                        schema={"_k": pl.String, "_v": pl.String},
+                    )
+                    tgt_df = pl.DataFrame({"_t": lower_targets}, schema={"_t": pl.String})
+                    key_expr = f"lower(src.{wv_q})"
+                con.register(f"{map_tbl}_arr", ArrowStreamAdapter(map_df))
+                con.execute(f"CREATE TEMP TABLE {_quote_ident(map_tbl)} AS SELECT _k, _v FROM {map_tbl}_arr")
+                con.unregister(f"{map_tbl}_arr")
+                con.register(f"{tgt_tbl}_arr", ArrowStreamAdapter(tgt_df))
+                con.execute(f"CREATE TEMP TABLE {_quote_ident(tgt_tbl)} AS SELECT _t FROM {tgt_tbl}_arr")
+                con.unregister(f"{tgt_tbl}_arr")
+                temp_tables.extend([map_tbl, tgt_tbl])
+
+                src_cols_sql = ", ".join(f"src.{_quote_ident(c)}" for c in upstream.schema)
+                mapped_expr = f"CASE WHEN m._k IS NOT NULL THEN m._v ELSE src.{wv_q} END"
+                hit_expr = f"(src.{wv_q} IS NOT NULL AND (m._k IS NOT NULL OR tg._t IS NOT NULL))"
+                step_sql = (
+                    f"SELECT {src_cols_sql}, "
+                    f"{mapped_expr} AS {wv_q}, "
+                    f"CASE WHEN {hit_expr} THEN 1.0 ELSE src.{wc_q} END AS {wc_q}, "
+                    f"CASE WHEN {hit_expr} THEN {mapped_expr} ELSE src.{wk_q} END AS {wk_q}, "
+                    f"(src.{wm_q} OR {hit_expr}) AS {wm_q} "
+                    f"FROM {_quote_ident(cur_view)} AS src "
+                    f"LEFT JOIN {_quote_ident(map_tbl)} AS m ON {key_expr} = m._k "
+                    f"LEFT JOIN {_quote_ident(tgt_tbl)} AS tg ON {key_expr} = tg._t"
+                )
+            else:  # fuzzy_synonym
+                uniq_rows = con.execute(
+                    f"SELECT DISTINCT {wv_q} FROM {_quote_ident(cur_view)} "
+                    f"WHERE {wv_q} IS NOT NULL LIMIT {MAX_FUZZY_UNIQUE_VALUES + 1}"
+                ).fetchall()
+                if len(uniq_rows) > MAX_FUZZY_UNIQUE_VALUES:
+                    raise ValueError(f"模糊匹配唯一值数量超过上限（{MAX_FUZZY_UNIQUE_VALUES}），请先归一化或分组")
+                uniques = [str(r[0]) for r in uniq_rows]
+                lookup_df = _fuzzy_lookup_frame(
+                    uniques,
+                    rule.canonical_values,
+                    threshold=rule.threshold,
+                    max_candidates=rule.max_candidates,
+                )
+                fuzz_tbl = f"_std_fuzz_{step_seq}_{r_idx}"
+                con.register(f"{fuzz_tbl}_arr", ArrowStreamAdapter(lookup_df))
+                con.execute(
+                    f"CREATE TEMP TABLE {_quote_ident(fuzz_tbl)} AS "
+                    f"SELECT _std_key, _std_mapped, _std_score, _std_cand, _std_matched FROM {fuzz_tbl}_arr"
+                )
+                con.unregister(f"{fuzz_tbl}_arr")
+                temp_tables.append(fuzz_tbl)
+                src_cols_sql = ", ".join(f"src.{_quote_ident(c)}" for c in upstream.schema)
+                step_sql = (
+                    f"SELECT {src_cols_sql}, "
+                    f"COALESCE(f._std_mapped, src.{wv_q}) AS {wv_q}, "
+                    f"COALESCE(f._std_score, src.{wc_q}) AS {wc_q}, "
+                    f"COALESCE(f._std_cand, src.{wk_q}) AS {wk_q}, "
+                    f"(src.{wm_q} OR COALESCE(f._std_matched, FALSE)) AS {wm_q} "
+                    f"FROM {_quote_ident(cur_view)} AS src "
+                    f"LEFT JOIN {_quote_ident(fuzz_tbl)} AS f ON src.{wv_q} = f._std_key"
+                )
+
+            if rule.kind in {"exact_map", "fuzzy_synonym"} and r_idx < len(cfg.rules):
+                stage_path, _ = _materialize_view_to_parquet(
+                    con, ws, sql=step_sql, view_name=next_view, tag=f"{node.id}_r{r_idx}"
+                )
+                temp_stage_files.append(stage_path)
+            else:
+                con.execute(f"CREATE OR REPLACE TEMP VIEW {_quote_ident(next_view)} AS {step_sql}")
+            cur_view = next_view
+
+        # 物化最终标准化中间态一次以同步计算变更统计与最终列输出，避免多规则链路重复求值
+        final_stage_path, _ = _materialize_view_to_parquet(
+            con,
+            ws,
+            sql=f"SELECT * FROM {_quote_ident(cur_view)}",
+            view_name=f"v_std_{step_seq}_stage",
+            tag=f"{node.id}_st",
+        )
+        temp_stage_files.append(final_stage_path)
+        stage_view = f"v_std_{step_seq}_stage"
+
+        stats_row = _fetch_one(
+            con,
+            f"SELECT "
+            f"count(*), "
+            f"SUM(CASE WHEN {orig_q} IS NOT NULL THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN {orig_q} IS NOT NULL AND {wv_q} != {orig_q} THEN 1 ELSE 0 END), "
+            f"SUM(CASE WHEN {orig_q} IS NOT NULL AND NOT {wm_q} THEN 1 ELSE 0 END) "
+            f"FROM {_quote_ident(stage_view)}",
+        )
+        total_rows = int(stats_row[0]) if stats_row is not None and stats_row[0] is not None else 0
+        non_null_rows = int(stats_row[1]) if stats_row is not None and stats_row[1] is not None else 0
+        changed_rows = int(stats_row[2]) if stats_row is not None and stats_row[2] is not None else 0
+        unmatched_rows = (
+            int(stats_row[3]) if has_lookup_rule and stats_row is not None and stats_row[3] is not None else 0
+        )
+        unchanged_rows = max(0, non_null_rows - changed_rows)
+        change_ratio = round(changed_rows / non_null_rows, 6) if non_null_rows > 0 else 0.0
+        stats = StandardizationStats(
+            total_rows=total_rows,
+            non_null_rows=non_null_rows,
+            changed_rows=changed_rows,
+            unchanged_rows=unchanged_rows,
+            unmatched_rows=unmatched_rows,
+            change_ratio=change_ratio,
+        )
+
+        target_q = _quote_ident(target)
+        out_exprs: list[str] = []
+        for c in upstream.schema:
+            if c == target:
+                out_exprs.append(f"{wv_q} AS {target_q}")
+            else:
+                out_exprs.append(_quote_ident(c))
+        if target != col:
+            out_exprs.append(f"{wv_q} AS {target_q}")
+        if cfg.include_confidence:
+            default_conf = "0.0" if has_lookup_rule else "1.0"
+            out_exprs.append(
+                f"CASE WHEN {orig_q} IS NOT NULL THEN COALESCE({wc_q}, {default_conf}) "
+                f"ELSE CAST(NULL AS DOUBLE) END AS {_quote_ident(conf_col)}"
+            )
+            out_exprs.append(
+                f"CASE WHEN {orig_q} IS NOT NULL THEN {wk_q} ELSE CAST(NULL AS VARCHAR) END AS {_quote_ident(cand_col)}"
+            )
+
+        out_sql = f"SELECT {', '.join(out_exprs)} FROM {_quote_ident(stage_view)}"
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=out_sql, view_name=view_name, tag=node.id)
+    finally:
+        for tbl in temp_tables:
+            with contextlib.suppress(duckdb.Error):
+                con.execute(f"DROP TABLE IF EXISTS {_quote_ident(tbl)}")
+        for fp in temp_stage_files:
+            with contextlib.suppress(OSError):
+                fp.unlink()
+
+    dims = list(upstream.dimensions)
+    measures = set(upstream.measures)
+    if target in measures:
+        measures.remove(target)
+    if target not in dims:
+        dims.append(target)
+    if cfg.include_confidence:
+        measures.add(conf_col)
+        dims.append(cand_col)
+    if len(dims) + len(measures) > 64 or "suppressed" in out_schema:
+        raise ValueError("输出列无效")
+    notes = (
+        f"规则变更统计：共处理 {stats.total_rows} 行（非空 {stats.non_null_rows} 行），"
+        f"变更 {stats.changed_rows} 行（{stats.change_ratio * 100:.1f}%），未命中 {stats.unmatched_rows} 行",
+    )
+    return replace(
+        upstream,
+        view_name=view_name,
+        schema=out_schema,
+        measures=frozenset(measures),
+        dimensions=tuple(dims),
+        parquet_path=pq_path,
+        notes=notes,
+    )
+
+
+def _execute_formula_ooc(
+    con: duckdb.DuckDBPyConnection,
+    ws: OutOfCoreWorkspace,
+    node: FormulaNode,
+    upstream: _PortMeta,
+    *,
+    view_name: str,
+    materialize: bool,
+) -> _PortMeta:
+    alias = node.config.alias
+    if alias in upstream.schema or alias in {DEPARTMENT_KEY, "suppressed"} or len(upstream.schema) >= 64:
+        raise ValueError("公式输出列名冲突或列数超限")
+    allowed = set(upstream.measures) | set(upstream.dimensions)
+    formula_sql = _compile_formula_sql(node.config.expression, allowed)
+    exprs = [*(_quote_ident(c) for c in upstream.schema), f"{formula_sql} AS {_quote_ident(alias)}"]
+    sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
+    pq_path = None
+    if materialize:
+        pq_path, out_schema = _materialize_view_to_parquet(con, ws, sql=sql, view_name=view_name, tag=node.id)
+    else:
+        out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
+    if out_schema[alias].is_numeric():
+        return replace(
+            upstream,
+            view_name=view_name,
+            schema=out_schema,
+            measures=upstream.measures | {alias},
+            parquet_path=pq_path,
+            notes=(),
+        )
+    return replace(
+        upstream,
+        view_name=view_name,
+        schema=out_schema,
+        dimensions=(*upstream.dimensions, alias),
+        parquet_path=pq_path,
+        notes=(),
+    )
+
+
 def _execute_single_node_ooc(
     con: duckdb.DuckDBPyConnection,
     ws: OutOfCoreWorkspace,
@@ -1085,6 +1990,7 @@ def _execute_single_node_ooc(
     port: str,
     view_name: str,
     materialize: bool,
+    step_seq: int = 0,
 ) -> _PortMeta:
     if isinstance(node, OutputNode):
         return upstream
@@ -1169,8 +2075,10 @@ def _execute_single_node_ooc(
         if upstream.schema[col] != pl.String:
             raise ProcessingError("text_required", "column", node_id=node.id)
         fn = {"both": "trim", "start": "ltrim", "end": "rtrim"}[node.config.side]
+        ws_lit = _sql_string_literal(_UNICODE_WHITESPACE_CHARS)
         exprs = [
-            f"{fn}({_quote_ident(c)}) AS {_quote_ident(c)}" if c == col else _quote_ident(c) for c in upstream.schema
+            f"{fn}({_quote_ident(c)}, {ws_lit}) AS {_quote_ident(c)}" if c == col else _quote_ident(c)
+            for c in upstream.schema
         ]
         sql = f"SELECT {', '.join(exprs)} FROM {_quote_ident(upstream.view_name)}"
         pq_path = None
@@ -1222,6 +2130,18 @@ def _execute_single_node_ooc(
         else:
             out_schema = _create_temp_view(con, sql=sql, view_name=view_name)
         return replace(upstream, view_name=view_name, schema=out_schema, parquet_path=pq_path)
+
+    if isinstance(node, ConvertNode):
+        return _execute_convert_ooc(con, ws, node, upstream, view_name=view_name, materialize=materialize)
+
+    if isinstance(node, CleanNode):
+        return _execute_clean_ooc(con, ws, node, upstream, view_name=view_name, materialize=materialize)
+
+    if isinstance(node, StandardizeNode):
+        return _execute_standardize_ooc(con, ws, node, upstream, view_name=view_name, step_seq=step_seq)
+
+    if isinstance(node, FormulaNode):
+        return _execute_formula_ooc(con, ws, node, upstream, view_name=view_name, materialize=materialize)
 
     if isinstance(node, FilterNode | SplitNode):
         cond = node.config
@@ -1574,6 +2494,7 @@ def execute_out_of_core_plan(
                             port=out_port,
                             view_name=vname,
                             materialize=should_materialize,
+                            step_seq=step_seq,
                         )
 
                     port_metas[(node.id, out_port)] = meta
@@ -1619,6 +2540,7 @@ def execute_out_of_core_plan(
                         parquet_path=meta.parquet_path,
                         restricted=meta.restricted,
                         schema_only=suppress_restricted_detail,
+                        notes=meta.notes,
                     )
                     outputs[(node.id, out_port)] = port_output
                     if on_port_output is not None:
@@ -1641,6 +2563,8 @@ def execute_out_of_core_plan(
 
 
 __all__ = [
+    "OOC_SUPPORTED_NODE_TYPES",
+    "OOC_SUPPORTED_TYPE_NAMES",
     "OutOfCoreConfig",
     "OutOfCoreError",
     "OutOfCorePlanResult",
@@ -1648,5 +2572,7 @@ __all__ = [
     "OutOfCoreWorkspace",
     "StagedSource",
     "execute_out_of_core_plan",
+    "node_config_supports_out_of_core",
+    "rust_regex_replacement_to_re2",
     "scan_staged_source_lazy",
 ]

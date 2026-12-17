@@ -652,9 +652,18 @@ async def delete_canvas(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    settings: SettingsDep,
     version: int = Query(ge=1),
 ) -> dto.CanvasChange:
-    return await service.modify_canvas(ctx, db, platform, canvas_id, dto.CanvasVersion(version=version), clock)
+    return await service.modify_canvas(
+        ctx,
+        db,
+        platform,
+        canvas_id,
+        dto.CanvasVersion(version=version),
+        clock,
+        storage_root=settings.file_storage_root,
+    )
 
 
 @router.post(

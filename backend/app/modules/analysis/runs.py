@@ -104,11 +104,23 @@ class RunTracker:
         self.current: NodeStatus | None = None
         self._last_write: float | None = None
         self._fairness_slot: AbstractAsyncContextManager[object] | None = None
+        self._lease_lost = threading.Event()
+        self._active_job: Job | None = None
+
+    def _on_fairness_lease_lost(self) -> None:
+        """公平调度槽位失租时立即中止正在运行的隔离进程组，杜绝与新槽并行超卖。"""
+        self._lease_lost.set()
+        active_job = self._active_job
+        if active_job is not None:
+            active_job.cancel()
 
     async def __aenter__(self) -> RunTracker:
         db = self.db
         account = self.ctx.require_human_account_id()
         plan_limits = await quotas_service.load_tenant_plan_analysis_limits(self.platform, self.ctx.tenant_id)
+        # 立即释放平台会话只读事务连接，避免后续公平调度短事务与排队等待占住平台连接池造成池耗尽（BL-034）。
+        if self.platform.in_transaction():
+            await self.platform.rollback()
         effective_per_tenant = quotas_service.compute_effective_tenant_concurrency(
             plan_limit=plan_limits.max_analysis_concurrent_runs,
             config_limit=self.limits.per_tenant,
@@ -150,10 +162,15 @@ class RunTracker:
             )
         )
         await db.commit()
+        platform_engine = quotas_service.extract_async_engine(self.platform)
+        if platform_engine is None:
+            raise RuntimeError("分析公平并发调度缺少平台数据库连接引擎")
         slot_cm = quotas_service.get_fairness_scheduler().slot(
             tenant_id=self.ctx.tenant_id,
             tenant_limit=effective_per_tenant,
             timeout_seconds=min(float(self.limits.timeout_seconds), 10.0),
+            platform_engine=platform_engine,
+            on_lease_lost=self._on_fairness_lease_lost,
         )
         try:
             await slot_cm.__aenter__()
@@ -214,6 +231,8 @@ class RunTracker:
         return changed
 
     async def checkpoint(self) -> None:
+        if self._lease_lost.is_set():
+            raise Cancelled
         changed = self._drain()
         active = (*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
         now = monotonic()
@@ -256,6 +275,8 @@ class RunTracker:
 
     async def is_cancel_requested_live(self) -> bool:
         """在不破坏当前只读快照事务的前提下，通过同租户连接池独立短连接实时探测取消标记与自主任务状态。"""
+        if self._lease_lost.is_set():
+            return True
         bind = self.db.bind
         engine: AsyncEngine | None = (
             bind if isinstance(bind, AsyncEngine) else bind.engine if isinstance(bind, AsyncConnection) else None
@@ -304,15 +325,22 @@ class RunTracker:
                 await asyncio.gather(task, return_exceptions=True)
 
     async def supervise[T](self, job: Job, work: Callable[[Progress], T]) -> T:
+        if self._lease_lost.is_set():
+            job.cancel()
+            raise Cancelled
         await self.checkpoint()
+        self._active_job = job
         task = asyncio.create_task(asyncio.to_thread(work, self._progress))
         try:
             while not task.done():
                 await asyncio.wait([task], timeout=0.08)
                 if not task.done():
                     await self.checkpoint()
+            if self._lease_lost.is_set():
+                raise Cancelled
             return task.result()
         finally:
+            self._active_job = None
             if not task.done():
                 job.cancel()
                 await asyncio.gather(task, return_exceptions=True)

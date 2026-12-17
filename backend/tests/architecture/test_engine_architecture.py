@@ -86,3 +86,20 @@ def test_engine_row_loop_guard_catches_map_elements_map_rows_and_iter_rows(tmp_p
     assert any("[R10]" in v and "map_rows" in v and "bad_map_rows" in v for v in violations)
     assert any("[R10]" in v and "iter_rows" in v and "bad_iterator" in v for v in violations)
     assert not any("good_vec" in v for v in violations)
+
+
+def test_engine_row_loop_guard_catches_ts_forecast_to_list_regression(tmp_path: Path) -> None:
+    """R10 反向验证（BL-008）：ts_forecast 相关函数内禁止再次调用 .to_list() 退回 Python 逐行递推。"""
+    app_root = _write_tree(
+        tmp_path,
+        {
+            "__init__.py": "",
+            "engine/__init__.py": "",
+            "engine/analytics/__init__.py": "",
+            "engine/analytics/ml_ops.py": (
+                "def _apply_ts_forecast(df):\n    vals = df['sales'].to_list()\n    return vals\n"
+            ),
+        },
+    )
+    violations = collect_engine_row_loop_violations(app_root / "engine", "app.engine")
+    assert any("[R10]" in v and "to_list" in v and "_apply_ts_forecast" in v for v in violations)

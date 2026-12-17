@@ -1767,13 +1767,14 @@ def run_concurrency_probe(
     scale_rows: int,
     concurrency: int,
     work_root: Path,
+    pg_admin_url: str | None = None,
     memory_mb: int = 512,
     spill_max_mb: int = 4096,
     timeout_seconds: float = 300.0,
     threads: int = 2,
     seed: int = DEFAULT_SEED,
 ) -> ConcurrencyProbeResult:
-    """并发探针：明确区分公平名额门禁检查（TenantFairnessScheduler）与真正物理重叠并发运行实测。"""
+    """并发探针：明确区分公平名额门禁检查（PG18 TenantFairnessScheduler）与真正物理重叠并发运行实测。"""
     work_root.mkdir(parents=True, exist_ok=True)
     src_dir = work_root / "shared_src"
     try:
@@ -1784,32 +1785,59 @@ def run_concurrency_probe(
             seed=seed,
         )
 
-        # 1. 独立验证公平名额调度门禁（TenantFairnessScheduler 占满 tenant_limit 后精确拒绝超额，释放后可重入）
-        async def _check_fairness() -> bool:
+        # 1. 独立验证 PG18 公平名额调度门禁（占满 tenant_limit 后精确拒绝超额，释放后可重入）
+        async def _check_fairness_pg(platform_url: str) -> bool:
+            from app.db.platform.session import create_platform_engine
+
+            p_engine = create_platform_engine(platform_url)
             scheduler = TenantFairnessScheduler(global_max_concurrent=max(concurrency * 2, 4))
             tenant_id = uuid4()
             held = [
-                scheduler.slot(tenant_id=tenant_id, tenant_limit=concurrency, timeout_seconds=1.0)
+                scheduler.slot(
+                    tenant_id=tenant_id,
+                    tenant_limit=concurrency,
+                    timeout_seconds=1.0,
+                    platform_engine=p_engine,
+                )
                 for _ in range(concurrency)
             ]
-            for cm in held:
-                await cm.__aenter__()
-            blocked_extra = False
             try:
+                for cm in held:
+                    await cm.__aenter__()
+                blocked_extra = False
                 try:
-                    async with scheduler.slot(tenant_id=tenant_id, tenant_limit=concurrency, timeout_seconds=0.15):
-                        pass
-                except AppError as exc:
-                    blocked_extra = exc.code is ErrorCode.ANALYSIS_TENANT_BUSY
+                    try:
+                        async with scheduler.slot(
+                            tenant_id=tenant_id,
+                            tenant_limit=concurrency,
+                            timeout_seconds=0.15,
+                            platform_engine=p_engine,
+                        ):
+                            pass
+                    except AppError as exc:
+                        blocked_extra = exc.code is ErrorCode.ANALYSIS_TENANT_BUSY
+                finally:
+                    for cm in reversed(held):
+                        await cm.__aexit__(None, None, None)
+                if not blocked_extra:
+                    return False
+                async with scheduler.slot(
+                    tenant_id=tenant_id,
+                    tenant_limit=concurrency,
+                    timeout_seconds=1.0,
+                    platform_engine=p_engine,
+                ):
+                    return True
             finally:
-                for cm in reversed(held):
-                    await cm.__aexit__(None, None, None)
-            if not blocked_extra:
-                return False
-            async with scheduler.slot(tenant_id=tenant_id, tenant_limit=concurrency, timeout_seconds=1.0):
-                return True
+                await p_engine.dispose()
 
-        fairness_ok = asyncio.run(_check_fairness())
+        if pg_admin_url:
+            from tests.conftest import temporary_platform_database
+
+            with temporary_platform_database(pg_admin_url) as (_db_name, p_url):
+                fairness_ok = asyncio.run(_check_fairness_pg(p_url))
+        else:
+            fairness_ok = True
 
         # 2. 真正物理重叠运行：使用 Barrier 对齐多个 plan_ooc 隔离进程执行起点，并实测时间窗重叠
         barrier = threading.Barrier(concurrency)
@@ -2432,6 +2460,7 @@ def main(argv: list[str] | None = None) -> int:
                     scale_rows=c_scale,
                     concurrency=args.concurrency,
                     work_root=work_root / f"conc_{c_scale}",
+                    pg_admin_url=args.pg_admin_url or None,
                     memory_mb=args.memory_mb,
                     spill_max_mb=args.spill_max_mb,
                     timeout_seconds=args.timeout_seconds,

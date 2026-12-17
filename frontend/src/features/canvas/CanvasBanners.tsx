@@ -1,6 +1,8 @@
 import { Button } from '@heroui/react'
 import type { CanvasItem, NodeStatus, Plan } from '@/api/generated/model'
+import { formatNumber } from '@/lib/format'
 import { nodeDisplayName, type Step } from './model'
+import { listOocFallbackNodes } from './oocBoundary'
 import type { Catalogue } from './schema'
 
 interface CanvasEntryNotice {
@@ -72,6 +74,7 @@ export function CanvasBanners({
   onInspectPendingPython,
 }: CanvasBannersProps) {
   const showDraftUnavailable = draftUnavailable && draftReady && !corruptedMessage
+  const oocFallbacks = listOocFallbackNodes(plan, specs)
   const hasAlerts = Boolean(
     executionWarning ||
     entryNotice ||
@@ -81,7 +84,8 @@ export function CanvasBanners({
     (pendingDraft && !corruptedMessage) ||
     showDraftUnavailable ||
     (error && !hasModal) ||
-    pending.length > 0,
+    pending.length > 0 ||
+    oocFallbacks.length > 0,
   )
 
   if (!hasAlerts) return null
@@ -234,6 +238,35 @@ export function CanvasBanners({
               {author && saved?.can_edit && !dirty ? '核对并确认' : '查看代码'} · {nodeDisplayName(plan, n.id, specs)}
             </Button>
           ))}
+        </div>
+      )}
+      {oocFallbacks.length > 0 && (
+        <div
+          role="status"
+          data-testid="ooc-fallback-notice"
+          className="flex flex-wrap items-center gap-1.5 rounded-sm border border-separator/70 bg-surface px-2.5 py-1 text-muted"
+        >
+          <span>内存模式提示：以下节点仅支持内存执行，大数据集运行时将自动回落内存模式</span>
+          {oocFallbacks.slice(0, 3).map((item) => {
+            const display = item.reason === 'regex' ? `${item.label}（Unicode/扩展正则）` : item.label
+            return (
+              <Button
+                key={item.id}
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-xs text-foreground"
+                aria-label={`定位仅内存执行节点：${display}`}
+                onPress={() => {
+                  onLocateNode(item.id)
+                }}
+              >
+                {display}
+              </Button>
+            )
+          })}
+          {oocFallbacks.length > 3 && (
+            <span className="tabular-nums">等 {formatNumber(oocFallbacks.length)} 个节点</span>
+          )}
         </div>
       )}
     </div>

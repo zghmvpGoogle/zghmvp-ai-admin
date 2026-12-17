@@ -50,6 +50,7 @@ ANALYSIS_PROACTIVE_INSIGHTS_DISABLED_KEY: Final[str] = "analysis.proactive_insig
 ANALYSIS_AUTONOMOUS_MAX_STEPS_KEY: Final[str] = "analysis.autonomous_max_steps"
 ANALYSIS_AUTONOMOUS_TOKEN_BUDGET_KEY: Final[str] = "analysis.autonomous_token_budget"
 ANALYSIS_CACHE_TTL_SECONDS_KEY: Final[str] = "analysis.cache_ttl_seconds"
+ANALYSIS_CACHE_MAX_MB_KEY: Final[str] = "analysis.cache_max_mb"
 ANALYSIS_EXTERNAL_SHARING_MODES_KEY: Final[str] = "analysis.external_sharing_modes"
 ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS_KEY: Final[str] = "analysis.external_share_max_ttl_days"
 TENANT_POOL_SIZE_KEY: Final[str] = "tenancy.tenant_pool_size"
@@ -1575,6 +1576,23 @@ for _default_declaration in (
         unit=ConfigUnit.SECONDS,
         minimum=60,
         maximum=86400,
+    ),
+    ConfigDeclaration(
+        name=ANALYSIS_CACHE_MAX_MB_KEY,
+        title="节点增量缓存容量上限",
+        description=(
+            "租户全部画布节点增量缓存托管文件的总容量上限"
+            "（MB，超限时优先淘汰过期项再按最近最少使用 LRU 淘汰，租户仅可调小）"
+        ),
+        category=ConfigCategory.ANALYSIS,
+        value_type=ConfigValueType.INT,
+        default=256,
+        allow_tenant_override=True,
+        stricter_direction=StricterDirection.LOWER,
+        effect=ConfigEffect.IMMEDIATE,
+        unit=ConfigUnit.MB,
+        minimum=1,
+        maximum=16384,
     ),
     ConfigDeclaration(
         name=ANALYSIS_EXTERNAL_SHARING_MODES_KEY,

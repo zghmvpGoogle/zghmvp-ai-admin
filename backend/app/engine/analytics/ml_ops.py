@@ -17,20 +17,19 @@ import re
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date, datetime, timedelta
+from datetime import timedelta
 from statistics import NormalDist
 from typing import Any, Literal, Self
 
+import duckdb
 import polars as pl
 from pydantic import Field, JsonValue, model_validator
 
+from app.engine.analytics.arrow import ArrowStreamAdapter
 from app.engine.analytics.registry import FIELD_NAME_PATTERN, BaseNode, FieldName, NodeInfo, Strict
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, View
 
 _FIELD_NAME_RE = re.compile(FIELD_NAME_PATTERN)
-_YYYY_MM_RE = re.compile(r"^(\d{4})-(\d{2})$")
-_YYYY_MM_DD_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
-_YYYY_Q_RE = re.compile(r"^(\d{4})(-?)Q([1-4])$")
 
 # 标准正态分布 75% 分位数与平均绝对偏差缩放常数（Iglewicz & Hoaglin 1993）
 _MAD_SCALE: float = NormalDist().inv_cdf(0.75)  # 0.6744897501960817
@@ -1485,150 +1484,293 @@ def _apply_anomaly_detect(
 # ---------------------------------------------------------------------------
 
 
-def _add_calendar_months(d: date, months: int) -> date:
-    total = (d.year * 12 + (d.month - 1)) + months
-    year, month0 = divmod(total, 12)
-    month = month0 + 1
-    # 兼容月末日期（如 1 月 31 日加 1 月 -> 2 月末）
-    last_day = 31 if month == 12 else (date(year, month + 1, 1) - timedelta(days=1)).day
-    return date(year, month, min(d.day, last_day))
+_TS_GRP_COL = "__ts_grp__"
+_TS_RN_COL = "__ts_rn__"
+_TS_H_COL = "__ts_h__"
+_TS_TIME_COL = "__ts_time__"
+_TS_VAL_COL = "__ts_val__"
+_TS_IS_FC_COL = "__ts_is_fc__"
+_TS_SEQ_COL = "__ts_seq__"
 
 
-def _generate_future_time_values(
-    times: list[Any],
-    dtype: pl.DataType,
+def _upper_median_positive_expr(diff_expr: pl.Expr, default_value: int | float | timedelta) -> pl.Expr:
+    """按严格升序正差值取上中位数 diffs[len(diffs) // 2]（空集安全回退默认值），纯 Polars 向量化。"""
+    pos = diff_expr.filter(diff_expr > 0).sort()
+    return pos.slice(pos.len() // 2, 1).first().fill_null(default_value)
+
+
+def _date_future_expr(last_col: str, step_days_col: str, is_monthly_col: str, h_col: str) -> pl.Expr:
+    """在纯 Polars 表达式中生成 Date 未来时间点（按月自然日对齐月末，否则按固定步长天推进）。"""
+    h = pl.col(h_col)
+    monthly = pl.col(last_col).dt.offset_by(pl.format("{}mo", h))
+    by_days = pl.col(last_col) + pl.duration(days=pl.col(step_days_col) * h)
+    return pl.when(pl.col(is_monthly_col)).then(monthly).otherwise(by_days)
+
+
+def _build_future_time_frame(
+    indexed: pl.DataFrame,
+    t_dtype: pl.DataType,
     horizon: int,
-) -> list[Any]:
-    last = times[-1]
-    if dtype == pl.Date and isinstance(last, date):
-        diffs = sorted(int((times[i] - times[i - 1]).days) for i in range(1, len(times)) if times[i] > times[i - 1])
-        step_days = diffs[len(diffs) // 2] if diffs else 1
-        if 28 <= step_days <= 31 and all(28 <= d <= 31 for d in diffs):
-            return [_add_calendar_months(last, h) for h in range(1, horizon + 1)]
-        step_days = max(1, step_days)
-        return [last + timedelta(days=step_days * h) for h in range(1, horizon + 1)]
+) -> pl.DataFrame:
+    """按分组纯 Polars 向量化推演未来 1..horizon 期时间列（全程使用内部投影列名，零外部列名冲突）。"""
+    horizons = pl.DataFrame({_TS_H_COL: list(range(1, horizon + 1))}, schema={_TS_H_COL: pl.Int64})
 
-    if isinstance(dtype, pl.Datetime) and isinstance(last, datetime):
-        deltas = sorted((times[i] - times[i - 1]) for i in range(1, len(times)) if times[i] > times[i - 1])
-        step_td = deltas[len(deltas) // 2] if deltas else timedelta(days=1)
-        if step_td <= timedelta(0):
-            step_td = timedelta(days=1)
-        return [last + step_td * h for h in range(1, horizon + 1)]
+    if t_dtype == pl.Date:
+        with_diff = indexed.with_columns(
+            (pl.col(_TS_TIME_COL) - pl.col(_TS_TIME_COL).shift(1))
+            .dt.total_days()
+            .over(_TS_GRP_COL)
+            .alias("__ts_diff_days__")
+        )
+        pos = pl.col("__ts_diff_days__").filter(pl.col("__ts_diff_days__") > 0)
+        step_expr = _upper_median_positive_expr(pl.col("__ts_diff_days__"), 1).cast(pl.Int64).clip(lower_bound=1)
+        meta = with_diff.group_by(_TS_GRP_COL, maintain_order=True).agg(
+            pl.col(_TS_TIME_COL).last().alias("__ts_last_t__"),
+            step_expr.alias("__ts_step_days__"),
+            ((pos.len() > 0) & (pos.min() >= 28) & (pos.max() <= 31) & (step_expr >= 28) & (step_expr <= 31)).alias(
+                "__ts_is_monthly__"
+            ),
+        )
+        return meta.join(horizons, how="cross").select(
+            _TS_GRP_COL,
+            _TS_H_COL,
+            _date_future_expr("__ts_last_t__", "__ts_step_days__", "__ts_is_monthly__", _TS_H_COL)
+            .cast(pl.Date)
+            .alias(_TS_TIME_COL),
+        )
 
-    if dtype.is_integer():
-        diffs = sorted(int(times[i] - times[i - 1]) for i in range(1, len(times)) if times[i] > times[i - 1])
-        step_i = max(1, diffs[len(diffs) // 2]) if diffs else 1
-        return [int(last) + step_i * h for h in range(1, horizon + 1)]
+    if isinstance(t_dtype, pl.Datetime):
+        default_us = 86_400_000_000
+        with_diff = indexed.with_columns(
+            (pl.col(_TS_TIME_COL) - pl.col(_TS_TIME_COL).shift(1))
+            .dt.total_microseconds()
+            .over(_TS_GRP_COL)
+            .alias("__ts_diff_us__")
+        )
+        meta = with_diff.group_by(_TS_GRP_COL, maintain_order=True).agg(
+            pl.col(_TS_TIME_COL).last().alias("__ts_last_t__"),
+            _upper_median_positive_expr(pl.col("__ts_diff_us__"), default_us).cast(pl.Int64).alias("__ts_step_us__"),
+        )
+        return meta.join(horizons, how="cross").select(
+            _TS_GRP_COL,
+            _TS_H_COL,
+            (
+                pl.col("__ts_last_t__")
+                + pl.duration(
+                    microseconds=pl.when(pl.col("__ts_step_us__") > 0)
+                    .then(pl.col("__ts_step_us__"))
+                    .otherwise(pl.lit(default_us, dtype=pl.Int64))
+                    * pl.col(_TS_H_COL)
+                )
+            )
+            .cast(t_dtype)
+            .alias(_TS_TIME_COL),
+        )
 
-    if dtype.is_float():
-        diffs_f = sorted(float(times[i] - times[i - 1]) for i in range(1, len(times)) if times[i] > times[i - 1])
-        step_f = diffs_f[len(diffs_f) // 2] if diffs_f else 1.0
-        if step_f <= 0.0:
-            step_f = 1.0
-        return [float(last) + step_f * h for h in range(1, horizon + 1)]
+    if t_dtype.is_integer():
+        with_diff = indexed.with_columns(
+            (pl.col(_TS_TIME_COL).cast(pl.Int64) - pl.col(_TS_TIME_COL).cast(pl.Int64).shift(1))
+            .over(_TS_GRP_COL)
+            .alias("__ts_diff_i__")
+        )
+        meta = with_diff.group_by(_TS_GRP_COL, maintain_order=True).agg(
+            pl.col(_TS_TIME_COL).cast(pl.Int64).last().alias("__ts_last_t__"),
+            _upper_median_positive_expr(pl.col("__ts_diff_i__"), 1)
+            .cast(pl.Int64)
+            .clip(lower_bound=1)
+            .alias("__ts_step_i__"),
+        )
+        return meta.join(horizons, how="cross").select(
+            _TS_GRP_COL,
+            _TS_H_COL,
+            (pl.col("__ts_last_t__") + pl.col("__ts_step_i__") * pl.col(_TS_H_COL)).cast(t_dtype).alias(_TS_TIME_COL),
+        )
 
-    # 文本周期：支持 YYYY-MM / YYYY-MM-DD / YYYYQ[1-4] / 通用标签
-    last_str = str(last)
-    if m_ym := _YYYY_MM_RE.fullmatch(last_str):
-        y, mo = int(m_ym.group(1)), int(m_ym.group(2))
-        if 1 <= mo <= 12:
-            out: list[str] = []
-            for h in range(1, horizon + 1):
-                total = (y * 12 + (mo - 1)) + h
-                ny, nmo0 = divmod(total, 12)
-                out.append(f"{ny:04d}-{nmo0 + 1:02d}")
-            return out
-    if m_ymd := _YYYY_MM_DD_RE.fullmatch(last_str):
-        parsed_dates: list[date] = []
-        ok = True
-        for raw_t in times:
-            m = _YYYY_MM_DD_RE.fullmatch(str(raw_t))
-            if not m:
-                ok = False
-                break
-            try:
-                parsed_dates.append(date(int(m.group(1)), int(m.group(2)), int(m.group(3))))
-            except ValueError:
-                ok = False
-                break
-        if ok and parsed_dates:
-            future_d = _generate_future_time_values(parsed_dates, pl.Date(), horizon)
-            return [d.isoformat() for d in future_d]
-        _ = m_ymd
-    if m_q := _YYYY_Q_RE.fullmatch(last_str):
-        y, sep, q = int(m_q.group(1)), m_q.group(2), int(m_q.group(3))
-        out_q: list[str] = []
-        for h in range(1, horizon + 1):
-            total_q = (y * 4 + (q - 1)) + h
-            ny, nq0 = divmod(total_q, 4)
-            out_q.append(f"{ny:04d}{sep}Q{nq0 + 1}")
-        return out_q
-    return [f"{last_str}+t{h}" for h in range(1, horizon + 1)]
+    if t_dtype.is_float():
+        with_diff = indexed.with_columns(
+            (pl.col(_TS_TIME_COL).cast(pl.Float64) - pl.col(_TS_TIME_COL).cast(pl.Float64).shift(1))
+            .over(_TS_GRP_COL)
+            .alias("__ts_diff_f__")
+        )
+        meta = with_diff.group_by(_TS_GRP_COL, maintain_order=True).agg(
+            pl.col(_TS_TIME_COL).cast(pl.Float64).last().alias("__ts_last_t__"),
+            _upper_median_positive_expr(pl.col("__ts_diff_f__"), 1.0).cast(pl.Float64).alias("__ts_step_f__"),
+        )
+        return meta.join(horizons, how="cross").select(
+            _TS_GRP_COL,
+            _TS_H_COL,
+            (
+                pl.col("__ts_last_t__")
+                + pl.when(pl.col("__ts_step_f__") > 0.0).then(pl.col("__ts_step_f__")).otherwise(pl.lit(1.0))
+                * pl.col(_TS_H_COL).cast(pl.Float64)
+            )
+            .cast(t_dtype)
+            .alias(_TS_TIME_COL),
+        )
+
+    # 文本周期：向量化支持 YYYY-MM / YYYY-MM-DD / YYYY[-]?Q[1-4] / 通用标签
+    str_col = pl.col(_TS_TIME_COL).cast(pl.String)
+    parsed_ymd = (
+        pl.when(str_col.str.contains(r"^\d{4}-\d{2}-\d{2}$"))
+        .then(str_col.str.to_date("%Y-%m-%d", strict=False))
+        .otherwise(pl.lit(None, dtype=pl.Date))
+    )
+    with_ymd = indexed.with_columns(
+        str_col.alias("__ts_t_str__"),
+        parsed_ymd.alias("__ts_ymd__"),
+    ).with_columns(
+        (pl.col("__ts_ymd__") - pl.col("__ts_ymd__").shift(1))
+        .dt.total_days()
+        .over(_TS_GRP_COL)
+        .alias("__ts_ymd_diff_days__")
+    )
+    pos_ymd = pl.col("__ts_ymd_diff_days__").filter(pl.col("__ts_ymd_diff_days__") > 0)
+    ymd_step = _upper_median_positive_expr(pl.col("__ts_ymd_diff_days__"), 1).cast(pl.Int64).clip(lower_bound=1)
+    meta = with_ymd.group_by(_TS_GRP_COL, maintain_order=True).agg(
+        pl.col("__ts_t_str__").last().alias("__ts_last_str__"),
+        pl.col("__ts_ymd__").is_not_null().all().alias("__ts_all_ymd__"),
+        pl.col("__ts_ymd__").last().alias("__ts_last_ymd__"),
+        ymd_step.alias("__ts_ymd_step_days__"),
+        (
+            (pos_ymd.len() > 0) & (pos_ymd.min() >= 28) & (pos_ymd.max() <= 31) & (ymd_step >= 28) & (ymd_step <= 31)
+        ).alias("__ts_ymd_is_monthly__"),
+    )
+    crossed = meta.join(horizons, how="cross")
+    last_s = pl.col("__ts_last_str__")
+    h = pl.col(_TS_H_COL)
+
+    ym_y = last_s.str.extract(r"^(\d{4})-(\d{2})$", 1).cast(pl.Int64)
+    ym_m = last_s.str.extract(r"^(\d{4})-(\d{2})$", 2).cast(pl.Int64)
+    is_ym = ym_y.is_not_null() & ym_m.is_not_null() & (ym_m >= 1) & (ym_m <= 12)
+    ym_total = ym_y * 12 + (ym_m - 1) + h
+    ym_expr = pl.format(
+        "{}-{}",
+        (ym_total // 12).cast(pl.String).str.zfill(4),
+        ((ym_total % 12) + 1).cast(pl.String).str.zfill(2),
+    )
+
+    ymd_expr = _date_future_expr(
+        "__ts_last_ymd__", "__ts_ymd_step_days__", "__ts_ymd_is_monthly__", _TS_H_COL
+    ).dt.strftime("%Y-%m-%d")
+
+    q_y = last_s.str.extract(r"^(\d{4})(-?)Q([1-4])$", 1).cast(pl.Int64)
+    q_sep = last_s.str.extract(r"^(\d{4})(-?)Q([1-4])$", 2)
+    q_num = last_s.str.extract(r"^(\d{4})(-?)Q([1-4])$", 3).cast(pl.Int64)
+    is_q = q_y.is_not_null() & q_num.is_not_null()
+    q_total = q_y * 4 + (q_num - 1) + h
+    q_expr = pl.format(
+        "{}{}Q{}",
+        (q_total // 4).cast(pl.String).str.zfill(4),
+        q_sep.fill_null(""),
+        ((q_total % 4) + 1).cast(pl.String),
+    )
+
+    fallback_expr = pl.format("{}+t{}", last_s, h)
+    future_str = (
+        pl.when(is_ym)
+        .then(ym_expr)
+        .when(pl.col("__ts_all_ymd__") & pl.col("__ts_last_ymd__").is_not_null())
+        .then(ymd_expr)
+        .when(is_q)
+        .then(q_expr)
+        .otherwise(fallback_expr)
+    )
+    return crossed.select(_TS_GRP_COL, _TS_H_COL, future_str.cast(t_dtype).alias(_TS_TIME_COL))
 
 
-def _forecast_single_series(
-    values: list[float],
-    config: TsForecastConfig,
-) -> tuple[list[float], list[float | None], list[float | None], list[float], list[float], bool]:
-    """对单条按时间升序的序列做一步独立滚动回测并外推未来 horizon 期与置信区间。
+def _run_holt_linear_duckdb(
+    indexed: pl.DataFrame,
+    *,
+    alpha: float,
+    beta: float,
+) -> tuple[pl.DataFrame, pl.DataFrame]:
+    """使用 DuckDB 向量化 WITH RECURSIVE SQL 执行多分组 Holt 线性平滑与独立滚动回测（零 Python 逐行循环）。
 
     不变量：
-    - Holt 线性平滑前 2 期（values[0], values[1]）仅用于初始化水平与趋势，严禁计入独立回测；
-      每组至少需要 3 期数据以保证至少 1 个独立回测点。
-    - 移动平均预测每组至少需要 2 期数据（从 t=1 起为严格向前一步回测）。
-    - 当独立回测点数 m < 2（自由度 m - 1 <= 0）时，无法可靠估计残差标准差，
-      必须将预测区间（forecast_lower / forecast_upper）置为 None 且返回 interval_available=False，
-      严禁伪造零宽或单点误差区间。
+    - 前 2 期（__ts_rn__=0, 1）仅用于初始化水平与趋势（level_1 = y_1, trend_1 = y_1 - y_0），绝不计入独立回测；
+    - 从 __ts_rn__ >= 2 起产出一步独立预测残差 __ts_err__ 与实际值 __ts_actual_bt__；
+    - 按 (__ts_rn__, __ts_grp__) 排序构建一次性哈希表，每步 O(1) 探测（全序列 O(N)），零磁盘落盘；
+    - 在隔离工作进程 _restrict_io 下通过 ArrowStreamAdapter 零外部 I/O 安全运行。
     """
-    n = len(values)
-    errors: list[float] = []
-    actuals_bt: list[float] = []
+    if not (math.isfinite(alpha) and math.isfinite(beta)):
+        raise ValueError("Holt 平滑系数无效")
+    series_in = indexed.select(
+        pl.col(_TS_GRP_COL).cast(pl.Int64),
+        pl.col(_TS_RN_COL).cast(pl.Int64),
+        pl.col(_TS_VAL_COL).cast(pl.Float64),
+    )
+    a_lit = repr(float(alpha))
+    one_minus_a = repr(float(1.0 - alpha))
+    b_lit = repr(float(beta))
+    one_minus_b = repr(float(1.0 - beta))
 
-    if config.method == "moving_avg":
-        if n < 2:
-            raise ValueError("时间序列有效历史观测点不足（移动平均预测每组至少需要 2 期），无法执行预测")
-        w = min(config.window, n)
-        for t in range(1, n):
-            start = max(0, t - w)
-            pred_t = sum(values[start:t]) / (t - start)
-            errors.append(values[t] - pred_t)
-            actuals_bt.append(values[t])
-        last_avg = sum(values[n - w : n]) / w
-        forecasts = [last_avg for _ in range(config.horizon)]
-    else:  # holt_linear
-        if n < 3:
-            raise ValueError(
-                "时间序列有效历史观测点不足（Holt 线性平滑预测每组至少需要 3 期以保留独立回测点），无法执行预测"
+    with duckdb.connect(
+        ":memory:",
+        config={
+            "enable_external_access": False,
+            "threads": 1,
+            "async_threads": 1,
+            "max_temp_directory_size": "0B",
+        },
+    ) as con:
+        con.register("series_in", ArrowStreamAdapter(series_in))
+        con.execute(
+            f"CREATE TEMP TABLE _holt_src AS "
+            f"SELECT {_TS_GRP_COL}, {_TS_RN_COL}, {_TS_VAL_COL} "
+            f"FROM series_in ORDER BY {_TS_RN_COL}, {_TS_GRP_COL}"
+        )
+        con.execute(
+            f"""
+            CREATE TEMP TABLE _holt_rec AS
+            WITH RECURSIVE rec AS (
+                SELECT
+                    s1.{_TS_GRP_COL},
+                    s1.{_TS_RN_COL},
+                    s1.{_TS_VAL_COL} AS __ts_level__,
+                    (s1.{_TS_VAL_COL} - s0.{_TS_VAL_COL}) AS __ts_trend__,
+                    CAST(NULL AS DOUBLE) AS __ts_err__,
+                    CAST(NULL AS DOUBLE) AS __ts_actual_bt__
+                FROM _holt_src s1
+                JOIN _holt_src s0 ON s0.{_TS_GRP_COL} = s1.{_TS_GRP_COL} AND s0.{_TS_RN_COL} = 0
+                WHERE s1.{_TS_RN_COL} = 1
+                UNION ALL
+                SELECT
+                    s.{_TS_GRP_COL},
+                    s.{_TS_RN_COL},
+                    ({a_lit} * s.{_TS_VAL_COL} + {one_minus_a} * (r.__ts_level__ + r.__ts_trend__)) AS __ts_level__,
+                    (
+                        {b_lit} * (
+                            ({a_lit} * s.{_TS_VAL_COL} + {one_minus_a} * (r.__ts_level__ + r.__ts_trend__))
+                            - r.__ts_level__
+                        )
+                        + {one_minus_b} * r.__ts_trend__
+                    ) AS __ts_trend__,
+                    (s.{_TS_VAL_COL} - (r.__ts_level__ + r.__ts_trend__)) AS __ts_err__,
+                    s.{_TS_VAL_COL} AS __ts_actual_bt__
+                FROM rec r
+                JOIN _holt_src s ON s.{_TS_GRP_COL} = r.{_TS_GRP_COL} AND s.{_TS_RN_COL} = r.{_TS_RN_COL} + 1
             )
-        # 前 2 期仅用于初始化水平与趋势（level_1 = y_1, trend_1 = y_1 - y_0），从 t=2 起才计入独立回测
-        level = values[1]
-        trend = values[1] - values[0]
-        alpha = config.alpha
-        beta = config.beta
-        for t in range(2, n):
-            pred_t = level + trend
-            errors.append(values[t] - pred_t)
-            actuals_bt.append(values[t])
-            prev_level = level
-            level = alpha * values[t] + (1.0 - alpha) * pred_t
-            trend = beta * (level - prev_level) + (1.0 - beta) * trend
-        forecasts = [level + h * trend for h in range(1, config.horizon + 1)]
-
-    m = len(errors)
-    if m < 2:
-        lowers: list[float | None] = [None] * config.horizon
-        uppers: list[float | None] = [None] * config.horizon
-        return forecasts, lowers, uppers, errors, actuals_bt, False
-
-    sigma = math.sqrt(sum(e * e for e in errors) / (m - 1))
-    z_crit = NormalDist().inv_cdf(0.5 + config.confidence_level / 2.0)
-    lowers = []
-    uppers = []
-    for h, fc in enumerate(forecasts, start=1):
-        half_width = z_crit * sigma * math.sqrt(h)
-        lowers.append(fc - half_width)
-        uppers.append(fc + half_width)
-    return forecasts, lowers, uppers, errors, actuals_bt, True
+            SELECT {_TS_GRP_COL}, {_TS_RN_COL}, __ts_level__, __ts_trend__, __ts_err__, __ts_actual_bt__ FROM rec
+            """
+        )
+        bt_df = pl.DataFrame(
+            con.sql(f"SELECT {_TS_GRP_COL}, __ts_err__, __ts_actual_bt__ FROM _holt_rec WHERE {_TS_RN_COL} >= 2")
+        )
+        final_df = pl.DataFrame(
+            con.sql(
+                f"""
+                SELECT r.{_TS_GRP_COL}, r.__ts_level__, r.__ts_trend__
+                FROM _holt_rec r
+                JOIN (
+                    SELECT {_TS_GRP_COL}, MAX({_TS_RN_COL}) AS max_rn
+                    FROM _holt_src
+                    GROUP BY {_TS_GRP_COL}
+                ) m
+                  ON r.{_TS_GRP_COL} = m.{_TS_GRP_COL} AND r.{_TS_RN_COL} = m.max_rn
+                """
+            )
+        )
+    return bt_df, final_df
 
 
 def _apply_ts_forecast(
@@ -1709,12 +1851,18 @@ def _apply_ts_forecast(
             evaluation=evaluation,
         )
 
+    # 将全部分组列、时间列与数值列先投影为严格隔离的内部合成列名，彻底杜绝与任意外部列名冲突
+    internal_group_cols = [f"__ts_g{idx}__" for idx in range(len(group_by))]
     v_cast = pl.col(v_col).cast(pl.Float64)
     cleaned = (
         frame.lazy()
         .filter(pl.col(t_col).is_not_null() & v_cast.is_not_null() & v_cast.is_finite())
-        .select(*(pl.col(g) for g in group_by), pl.col(t_col), v_cast.alias(v_col))
-        .sort([*group_by, t_col], nulls_last=True, maintain_order=True)
+        .select(
+            *(pl.col(g).alias(ig) for g, ig in zip(group_by, internal_group_cols, strict=True)),
+            pl.col(t_col).alias(_TS_TIME_COL),
+            v_cast.alias(_TS_VAL_COL),
+        )
+        .sort([*internal_group_cols, _TS_TIME_COL], nulls_last=True, maintain_order=True)
         .collect()
     )
     min_required = 3 if config.method == "holt_linear" else 2
@@ -1725,56 +1873,149 @@ def _apply_ts_forecast(
             )
         raise ValueError("时间序列有效历史观测点不足（至少需要 2 期），无法执行预测")
 
-    partitions = cleaned.partition_by(group_by, maintain_order=True) if group_by else [cleaned]
-    result_parts: list[pl.DataFrame] = []
-    all_errors: list[float] = []
-    all_actuals_bt: list[float] = []
-    min_group_len = cleaned.height
-    total_history = 0
-    all_intervals_available = True
-    unavailable_interval_groups = 0
+    grp_id_expr = (
+        pl.struct(internal_group_cols).rle_id().cast(pl.Int64).alias(_TS_GRP_COL)
+        if internal_group_cols
+        else pl.lit(0, dtype=pl.Int64).alias(_TS_GRP_COL)
+    )
+    indexed = cleaned.with_columns(grp_id_expr).with_columns(
+        pl.int_range(0, pl.len(), dtype=pl.Int64).over(_TS_GRP_COL).alias(_TS_RN_COL)
+    )
+    group_meta = indexed.group_by(_TS_GRP_COL, maintain_order=True).agg(
+        *(pl.col(ig).first() for ig in internal_group_cols),
+        pl.len().cast(pl.Int64).alias("__ts_n__"),
+    )
+    min_group_len = int(group_meta.select(pl.col("__ts_n__").min()).item())
+    if min_group_len < min_required:
+        if config.method == "holt_linear":
+            raise ValueError(
+                "时间序列有效历史观测点不足（Holt 线性平滑预测每组至少需要 3 期以保留独立回测点），无法执行预测"
+            )
+        raise ValueError("时间序列有效历史观测点不足（移动平均预测每组至少需要 2 期），无法执行预测")
 
-    for part_df in partitions:
-        # 同一时间点若存在多条记录，先按时间顺序聚合求和？不：预测要求时间点有序，直接按排序后序列处理
-        times_list = part_df[t_col].to_list()
-        vals_list = [float(v) for v in part_df[v_col].to_list()]
-        min_group_len = min(min_group_len, len(vals_list))
-        total_history += len(vals_list)
+    group_count = group_meta.height
+    total_history = cleaned.height
+    horizons = pl.DataFrame({_TS_H_COL: list(range(1, config.horizon + 1))}, schema={_TS_H_COL: pl.Int64})
 
-        forecasts, lowers, uppers, errs, bt_actuals, part_interval_available = _forecast_single_series(
-            vals_list, config
+    if config.method == "moving_avg":
+        bt_df = (
+            indexed.lazy()
+            .with_columns(
+                pl.col(_TS_VAL_COL)
+                .shift(1)
+                .rolling_mean(window_size=config.window, min_samples=1)
+                .over(_TS_GRP_COL)
+                .alias("__ts_pred__")
+            )
+            .filter(pl.col(_TS_RN_COL) >= 1)
+            .select(
+                pl.col(_TS_GRP_COL),
+                (pl.col(_TS_VAL_COL) - pl.col("__ts_pred__")).alias("__ts_err__"),
+                pl.col(_TS_VAL_COL).alias("__ts_actual_bt__"),
+            )
+            .collect()
         )
-        if not part_interval_available:
-            all_intervals_available = False
-            unavailable_interval_groups += 1
-        all_errors.extend(errs)
-        all_actuals_bt.extend(bt_actuals)
-
-        future_times = _generate_future_time_values(times_list, t_dtype, config.horizon)
-        actual_block = part_df.with_columns(
-            pl.lit("actual", dtype=pl.String).alias("record_kind"),
-            pl.lit(None, dtype=pl.Float64).alias("forecast_lower"),
-            pl.lit(None, dtype=pl.Float64).alias("forecast_upper"),
+        fc_values_df = (
+            indexed.group_by(_TS_GRP_COL, maintain_order=True)
+            .agg(pl.col(_TS_VAL_COL).tail(config.window).mean().cast(pl.Float64).alias(_TS_VAL_COL))
+            .join(horizons, how="cross")
+            .select(_TS_GRP_COL, _TS_H_COL, _TS_VAL_COL)
         )
-        fc_data: dict[str, Any] = {}
-        for g in group_by:
-            g_val = part_df[g].item(0)
-            fc_data[g] = [g_val] * config.horizon
-        fc_data[t_col] = future_times
-        fc_data[v_col] = forecasts
-        fc_data["record_kind"] = ["forecast"] * config.horizon
-        fc_data["forecast_lower"] = lowers
-        fc_data["forecast_upper"] = uppers
-        fc_block = pl.DataFrame(fc_data, schema=out_schema)
-        result_parts.append(actual_block.select(list(out_schema)))
-        result_parts.append(fc_block)
+    else:  # holt_linear
+        bt_df, final_state_df = _run_holt_linear_duckdb(
+            indexed,
+            alpha=config.alpha,
+            beta=config.beta,
+        )
+        fc_values_df = final_state_df.join(horizons, how="cross").select(
+            _TS_GRP_COL,
+            _TS_H_COL,
+            (pl.col("__ts_level__") + pl.col(_TS_H_COL).cast(pl.Float64) * pl.col("__ts_trend__"))
+            .cast(pl.Float64)
+            .alias(_TS_VAL_COL),
+        )
 
-    out_frame = pl.concat(result_parts, how="vertical")
-    bt_n = len(all_errors)
-    mae = sum(abs(e) for e in all_errors) / bt_n
-    rmse = math.sqrt(sum(e * e for e in all_errors) / bt_n)
-    nonzero_pairs = [(abs(e), abs(a)) for e, a in zip(all_errors, all_actuals_bt, strict=True) if abs(a) > 1e-12]
-    mape = (sum(ae / aa for ae, aa in nonzero_pairs) / len(nonzero_pairs)) if nonzero_pairs else None
+    # 每组独立回测点数 m < 2 时残差自由度不足，预测区间必须置空，绝不伪造零宽区间
+    grp_bt_stats = (
+        bt_df.group_by(_TS_GRP_COL)
+        .agg(
+            pl.len().cast(pl.Int64).alias("__ts_m__"),
+            (pl.col("__ts_err__") * pl.col("__ts_err__")).sum().cast(pl.Float64).alias("__ts_ss__"),
+        )
+        .with_columns(
+            pl.when(pl.col("__ts_m__") >= 2)
+            .then((pl.col("__ts_ss__") / (pl.col("__ts_m__") - 1).cast(pl.Float64)).sqrt())
+            .otherwise(pl.lit(None, dtype=pl.Float64))
+            .alias("__ts_sigma__")
+        )
+    )
+    unavailable_interval_groups = int(grp_bt_stats.filter(pl.col("__ts_m__") < 2).height)
+    all_intervals_available = unavailable_interval_groups == 0
+
+    z_crit = NormalDist().inv_cdf(0.5 + config.confidence_level / 2.0)
+    future_times_df = _build_future_time_frame(indexed, t_dtype, config.horizon)
+
+    actual_block = indexed.select(
+        _TS_GRP_COL,
+        pl.lit(0, dtype=pl.Int8).alias(_TS_IS_FC_COL),
+        pl.col(_TS_RN_COL).alias(_TS_SEQ_COL),
+        *(pl.col(ig) for ig in internal_group_cols),
+        pl.col(_TS_TIME_COL),
+        pl.col(_TS_VAL_COL).cast(pl.Float64),
+        pl.lit("actual", dtype=pl.String).alias("__ts_record_kind__"),
+        pl.lit(None, dtype=pl.Float64).alias("__ts_lower__"),
+        pl.lit(None, dtype=pl.Float64).alias("__ts_upper__"),
+    )
+    half_width = pl.lit(z_crit, dtype=pl.Float64) * pl.col("__ts_sigma__") * pl.col(_TS_H_COL).cast(pl.Float64).sqrt()
+    fc_block = (
+        fc_values_df.join(future_times_df, on=[_TS_GRP_COL, _TS_H_COL], how="inner")
+        .join(group_meta.select(_TS_GRP_COL, *(pl.col(ig) for ig in internal_group_cols)), on=_TS_GRP_COL, how="inner")
+        .join(grp_bt_stats.select(_TS_GRP_COL, "__ts_sigma__"), on=_TS_GRP_COL, how="left")
+        .select(
+            _TS_GRP_COL,
+            pl.lit(1, dtype=pl.Int8).alias(_TS_IS_FC_COL),
+            pl.col(_TS_H_COL).alias(_TS_SEQ_COL),
+            *(pl.col(ig) for ig in internal_group_cols),
+            pl.col(_TS_TIME_COL),
+            pl.col(_TS_VAL_COL).cast(pl.Float64),
+            pl.lit("forecast", dtype=pl.String).alias("__ts_record_kind__"),
+            pl.when(pl.col("__ts_sigma__").is_not_null())
+            .then(pl.col(_TS_VAL_COL) - half_width)
+            .otherwise(pl.lit(None, dtype=pl.Float64))
+            .alias("__ts_lower__"),
+            pl.when(pl.col("__ts_sigma__").is_not_null())
+            .then(pl.col(_TS_VAL_COL) + half_width)
+            .otherwise(pl.lit(None, dtype=pl.Float64))
+            .alias("__ts_upper__"),
+        )
+    )
+    # 最终投影时统一还原外部原始列名
+    out_frame = (
+        pl.concat([actual_block, fc_block], how="vertical")
+        .sort([_TS_GRP_COL, _TS_IS_FC_COL, _TS_SEQ_COL])
+        .select(
+            *(pl.col(ig).alias(g) for g, ig in zip(group_by, internal_group_cols, strict=True)),
+            pl.col(_TS_TIME_COL).alias(t_col),
+            pl.col(_TS_VAL_COL).alias(v_col),
+            pl.col("__ts_record_kind__").alias("record_kind"),
+            pl.col("__ts_lower__").alias("forecast_lower"),
+            pl.col("__ts_upper__").alias("forecast_upper"),
+        )
+    )
+
+    bt_n = bt_df.height
+    metrics_row = bt_df.select(
+        pl.col("__ts_err__").abs().mean().alias("mae"),
+        (pl.col("__ts_err__") * pl.col("__ts_err__")).mean().sqrt().alias("rmse"),
+    ).row(0)
+    mae = float(metrics_row[0])
+    rmse = float(metrics_row[1])
+    nonzero_bt = bt_df.filter(pl.col("__ts_actual_bt__").abs() > 1e-12)
+    mape = (
+        float(nonzero_bt.select((pl.col("__ts_err__").abs() / pl.col("__ts_actual_bt__").abs()).mean()).item())
+        if nonzero_bt.height > 0
+        else None
+    )
 
     notices = [base_notice]
     if min_group_len < 12:
@@ -1792,7 +2033,7 @@ def _apply_ts_forecast(
         "method": config.method,
         "horizon": config.horizon,
         "confidence_level": config.confidence_level,
-        "group_count": len(partitions),
+        "group_count": group_count,
         "history_points": total_history,
         "backtest_points": bt_n,
         "backtest_mae": round(mae, 6),

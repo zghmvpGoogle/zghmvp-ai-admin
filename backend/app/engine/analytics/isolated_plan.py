@@ -322,7 +322,7 @@ def worker(pipe: Pipe) -> None:
     lookups = {node_id: pipe.read_frame(rows) for node_id in request.org_lookups}
     preloaded_states: dict[Address, State] = {}
     for nid, pname in request.cached_ports:
-        c_frame = pipe.read_frame(rows)
+        c_frame = pipe.read_cache_frame(rows)
         meta = request.cached_port_meta.get(f"{nid}:{pname}", {})
         raw_dom = meta.get("department_domain")
         raw_auth = meta.get("authorized_departments")
@@ -573,6 +573,8 @@ def worker_ooc(pipe: Pipe) -> None:
                 pipe.write_frame(out.frame.head(size), size)
         else:
             pipe.write_frame(out.frame, request.limits.max_rows)
+        if isinstance(node, StandardizeNode):
+            pipe.send(json.dumps(list(out.notes), ensure_ascii=False).encode())
 
     try:
         execute_out_of_core_plan(
@@ -734,7 +736,7 @@ def _send_plan(
         pipe.write_frame(lookups[node_id], 0 if parameters is not None else limits.source_max_rows)
     if cached_states:
         for nid, pname in valid_cached_ports:
-            pipe.write_frame(cached_states[nid, pname].view.frame, limits.source_max_rows)
+            pipe.write_cache_frame(cached_states[nid, pname].view.frame, limits.source_max_rows)
 
 
 def _right_view(
@@ -958,7 +960,12 @@ def _run(
     pending: dict[str, list[tuple[Release, State, pl.DataFrame]]] = {}
     deferred: list[tuple[Node, int, bool]] = []
     outputs: dict[Address, State] = {}
-    proc_cm = job.process("plan_ooc", workspace=active_ws) if is_ooc else job.process("plan")
+    cache_ipc_budget = limits.input_bytes if (not is_ooc and cached_states and not structure_only) else 0
+    proc_cm = (
+        job.process("plan_ooc", workspace=active_ws)
+        if is_ooc
+        else job.process("plan", cache_input_bytes=cache_ipc_budget)
+    )
     with proc_cm as pipe:
         if is_ooc:
             assert staged_sources is not None

@@ -848,6 +848,9 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "purged_ai_call_count": int,
                     "expired_multipart_sessions_cleaned": int,
                     "orphan_multipart_dirs_deleted": int,
+                    "share_link_access_logs_purged": int,
+                    "share_links_purged": int,
+                    "node_cache_entries_purged": int,
                     "usage_drifted": bool,
                 }
             ),
