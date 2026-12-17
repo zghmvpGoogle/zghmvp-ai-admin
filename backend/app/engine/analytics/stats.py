@@ -434,14 +434,15 @@ def _apply_window_metric(
         lf = lf.sort(
             sort_cols, descending=[*[False] * len(part), config.descending], nulls_last=True, maintain_order=True
         )
+    row_idx = _with_optional_over(pl.int_range(pl.len()), part)
     prev = _with_optional_over(val.shift(1), part)
     first = _with_optional_over(val.first(), part)
     step_rate = _sanitize_float(
         pl.when(val.is_null())
         .then(pl.lit(None, dtype=pl.Float64))
-        .when(prev.is_null())
+        .when(row_idx == 0)
         .then(pl.when(val > 0).then(pl.lit(1.0, dtype=pl.Float64)))
-        .when(prev > 0)
+        .when(prev.is_not_null() & (prev > 0))
         .then(val / prev)
     )
     overall_rate = _sanitize_float(pl.when(val.is_not_null() & first.is_not_null() & (first > 0)).then(val / first))

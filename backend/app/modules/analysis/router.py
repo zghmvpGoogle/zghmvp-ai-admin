@@ -1142,7 +1142,7 @@ _SAMPLE_CANVAS_VERSION = p2.CanvasVersionItem(
     note="升级品牌标准化规则至 v2",
     is_recipe=False,
     dataset_ids=[UUID(int=2)],
-    rule_versions={str(UUID(int=21)): 2},
+    rule_versions={str(UUID(int=21)): [2]},
     plan_sha256=_SAMPLE_SHA,
     restored_from_version=None,
     created_by=UUID(int=3),

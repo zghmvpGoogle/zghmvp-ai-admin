@@ -122,29 +122,51 @@ export function convertRuleEntriesToItems(
   return convertRuleEntriesToItemsStrict(entries, fallbackKind).items
 }
 
-/** 计算标准化规则列表的可执行语义规范签名（与后端一致，忽略 rule_id/description 展示元数据）。 */
+/** 计算标准化规则列表的可执行语义规范签名（与后端一致，忽略 rule_id/description 展示元数据）。
+ * 注意：相邻 exact_map 在引擎中逐步执行，覆盖与串联语义均依赖顺序，绝不可合并为单条字典。
+ */
 export function canonicalizeRuleItemsSignature(rules: readonly StandardizationRuleItem[]): string {
   type CanonicalEntry =
-    | { kind: 'exact_map'; case_sensitive: boolean; mapping: Array<[string, string]> }
+    | {
+        kind: 'exact_map'
+        case_sensitive: true
+        mapping: Array<[string, string]>
+      }
+    | {
+        kind: 'exact_map'
+        case_sensitive: false
+        mapping: Array<[string, string]>
+        canonical_targets: string[]
+      }
     | { kind: 'regex_replace'; pattern: string; replacement: string }
     | { kind: 'normalize'; operations: StandardizationRuleItemOperationsItem[] }
     | { kind: 'fuzzy_synonym'; canonical_values: string[]; threshold: number; max_candidates: number }
+
+  const cmpCodepoint = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
   const out: CanonicalEntry[] = []
   for (const rule of rules) {
     if (rule.kind === 'exact_map') {
       const caseSensitive = rule.case_sensitive !== false
       const pairs = Object.entries(rule.mapping ?? {})
-      const prev = out.at(-1)
-      if (prev && prev.kind === 'exact_map' && prev.case_sensitive === caseSensitive) {
-        const merged = new Map<string, string>(prev.mapping)
-        for (const [k, v] of pairs) merged.set(k, v)
-        prev.mapping = [...merged.entries()].sort(([a], [b]) => a.localeCompare(b))
-      } else {
+      if (caseSensitive) {
         out.push({
           kind: 'exact_map',
-          case_sensitive: caseSensitive,
-          mapping: [...pairs].sort(([a], [b]) => a.localeCompare(b)),
+          case_sensitive: true,
+          mapping: [...pairs].sort(([a], [b]) => cmpCodepoint(a, b)),
+        })
+      } else {
+        const lowerMap = new Map<string, string>()
+        const lowerTargets = new Set<string>()
+        for (const [k, v] of pairs) {
+          lowerMap.set(k.toLowerCase(), v)
+          lowerTargets.add(v.toLowerCase())
+        }
+        out.push({
+          kind: 'exact_map',
+          case_sensitive: false,
+          mapping: [...lowerMap.entries()].sort(([a], [b]) => cmpCodepoint(a, b)),
+          canonical_targets: [...lowerTargets].sort(cmpCodepoint),
         })
       }
     } else if (rule.kind === 'regex_replace') {

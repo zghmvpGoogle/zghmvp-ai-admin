@@ -155,7 +155,7 @@ def test_trace_rule_versions_honest_locked_and_unlocked() -> None:
     agg = next(n for n in g.order if n.id == "agg")
     # 即使传入 locked_rid=5，已锁定 v2 的节点必须忠实报告实际执行的 v2；未锁定节点无解析依据则诚实报告 None
     versions = trace_rule_versions(g, agg, resolved_rule_versions={locked_rid: 5})
-    assert versions == {str(locked_rid): 2, str(unlocked_rid): None}
+    assert versions == {str(locked_rid): [2], str(unlocked_rid): [None]}
 
 
 def test_attach_evidence_preserves_valid_aggregate_under_8192_limit() -> None:

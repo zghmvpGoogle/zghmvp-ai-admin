@@ -51,6 +51,8 @@ from app.modules.analysis.versions_service import (
     check_dependencies_authorized,
     extract_dataset_ids_from_definition,
     extract_rule_versions_from_definition,
+    merge_rule_versions_maps,
+    parse_rule_versions_map,
 )
 
 
@@ -773,14 +775,12 @@ async def explain_rule_impact(
     for sf in subflow_rows:
         if not _proj_visible(sf.project_id):
             continue
-        sf_rules: dict[str, int] = {}
-        if isinstance(sf.rule_versions, Mapping):
-            for k, v in sf.rule_versions.items():
-                if isinstance(v, int) and not isinstance(v, bool) and v >= 1:
-                    sf_rules[str(k)] = v
-        sf_rules.update(extract_rule_versions_from_definition(sf.definition))
+        sf_rules = merge_rule_versions_maps(
+            parse_rule_versions_map(sf.rule_versions, field_name="subflow.rule_versions"),
+            extract_rule_versions_from_definition(sf.definition),
+        )
         if rule_id_str in sf_rules:
-            vers = [sf_rules[rule_id_str]]
+            vers = sf_rules[rule_id_str]
             visible_subflow_rule_versions[sf.id] = vers
             affected_subflows.append(
                 p2.RuleImpactAssetRef(
@@ -810,9 +810,7 @@ async def explain_rule_impact(
             continue
 
         direct_rules = extract_rule_versions_from_definition(canvas.definition)
-        vers_set: set[int] = set()
-        if rule_id_str in direct_rules:
-            vers_set.add(direct_rules[rule_id_str])
+        vers_set: set[int] = set(direct_rules.get(rule_id_str, ()))
         for sf_id in _extract_subflow_ids_from_definition(canvas.definition):
             vers_set.update(visible_subflow_rule_versions.get(sf_id, ()))
 
@@ -858,12 +856,14 @@ async def explain_rule_impact(
                 continue
             snap = latest_snap_by_ds[ds.id]
             lineage = snap.lineage_json if isinstance(snap.lineage_json, Mapping) else {}
-            raw_rv_val = lineage.get("rule_versions")
-            raw_rv: Mapping[str, Any] = raw_rv_val if isinstance(raw_rv_val, Mapping) else {}
-            vers_set = set()
-            rv_entry = raw_rv.get(rule_id_str)
-            if isinstance(rv_entry, int) and not isinstance(rv_entry, bool):
-                vers_set.add(int(rv_entry))
+            raw_rv = (
+                parse_rule_versions_map(
+                    lineage["rule_versions"], field_name="derived_snapshot.lineage_json.rule_versions"
+                )
+                if "rule_versions" in lineage
+                else {}
+            )
+            vers_set = set(raw_rv.get(rule_id_str, ()))
             if snap.source_canvas_id is not None and snap.source_canvas_id in visible_affected_canvas_versions:
                 vers_set.update(visible_affected_canvas_versions[snap.source_canvas_id])
             if not vers_set:
@@ -933,10 +933,38 @@ async def explain_rule_impact(
         r_snap = snap_by_report.get(report.id)
         if r_snap is not None and isinstance(r_snap.evidence_json, Mapping):
             ev_rv = r_snap.evidence_json.get("rule_versions")
-            if isinstance(ev_rv, Mapping) and rule_id_str in ev_rv:
-                raw_v = ev_rv[rule_id_str]
-                if isinstance(raw_v, int) and not isinstance(raw_v, bool) and raw_v >= 1:
-                    vers_set.add(raw_v)
+            if isinstance(ev_rv, Mapping):
+                if rule_id_str in ev_rv:
+                    vers_set.update(
+                        parse_rule_versions_map(
+                            {rule_id_str: ev_rv[rule_id_str]},
+                            field_name="report_snapshot.evidence_json.rule_versions",
+                        ).get(rule_id_str, ())
+                    )
+                canvas_rv = ev_rv.get("canvas_rule_versions")
+                if isinstance(canvas_rv, Mapping):
+                    for per_canvas in canvas_rv.values():
+                        vers_set.update(
+                            parse_rule_versions_map(
+                                per_canvas,
+                                field_name="report_snapshot.evidence_json.rule_versions.canvas_rule_versions",
+                            ).get(rule_id_str, ())
+                        )
+                brs = ev_rv.get("business_rule_sets")
+                if isinstance(brs, Mapping) and rule_id_str in brs:
+                    br_entry = brs[rule_id_str]
+                    if not isinstance(br_entry, Mapping) or "versions" not in br_entry:
+                        raise AppError(
+                            ErrorCode.INTERNAL_ERROR,
+                            "报告快照 business_rule_sets 缺少有效 versions 列表",
+                            detail={"reason": "invalid_report_rule_versions", "rule_set_id": rule_id_str},
+                        )
+                    vers_set.update(
+                        parse_rule_versions_map(
+                            {rule_id_str: br_entry["versions"]},
+                            field_name="report_snapshot.evidence_json.rule_versions.business_rule_sets",
+                        ).get(rule_id_str, ())
+                    )
 
         if vers_set:
             sorted_vers = sorted(vers_set)

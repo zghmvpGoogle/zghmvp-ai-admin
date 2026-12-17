@@ -449,9 +449,9 @@ function VersionHistoryContent({
                             {ruleEntries.length > 0 && (
                               <span className="inline-flex flex-wrap items-center gap-1">
                                 <span>规则版本：</span>
-                                {ruleEntries.map(([ruleId, ruleVer]) => (
+                                {ruleEntries.map(([ruleId, ruleVers]) => (
                                   <Chip key={ruleId} size="sm" variant="soft">
-                                    {ruleId.slice(0, 8)} v{formatNumber(ruleVer)}
+                                    {ruleId.slice(0, 8)} {ruleVers.map((v) => `v${formatNumber(v)}`).join(' / ')}
                                   </Chip>
                                 ))}
                               </span>
@@ -683,8 +683,13 @@ function VersionHistoryContent({
                                   </Chip>
                                   <span className="font-mono text-foreground">{rv.rule_set_id}</span>
                                   <span className="text-muted tabular-nums">
-                                    {rv.from_version != null ? `v${formatNumber(rv.from_version)}` : EMPTY_DISPLAY} →{' '}
-                                    {rv.to_version != null ? `v${formatNumber(rv.to_version)}` : EMPTY_DISPLAY}
+                                    {(rv.from_versions?.length ?? 0) > 0
+                                      ? (rv.from_versions ?? []).map((v) => `v${formatNumber(v)}`).join(' / ')
+                                      : EMPTY_DISPLAY}{' '}
+                                    →{' '}
+                                    {(rv.to_versions?.length ?? 0) > 0
+                                      ? (rv.to_versions ?? []).map((v) => `v${formatNumber(v)}`).join(' / ')
+                                      : EMPTY_DISPLAY}
                                   </span>
                                 </li>
                               )

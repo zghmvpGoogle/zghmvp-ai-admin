@@ -213,6 +213,298 @@ def test_standardize_rule_binding_must_match_referenced_version_across_save_prev
                     },
                 )
                 assert tampered_derived.status_code == 422, tampered_derived.text
+
+                # 7. BL-001 回归：相邻 exact_map 覆盖绕过必须 422 拒绝（v1=[TMall->天猫]）
+                adjacent_bypass_rules = [
+                    {"kind": "exact_map", "mapping": {"TMall": "恶意篡改"}, "case_sensitive": True},
+                    {"kind": "exact_map", "mapping": {"TMall": "天猫"}, "case_sensitive": True},
+                ]
+                bypass_save = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={"name": "相邻覆盖绕过画布", "definition": _plan(1, adjacent_bypass_rules)},
+                )
+                assert bypass_save.status_code == 422, bypass_save.text
+                assert bypass_save.json()["code"] == ErrorCode.VALIDATION_FAILED.value
+
+                bypass_preview = client.post(
+                    "/api/v1/tenant/analysis/draft/preview",
+                    headers=admin_h,
+                    json={
+                        "definition": _plan(1, adjacent_bypass_rules),
+                        "dataset_versions": {ds_id: ds_ver},
+                        "node_id": "std",
+                        "port": "output",
+                        "run_id": str(uuid4()),
+                    },
+                )
+                assert bypass_preview.status_code == 422, bypass_preview.text
+
+                # 8. BL-002 回归：同规则集多版本（v2 与 v1）+ 子流程内嵌第二条规则集，
+                # 在执行证据、版本历史、差异对比、派生血缘与规则影响面全部无损保留
+                r_extra = client.post(
+                    "/api/v1/tenant/analysis/rules",
+                    headers=admin_h,
+                    json={
+                        "name": "子流程清洗规则集",
+                        "rule_kind": "value_mapping",
+                        "change_note": "v1 映射 JD",
+                        "rules": [{"rule_id": "r_jd_sf", "source": "JD", "target": "京东商城"}],
+                    },
+                )
+                assert r_extra.status_code == 200, r_extra.text
+                subflow_rule_set_id = str(r_extra.json()["id"])
+
+                # 创建真实子流程并嵌入画布，避免未注册随机 UUID 触发常量防护，同时验证子流程规则版本绑定
+                sf_create = client.post(
+                    "/api/v1/tenant/analysis/subflows",
+                    headers=admin_h,
+                    json={
+                        "name": "内嵌规则子流程",
+                        "input_ports": [{"name": "in_main", "label": "主输入", "node_id": "sf_std", "port": "main"}],
+                        "output_ports": [
+                            {"name": "out_main", "label": "主输出", "node_id": "sf_std", "port": "output"}
+                        ],
+                        "parameters": [],
+                        "definition": {
+                            "nodes": [
+                                {
+                                    "id": "sf_std",
+                                    "type": "standardize",
+                                    "config_version": 1,
+                                    "config": {
+                                        "column": "channel",
+                                        "rule_set_id": subflow_rule_set_id,
+                                        "rule_version": 1,
+                                        "rules": [
+                                            {
+                                                "kind": "exact_map",
+                                                "mapping": {"JD": "京东商城"},
+                                                "case_sensitive": True,
+                                            }
+                                        ],
+                                    },
+                                }
+                            ],
+                            "edges": [],
+                            "positions": {},
+                        },
+                    },
+                )
+                assert sf_create.status_code == 200, sf_create.text
+                subflow_id = str(sf_create.json()["id"])
+
+                multi_plan = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_id}},
+                        {
+                            "id": "std_v2",
+                            "type": "standardize",
+                            "config_version": 1,
+                            "config": {
+                                "column": "channel",
+                                "rule_set_id": rule_set_id,
+                                "rule_version": 2,
+                                "rules": v2_rules,
+                            },
+                        },
+                        {
+                            "id": "std_v1",
+                            "type": "standardize",
+                            "config_version": 1,
+                            "config": {
+                                "column": "channel",
+                                "rule_set_id": rule_set_id,
+                                "rule_version": 1,
+                                "rules": v1_rules,
+                            },
+                        },
+                        {
+                            "id": "sf_step",
+                            "type": "subflow",
+                            "config_version": 1,
+                            "config": {
+                                "subflow_id": subflow_id,
+                                "subflow_version": 1,
+                                "subflow_name": "内嵌规则子流程",
+                                "steps": [
+                                    {
+                                        "id": "sf_std",
+                                        "type": "standardize",
+                                        "config_version": 1,
+                                        "config": {
+                                            "column": "channel",
+                                            "rule_set_id": subflow_rule_set_id,
+                                            "rule_version": 1,
+                                            "rules": [
+                                                {
+                                                    "kind": "exact_map",
+                                                    "mapping": {"JD": "京东商城"},
+                                                    "case_sensitive": True,
+                                                }
+                                            ],
+                                        },
+                                    }
+                                ],
+                            },
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "me1",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "std_v2",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "me2",
+                            "source": "std_v2",
+                            "source_port": "output",
+                            "target": "std_v1",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                        {
+                            "id": "me3",
+                            "source": "std_v1",
+                            "source_port": "output",
+                            "target": "sf_step",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        },
+                    ],
+                }
+                multi_save = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={"name": "多版本规则与子流程画布", "definition": multi_plan},
+                )
+                assert multi_save.status_code == 200, multi_save.text
+                multi_canvas_id = str(multi_save.json()["id"])
+
+                expected_multi_rules = {
+                    rule_set_id: [1, 2],
+                    subflow_rule_set_id: [1],
+                }
+                multi_exec = client.post(
+                    f"/api/v1/tenant/analysis/canvases/{multi_canvas_id}/execute",
+                    headers=admin_h,
+                    json={"version": 1},
+                )
+                assert multi_exec.status_code == 200, multi_exec.text
+                sf_node_res = next(n for n in multi_exec.json()["nodes"] if n["node_id"] == "sf_step")
+                assert sf_node_res["node_evidence"]["rule_versions"] == expected_multi_rules
+
+                vers_r = client.get(
+                    f"/api/v1/tenant/analysis/canvases/{multi_canvas_id}/versions",
+                    headers=admin_h,
+                )
+                assert vers_r.status_code == 200, vers_r.text
+                assert vers_r.json()["items"][0]["rule_versions"] == expected_multi_rules
+
+                derived_r = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "多版本规则派生集",
+                        "canvas_id": multi_canvas_id,
+                        "canvas_version": 1,
+                        "node_id": "sf_step",
+                        "port": "output",
+                    },
+                )
+                assert derived_r.status_code == 200, derived_r.text
+                derived_id = str(derived_r.json()["id"])
+
+                lineage_r = client.get(
+                    f"/api/v1/tenant/analysis/datasets/{derived_id}/lineage",
+                    headers=admin_h,
+                )
+                assert lineage_r.status_code == 200, lineage_r.text
+                assert lineage_r.json()["rule_versions"] == expected_multi_rules
+
+                impact_primary = client.get(
+                    f"/api/v1/tenant/analysis/rules/{rule_set_id}/impact",
+                    headers=admin_h,
+                )
+                assert impact_primary.status_code == 200, impact_primary.text
+                multi_cv_impact = next(c for c in impact_primary.json()["canvases"] if c["asset_id"] == multi_canvas_id)
+                assert multi_cv_impact["referenced_versions"] == [1, 2]
+                multi_der_impact = next(
+                    d for d in impact_primary.json()["derived_datasets"] if d["asset_id"] == derived_id
+                )
+                assert multi_der_impact["referenced_versions"] == [1, 2]
+
+                impact_sub = client.get(
+                    f"/api/v1/tenant/analysis/rules/{subflow_rule_set_id}/impact",
+                    headers=admin_h,
+                )
+                assert impact_sub.status_code == 200, impact_sub.text
+                assert any(c["asset_id"] == multi_canvas_id for c in impact_sub.json()["canvases"])
+                assert any(d["asset_id"] == derived_id for d in impact_sub.json()["derived_datasets"])
+
+                # 升版画布（移除 v1 节点），验证版本差异对比展示 from_versions=[1, 2] -> to_versions=[2]
+                v2_only_plan = {
+                    "schema_version": 2,
+                    "nodes": [
+                        {"id": "src", "type": "dataset", "config_version": 1, "config": {"dataset_id": ds_id}},
+                        {
+                            "id": "std_v2",
+                            "type": "standardize",
+                            "config_version": 1,
+                            "config": {
+                                "column": "channel",
+                                "rule_set_id": rule_set_id,
+                                "rule_version": 2,
+                                "rules": v2_rules,
+                            },
+                        },
+                    ],
+                    "edges": [
+                        {
+                            "id": "me1",
+                            "source": "src",
+                            "source_port": "output",
+                            "target": "std_v2",
+                            "target_port": "main",
+                            "ordinal": 0,
+                        }
+                    ],
+                }
+                upd_r = client.post(
+                    "/api/v1/tenant/analysis/canvases",
+                    headers=admin_h,
+                    json={
+                        "id": multi_canvas_id,
+                        "version": 1,
+                        "name": "多版本规则与子流程画布",
+                        "definition": v2_only_plan,
+                    },
+                )
+                assert upd_r.status_code == 200, upd_r.text
+
+                diff_r = client.get(
+                    f"/api/v1/tenant/analysis/canvases/{multi_canvas_id}/versions/diff",
+                    headers=admin_h,
+                    params={"from_version": 1, "to_version": 2},
+                )
+                assert diff_r.status_code == 200, diff_r.text
+                diff_by_rs = {item["rule_set_id"]: item for item in diff_r.json()["rule_version_changes"]}
+                assert diff_by_rs[rule_set_id] == {
+                    "rule_set_id": rule_set_id,
+                    "change_type": "modified",
+                    "from_versions": [1, 2],
+                    "to_versions": [2],
+                }
+                assert diff_by_rs[subflow_rule_set_id] == {
+                    "rule_set_id": subflow_rule_set_id,
+                    "change_type": "removed",
+                    "from_versions": [1],
+                    "to_versions": [],
+                }
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

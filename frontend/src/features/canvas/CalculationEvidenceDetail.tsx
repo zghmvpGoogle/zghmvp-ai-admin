@@ -505,17 +505,21 @@ export function CalculationEvidenceDetail({
             <div className="grid gap-1" data-testid={`${testIdPrefix}-rules`}>
               <span className="font-medium text-muted">标准化规则版本</span>
               <div className="flex flex-wrap gap-1">
-                {ruleEntries.map(([ruleId, ver]) => (
-                  <Chip
-                    key={ruleId}
-                    size="sm"
-                    variant="soft"
-                    color={ver == null ? 'warning' : 'accent'}
-                    className="h-4 font-mono text-[10px] tabular-nums"
-                  >
-                    规则 {ruleId.slice(0, 8)} · {ver == null ? '未锁定' : `v${formatNumber(ver)}`}
-                  </Chip>
-                ))}
+                {ruleEntries.map(([ruleId, vers]) => {
+                  const hasUnlocked = vers.some((v) => v == null)
+                  const versionLabel = vers.map((v) => (v == null ? '未锁定' : `v${formatNumber(v)}`)).join(' / ')
+                  return (
+                    <Chip
+                      key={ruleId}
+                      size="sm"
+                      variant="soft"
+                      color={hasUnlocked ? 'warning' : 'accent'}
+                      className="h-4 font-mono text-[10px] tabular-nums"
+                    >
+                      规则 {ruleId.slice(0, 8)} · {versionLabel}
+                    </Chip>
+                  )
+                })}
               </div>
             </div>
           )}

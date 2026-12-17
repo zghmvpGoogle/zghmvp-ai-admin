@@ -1085,7 +1085,7 @@ export const ReviewAnalysisProposal200Response = zod.object({
   "input_version": zod.union([zod.int().min(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(reviewAnalysisProposal200ResponseFactCitationsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -1227,7 +1227,7 @@ export const ListAnalysisDatasets200Response = zod.object({
   "total_rows": zod.int().min(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionDerivedOneTotalRowsMin).default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionDerivedOneTotalRowsDefault),
   "refresh_mode": zod.enum(['manual', 'on_demand']).default(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionDerivedOneRefreshModeDefault).describe('显式派生数据集更新方式枚举（Q14）。'),
   "upstream_dataset_ids": zod.array(zod.uuid()).optional(),
-  "rule_versions": zod.record(zod.string(), zod.int()).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.int())).optional(),
   "plan_sha256": zod.string().regex(listAnalysisDatasets200ResponseItemsItemManagementOneDefinitionDerivedOnePlanSha256RegExp)
 }).describe('显式派生数据集定义载荷（存入 AnalysisDataset.definition.derived，Q14/Q15）。'),zod.null()]).optional()
 }),
@@ -1336,7 +1336,7 @@ export const SaveAnalysisDatasetBody = zod.object({
   "total_rows": zod.int().min(saveAnalysisDatasetBodyDefinitionDerivedOneTotalRowsMin).default(saveAnalysisDatasetBodyDefinitionDerivedOneTotalRowsDefault),
   "refresh_mode": zod.enum(['manual', 'on_demand']).default(saveAnalysisDatasetBodyDefinitionDerivedOneRefreshModeDefault).describe('显式派生数据集更新方式枚举（Q14）。'),
   "upstream_dataset_ids": zod.array(zod.uuid()).optional(),
-  "rule_versions": zod.record(zod.string(), zod.int()).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.int())).optional(),
   "plan_sha256": zod.string().regex(saveAnalysisDatasetBodyDefinitionDerivedOnePlanSha256RegExp)
 }).describe('显式派生数据集定义载荷（存入 AnalysisDataset.definition.derived，Q14/Q15）。'),zod.null()]).optional()
 }),
@@ -5675,7 +5675,7 @@ export const ValidateAnalysisDraft200Response = zod.object({
   "formula_or_metric_summary": zod.array(zod.string()).optional(),
   "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
   "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -6021,7 +6021,7 @@ export const PreviewAnalysisDraft200Response = zod.object({
   "formula_or_metric_summary": zod.array(zod.string()).optional(),
   "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
   "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -6133,7 +6133,7 @@ export const DeriveAnalysisSchema200Response = zod.object({
   "formula_or_metric_summary": zod.array(zod.string()).optional(),
   "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
   "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -6244,7 +6244,7 @@ export const ExecuteAnalysisCanvas200Response = zod.object({
   "formula_or_metric_summary": zod.array(zod.string()).optional(),
   "plan_digest": zod.union([zod.string(),zod.null()]).optional(),
   "canvas_version": zod.union([zod.int(),zod.null()]).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional()
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional()
 }).describe('本节点结构化计算依据与核查证据（不含任何业务原始行数据）。'),zod.null()]).optional().describe('本节点结构化计算依据与核查证据（不含任何原始行数据）'),
   "node_id": zod.string(),
   "port": zod.string(),
@@ -6598,7 +6598,7 @@ export const ListCanvasVersions200Response = zod.object({
   "note": zod.union([zod.string(),zod.null()]).optional(),
   "is_recipe": zod.boolean().default(listCanvasVersions200ResponseItemsItemIsRecipeDefault),
   "dataset_ids": zod.array(zod.uuid()).optional(),
-  "rule_versions": zod.record(zod.string(), zod.int()).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.int())).optional(),
   "plan_sha256": zod.string(),
   "restored_from_version": zod.union([zod.int().min(listCanvasVersions200ResponseItemsItemRestoredFromVersionOneMin),zod.null()]).optional(),
   "created_by": zod.uuid(),
@@ -6723,8 +6723,8 @@ export const DiffCanvasVersions200Response = zod.object({
   "rule_version_changes": zod.array(zod.object({
   "rule_set_id": zod.string(),
   "change_type": zod.enum(['added', 'removed', 'modified']),
-  "from_version": zod.union([zod.int(),zod.null()]).optional(),
-  "to_version": zod.union([zod.int(),zod.null()]).optional()
+  "from_versions": zod.array(zod.int()).optional(),
+  "to_versions": zod.array(zod.int()).optional()
 }).describe('画布引用的标准化规则版本变化条目。')).optional(),
   "summary": zod.string()
 }).describe('两个画布历史版本之间的结构化差异报告。')
@@ -7677,7 +7677,7 @@ export const ListAnalysisSubflows200Response = zod.object({
 
 }).optional()
 }).describe('子流程内部有向无环图定义。'),
-  "rule_versions": zod.record(zod.string(), zod.int()).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.int())).optional(),
   "owner_employee_id": zod.uuid(),
   "can_edit": zod.boolean(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -7904,7 +7904,7 @@ export const GetAnalysisSubflow200Response = zod.object({
 
 }).optional()
 }).describe('子流程内部有向无环图定义。'),
-  "rule_versions": zod.record(zod.string(), zod.int()).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.int())).optional(),
   "owner_employee_id": zod.uuid(),
   "can_edit": zod.boolean(),
   "created_at": zod.iso.datetime({"offset":true}),
@@ -8213,7 +8213,7 @@ export const GetAnalysisDatasetLineage200Response = zod.object({
   "source_node_id": zod.union([zod.string(),zod.null()]).optional(),
   "source_port": zod.union([zod.string(),zod.null()]).optional(),
   "plan_sha256": zod.union([zod.string(),zod.null()]).optional(),
-  "rule_versions": zod.record(zod.string(), zod.int()).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.int())).optional(),
   "upstream_sources": zod.array(zod.object({
   "dataset_id": zod.uuid(),
   "name": zod.string(),
@@ -10080,7 +10080,7 @@ export const ListAnalysisAutonomousTasks200Response = zod.object({
   "input_version": zod.union([zod.int().min(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(listAnalysisAutonomousTasks200ResponseItemsItemFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -10296,7 +10296,7 @@ export const StartAnalysisAutonomousTask200Response = zod.object({
   "input_version": zod.union([zod.int().min(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(startAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -10494,7 +10494,7 @@ export const GetAnalysisAutonomousTask200Response = zod.object({
   "input_version": zod.union([zod.int().min(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(getAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -10709,7 +10709,7 @@ export const StepAnalysisAutonomousTask200Response = zod.object({
   "input_version": zod.union([zod.int().min(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(stepAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -10934,7 +10934,7 @@ export const PauseAnalysisAutonomousTask200Response = zod.object({
   "input_version": zod.union([zod.int().min(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(pauseAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -11132,7 +11132,7 @@ export const ResumeAnalysisAutonomousTask200Response = zod.object({
   "input_version": zod.union([zod.int().min(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(resumeAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -11330,7 +11330,7 @@ export const StopAnalysisAutonomousTask200Response = zod.object({
   "input_version": zod.union([zod.int().min(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(stopAnalysisAutonomousTask200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -11528,7 +11528,7 @@ export const UndoAnalysisAutonomousStep200Response = zod.object({
   "input_version": zod.union([zod.int().min(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(undoAnalysisAutonomousStep200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -11743,7 +11743,7 @@ export const ApplyAnalysisAutonomousDraft200Response = zod.object({
   "input_version": zod.union([zod.int().min(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(applyAnalysisAutonomousDraft200ResponseTaskFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -11890,7 +11890,7 @@ export const GetAnalysisProactiveInsights200Response = zod.object({
   "input_version": zod.union([zod.int().min(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(getAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),
@@ -12019,7 +12019,7 @@ export const GenerateAnalysisProactiveInsights200Response = zod.object({
   "input_version": zod.union([zod.int().min(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemInputVersionOneMin),zod.null()]).optional(),
   "snapshot_reproducible": zod.boolean().default(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneSourceVersionsItemSnapshotReproducibleDefault)
 }).describe('计算依据绑定的单个来源版本与可复现性快照（严禁包含业务原始行数据）。')).optional(),
-  "rule_versions": zod.record(zod.string(), zod.union([zod.int(),zod.null()])).optional(),
+  "rule_versions": zod.record(zod.string(), zod.array(zod.union([zod.int(),zod.null()]))).optional(),
   "caliber_summary": zod.array(zod.string()).optional(),
   "numerator": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneNumeratorOneMax),zod.null()]).optional(),
   "denominator": zod.union([zod.string().max(generateAnalysisProactiveInsights200ResponseFindingsItemCalculationEvidenceOneDenominatorOneMax),zod.null()]).optional(),

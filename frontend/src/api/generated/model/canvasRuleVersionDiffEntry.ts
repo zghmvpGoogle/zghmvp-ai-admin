@@ -12,6 +12,6 @@ import type { CanvasRuleVersionDiffEntryChangeType } from './canvasRuleVersionDi
 export interface CanvasRuleVersionDiffEntry {
   rule_set_id: string;
   change_type: CanvasRuleVersionDiffEntryChangeType;
-  from_version?: number | null;
-  to_version?: number | null;
+  from_versions?: number[];
+  to_versions?: number[];
 }

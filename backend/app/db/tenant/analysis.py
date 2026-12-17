@@ -676,7 +676,7 @@ class AnalysisCanvasVersion(TenantBase):
         default=list,
         server_default=text("'[]'::jsonb"),
     )
-    rule_versions: Mapped[dict[str, int]] = mapped_column(
+    rule_versions: Mapped[dict[str, list[int]]] = mapped_column(
         JSONB,
         nullable=False,
         default=dict,
@@ -808,7 +808,7 @@ class AnalysisSubflow(TenantBase):
         server_default=text("'[]'::jsonb"),
     )
     definition: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
-    rule_versions: Mapped[dict[str, int]] = mapped_column(
+    rule_versions: Mapped[dict[str, list[int]]] = mapped_column(
         JSONB,
         nullable=False,
         default=dict,

@@ -17,7 +17,9 @@ import {
   LayoutDashboard,
   Loader2,
   Lock,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -43,7 +45,13 @@ import { formatDateTimeMinute, formatNumber, formatRemainingDuration } from '@/l
 import { withTenantQueryKey } from '@/lib/query-client'
 import { CANVAS_SHORTCUT_GROUPS, formatShortcut, type CanvasCommandMap } from './commands'
 import { Dialog } from './Dialogs'
-import { CANVAS_DENSITY_LABELS, formatAnalysisActionError, type CanvasDensity } from './model'
+import {
+  CANVAS_DENSITY_LABELS,
+  CANVAS_DENSITY_PREFERENCE_LABELS,
+  formatAnalysisActionError,
+  type CanvasDensity,
+  type CanvasDensityPreference,
+} from './model'
 
 interface CanvasHeaderProps {
   saved?: CanvasItem
@@ -70,8 +78,11 @@ interface CanvasHeaderProps {
   running: boolean
   cancelling: boolean
   runProgress?: { completed: number; total: number }
-  density?: CanvasDensity
-  onDensityChange?: (next: CanvasDensity) => void
+  density?: CanvasDensityPreference
+  effectiveDensity?: CanvasDensity
+  onDensityChange?: (next: CanvasDensityPreference) => void
+  fullscreen?: boolean
+  onToggleFullscreen?: () => void
   compareReadyCount?: number
   onOpenBranchCompare?: () => void
   onOpenVersionHistory?: () => void
@@ -323,7 +334,10 @@ export function CanvasHeader({
   cancelling,
   runProgress,
   density = 'standard',
+  effectiveDensity,
   onDensityChange,
+  fullscreen = false,
+  onToggleFullscreen,
   compareReadyCount = 0,
   onOpenBranchCompare,
   onOpenVersionHistory,
@@ -489,21 +503,37 @@ export function CanvasHeader({
             data-testid="canvas-density-switcher"
             className="flex shrink-0 items-center gap-0.5 rounded-md border border-separator bg-surface-secondary/50 p-0.5"
           >
-            {(['compact', 'standard', 'detailed'] as const).map((mode) => (
-              <Button
-                key={mode}
-                size="sm"
-                variant={density === mode ? 'secondary' : 'ghost'}
-                className="h-6 px-1.5 text-xs whitespace-nowrap"
-                aria-pressed={density === mode}
-                data-testid={`density-${mode}`}
-                onPress={() => {
-                  onDensityChange(mode)
-                }}
-              >
-                {CANVAS_DENSITY_LABELS[mode]}
-              </Button>
-            ))}
+            {(['auto', 'compact', 'standard', 'detailed'] as const).map((mode) => {
+              const activeAutoTier = effectiveDensity ?? 'standard'
+              const autoLabel =
+                mode === 'auto'
+                  ? `自动（当前：${CANVAS_DENSITY_LABELS[activeAutoTier]}）`
+                  : CANVAS_DENSITY_PREFERENCE_LABELS[mode]
+              return (
+                <HeaderTooltipButton
+                  key={mode}
+                  tooltip={
+                    mode === 'auto'
+                      ? `按缩放自动切换密度（当前：${CANVAS_DENSITY_LABELS[activeAutoTier]}），点选其他档位将保持手动优先`
+                      : `固定节点信息密度为${CANVAS_DENSITY_PREFERENCE_LABELS[mode]}`
+                  }
+                >
+                  <Button
+                    size="sm"
+                    variant={density === mode ? 'secondary' : 'ghost'}
+                    className="h-6 px-1.5 text-xs whitespace-nowrap"
+                    aria-pressed={density === mode}
+                    aria-label={mode === 'auto' ? autoLabel : undefined}
+                    data-testid={`density-${mode}`}
+                    onPress={() => {
+                      onDensityChange(mode)
+                    }}
+                  >
+                    {CANVAS_DENSITY_PREFERENCE_LABELS[mode]}
+                  </Button>
+                </HeaderTooltipButton>
+              )
+            })}
           </div>
         )}
 
@@ -858,6 +888,22 @@ export function CanvasHeader({
             {inspectorOpen ? <PanelRightClose size={15} aria-hidden /> : <PanelRightOpen size={15} aria-hidden />}
           </Button>
         </HeaderTooltipButton>
+
+        {onToggleFullscreen && (
+          <HeaderTooltipButton tooltip={fullscreen ? '退出全屏专注 (Esc)' : '进入全屏专注 (Esc 退出)'}>
+            <Button
+              size="sm"
+              variant={fullscreen ? 'secondary' : 'ghost'}
+              isIconOnly
+              aria-pressed={fullscreen}
+              aria-label={fullscreen ? '退出全屏专注' : '进入全屏专注'}
+              data-testid="canvas-fullscreen-toggle"
+              onPress={onToggleFullscreen}
+            >
+              {fullscreen ? <Minimize2 size={15} aria-hidden /> : <Maximize2 size={15} aria-hidden />}
+            </Button>
+          </HeaderTooltipButton>
+        )}
 
         <HeaderTooltipButton tooltip="快捷键说明 (?)">
           <Button size="sm" variant="ghost" isIconOnly aria-label="快捷键说明" onPress={commands.openShortcuts.run}>

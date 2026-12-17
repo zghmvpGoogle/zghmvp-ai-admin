@@ -15,7 +15,7 @@ from types import MappingProxyType
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, TypeAdapter, field_validator
 from pydantic_ai.exceptions import RunCancelled, RunTimedOut, UsageLimitExceeded
 from pydantic_ai.messages import ModelMessage, ModelMessagesTypeAdapter
 from pydantic_ai.tools import DeferredToolResults
@@ -249,7 +249,19 @@ class CalculationEvidenceRef(BaseModel):
     canvas_version: int | None = Field(default=None, ge=1)
     plan_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
     source_versions: list[CalculationSourceVersionRef] = Field(default_factory=list)
-    rule_versions: dict[str, int | None] = Field(default_factory=dict)
+    rule_versions: dict[str, list[int | None]] = Field(default_factory=dict)
+
+    @field_validator("rule_versions", mode="after")
+    @classmethod
+    def _validate_rule_versions(cls, value: dict[str, list[int | None]]) -> dict[str, list[int | None]]:
+        for key, vers in value.items():
+            if not key.strip() or not vers:
+                raise ValueError("calculation_evidence.rule_versions 键与版本列表均不能为空")
+            for item in vers:
+                if item is not None and (isinstance(item, bool) or item < 1):
+                    raise ValueError("calculation_evidence.rule_versions 版本号必须为正整数或 None")
+        return value
+
     caliber_summary: list[str] = Field(default_factory=list)
     numerator: str | None = Field(default=None, max_length=120)
     denominator: str | None = Field(default=None, max_length=120)

@@ -34,10 +34,27 @@ import {
 import type { Alternative } from './proposal'
 
 export type CanvasDensity = 'compact' | 'standard' | 'detailed'
+export type CanvasDensityPreference = 'auto' | CanvasDensity
 export const CANVAS_DENSITY_LABELS: Readonly<Record<CanvasDensity, string>> = {
   compact: '简洁',
   standard: '标准',
   detailed: '详细',
+}
+export const CANVAS_DENSITY_PREFERENCE_LABELS: Readonly<Record<CanvasDensityPreference, string>> = {
+  auto: '自动',
+  compact: '简洁',
+  standard: '标准',
+  detailed: '详细',
+}
+
+/** 按画布缩放比例带滞回解析自动节点密度，防止在阈值边界反复跳动。 */
+export function resolveAutoDensityByZoom(zoom: number, current: CanvasDensity = 'standard'): CanvasDensity {
+  if (!Number.isFinite(zoom) || zoom <= 0) return current
+  if (zoom < 0.65) return 'compact'
+  if (zoom >= 1.25) return 'detailed'
+  if (current === 'compact' && zoom < 0.72) return 'compact'
+  if (current === 'detailed' && zoom >= 1.18) return 'detailed'
+  return 'standard'
 }
 
 export type Step = Plan['nodes'][number]

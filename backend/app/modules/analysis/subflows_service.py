@@ -43,6 +43,8 @@ from app.modules.analysis.versions_service import (
     check_dependencies_authorized,
     extract_dataset_ids_from_definition,
     extract_rule_versions_from_definition,
+    merge_rule_versions_maps,
+    parse_rule_versions_map,
 )
 
 MAX_SUBFLOW_NESTING_DEPTH = 8
@@ -187,7 +189,7 @@ async def _validate_nested_subflows_and_collect_rules(
     current_subflow_id: UUID | None,
     target_project_id: UUID | None,
     definition_dict: Mapping[str, Any],
-) -> dict[str, int]:
+) -> dict[str, list[int]]:
     """递归校验嵌套子流程无自引用/无环/不超层深/不跨私有项目泄漏/不含临时 Excel，并合并规则版本依赖。"""
     merged_rules = extract_rule_versions_from_definition(definition_dict)
     raw_nodes = definition_dict.get("nodes")
@@ -282,12 +284,12 @@ async def _validate_nested_subflows_and_collect_rules(
                     detail={"reason": "temp_excel_not_allowed_in_subflow", "subflow_id": str(ref_id)},
                 )
 
-            for r_id, r_ver in extract_rule_versions_from_definition(ref_def).items():
-                merged_rules[r_id] = max(merged_rules.get(r_id, 0), r_ver)
-            if isinstance(ref_row.rule_versions, Mapping):
-                for r_id, r_ver in ref_row.rule_versions.items():
-                    if isinstance(r_ver, int) and not isinstance(r_ver, bool) and r_ver >= 1:
-                        merged_rules[str(r_id)] = max(merged_rules.get(str(r_id), 0), r_ver)
+            nonlocal merged_rules
+            merged_rules = merge_rule_versions_maps(
+                merged_rules,
+                extract_rule_versions_from_definition(ref_def),
+                parse_rule_versions_map(ref_row.rule_versions, field_name="subflow.rule_versions"),
+            )
 
             child_refs = _extract_subflow_refs(ref_def)
             if child_refs:
@@ -308,7 +310,7 @@ async def _validate_subflow_payload(
     input_ports: Sequence[p2.SubflowPortSpec],
     output_ports: Sequence[p2.SubflowPortSpec],
     parameters: Sequence[Parameter],
-) -> dict[str, int]:
+) -> dict[str, list[int]]:
     node_ids = _check_internal_dag(definition)
     _validate_ports_and_parameters(
         node_ids=node_ids,
@@ -369,7 +371,7 @@ def _row_to_subflow_item(row: AnalysisSubflow, *, can_edit: bool) -> p2.SubflowI
         output_ports=[p2.SubflowPortSpec.model_validate(p) for p in (row.output_ports or [])],
         parameters=[Parameter.model_validate(p) for p in (row.parameters or [])],
         definition=p2.SubflowDefinition.model_validate(row.definition),
-        rule_versions={str(k): int(v) for k, v in (row.rule_versions or {}).items()},
+        rule_versions=parse_rule_versions_map(row.rule_versions, field_name="subflow.rule_versions"),
         owner_employee_id=row.owner_employee_id,
         can_edit=can_edit,
         created_at=row.created_at,

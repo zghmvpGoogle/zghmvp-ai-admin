@@ -36,7 +36,7 @@ class CanvasVersionItem(Strict):
     note: str | None = None
     is_recipe: bool = False
     dataset_ids: list[UUID] = Field(default_factory=list)
-    rule_versions: dict[str, int] = Field(default_factory=dict)
+    rule_versions: dict[str, list[int]] = Field(default_factory=dict)
     plan_sha256: str
     restored_from_version: int | None = Field(default=None, ge=1)
     created_by: UUID
@@ -98,8 +98,8 @@ class CanvasRuleVersionDiffEntry(Strict):
 
     rule_set_id: str
     change_type: Literal["added", "removed", "modified"]
-    from_version: int | None = None
-    to_version: int | None = None
+    from_versions: list[int] = Field(default_factory=list)
+    to_versions: list[int] = Field(default_factory=list)
 
 
 class CanvasVersionDiff(Strict):
@@ -473,7 +473,7 @@ class SubflowItem(Strict):
     output_ports: list[SubflowPortSpec]
     parameters: list[Parameter]
     definition: SubflowDefinition
-    rule_versions: dict[str, int] = Field(default_factory=dict)
+    rule_versions: dict[str, list[int]] = Field(default_factory=dict)
     owner_employee_id: UUID
     can_edit: bool
     created_at: datetime
@@ -592,7 +592,7 @@ class DatasetLineageAndImpact(Strict):
     source_node_id: str | None = None
     source_port: str | None = None
     plan_sha256: str | None = None
-    rule_versions: dict[str, int] = Field(default_factory=dict)
+    rule_versions: dict[str, list[int]] = Field(default_factory=dict)
     upstream_sources: list[LineageUpstreamSourceItem] = Field(default_factory=list)
     downstream_canvases: list[LineageDownstreamAssetRef] = Field(default_factory=list)
     downstream_derived_datasets: list[LineageDownstreamAssetRef] = Field(default_factory=list)

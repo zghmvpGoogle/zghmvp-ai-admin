@@ -35080,7 +35080,9 @@
                         "00000000-0000-0000-0000-000000000002"
                       ],
                       "rule_versions": {
-                        "00000000-0000-0000-0000-000000000015": 2
+                        "00000000-0000-0000-0000-000000000015": [
+                          2
+                        ]
                       },
                       "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "restored_from_version": null,
@@ -52591,14 +52593,17 @@
           },
           "rule_versions": {
             "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
             },
             "type": "object",
             "title": "Rule Versions"
@@ -53514,27 +53519,19 @@
             ],
             "title": "Change Type"
           },
-          "from_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "From Version"
+          "from_versions": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "From Versions"
           },
-          "to_version": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "To Version"
+          "to_versions": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "To Versions"
           }
         },
         "additionalProperties": false,
@@ -54251,7 +54248,10 @@
           },
           "rule_versions": {
             "additionalProperties": {
-              "type": "integer"
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
             },
             "type": "object",
             "title": "Rule Versions"
@@ -58720,7 +58720,10 @@
           },
           "rule_versions": {
             "additionalProperties": {
-              "type": "integer"
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
             },
             "type": "object",
             "title": "Rule Versions"
@@ -60242,7 +60245,10 @@
           },
           "rule_versions": {
             "additionalProperties": {
-              "type": "integer"
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
             },
             "type": "object",
             "title": "Rule Versions"
@@ -67476,14 +67482,17 @@
           },
           "rule_versions": {
             "additionalProperties": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ]
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "array"
             },
             "type": "object",
             "title": "Rule Versions"
@@ -77737,7 +77746,10 @@
           },
           "rule_versions": {
             "additionalProperties": {
-              "type": "integer"
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
             },
             "type": "object",
             "title": "Rule Versions"

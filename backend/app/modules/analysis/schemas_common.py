@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.db.tenant.analysis import AnalysisDerivedRefreshMode, AnalysisReportMode, AnalysisRuleKind
 from app.engine.analytics.registry import FieldName, Strict
@@ -38,8 +38,23 @@ class DerivedBinding(BaseModel):
     total_rows: int = Field(default=0, ge=0)
     refresh_mode: AnalysisDerivedRefreshMode = AnalysisDerivedRefreshMode.MANUAL
     upstream_dataset_ids: list[UUID] = Field(default_factory=list)
-    rule_versions: dict[str, int] = Field(default_factory=dict)
+    rule_versions: dict[str, list[int]] = Field(default_factory=dict)
     plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+    @field_validator("rule_versions", mode="after")
+    @classmethod
+    def _validate_rule_versions(cls, value: dict[str, list[int]]) -> dict[str, list[int]]:
+        normalized: dict[str, list[int]] = {}
+        for key, vers in value.items():
+            if not key.strip():
+                raise ValueError("rule_versions 键不能为空")
+            if not vers:
+                raise ValueError(f"rule_versions[{key}] 版本列表不能为空")
+            for item in vers:
+                if isinstance(item, bool) or item < 1:
+                    raise ValueError(f"rule_versions[{key}] 版本号必须为正整数")
+            normalized[key] = sorted(set(vers))
+        return dict(sorted(normalized.items()))
 
     @model_validator(mode="after")
     def validate_derived_binding(self) -> Self:

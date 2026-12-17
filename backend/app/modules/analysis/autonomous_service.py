@@ -6520,28 +6520,6 @@ async def _execute_working_plan_node_isolated(
                 raise AppError(ErrorCode.PERMISSION_DENIED, "工作副本依赖的数据集缺少运行权限")
             live_dataset_versions = await dataset_versions(db, plan.dataset_ids)
             await verify_standardize_rule_bindings(snap_ctx, db, plan)
-            executed_rule_versions: dict[UUID, int] = {}
-            for n_item in graph.order:
-                if isinstance(n_item, StandardizeNode) and n_item.config.rule_set_id is not None:
-                    if n_item.config.rule_version is not None:
-                        executed_rule_versions[n_item.config.rule_set_id] = int(n_item.config.rule_version)
-                elif isinstance(n_item, SubflowNode):
-                    for sn in n_item.config.steps:
-                        if isinstance(sn, dict) and sn.get("type") == "standardize":
-                            scfg = sn.get("config")
-                            raw_rid = scfg.get("rule_set_id") if isinstance(scfg, dict) else None
-                            raw_v = scfg.get("rule_version") if isinstance(scfg, dict) else None
-                            if (
-                                isinstance(raw_rid, str)
-                                and raw_rid
-                                and isinstance(raw_v, int)
-                                and not isinstance(raw_v, bool)
-                                and raw_v >= 1
-                            ):
-                                try:
-                                    executed_rule_versions[UUID(raw_rid)] = int(raw_v)
-                                except ValueError:
-                                    continue
             working_plan_digest = compute_plan_digest(plan)
 
             run_req = dto.Run(
@@ -6602,7 +6580,7 @@ async def _execute_working_plan_node_isolated(
                     source_refs=source_refs,
                     canvas_version=canvas_version,
                     plan_digest=working_plan_digest,
-                    rule_versions=executed_rule_versions,
+                    rule_versions={},
                 )
                 exec_auth_scope_sha256, exec_freshness_sha256, _ = await _compute_autonomous_evidence_freshness(
                     snap_ctx,
@@ -6726,7 +6704,7 @@ async def _execute_working_plan_node_isolated(
         plan_digest=working_plan_digest,
         canvas_version=canvas_version,
         source_refs=source_refs,
-        live_rule_versions=executed_rule_versions,
+        live_rule_versions={},
     )
 
 

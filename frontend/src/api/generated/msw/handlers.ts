@@ -10157,7 +10157,9 @@ export const responseExamples = {
             "00000000-0000-0000-0000-000000000002"
           ],
           "rule_versions": {
-            "00000000-0000-0000-0000-000000000015": 2
+            "00000000-0000-0000-0000-000000000015": [
+              2
+            ]
           },
           "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "restored_from_version": null,

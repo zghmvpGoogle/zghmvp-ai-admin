@@ -53,28 +53,134 @@ def _to_json_value(raw: object) -> JsonValue:
     return _JSON_VALUE_ADAPTER.validate_python(json.loads(json.dumps(raw, ensure_ascii=False, default=str)))
 
 
-def extract_rule_versions_from_definition(definition: Mapping[str, Any]) -> dict[str, int]:
-    """从画布或子流程定义中提取全部 standardize 节点引用的 `rule_set_id -> rule_version` 映射。"""
-    nodes = definition.get("nodes")
-    if not isinstance(nodes, list):
-        return {}
-    versions: dict[str, int] = {}
-    for node in nodes:
-        if not isinstance(node, Mapping) or node.get("type") != "standardize":
+_MAX_SUBFLOW_TRAVERSAL_DEPTH = 16
+
+
+def _validate_rule_set_uuid(raw_id: object, *, field_name: str, error_code: ErrorCode) -> str:
+    if not isinstance(raw_id, str) or not raw_id.strip():
+        raise AppError(
+            error_code,
+            f"{field_name} 包含非法的规则集标识",
+            detail={"reason": "invalid_rule_set_id", "field": field_name},
+        )
+    try:
+        return str(UUID(raw_id.strip()))
+    except ValueError as exc:
+        raise AppError(
+            error_code,
+            f"{field_name} 包含无效的 UUID 规则集标识",
+            detail={"reason": "invalid_rule_set_id", "field": field_name},
+        ) from exc
+
+
+def parse_rule_versions_map(
+    raw: object,
+    *,
+    field_name: str = "rule_versions",
+    error_code: ErrorCode = ErrorCode.INTERNAL_ERROR,
+) -> dict[str, list[int]]:
+    """严格解析 `rule_set_id -> list[int]` 新契约，拒绝旧标量形态与损坏数据（Fail-Fast）。"""
+    if not isinstance(raw, Mapping):
+        raise AppError(
+            error_code,
+            f"{field_name} 格式损坏：必须为规则版本映射对象",
+            detail={"reason": "invalid_rule_versions_format", "field": field_name},
+        )
+    out: dict[str, list[int]] = {}
+    for raw_key, raw_val in raw.items():
+        key = _validate_rule_set_uuid(raw_key, field_name=field_name, error_code=error_code)
+        if not isinstance(raw_val, list) or len(raw_val) == 0:
+            raise AppError(
+                error_code,
+                f"{field_name}[{key}] 格式损坏：必须为非空正整数版本列表",
+                detail={"reason": "invalid_rule_versions_format", "field": field_name, "rule_set_id": key},
+            )
+        vers: set[int] = set()
+        for item in raw_val:
+            if not isinstance(item, int) or isinstance(item, bool) or item < 1:
+                raise AppError(
+                    error_code,
+                    f"{field_name}[{key}] 包含非法规则版本号",
+                    detail={"reason": "invalid_rule_versions_format", "field": field_name, "rule_set_id": key},
+                )
+            vers.add(int(item))
+        out[key] = sorted(vers)
+    return dict(sorted(out.items()))
+
+
+def merge_rule_versions_maps(
+    *maps: Mapping[str, list[int]] | None,
+    field_name: str = "rule_versions",
+    error_code: ErrorCode = ErrorCode.INTERNAL_ERROR,
+) -> dict[str, list[int]]:
+    """严格合并多份新契约规则版本映射，保留每个规则集被引用的全部去重排序版本号。"""
+    buckets: dict[str, set[int]] = {}
+    for mapping in maps:
+        if mapping is None:
             continue
+        parsed = parse_rule_versions_map(mapping, field_name=field_name, error_code=error_code)
+        for key, vers in parsed.items():
+            buckets.setdefault(key, set()).update(vers)
+    return {key: sorted(vers) for key, vers in sorted(buckets.items()) if vers}
+
+
+def _collect_rule_versions_from_nodes(
+    nodes: Sequence[Any],
+    buckets: dict[str, set[int]],
+    *,
+    depth: int = 0,
+) -> None:
+    if depth > _MAX_SUBFLOW_TRAVERSAL_DEPTH:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"子流程嵌套层级超过上限（最多 {_MAX_SUBFLOW_TRAVERSAL_DEPTH} 层）",
+            detail={"reason": "subflow_max_depth_exceeded", "max_depth": _MAX_SUBFLOW_TRAVERSAL_DEPTH},
+        )
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            continue
+        node_type = node.get("type")
         cfg = node.get("config")
         if not isinstance(cfg, Mapping):
             continue
-        raw_id = cfg.get("rule_set_id")
-        raw_ver = cfg.get("rule_version")
-        if raw_id is None or isinstance(raw_ver, bool) or not isinstance(raw_ver, int) or raw_ver < 1:
-            continue
-        try:
-            normalized_id = str(UUID(str(raw_id)))
-        except ValueError:
-            continue
-        versions[normalized_id] = max(versions.get(normalized_id, 0), raw_ver)
-    return {key: versions[key] for key in sorted(versions)}
+        if node_type == "standardize":
+            raw_id = cfg.get("rule_set_id")
+            if raw_id is None:
+                continue
+            normalized_id = _validate_rule_set_uuid(
+                raw_id,
+                field_name="standardize.rule_set_id",
+                error_code=ErrorCode.VALIDATION_FAILED,
+            )
+            raw_ver = cfg.get("rule_version")
+            if raw_ver is None:
+                continue
+            if isinstance(raw_ver, bool) or not isinstance(raw_ver, int) or raw_ver < 1:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "标准化节点包含非法规则版本号",
+                    detail={"reason": "invalid_rule_version", "rule_set_id": normalized_id},
+                )
+            buckets.setdefault(normalized_id, set()).add(int(raw_ver))
+        elif node_type == "subflow":
+            steps = cfg.get("steps")
+            if isinstance(steps, Sequence) and not isinstance(steps, (str, bytes)):
+                _collect_rule_versions_from_nodes(steps, buckets, depth=depth + 1)
+            sub_def = cfg.get("definition")
+            if isinstance(sub_def, Mapping):
+                sub_nodes = sub_def.get("nodes")
+                if isinstance(sub_nodes, Sequence) and not isinstance(sub_nodes, (str, bytes)):
+                    _collect_rule_versions_from_nodes(sub_nodes, buckets, depth=depth + 1)
+
+
+def extract_rule_versions_from_definition(definition: Mapping[str, Any]) -> dict[str, list[int]]:
+    """递归提取画布或子流程（含嵌套子流程步骤）中全部 standardize 节点引用的 `rule_set_id -> sorted list[int]`。"""
+    nodes = definition.get("nodes")
+    if not isinstance(nodes, list):
+        return {}
+    buckets: dict[str, set[int]] = {}
+    _collect_rule_versions_from_nodes(nodes, buckets)
+    return {key: sorted(vers) for key, vers in sorted(buckets.items()) if vers}
 
 
 def extract_dataset_ids_from_definition(definition: Mapping[str, Any]) -> set[UUID]:
@@ -280,7 +386,7 @@ def _snapshot_to_item(row: AnalysisCanvasVersion, *, current_version: int) -> p2
         note=row.note,
         is_recipe=row.is_recipe,
         dataset_ids=[UUID(str(d)) for d in (row.dataset_ids or [])],
-        rule_versions={str(k): int(v) for k, v in (row.rule_versions or {}).items()},
+        rule_versions=parse_rule_versions_map(row.rule_versions, field_name="canvas_version.rule_versions"),
         plan_sha256=row.plan_sha256,
         restored_from_version=row.restored_from_version,
         created_by=row.created_by,
@@ -338,14 +444,14 @@ def _load_version_payload(
     canvas: AnalysisCanvas,
     row: AnalysisCanvasVersion | None,
     requested_version: int,
-) -> tuple[str, bool, Mapping[str, Any], Sequence[Mapping[str, Any]], dict[str, int], str]:
+) -> tuple[str, bool, Mapping[str, Any], Sequence[Mapping[str, Any]], dict[str, list[int]], str]:
     if row is not None:
         return (
             row.name,
             row.is_recipe,
             row.definition,
             row.parameters,
-            {str(k): int(v) for k, v in (row.rule_versions or {}).items()},
+            parse_rule_versions_map(row.rule_versions, field_name="canvas_version.rule_versions"),
             row.plan_sha256,
         )
     if requested_version == canvas.version:
@@ -539,16 +645,16 @@ async def diff_canvas_versions(
         a_rv = to_rules.get(r_id)
         if b_rv is None and a_rv is not None:
             rule_version_changes.append(
-                p2.CanvasRuleVersionDiffEntry(rule_set_id=r_id, change_type="added", to_version=a_rv)
+                p2.CanvasRuleVersionDiffEntry(rule_set_id=r_id, change_type="added", to_versions=a_rv)
             )
         elif a_rv is None and b_rv is not None:
             rule_version_changes.append(
-                p2.CanvasRuleVersionDiffEntry(rule_set_id=r_id, change_type="removed", from_version=b_rv)
+                p2.CanvasRuleVersionDiffEntry(rule_set_id=r_id, change_type="removed", from_versions=b_rv)
             )
         elif b_rv != a_rv:
             rule_version_changes.append(
                 p2.CanvasRuleVersionDiffEntry(
-                    rule_set_id=r_id, change_type="modified", from_version=b_rv, to_version=a_rv
+                    rule_set_id=r_id, change_type="modified", from_versions=b_rv or [], to_versions=a_rv or []
                 )
             )
 
@@ -777,6 +883,8 @@ __all__ = [
     "extract_dataset_ids_from_definition",
     "extract_rule_versions_from_definition",
     "list_canvas_versions",
+    "merge_rule_versions_maps",
+    "parse_rule_versions_map",
     "record_canvas_version_snapshot",
     "rollback_canvas_version",
 ]

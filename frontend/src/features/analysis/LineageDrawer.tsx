@@ -363,9 +363,9 @@ function LineageDrawerContent({
                           <div className="flex flex-col gap-1 sm:col-span-2">
                             <dt className="text-muted">引用的标准化规则版本</dt>
                             <dd className="flex flex-wrap gap-1">
-                              {ruleEntries.map(([ruleId, ruleVer]) => (
+                              {ruleEntries.map(([ruleId, ruleVers]) => (
                                 <Chip key={ruleId} size="sm" variant="soft" color="accent" className="tabular-nums">
-                                  规则集 {ruleId.slice(0, 8)} · v{formatNumber(ruleVer)}
+                                  规则集 {ruleId.slice(0, 8)} · {ruleVers.map((v) => `v${formatNumber(v)}`).join(' / ')}
                                 </Chip>
                               ))}
                             </dd>

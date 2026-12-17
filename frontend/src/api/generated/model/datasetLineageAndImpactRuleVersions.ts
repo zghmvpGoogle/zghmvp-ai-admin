@@ -5,4 +5,4 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export type DatasetLineageAndImpactRuleVersions = {[key: string]: number};
+export type DatasetLineageAndImpactRuleVersions = {[key: string]: number[]};

@@ -2213,17 +2213,20 @@ def convert_rule_entries_to_standardize_items(
 
 
 def canonicalize_standardize_rules(rules: Sequence[StandardizationRuleItem]) -> tuple[tuple[Any, ...], ...]:
-    """将 StandardizeNode 可执行规则规约为顺序敏感、忽略展示元数据的语义签名。"""
+    """将 StandardizeNode 可执行规则规约为顺序敏感、忽略展示元数据的语义签名。
+
+    注意：相邻 exact_map 在引擎中逐步执行，覆盖与串联语义均依赖顺序，绝不可合并为单条字典。
+    """
     canonical: list[tuple[Any, ...]] = []
     for item in rules:
         if item.kind == "exact_map":
             cs = bool(item.case_sensitive)
-            if canonical and canonical[-1][0] == "exact_map" and canonical[-1][1] is cs:
-                merged = dict(canonical[-1][2])
-                merged.update(item.mapping)
-                canonical[-1] = ("exact_map", cs, tuple(sorted(merged.items())))
+            if cs:
+                canonical.append(("exact_map", True, tuple(sorted(item.mapping.items()))))
             else:
-                canonical.append(("exact_map", cs, tuple(sorted(item.mapping.items()))))
+                lower_map = {k.lower(): v for k, v in item.mapping.items()}
+                lower_targets = tuple(sorted({v.lower() for v in item.mapping.values()}))
+                canonical.append(("exact_map", False, tuple(sorted(lower_map.items())), lower_targets))
         elif item.kind == "regex_replace":
             canonical.append(("regex_replace", item.pattern or "", item.replacement))
         elif item.kind == "normalize":
@@ -2244,36 +2247,60 @@ def canonicalize_standardize_rules(rules: Sequence[StandardizationRuleItem]) -> 
     return tuple(canonical)
 
 
+def _iter_bound_standardize_steps(
+    prefix: str,
+    steps: Sequence[Any],
+    found: list[tuple[str, UUID, int | None, Sequence[StandardizationRuleItem]]],
+    *,
+    depth: int = 0,
+) -> None:
+    """递归收集子流程步骤中所有绑定了 rule_set_id 的 standardize 步骤；深度超限立即报错。"""
+    if depth > 16:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"子流程节点「{prefix}」嵌套层级超过上限（最多 16 层）",
+            detail={"reason": "subflow_max_depth_exceeded", "node_id": prefix},
+        )
+    for step in steps:
+        if not isinstance(step, Mapping):
+            continue
+        step_type = step.get("type")
+        cfg = step.get("config")
+        if step_type == "standardize":
+            if not isinstance(cfg, Mapping) or not cfg.get("rule_set_id"):
+                continue
+            try:
+                parsed_step = StandardizeNode.model_validate(step)
+            except ValidationError as exc:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"子流程节点「{prefix}」内嵌标准化步骤配置无效",
+                    detail={"reason": "invalid_subflow_standardize_node", "node_id": prefix},
+                ) from exc
+            if parsed_step.config.rule_set_id is not None:
+                found.append(
+                    (
+                        f"{prefix}.{parsed_step.id}",
+                        parsed_step.config.rule_set_id,
+                        parsed_step.config.rule_version,
+                        parsed_step.config.rules,
+                    )
+                )
+        elif step_type == "subflow" and isinstance(cfg, Mapping):
+            nested_steps = cfg.get("steps")
+            if isinstance(nested_steps, Sequence) and not isinstance(nested_steps, (str, bytes)):
+                step_id = str(step.get("id") or "subflow")
+                _iter_bound_standardize_steps(f"{prefix}.{step_id}", nested_steps, found, depth=depth + 1)
+
+
 def _iter_bound_standardize_nodes(plan: Plan) -> list[tuple[str, UUID, int | None, Sequence[StandardizationRuleItem]]]:
-    """收集计划中所有绑定了 rule_set_id 的顶层及子流程内嵌 standardize 节点。"""
+    """收集计划中所有绑定了 rule_set_id 的顶层及嵌套子流程内嵌 standardize 节点。"""
     found: list[tuple[str, UUID, int | None, Sequence[StandardizationRuleItem]]] = []
     for node in plan.nodes:
         if isinstance(node, StandardizeNode) and node.config.rule_set_id is not None:
             found.append((node.id, node.config.rule_set_id, node.config.rule_version, node.config.rules))
         elif isinstance(node, SubflowNode):
-            for step in node.config.steps:
-                if not isinstance(step, Mapping) or step.get("type") != "standardize":
-                    continue
-                cfg = step.get("config")
-                if not isinstance(cfg, Mapping) or not cfg.get("rule_set_id"):
-                    continue
-                try:
-                    parsed_step = StandardizeNode.model_validate(step)
-                except ValidationError as exc:
-                    raise AppError(
-                        ErrorCode.VALIDATION_FAILED,
-                        f"子流程节点「{node.id}」内嵌标准化步骤配置无效",
-                        detail={"reason": "invalid_subflow_standardize_node", "node_id": node.id},
-                    ) from exc
-                if parsed_step.config.rule_set_id is not None:
-                    found.append(
-                        (
-                            f"{node.id}.{parsed_step.id}",
-                            parsed_step.config.rule_set_id,
-                            parsed_step.config.rule_version,
-                            parsed_step.config.rules,
-                        )
-                    )
+            _iter_bound_standardize_steps(node.id, node.config.steps, found)
     return found
 
 

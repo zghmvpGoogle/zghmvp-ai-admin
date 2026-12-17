@@ -298,7 +298,7 @@ def test_q2_10_analysis_chat_citations_rule_version_and_suppression_lineage(
                 assert node_ev["plan_digest"]
                 assert len(node_ev["plan_digest"]) == 64
                 assert node_ev["canvas_version"] == 1
-                assert node_ev["rule_versions"] == {rule_set_id: 1}
+                assert node_ev["rule_versions"] == {rule_set_id: [1]}
 
                 # 发起汇总问答，校验 AnalysisAnswer & AnalysisFactCitation 全链路计算证据
                 conv_id = client.post(CHAT, headers=admin_hdr, json={"canvas_id": canvas_id}).json()["conversation_id"]
@@ -320,7 +320,7 @@ def test_q2_10_analysis_chat_citations_rule_version_and_suppression_lineage(
                 assert ev["port"] == "output"
                 assert ev["canvas_version"] == 1
                 assert ev["plan_digest"] == node_ev["plan_digest"]
-                assert ev["rule_versions"] == {rule_set_id: 1}
+                assert ev["rule_versions"] == {rule_set_id: [1]}
                 assert ev["scope_kind"] == "full"
                 assert ev["suppressed"] is False
                 assert any(src["source_id"] == f"dataset:{ds_market_id}" for src in ev["source_versions"])
@@ -340,7 +340,7 @@ def test_q2_10_analysis_chat_citations_rule_version_and_suppression_lineage(
                     assert cit["port"] == "output"
                     assert cit["calculation_evidence"]["run_id"] == node_ev["run_id"]
                     assert cit["calculation_evidence"]["plan_digest"] == node_ev["plan_digest"]
-                    assert cit["calculation_evidence"]["rule_versions"] == {rule_set_id: 1}
+                    assert cit["calculation_evidence"]["rule_versions"] == {rule_set_id: [1]}
 
                 # 零外发血缘明文泄露：模型请求体绝不含 plan_digest、真实列名、表名、过滤常量或规则名
                 outbound_blob = "\n".join(captured_outbound)
