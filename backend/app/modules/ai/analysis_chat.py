@@ -2118,7 +2118,7 @@ async def prepare_analysis_chat(
         authorize_target=authorize_target,
     )
     if base is not None:
-        await analysis_service.node_input(fresh, tenant, base, turn, secret_box, settings)
+        await analysis_service.node_input(fresh, tenant, platform, base, turn, secret_box, settings)
     return AnalysisChat(
         turn=turn,
         base=base,

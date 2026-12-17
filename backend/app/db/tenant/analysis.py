@@ -1818,3 +1818,71 @@ class AnalysisAutonomousUsageEntry(TenantBase):
     )
     applied_to_task: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisShareAssetType(StrEnum):
+    """分析资产内部分享目标类型（画布、多画布仪表盘、协作分析报告）。"""
+
+    CANVAS = "canvas"
+    DASHBOARD = "dashboard"
+    REPORT = "report"
+
+
+class AnalysisShareGranteeType(StrEnum):
+    """分析资产内部分享主体类型（用户、部门、角色、项目）。"""
+
+    EMPLOYEE = "employee"
+    DEPARTMENT = "department"
+    ROLE = "role"
+    PROJECT = "project"
+
+
+class AnalysisAssetShare(TenantBase):
+    """分析资产细粒度内部分享表（Q47 / BL-020）：仅控制资产本身操作能力，绝不转授底层数据访问权限。"""
+
+    __tablename__ = "analysis_asset_shares"
+    __table_args__ = (
+        UniqueConstraint(
+            "asset_type",
+            "asset_id",
+            "grantee_type",
+            "grantee_id",
+            name="uq_analysis_asset_shares_target_grantee",
+        ),
+        CheckConstraint("asset_type IN ('canvas', 'dashboard', 'report')", name="asset_type"),
+        CheckConstraint("grantee_type IN ('employee', 'department', 'role', 'project')", name="grantee_type"),
+        CheckConstraint(
+            "grantee_type = 'department' OR include_descendants = false",
+            name="include_descendants_only_department",
+        ),
+        CheckConstraint("can_view = true", name="can_view_must_be_true"),
+        Index("ix_analysis_asset_shares_asset", "asset_type", "asset_id"),
+        Index("ix_analysis_asset_shares_grantee", "grantee_type", "grantee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    asset_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    asset_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    grantee_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    grantee_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    include_descendants: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    can_view: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    can_interact: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_run: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_export: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    can_reshare: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    granted_by_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )

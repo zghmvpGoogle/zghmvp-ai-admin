@@ -34,9 +34,16 @@ from sqlalchemy.pool import NullPool
 
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
-from app.db.tenant.analysis import AnalysisDerivedSnapshot, AnalysisExport, AnalysisReportSnapshot
+from app.db.tenant.analysis import (
+    AnalysisDataset,
+    AnalysisDerivedSnapshot,
+    AnalysisExport,
+    AnalysisFileBatch,
+    AnalysisReportSnapshot,
+)
 from app.db.tenant.audit import TenantAuditEvent
 from app.main import create_app
+from app.modules.analysis import derived_service as analysis_derived_service
 from app.modules.analysis import export_service as analysis_export_service
 from app.modules.analysis import reports_service as analysis_reports_service
 from app.tenancy import dispose_all_tenant_engines
@@ -2150,13 +2157,17 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                 make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
             )
 
-            def _db_counts() -> tuple[int, int]:
+            def _db_counts() -> tuple[int, int, int, int]:
                 eng = create_engine(tenant_db_url, poolclass=NullPool)
                 try:
                     with eng.connect() as conn:
                         snap_cnt = int(conn.execute(select(func.count(AnalysisReportSnapshot.id))).scalar_one())
                         exp_cnt = int(conn.execute(select(func.count(AnalysisExport.id))).scalar_one())
-                        return snap_cnt, exp_cnt
+                        ds_cnt = int(conn.execute(select(func.count(AnalysisDataset.id))).scalar_one())
+                        derived_snap_cnt = int(
+                            conn.execute(select(func.count(AnalysisDerivedSnapshot.id))).scalar_one()
+                        )
+                        return snap_cnt, exp_cnt, ds_cnt, derived_snap_cnt
                 finally:
                     eng.dispose()
 
@@ -2331,6 +2342,7 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     def status_code(self) -> int: ...
                     @property
                     def text(self) -> str: ...
+                    def json(self) -> dict[str, object]: ...
 
                 def _run_interleaved(
                     *,
@@ -2338,6 +2350,9 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     action_fn: Callable[[], _HttpResp],
                     new_a_policies: list[dict[str, object]],
                     expected_status: int,
+                    expected_code: str,
+                    expected_reasons: set[str],
+                    on_pause: Callable[[], None] | None = None,
                 ) -> None:
                     orig_guard = target_module.enter_tenant_write_guard
                     reached = threading.Event()
@@ -2356,16 +2371,19 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     def _worker() -> None:
                         result_box["resp"] = action_fn()
 
-                    snap_before, exp_before = _db_counts()
                     with monkeypatch.context() as mp:
                         mp.setattr(target_module, "enter_tenant_write_guard", _paused_guard)
                         t = threading.Thread(target=_worker)
                         t.start()
                         assert reached.wait(timeout=15), "请求未进入写前守卫暂停点"
                         try:
-                            # 另一请求把源画布切到 B、刷新派生集 D，并修改 A 的权限
-                            _switch_src_and_refresh(ds_b_id)
-                            _put_pol(peer_client, peer_h, ds_a_id, new_a_policies)
+                            if on_pause is not None:
+                                on_pause()
+                            else:
+                                # 另一请求把源画布切到 B、刷新派生集 D，并修改 A 的权限
+                                _switch_src_and_refresh(ds_b_id)
+                                _put_pol(peer_client, peer_h, ds_a_id, new_a_policies)
+                            counts_after_pause = _db_counts()
                             files_after_refresh = _count_disk_files()
                         finally:
                             release.set()
@@ -2374,11 +2392,16 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
 
                     resp = result_box["resp"]
                     assert resp.status_code == expected_status, resp.text
+                    body = resp.json()
+                    assert body.get("code") == expected_code, body
+                    detail = body.get("detail")
+                    assert isinstance(detail, dict), body
+                    assert detail.get("reason") in expected_reasons, body
+                    assert "rows" not in body
+                    assert "blocks" not in body
                     assert "1000" not in resp.text
-                    assert "500" not in resp.text
-                    snap_after, exp_after = _db_counts()
-                    assert snap_after == snap_before
-                    assert exp_after == exp_before
+                    assert "east" not in resp.text
+                    assert _db_counts() == counts_after_pause
                     assert _count_disk_files() == files_after_refresh
 
                 # 1. 静态报告发布写前并发切源到 B + 撤销 A 全部权限 -> 403 且零旧数据/零新快照
@@ -2391,6 +2414,13 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     ),
                     new_a_policies=[],
                     expected_status=403,
+                    expected_code="PERMISSION_DENIED",
+                    expected_reasons={
+                        "no_matching_policy",
+                        "no_matching_allow_policy",
+                        "upstream_run_denied",
+                        "export_denied",
+                    },
                 )
 
                 # 还原 A 全权并切回 A 刷新 D
@@ -2407,6 +2437,13 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     ),
                     new_a_policies=[_run_only_allow()],
                     expected_status=403,
+                    expected_code="PERMISSION_DENIED",
+                    expected_reasons={
+                        "no_matching_policy",
+                        "operation_not_allowed",
+                        "upstream_run_denied",
+                        "export_denied",
+                    },
                 )
 
                 # 还原 A 全权并切回 A 刷新 D
@@ -2423,6 +2460,13 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     ),
                     new_a_policies=[],
                     expected_status=403,
+                    expected_code="PERMISSION_DENIED",
+                    expected_reasons={
+                        "no_matching_policy",
+                        "no_matching_allow_policy",
+                        "upstream_run_denied",
+                        "export_denied",
+                    },
                 )
 
                 # 还原 A 全权并切回 A 刷新 D
@@ -2439,13 +2483,20 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     ),
                     new_a_policies=[_run_only_allow()],
                     expected_status=403,
+                    expected_code="PERMISSION_DENIED",
+                    expected_reasons={
+                        "no_matching_policy",
+                        "operation_not_allowed",
+                        "upstream_run_denied",
+                        "export_denied",
+                    },
                 )
 
                 # 还原 A 全权并切回 A 刷新 D
                 _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
                 _switch_src_and_refresh(ds_a_id)
 
-                # 5. 权限不变但派生集在写前被并发刷新至新版本 -> 409 OBJECT_VERSION_CONFLICT 且不落陈旧快照
+                # 5. 静态报告发布：权限不变但派生集在写前被并发刷新至新版本 -> 409 derived_snapshot_version_changed
                 _run_interleaved(
                     target_module=analysis_reports_service,
                     action_fn=lambda: client.post(
@@ -2455,6 +2506,154 @@ def test_phase2_toctou_concurrent_source_switch_and_revocation_blocks_publish_an
                     ),
                     new_a_policies=[_full_allow()],
                     expected_status=409,
+                    expected_code="OBJECT_VERSION_CONFLICT",
+                    expected_reasons={"derived_snapshot_version_changed"},
+                )
+
+                # 切回 A 刷新 D
+                _switch_src_and_refresh(ds_a_id)
+
+                # 6. 可复核导出：权限不变但派生集在写前被并发刷新至新版本 -> 409 derived_snapshot_version_changed
+                _run_interleaved(
+                    target_module=analysis_export_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_down_id}/exports",
+                        headers=admin_h,
+                        json={"version": 1, "node_id": "d1", "port": "output", "export_format": "csv"},
+                    ),
+                    new_a_policies=[_full_allow()],
+                    expected_status=409,
+                    expected_code="OBJECT_VERSION_CONFLICT",
+                    expected_reasons={"derived_snapshot_version_changed"},
+                )
+
+                # 切回 A 刷新 D
+                _switch_src_and_refresh(ds_a_id)
+
+                # 7. 派生数据集新建（create_derived_dataset）写前并发切源 + 撤权 -> 403；仅刷新 -> 409
+                _run_interleaved(
+                    target_module=analysis_derived_service,
+                    action_fn=lambda: client.post(
+                        "/api/v1/tenant/analysis/derived-datasets",
+                        headers=admin_h,
+                        json={
+                            "name": "并发新建嵌套派生E_撤权",
+                            "canvas_id": c_down_id,
+                            "canvas_version": 1,
+                            "node_id": "d1",
+                            "port": "output",
+                        },
+                    ),
+                    new_a_policies=[],
+                    expected_status=403,
+                    expected_code="PERMISSION_DENIED",
+                    expected_reasons={
+                        "no_matching_policy",
+                        "no_matching_allow_policy",
+                        "upstream_run_denied",
+                        "run_denied",
+                    },
+                )
+                _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
+                _switch_src_and_refresh(ds_a_id)
+                _run_interleaved(
+                    target_module=analysis_derived_service,
+                    action_fn=lambda: client.post(
+                        "/api/v1/tenant/analysis/derived-datasets",
+                        headers=admin_h,
+                        json={
+                            "name": "并发新建嵌套派生E_漂移",
+                            "canvas_id": c_down_id,
+                            "canvas_version": 1,
+                            "node_id": "d1",
+                            "port": "output",
+                        },
+                    ),
+                    new_a_policies=[_full_allow()],
+                    expected_status=409,
+                    expected_code="OBJECT_VERSION_CONFLICT",
+                    expected_reasons={"derived_snapshot_version_changed"},
+                )
+
+                # 8. 嵌套派生数据集刷新（refresh_derived_dataset）写前并发切源 + 撤权 -> 403；仅刷新 -> 409
+                _switch_src_and_refresh(ds_a_id)
+                e_created = client.post(
+                    "/api/v1/tenant/analysis/derived-datasets",
+                    headers=admin_h,
+                    json={
+                        "name": "并发刷新嵌套派生E",
+                        "canvas_id": c_down_id,
+                        "canvas_version": 1,
+                        "node_id": "d1",
+                        "port": "output",
+                    },
+                )
+                assert e_created.status_code == 200, e_created.text
+                ds_e_id = str(e_created.json()["id"])
+                ds_e_ver = int(e_created.json()["version"])
+
+                _run_interleaved(
+                    target_module=analysis_derived_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/derived-datasets/{ds_e_id}/refresh",
+                        headers=admin_h,
+                        json={"expected_version": ds_e_ver},
+                    ),
+                    new_a_policies=[],
+                    expected_status=403,
+                    expected_code="PERMISSION_DENIED",
+                    expected_reasons={
+                        "no_matching_policy",
+                        "no_matching_allow_policy",
+                        "upstream_run_denied",
+                        "run_denied",
+                    },
+                )
+                _put_pol(peer_client, peer_h, ds_a_id, [_full_allow()])
+                _switch_src_and_refresh(ds_a_id)
+                _run_interleaved(
+                    target_module=analysis_derived_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/derived-datasets/{ds_e_id}/refresh",
+                        headers=admin_h,
+                        json={"expected_version": ds_e_ver},
+                    ),
+                    new_a_policies=[_full_allow()],
+                    expected_status=409,
+                    expected_code="OBJECT_VERSION_CONFLICT",
+                    expected_reasons={"derived_snapshot_version_changed"},
+                )
+
+                # 9. 持久文件数据集写前有效批次 SHA-256 并发变更（input_version 未升版）-> 409 file_batch_sha256_changed
+                _switch_src_and_refresh(ds_a_id)
+
+                def _mutate_file_batch_sha256() -> None:
+                    eng = create_engine(tenant_db_url, poolclass=NullPool)
+                    try:
+                        with eng.begin() as conn:
+                            conn.execute(
+                                update(AnalysisFileBatch)
+                                .where(
+                                    AnalysisFileBatch.dataset_id == UUID(ds_a_id),
+                                    AnalysisFileBatch.status == "active",
+                                )
+                                .values(source_sha256="f" * 64)
+                            )
+                    finally:
+                        eng.dispose()
+
+                _run_interleaved(
+                    target_module=analysis_export_service,
+                    action_fn=lambda: client.post(
+                        f"/api/v1/tenant/analysis/canvases/{c_src_id}/exports",
+                        headers=admin_h,
+                        json={"version": c_src_ver, "node_id": "n1", "port": "output", "export_format": "csv"},
+                    ),
+                    new_a_policies=[_full_allow()],
+                    expected_status=409,
+                    expected_code="OBJECT_VERSION_CONFLICT",
+                    expected_reasons={"file_batch_sha256_changed"},
+                    on_pause=_mutate_file_batch_sha256,
                 )
         finally:
             asyncio.run(dispose_all_tenant_engines())

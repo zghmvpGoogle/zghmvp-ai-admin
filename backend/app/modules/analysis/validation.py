@@ -32,10 +32,17 @@ from app.auth.analysis_access import (
     evaluate_projects_access,
     load_dataset_policies_map,
 )
+from app.auth.analysis_shares import (
+    DENIED_ASSET_CAPABILITIES,
+    AssetCapabilities,
+    SubjectMemberships,
+    evaluate_internal_shares_batch,
+    load_subject_memberships,
+    merge_capabilities,
+)
 from app.auth.authorization import scope_filter_all
 from app.auth.guard import UtcClock, read_clock, utc_now
 from app.auth.object_access import (
-    ObjectAccessResult,
     check_object_access,
     check_objects_access,
     load_employee_department_sets,
@@ -72,6 +79,7 @@ from app.db.tenant.analysis import (
     AnalysisRuleKind,
     AnalysisRuleSet,
     AnalysisRuleVersion,
+    AnalysisShareAssetType,
     AnalysisSubflow,
     DatasetRowScopeMode,
 )
@@ -939,28 +947,51 @@ def require_permission(ctx: TenantContext, permission: str) -> None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "缺少分析操作权限")
 
 
-def _project_canvas_access(ctx: TenantContext, row: AnalysisCanvas, proj: ProjectAccessResult) -> ObjectAccessResult:
+def _project_canvas_access(ctx: TenantContext, row: AnalysisCanvas, proj: ProjectAccessResult) -> AssetCapabilities:
     if not proj.can_read:
-        return ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
+        return DENIED_ASSET_CAPABILITIES
     is_creator = not ctx.is_support_session and ctx.employee_id == row.created_by
+    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
     # 项目角色为项目内资产硬上限：降级为 viewer 或项目归档后不得借原创建者或旧协作者权限继续编辑。
     is_owner = proj.can_manage_members or (proj.can_create_assets and is_creator)
     can_edit = proj.can_edit_assets or (proj.can_create_assets and is_creator)
-    return ObjectAccessResult(
-        can_read=True,
+    return AssetCapabilities(
+        can_view=True,
+        can_interact=True,
+        can_run=proj.can_run,
         can_edit=can_edit,
+        can_export=proj.can_run,
+        can_reshare=is_owner and has_manage and not proj.archived,
         is_owner=is_owner,
         via_manage_permission=False,
+        via_project_role=True,
+        via_internal_share=False,
     )
 
 
-async def canvas_access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> ObjectAccessResult:
-    if row.project_id is not None:
-        proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-        return _project_canvas_access(ctx, row, proj)
-    return await check_object_access(
-        db, ctx=ctx, object_type=CANVAS_OBJECT, object_id=row.id, owner_employee_id=row.created_by
-    )
+def _standalone_canvas_base_access(ctx: TenantContext, row: AnalysisCanvas) -> AssetCapabilities:
+    if ctx.is_support_session:
+        return DENIED_ASSET_CAPABILITIES
+    if ctx.employee_id == row.created_by:
+        has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+        return AssetCapabilities(
+            can_view=True,
+            can_interact=True,
+            can_run=True,
+            can_edit=True,
+            can_export=True,
+            can_reshare=has_manage,
+            is_owner=True,
+            via_manage_permission=False,
+            via_project_role=False,
+            via_internal_share=False,
+        )
+    return DENIED_ASSET_CAPABILITIES
+
+
+async def canvas_access(ctx: TenantContext, db: AsyncSession, row: AnalysisCanvas) -> AssetCapabilities:
+    res = await canvases_access_batch(ctx, db, (row,))
+    return res[row.id]
 
 
 async def canvases_access_batch(
@@ -970,18 +1001,27 @@ async def canvases_access_batch(
     *,
     department_sets: tuple[set[UUID], set[UUID]] | None = None,
     prefetched_projects: Mapping[UUID, ProjectAccessResult] | None = None,
-) -> dict[UUID, ObjectAccessResult]:
-    """批量判定画布访问权限，消除列表 N+1 查询并与 canvas_access 保持完全等价。"""
+    memberships: SubjectMemberships | None = None,
+) -> dict[UUID, AssetCapabilities]:
+    """批量判定画布细粒度访问能力（归属 / 项目角色 / 细粒度内部分享），消除列表 N+1 查询并与 canvas_access 完全等价。"""
     if not rows:
         return {}
-    denied = ObjectAccessResult(can_read=False, can_edit=False, is_owner=False, via_manage_permission=False)
     if ctx.is_support_session:
-        return {row.id: denied for row in rows}
+        return {row.id: DENIED_ASSET_CAPABILITIES for row in rows}
 
     dept_sets = (
         department_sets
         if department_sets is not None
-        else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+        else (
+            (set(memberships.direct_depts), set(memberships.ancestor_depts))
+            if memberships is not None
+            else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+        )
+    )
+    subject = (
+        memberships
+        if memberships is not None
+        else await load_subject_memberships(db, ctx=ctx, department_sets=dept_sets)
     )
     proj_map: dict[UUID, ProjectAccessResult] = dict(prefetched_projects or {})
     missing_project_ids = [
@@ -992,26 +1032,63 @@ async def canvases_access_batch(
             await evaluate_projects_access(db, ctx=ctx, project_ids=missing_project_ids, department_sets=dept_sets)
         )
 
-    standalone_objects = [(row.id, row.created_by) for row in rows if row.project_id is None]
-    standalone_map = (
-        await check_objects_access(
-            db,
-            ctx=ctx,
-            object_type=CANVAS_OBJECT,
-            objects=standalone_objects,
-            department_sets=dept_sets,
-        )
-        if standalone_objects
-        else {}
-    )
-
-    results: dict[UUID, ObjectAccessResult] = {}
+    need_share_ids: list[UUID] = []
+    base_by_id: dict[UUID, AssetCapabilities] = {}
+    archived_by_id: dict[UUID, bool] = {}
     for row in rows:
         if row.project_id is not None:
             proj = proj_map.get(row.project_id)
-            results[row.id] = _project_canvas_access(ctx, row, proj) if proj is not None else denied
+            archived_by_id[row.id] = bool(proj.archived) if proj is not None else False
+            base = _project_canvas_access(ctx, row, proj) if proj is not None else DENIED_ASSET_CAPABILITIES
         else:
-            results[row.id] = standalone_map[row.id]
+            archived_by_id[row.id] = False
+            base = _standalone_canvas_base_access(ctx, row)
+        base_by_id[row.id] = base
+        # 项目成员受项目角色硬上限约束，无需叠加内部分享；仅非项目成员或尚未拥有全量能力的独立画布查内部分享表
+        if not base.via_project_role and not (
+            base.can_view
+            and base.can_interact
+            and base.can_run
+            and base.can_edit
+            and base.can_export
+            and base.can_reshare
+        ):
+            need_share_ids.append(row.id)
+
+    shared_map = (
+        await evaluate_internal_shares_batch(
+            db,
+            ctx=ctx,
+            asset_type=AnalysisShareAssetType.CANVAS,
+            asset_ids=need_share_ids,
+            memberships=subject,
+        )
+        if need_share_ids
+        else {}
+    )
+
+    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    results: dict[UUID, AssetCapabilities] = {}
+    for row in rows:
+        base = base_by_id[row.id]
+        shared = shared_map.get(row.id, DENIED_ASSET_CAPABILITIES)
+        merged = merge_capabilities(base, shared, project_archived=archived_by_id[row.id])
+        clamp_edit = merged.can_edit and not has_manage and not merged.is_owner
+        clamp_reshare = merged.can_reshare and (merged.is_owner or merged.via_manage_permission) and not has_manage
+        if clamp_edit or clamp_reshare:
+            merged = AssetCapabilities(
+                can_view=merged.can_view,
+                can_interact=merged.can_interact,
+                can_run=merged.can_run,
+                can_edit=False if clamp_edit else merged.can_edit,
+                can_export=merged.can_export,
+                can_reshare=False if clamp_reshare else merged.can_reshare,
+                is_owner=merged.is_owner,
+                via_manage_permission=merged.via_manage_permission,
+                via_project_role=merged.via_project_role,
+                via_internal_share=merged.via_internal_share,
+            )
+        results[row.id] = merged
     return results
 
 
@@ -2062,7 +2139,7 @@ async def load_canvas(
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, row)
-    if not access.can_read:
+    if not access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     if (write and not access.can_edit) or (owner and not access.is_owner):
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改画布")
@@ -2604,15 +2681,34 @@ async def evaluate(
     target = request.node_id if request else None
     try:
         deadline = monotonic() + limits.timeout_seconds
-        await asyncio.to_thread(
-            graph.validate,
-            views,
-            parameters,
-            request.parameters if request and not schema_only else None,
-            limits,
-            other_sources=other_sources,
-            org_lookups=org_lookups,
-        )
+        active_slot_tracker = tracker or inference
+        has_python_in_graph = any(isinstance(n, PythonNode) for n in graph.order)
+        if active_slot_tracker is not None and schema_only and has_python_in_graph:
+            validate_job = Job(limits, deadline=deadline)
+
+            def _run_validate(_progress: Progress) -> None:
+                with validate_job:
+                    graph.validate(
+                        views,
+                        parameters,
+                        request.parameters if request and not schema_only else None,
+                        limits,
+                        other_sources=other_sources,
+                        org_lookups=org_lookups,
+                        job=validate_job,
+                    )
+
+            await active_slot_tracker.supervise(validate_job, _run_validate)
+        else:
+            await asyncio.to_thread(
+                graph.validate,
+                views,
+                parameters,
+                request.parameters if request and not schema_only else None,
+                limits,
+                other_sources=other_sources,
+                org_lookups=org_lookups,
+            )
         if issues is not None and schema_only:
             issues.extend(graph.issues)
         elif graph.issues:
@@ -2799,7 +2895,7 @@ async def evaluate(
         raise AppError(ErrorCode.VALIDATION_FAILED, exc.message) from exc
     except IsolationError as exc:
         raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
-    except LimitExceeded as exc:
+    except (LimitExceeded, pl.exceptions.PanicException) as exc:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析超过资源上限，请缩小范围") from exc
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
@@ -2863,7 +2959,7 @@ async def evaluate_node_diff(
         raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
     except IsolationError as exc:
         raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
-    except LimitExceeded as exc:
+    except (LimitExceeded, pl.exceptions.PanicException) as exc:
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "逐行差异核查超过资源上限，请缩小范围或减小每页行数") from exc
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "逐行差异核查超时，请缩小数据范围后重试") from exc
@@ -2888,11 +2984,17 @@ async def resolve_draft_project_id(
         if payload.project_id is not None and payload.project_id != row.project_id:
             raise AppError(ErrorCode.VALIDATION_FAILED, "草稿所属分析项目与原画布不一致")
         if row.project_id is not None and require_run:
-            proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-            if not proj.can_read:
+            c_access = await canvas_access(ctx, db, row)
+            if not c_access.can_view:
                 raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
-            if not proj.can_run:
-                raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
+            if not c_access.can_run:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或分享权限无权运行画布")
+            if not c_access.via_internal_share:
+                proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
+                if not proj.can_read:
+                    raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+                if not proj.can_run:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
         return row.project_id
     if payload.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
@@ -2914,6 +3016,8 @@ async def validate_candidate(
     settings: Settings,
     *,
     inference: runs.RunTracker | None = None,
+    tracker: runs.RunTracker | None = None,
+    release_readonly_before_eval: bool = False,
 ) -> tuple[AnalysisCanvas | None, Plan | None, dto.DraftValidation]:
     row = await draft_base(ctx, db, payload)
     issues = []
@@ -2968,6 +3072,9 @@ async def validate_candidate(
     )
     issues.extend(org_issues)
     source_refs = await collect_source_refs(db, graph)
+    if release_readonly_before_eval and db.in_transaction():
+        # 结束 REPEATABLE READ READ ONLY 快照事务后再进入 tracker.supervise，避免 checkpoint UPDATE 撞只读事务。
+        await db.rollback()
     evidence_context = EvidenceContext(
         run_id=str(uuid4()),
         execution_mode="schema_only",
@@ -2982,6 +3089,7 @@ async def validate_candidate(
         True,
         [],
         issues=issues,
+        tracker=tracker,
         inference=inference,
         org_lookups=org_lookups,
         evidence_context=evidence_context,

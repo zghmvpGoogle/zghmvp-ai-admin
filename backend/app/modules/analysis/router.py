@@ -476,9 +476,13 @@ async def list_canvases(
                     ],
                     "edges": [],
                 },
-                "grants": [],
+                "share_count": 0,
                 "can_edit": True,
                 "is_owner": True,
+                "can_interact": True,
+                "can_run": True,
+                "can_export": True,
+                "can_reshare": True,
                 "confirmations": {},
                 "python_provenance": {},
             }
@@ -651,24 +655,6 @@ async def delete_canvas(
     version: int = Query(ge=1),
 ) -> dto.CanvasChange:
     return await service.modify_canvas(ctx, db, platform, canvas_id, dto.CanvasVersion(version=version), clock)
-
-
-@router.put(
-    "/canvases/{canvas_id}/grants",
-    operation_id="grantAnalysisCanvas",
-    summary="设置画布协作者",
-    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
-    responses=contract_examples(_CANVAS_CHANGE),
-)
-async def grant_canvas(
-    canvas_id: UUID,
-    payload: dto.CanvasGrantSave,
-    clock: ClockDep,
-    ctx: TenantContextDep,
-    db: TenantWriteSession,
-    platform: PlatformSessionDep,
-) -> dto.CanvasChange:
-    return await service.modify_canvas(ctx, db, platform, canvas_id, payload, clock)
 
 
 @router.post(
@@ -3375,6 +3361,96 @@ async def list_share_link_access_logs(
     platform: PlatformSessionDep,
 ) -> p4s.ShareLinkAccessLogListResponse:
     return await service.list_share_link_access_logs(ctx, db, platform, share_link_id=share_link_id)
+
+
+@router.get(
+    "/internal-shares/{asset_type}/{asset_id}",
+    operation_id="listAnalysisInternalShares",
+    summary="查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(
+        p4s.InternalShareListResponse(
+            asset_type=p4s.AnalysisShareAssetType.DASHBOARD,
+            asset_id=UUID("00000000-0000-4000-8000-000000000401"),
+            asset_name="华东渠道经营全景仪表盘",
+            asset_version=2,
+            my_capabilities=p4s.InternalShareCapabilitiesView(
+                can_view=True,
+                can_interact=True,
+                can_run=True,
+                can_edit=True,
+                can_export=True,
+                can_reshare=True,
+                is_owner=True,
+                via_manage_permission=False,
+                can_manage_all_entries=True,
+            ),
+            items=[],
+        )
+    ),
+)
+async def list_internal_shares(
+    asset_type: p4s.AnalysisShareAssetType,
+    asset_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4s.InternalShareListResponse:
+    return await service.list_internal_shares(
+        ctx,
+        db,
+        platform,
+        asset_type=asset_type,
+        asset_id=asset_id,
+        clock=clock,
+    )
+
+
+@router.put(
+    "/internal-shares/{asset_type}/{asset_id}",
+    operation_id="replaceAnalysisInternalShares",
+    summary="更新分析画布、仪表盘或报告的细粒度内部分享配置（严格不转授底层数据，再次分享严防提权）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(
+        p4s.InternalShareListResponse(
+            asset_type=p4s.AnalysisShareAssetType.DASHBOARD,
+            asset_id=UUID("00000000-0000-4000-8000-000000000401"),
+            asset_name="华东渠道经营全景仪表盘",
+            asset_version=3,
+            my_capabilities=p4s.InternalShareCapabilitiesView(
+                can_view=True,
+                can_interact=True,
+                can_run=True,
+                can_edit=True,
+                can_export=True,
+                can_reshare=True,
+                is_owner=True,
+                via_manage_permission=False,
+                can_manage_all_entries=True,
+            ),
+            items=[],
+        )
+    ),
+)
+async def replace_internal_shares(
+    asset_type: p4s.AnalysisShareAssetType,
+    asset_id: UUID,
+    payload: p4s.ReplaceInternalSharesRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4s.InternalShareListResponse:
+    return await service.replace_internal_shares(
+        ctx,
+        db,
+        platform,
+        asset_type=asset_type,
+        asset_id=asset_id,
+        payload=payload,
+        clock=clock,
+    )
 
 
 @router.get(

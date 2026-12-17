@@ -41,7 +41,7 @@ const dualBranchRecipeCanvas: CanvasItem = {
   ],
   confirmations: {},
   python_provenance: {},
-  grants: [],
+  share_count: 0,
   can_edit: true,
   is_owner: true,
   definition: {

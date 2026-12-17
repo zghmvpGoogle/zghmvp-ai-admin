@@ -151,7 +151,7 @@ _BLOCKED_IPV6_NETWORKS: Final[tuple[ipaddress.IPv6Network, ...]] = (
     ipaddress.IPv6Network("ff00::/8"),
 )
 
-# ClickHouse 严格只读 SQL 拦截关键字集合
+# ClickHouse 严格只读 SQL 拦截关键字集合（仅针对未加引号的 SQL 关键字 token，合法反引号/双引号列名不受影响）
 _CLICKHOUSE_FORBIDDEN_KEYWORDS: Final[frozenset[str]] = frozenset(
     {
         "INSERT",
@@ -178,6 +178,15 @@ _CLICKHOUSE_FORBIDDEN_KEYWORDS: Final[frozenset[str]] = frozenset(
         "INTO",
         "BACKUP",
         "RESTORE",
+        "FORMAT",
+        "SHOW",
+        "USE",
+        "WATCH",
+        "CHECK",
+        "EXPLAIN",
+        "DESCRIBE",
+        "MATERIALIZED",
+        "LIVE",
     }
 )
 _CLICKHOUSE_FORBIDDEN_TABLE_FUNCS: Final[frozenset[str]] = frozenset(
@@ -216,6 +225,26 @@ _CLICKHOUSE_FORBIDDEN_TABLE_FUNCS: Final[frozenset[str]] = frozenset(
         "CLUSTER",
         "CLUSTERALLREPLICAS",
         "INPUT",
+        "REDIS",
+        "MEILISEARCH",
+        "HIVE",
+        "DICTIONARY",
+        "MERGE",
+        "VIEW",
+        "VIEWIFPERMITTED",
+        "NULL",
+        "FORMAT",
+        "VALUES",
+        "GENERATE_RANDOM",
+        "GENERATERANDOM",
+        "NUMBERS",
+        "NUMBERS_MT",
+        "ZEROS",
+        "ZEROS_MT",
+        "LOOP",
+        "FUZZQUERY",
+        "TIME_SERIES",
+        "TIMESERIES",
     }
 )
 
@@ -719,108 +748,297 @@ def validate_and_resolve_external_url(
     )
 
 
-def _strip_sql_literals_for_scan(sql_text: str) -> str:
-    """将单引号字符串字面量替换为占位符，保留未加引号的 SQL 关键字与结构供只读扫描。"""
-    out: list[str] = []
+@dataclass(frozen=True, slots=True)
+class _SqlToken:
+    kind: Literal["WORD", "IDENT_QUOTED", "STRING", "NUMBER", "SYMBOL"]
+    value: str
+
+
+def _reject_clickhouse_sql(message: str) -> AppError:
+    return AppError(
+        ErrorCode.PERMISSION_DENIED,
+        message,
+        detail={"reason": "clickhouse_readonly_violation"},
+    )
+
+
+def _tokenize_clickhouse_sql(sql_text: str) -> list[_SqlToken]:
+    """ClickHouse SQL 词法分析器：精确区分字符串字面量、反引号/双引号标识符、注释与未引号关键字。"""
+    tokens: list[_SqlToken] = []
     i = 0
     n = len(sql_text)
-    in_single = False
     while i < n:
         ch = sql_text[i]
-        if in_single:
-            if ch == "\\" and i + 1 < n:
-                i += 2
-                continue
-            if ch == "'":
-                if i + 1 < n and sql_text[i + 1] == "'":
+        if ch.isspace():
+            i += 1
+            continue
+        if ord(ch) < 32 or ord(ch) == 127:
+            raise _reject_clickhouse_sql("ClickHouse 查询包含非法控制字符，已拒绝执行")
+
+        # SQL 注释（单行 -- / #! 与块注释 /* */）一律阻断，防止拆分或隐藏高危语句
+        if ch == "-" and i + 1 < n and sql_text[i + 1] == "-":
+            raise _reject_clickhouse_sql("ClickHouse 只读查询禁止包含 SQL 注释，已拦截执行")
+        if ch == "/" and i + 1 < n and sql_text[i + 1] == "*":
+            raise _reject_clickhouse_sql("ClickHouse 只读查询禁止包含 SQL 注释，已拦截执行")
+        if ch == "*" and i + 1 < n and sql_text[i + 1] == "/":
+            raise _reject_clickhouse_sql("ClickHouse 只读查询禁止包含 SQL 注释，已拦截执行")
+        if ch == "#" and i + 1 < n and sql_text[i + 1] == "!":
+            raise _reject_clickhouse_sql("ClickHouse 只读查询禁止包含 SQL 注释，已拦截执行")
+
+        # 单引号字符串字面量（支持 '' 与 \' 转义）
+        if ch == "'":
+            buf: list[str] = []
+            i += 1
+            closed = False
+            while i < n:
+                cur = sql_text[i]
+                if cur == "\\" and i + 1 < n:
+                    buf.append(sql_text[i + 1])
                     i += 2
                     continue
-                in_single = False
-                out.append(" '' ")
+                if cur == "'":
+                    if i + 1 < n and sql_text[i + 1] == "'":
+                        buf.append("'")
+                        i += 2
+                        continue
+                    closed = True
+                    i += 1
+                    break
+                buf.append(cur)
+                i += 1
+            if not closed:
+                raise _reject_clickhouse_sql("ClickHouse 查询语句存在未闭合字符串字面量，已拒绝执行")
+            tokens.append(_SqlToken("STRING", "".join(buf)))
+            continue
+
+        # 反引号或双引号标识符（支持 `` / "" 与 \` / \" 转义；允许合法含保留字列名）
+        if ch in ("`", '"'):
+            quote = ch
+            buf = []
+            i += 1
+            closed = False
+            while i < n:
+                cur = sql_text[i]
+                if cur == "\\" and i + 1 < n:
+                    buf.append(sql_text[i + 1])
+                    i += 2
+                    continue
+                if cur == quote:
+                    if i + 1 < n and sql_text[i + 1] == quote:
+                        buf.append(quote)
+                        i += 2
+                        continue
+                    closed = True
+                    i += 1
+                    break
+                buf.append(cur)
+                i += 1
+            if not closed:
+                raise _reject_clickhouse_sql("ClickHouse 查询语句存在未闭合引号标识符，已拒绝执行")
+            ident_val = "".join(buf)
+            if not ident_val:
+                raise _reject_clickhouse_sql("ClickHouse 查询包含空标识符，已拒绝执行")
+            tokens.append(_SqlToken("IDENT_QUOTED", ident_val))
+            continue
+
+        # 未加引号标识符或关键字
+        if ch.isalpha() or ch == "_":
+            start = i
+            i += 1
+            while i < n and (sql_text[i].isalnum() or sql_text[i] in ("_", "$")):
+                i += 1
+            tokens.append(_SqlToken("WORD", sql_text[start:i]))
+            continue
+
+        # 数字字面量
+        if ch.isdigit():
+            start = i
+            i += 1
+            while i < n and (sql_text[i].isalnum() or sql_text[i] == "."):
+                i += 1
+            tokens.append(_SqlToken("NUMBER", sql_text[start:i]))
+            continue
+
+        # 双字符符号与单字符符号
+        two = sql_text[i : i + 2]
+        if two in ("!=", "<>", "<=", ">=", "||", "::", "->"):
+            tokens.append(_SqlToken("SYMBOL", two))
+            i += 2
+            continue
+        if ch in "(),.;=<>+-*/%?:[]":
+            tokens.append(_SqlToken("SYMBOL", ch))
             i += 1
             continue
-        if ch == "'":
-            in_single = True
-            i += 1
-            continue
-        out.append(ch)
-        i += 1
-    if in_single:
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 查询语句存在未闭合字符串字面量，已拒绝执行",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
-    return "".join(out)
+
+        raise _reject_clickhouse_sql("ClickHouse 查询包含不支持的词法符号，已拒绝执行")
+
+    return tokens
 
 
 def assert_clickhouse_readonly_select(sql_text: str) -> str:
-    """严格校验 ClickHouse 查询仅包含单条只读 SELECT 语句（阻断分号多语句、注释混淆与一切写/DDL/管理语句）。"""
+    """词法与语法级校验 ClickHouse 查询仅包含单条只读 SELECT（支持合法反引号列名，阻断表函数与写/DDL 语句）。"""
     if not isinstance(sql_text, str) or "\x00" in sql_text:
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 查询语句无效，已拒绝执行",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
+        raise _reject_clickhouse_sql("ClickHouse 查询语句无效，已拒绝执行")
     cleaned = sql_text.strip()
     if not cleaned or len(cleaned) > _MAX_SQL_LENGTH:
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 查询语句为空或超出长度上限，已拒绝执行",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
+        raise _reject_clickhouse_sql("ClickHouse 查询语句为空或超出长度上限，已拒绝执行")
 
-    # 禁止 SQL 注释，防止通过注释拆分或隐藏高危语句。
-    if "--" in cleaned or "/*" in cleaned or "*/" in cleaned:
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 只读查询禁止包含 SQL 注释，已拦截执行",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
+    tokens = _tokenize_clickhouse_sql(cleaned)
+    if not tokens:
+        raise _reject_clickhouse_sql("ClickHouse 查询语句为空，已拒绝执行")
 
-    if cleaned.endswith(";"):
+    # 允许至多一个末尾分号，严禁多语句分号
+    if tokens[-1].kind == "SYMBOL" and tokens[-1].value == ";":
+        tokens.pop()
         cleaned = cleaned[:-1].rstrip()
-    if not cleaned:
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 查询语句为空，已拒绝执行",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
+    if not tokens:
+        raise _reject_clickhouse_sql("ClickHouse 查询语句为空，已拒绝执行")
+    if any(tok.kind == "SYMBOL" and tok.value == ";" for tok in tokens):
+        raise _reject_clickhouse_sql("ClickHouse 仅允许单条只读 SELECT 查询，已拦截分号多语句")
 
-    stripped_literals = _strip_sql_literals_for_scan(cleaned)
-    if ";" in stripped_literals:
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 仅允许单条只读 SELECT 查询，已拦截分号多语句",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
+    # 括号配平校验
+    depth = 0
+    for tok in tokens:
+        if tok.kind == "SYMBOL" and tok.value == "(":
+            depth += 1
+        elif tok.kind == "SYMBOL" and tok.value == ")":
+            depth -= 1
+            if depth < 0:
+                raise _reject_clickhouse_sql("ClickHouse 查询括号不匹配，已拒绝执行")
+    if depth != 0:
+        raise _reject_clickhouse_sql("ClickHouse 查询存在未闭合括号，已拒绝执行")
 
-    # 必须以 SELECT 关键字开头
-    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", stripped_literals)
-    if not tokens or tokens[0].upper() != "SELECT":
-        raise AppError(
-            ErrorCode.PERMISSION_DENIED,
-            "ClickHouse 仅允许执行单条只读 SELECT 查询，已拦截非 SELECT 语句",
-            detail={"reason": "clickhouse_readonly_violation"},
-        )
+    # 语句必须以 SELECT 或 WITH（CTE，且顶层包含 SELECT）开头
+    first = tokens[0]
+    if first.kind != "WORD" or first.value.upper() not in {"SELECT", "WITH"}:
+        raise _reject_clickhouse_sql("ClickHouse 仅允许执行单条只读 SELECT 查询，已拦截非 SELECT 语句")
+    if first.value.upper() == "WITH":
+        top_words: list[str] = []
+        d = 0
+        for tok in tokens:
+            if tok.kind == "SYMBOL" and tok.value == "(":
+                d += 1
+            elif tok.kind == "SYMBOL" and tok.value == ")":
+                d -= 1
+            elif d == 0 and tok.kind == "WORD":
+                top_words.append(tok.value.upper())
+        if "SELECT" not in top_words:
+            raise _reject_clickhouse_sql("ClickHouse WITH 查询必须以只读 SELECT 结尾，已拦截执行")
 
-    for token in tokens:
-        if token.upper() in _CLICKHOUSE_FORBIDDEN_KEYWORDS:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "ClickHouse 只读查询包含禁止的写入、DDL 或管理关键字，已拦截执行",
-                detail={"reason": "clickhouse_readonly_violation"},
-            )
+    # 逐 token 语法级校验：
+    # 1) 未加引号的 WORD 禁止出现写/DDL/管理/SETTINGS/OUTFILE/FORMAT 关键字（合法反引号/双引号列名 IDENT_QUOTED 放行）；
+    # 2) 任意位置（无论未引号、反引号还是双引号，含 db.fn(...)）调用已知外部表函数均拦截；
+    # 3) 跟踪所有顶层与嵌套子查询/CTE 的 FROM / JOIN（含逗号连接、MULTI JOIN）表引用位，
+    #    拦截任意表函数调用 <ident>(...) / <db>.<ident>(...)。
+    _JOIN_PREFIX_MODIFIERS = frozenset(
+        {"INNER", "LEFT", "RIGHT", "FULL", "OUTER", "CROSS", "GLOBAL", "ANY", "ALL", "SEMI", "ANTI", "ASOF", "PASTE"}
+    )
+    _FROM_CLAUSE_TERMINATORS = frozenset(
+        {
+            "WHERE",
+            "PREWHERE",
+            "GROUP",
+            "HAVING",
+            "ORDER",
+            "LIMIT",
+            "OFFSET",
+            "UNION",
+            "INTERSECT",
+            "EXCEPT",
+            "WINDOW",
+            "QUALIFY",
+            "SAMPLE",
+            "ON",
+            "USING",
+            "FINAL",
+        }
+    )
 
-    # 阻断外部表函数（含反引号/双引号包裹的 url/remote/file/s3/gcs 等），防止经 ClickHouse 发起二次 SSRF。
-    func_calls = re.findall(r'[`"]?([A-Za-z_][A-Za-z0-9_]*)[`"]?\s*\(', stripped_literals)
-    for fn_name in func_calls:
-        if fn_name.upper() in _CLICKHOUSE_FORBIDDEN_TABLE_FUNCS:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "ClickHouse 只读查询禁止调用外部网络或文件表函数，已拦截执行",
-                detail={"reason": "clickhouse_readonly_violation"},
-            )
+    total = len(tokens)
+    # 栈记录每一层括号是否处于 FROM/JOIN 表引用区域（0=非表区, 1=期待表名/子查询, 2=已读表名可跟别名/逗号/JOIN）
+    from_state_stack: list[int] = [0]
+
+    for idx, tok in enumerate(tokens):
+        next_tok = tokens[idx + 1] if idx + 1 < total else None
+        prev_tok = tokens[idx - 1] if idx > 0 else None
+
+        if tok.kind == "SYMBOL" and tok.value == "(":
+            # 紧跟在表引用期待位上的 '(' 是合法子查询 FROM (SELECT ...) 或嵌套括号表表达式，压栈新状态
+            if from_state_stack[-1] == 1:
+                from_state_stack[-1] = 2
+            from_state_stack.append(0)
+            continue
+        if tok.kind == "SYMBOL" and tok.value == ")":
+            if len(from_state_stack) > 1:
+                from_state_stack.pop()
+            continue
+
+        if tok.kind == "WORD":
+            upper = tok.value.upper()
+            if upper in _CLICKHOUSE_FORBIDDEN_KEYWORDS:
+                raise _reject_clickhouse_sql("ClickHouse 只读查询包含禁止的写入、DDL 或管理关键字，已拦截执行")
+
+        if (
+            tok.kind in ("WORD", "IDENT_QUOTED")
+            and next_tok is not None
+            and next_tok.kind == "SYMBOL"
+            and next_tok.value == "("
+        ):
+            fn_upper = tok.value.strip().upper()
+            if fn_upper in _CLICKHOUSE_FORBIDDEN_TABLE_FUNCS:
+                raise _reject_clickhouse_sql("ClickHouse 只读查询禁止调用外部网络或文件表函数，已拦截执行")
+
+        # 防止子查询起始位出现非法关键字
+        if (
+            prev_tok is not None
+            and prev_tok.kind == "SYMBOL"
+            and prev_tok.value == "("
+            and tok.kind == "WORD"
+            and tok.value.upper() in _CLICKHOUSE_FORBIDDEN_KEYWORDS
+        ):
+            raise _reject_clickhouse_sql("ClickHouse 子查询包含禁止的写入或管理关键字，已拦截执行")
+
+        # 跟踪当前括号层级中的 FROM / JOIN / 逗号连接表引用位
+        cur_state = from_state_stack[-1]
+        if tok.kind == "WORD":
+            upper = tok.value.upper()
+            if upper == "FROM":
+                from_state_stack[-1] = 1
+                continue
+            if upper == "JOIN":
+                # ARRAY JOIN / LEFT ARRAY JOIN 后接列名表达式而非表源
+                if prev_tok is not None and prev_tok.kind == "WORD" and prev_tok.value.upper() == "ARRAY":
+                    from_state_stack[-1] = 0
+                else:
+                    from_state_stack[-1] = 1
+                continue
+            if upper in _FROM_CLAUSE_TERMINATORS:
+                if upper != "FINAL":
+                    from_state_stack[-1] = 0
+                continue
+            if cur_state == 2 and upper in _JOIN_PREFIX_MODIFIERS:
+                continue
+
+        if cur_state == 2 and tok.kind == "SYMBOL" and tok.value == ",":
+            # 逗号连接多表：FROM t1, t2, ...
+            from_state_stack[-1] = 1
+            continue
+
+        if cur_state == 1 and tok.kind in ("WORD", "IDENT_QUOTED"):
+            # 检查表引用是否为表函数调用：<ident>(...) 或 <db>.<ident>(...)
+            cursor = idx
+            while (
+                cursor + 2 < total
+                and tokens[cursor + 1].kind == "SYMBOL"
+                and tokens[cursor + 1].value == "."
+                and tokens[cursor + 2].kind in ("WORD", "IDENT_QUOTED")
+            ):
+                cursor += 2
+            if cursor + 1 < total and tokens[cursor + 1].kind == "SYMBOL" and tokens[cursor + 1].value == "(":
+                raise _reject_clickhouse_sql("ClickHouse 只读查询禁止在 FROM/JOIN 中调用表函数，已拦截执行")
+            # 点分隔前缀尚未走到末尾标识符时保持等待，否则进入表后态
+            if not (next_tok is not None and next_tok.kind == "SYMBOL" and next_tok.value == "."):
+                from_state_stack[-1] = 2
 
     return cleaned
 
@@ -889,8 +1107,89 @@ def _sanitize_external_error(
     return compact[:255]
 
 
+class _VerifiedTlsPinStream(httpcore2.NetworkStream):
+    """封装固定 IP 建连后的流：强制 TLS 主机名校验与 SNI 一致，并在握手后再次核对实际对端 IP。"""
+
+    def __init__(
+        self,
+        inner: httpcore2.NetworkStream,
+        *,
+        expected_host: str,
+        pinned_ips: tuple[str, ...],
+    ) -> None:
+        self._inner = inner
+        self._expected_host = expected_host
+        self._pinned_ips = pinned_ips
+
+    def _assert_peer_pinned(self, stream: httpcore2.NetworkStream) -> None:
+        raw_sock = getattr(stream, "_sock", None)
+        if raw_sock is None:
+            raw_sock = stream.get_extra_info("socket")
+        if raw_sock is None:
+            return
+        try:
+            peer_addr = raw_sock.getpeername()
+            peer_ip_text = str(peer_addr[0]) if peer_addr else ""
+            peer_ip = _parse_ip_literal(peer_ip_text)
+        except OSError:
+            stream.close()
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "无法核对外部连接对端地址，已主动断开连接",
+                detail={"reason": "ssrf_peer_check_failed"},
+            ) from None
+        if peer_ip is None or not _is_public_global_ip(peer_ip) or str(peer_ip) not in self._pinned_ips:
+            stream.close()
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "外部连接对端地址与已校验公网地址不一致，已主动断开连接",
+                detail={"reason": "ssrf_dns_rebinding_blocked"},
+            )
+
+    def read(self, max_bytes: int, timeout: float | None = None) -> bytes:
+        return self._inner.read(max_bytes, timeout=timeout)
+
+    def write(self, buffer: bytes, timeout: float | None = None) -> None:
+        self._inner.write(buffer, timeout=timeout)
+
+    def close(self) -> None:
+        self._inner.close()
+
+    def start_tls(
+        self,
+        ssl_context: ssl.SSLContext,
+        server_hostname: str | None = None,
+        timeout: float | None = None,
+    ) -> httpcore2.NetworkStream:
+        normalized_sni = (server_hostname or "").rstrip(".").lower()
+        if normalized_sni != self._expected_host:
+            self._inner.close()
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "TLS 主机名与已校验数据源主机不一致，已主动断开连接",
+                detail={"reason": "ssrf_host_mismatch"},
+            )
+        if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
+            self._inner.close()
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "外部只读连接器强制启用 TLS 证书与主机名校验",
+                detail={"reason": "tls_verification_required"},
+            )
+        tls_stream = self._inner.start_tls(
+            ssl_context=ssl_context,
+            server_hostname=self._expected_host,
+            timeout=timeout,
+        )
+        self._assert_peer_pinned(tls_stream)
+        return tls_stream
+
+    def get_extra_info(self, info: str) -> object:
+        return self._inner.get_extra_info(info)
+
+
 class _PinnedPublicIpBackend(httpcore2.SyncBackend):
-    """固定已校验公网 IP 的同步 TCP 后端：建连阶段绝不二次解析 DNS，根除 DNS 重绑定并保留原域名 TLS SNI。"""
+    """固定已校验公网 IP 的同步 TCP 后端：绝不二次解析 DNS，根除 DNS 重绑定并保留原域名 TLS SNI 与主机名校验。"""
 
     def __init__(
         self,
@@ -902,6 +1201,28 @@ class _PinnedPublicIpBackend(httpcore2.SyncBackend):
         self._expected_host = expected_host.rstrip(".").lower()
         self._expected_port = int(expected_port)
         self._pinned_ips = tuple(pinned_ips)
+
+    def update_pinned_ips(self, pinned_ips: tuple[str, ...]) -> None:
+        """更新为最新通过公网白名单校验的解析 IP 集合（支持合法多 IP CDN 轮换，同时保持 TCP 固定 IP 建连）。"""
+        validated_ips: list[str] = []
+        for raw_ip in pinned_ips:
+            parsed_ip = _parse_ip_literal(raw_ip)
+            if parsed_ip is None or not _is_public_global_ip(parsed_ip):
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "固定连接地址未通过公网安全校验，已拦截外部连接",
+                    detail={"reason": "ssrf_ip_forbidden"},
+                )
+            ip_text = str(parsed_ip)
+            if ip_text not in validated_ips:
+                validated_ips.append(ip_text)
+        if not validated_ips:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "缺少已校验的公网解析地址，已拒绝建立外部连接",
+                detail={"reason": "ssrf_dns_failed"},
+            )
+        self._pinned_ips = tuple(validated_ips)
 
     def connect_tcp(
         self,
@@ -948,35 +1269,21 @@ class _PinnedPublicIpBackend(httpcore2.SyncBackend):
                 last_exc = exc
                 continue
 
-            # 建连后二次核对实际对端 IP 属于已校验集合且为全局公网地址
-            raw_sock = getattr(stream, "_sock", None)
-            if raw_sock is not None:
-                try:
-                    peer_addr = raw_sock.getpeername()
-                    peer_ip_text = str(peer_addr[0]) if peer_addr else ""
-                    peer_ip = _parse_ip_literal(peer_ip_text)
-                except OSError:
-                    stream.close()
-                    raise AppError(
-                        ErrorCode.PERMISSION_DENIED,
-                        "无法核对外部连接对端地址，已主动断开连接",
-                        detail={"reason": "ssrf_peer_check_failed"},
-                    ) from None
-                if peer_ip is None or not _is_public_global_ip(peer_ip) or str(peer_ip) not in self._pinned_ips:
-                    stream.close()
-                    raise AppError(
-                        ErrorCode.PERMISSION_DENIED,
-                        "外部连接对端地址与已校验公网地址不一致，已主动断开连接",
-                        detail={"reason": "ssrf_dns_rebinding_blocked"},
-                    )
-            return stream
+            wrapped = _VerifiedTlsPinStream(
+                stream,
+                expected_host=self._expected_host,
+                pinned_ips=self._pinned_ips,
+            )
+            # 建连后立即核对实际对端 IP 属于已校验集合且为全局公网地址
+            wrapped._assert_peer_pinned(stream)
+            return wrapped
 
         assert last_exc is not None
         raise last_exc
 
 
 class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
-    """httpx2 同步传输层只读防 SSRF 守卫：强制仅允许 GET、HTTPS、固定公网 IP 建连与防 DNS 重绑定复核。"""
+    """httpx2 同步传输层只读防 SSRF 守卫：强制仅允许 GET、HTTPS、全公网 IP 校验、固定连接 IP 与严格 TLS 主机名验证。"""
 
     def __init__(
         self,
@@ -986,16 +1293,32 @@ class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
         pinned_ips: tuple[str, ...],
         dns_resolver: DnsResolver | None = None,
         inner: httpx.BaseTransport | None = None,
+        ssl_context: ssl.SSLContext | None = None,
     ) -> None:
         self._expected_host = expected_host.lower()
         self._expected_port = expected_port
         self._pinned_ips = tuple(pinned_ips)
         self._dns_resolver = dns_resolver
+        self._pinned_backend: _PinnedPublicIpBackend | None = None
         if inner is not None:
             self._inner: httpx.BaseTransport = inner
         else:
+            if ssl_context is not None:
+                if ssl_context.verify_mode != ssl.CERT_REQUIRED or not ssl_context.check_hostname:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "外部只读连接器强制启用 TLS 证书与主机名校验",
+                        detail={"reason": "tls_verification_required"},
+                    )
+                effective_ssl: ssl.SSLContext | bool = ssl_context
+            else:
+                ctx = ssl.create_default_context()
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                ctx.verify_mode = ssl.CERT_REQUIRED
+                ctx.check_hostname = True
+                effective_ssl = ctx
             http_transport = httpx.HTTPTransport(
-                verify=True,
+                verify=effective_ssl,
                 http1=True,
                 http2=False,
                 retries=0,
@@ -1008,11 +1331,13 @@ class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
                     _UNIFORM_UNREACHABLE_MESSAGE,
                     detail={"reason": "external_connector_unreachable"},
                 )
-            pool._network_backend = _PinnedPublicIpBackend(
+            backend = _PinnedPublicIpBackend(
                 expected_host=self._expected_host,
                 expected_port=self._expected_port,
                 pinned_ips=self._pinned_ips,
             )
+            pool._network_backend = backend
+            self._pinned_backend = backend
             self._inner = http_transport
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -1022,6 +1347,7 @@ class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
                 "扩展只读连接器仅允许发起 GET 只读请求，已拦截非只读方法",
                 detail={"reason": "readonly_method_violation"},
             )
+        # 校验最新解析出的全部 IP 均落入允许的公网全局网段（支持合法多 IP CDN 轮换；任意非公网地址立即拦截）
         validated = validate_and_resolve_external_url(str(request.url), dns_resolver=self._dns_resolver)
         if validated.host != self._expected_host or validated.port != self._expected_port:
             raise AppError(
@@ -1029,11 +1355,16 @@ class _ReadonlyHttpsGuardTransport(httpx.BaseTransport):
                 "外部请求目标与已校验数据源主机不一致，已按防 SSRF 策略拦截",
                 detail={"reason": "ssrf_host_mismatch"},
             )
-        if not set(validated.resolved_ips).issubset(set(self._pinned_ips)):
+        self._pinned_ips = validated.resolved_ips
+        if self._pinned_backend is not None:
+            self._pinned_backend.update_pinned_ips(validated.resolved_ips)
+        # 禁止外部注入伪造 sni_hostname 绕过 TLS 主机名验证
+        sni_ext = request.extensions.get("sni_hostname")
+        if sni_ext is not None and str(sni_ext).rstrip(".").lower() != self._expected_host:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
-                "目标域名 DNS 解析结果在请求期间发生变更，已按防 DNS 重绑定策略拦截",
-                detail={"reason": "ssrf_dns_rebinding_blocked"},
+                "外部请求 SNI 主机名与已校验数据源主机不一致，已按防 SSRF 策略拦截",
+                detail={"reason": "ssrf_host_mismatch"},
             )
         return self._inner.handle_request(request)
 
@@ -1057,6 +1388,7 @@ def _send_readonly_get(
     secrets_to_redact: Sequence[str],
     transport: httpx.BaseTransport | None = None,
     dns_resolver: DnsResolver | None = None,
+    ssl_context: ssl.SSLContext | None = None,
 ) -> _HttpGetResult:
     """发起受固定公网 IP 防重绑定、禁重定向、显式超时与流式字节硬上限保护的纯内存 GET 请求。"""
     validated = validate_and_resolve_external_url(url, dns_resolver=dns_resolver)
@@ -1069,6 +1401,7 @@ def _send_readonly_get(
         pinned_ips=validated.resolved_ips,
         dns_resolver=dns_resolver,
         inner=transport,
+        ssl_context=ssl_context,
     )
     timeout = httpx.Timeout(
         connect=min(5.0, float(bounded_timeout)),
@@ -1273,7 +1606,7 @@ def _build_clickhouse_query_url(
             "database": target.database_name,
             "readonly": "1",
             "max_execution_time": str(config.query_timeout_seconds),
-            "query": safe_sql,
+            "query": f"{safe_sql} FORMAT JSONEachRow",
         }
     )
     return f"{origin}{path}?{params}"
@@ -1364,7 +1697,7 @@ def probe_extended_connection_sync(
             probe_url = _build_clickhouse_query_url(
                 target,
                 cfg,
-                "SELECT version() AS server_version FORMAT JSONEachRow",
+                "SELECT version() AS server_version",
             )
             res = _send_readonly_get(
                 probe_url,
@@ -1448,7 +1781,7 @@ def inspect_extended_tables_sync(
             "SELECT table_name, column_name, data_type, is_nullable, ordinal_position "
             "FROM information_schema.columns "
             f"WHERE table_schema = '{safe_db}' AND table_name IN ({quoted_tables}) "
-            "ORDER BY table_name ASC, ordinal_position ASC FORMAT JSONEachRow"
+            "ORDER BY table_name ASC, ordinal_position ASC"
         )
         query_url = _build_clickhouse_query_url(target, cfg, sql_query)
         res = _send_readonly_get(
@@ -1573,7 +1906,7 @@ def extract_extended_table_sync(
             safe_cols = None
             col_expr = "*"
         limit_val = 0 if schema_only else safe_max_rows
-        sql_query = f"SELECT {col_expr} FROM `{safe_db}`.`{safe_tbl}` LIMIT {limit_val} FORMAT JSONEachRow"
+        sql_query = f"SELECT {col_expr} FROM `{safe_db}`.`{safe_tbl}` LIMIT {limit_val}"
         query_url = _build_clickhouse_query_url(target, cfg, sql_query)
         res = _send_readonly_get(
             query_url,

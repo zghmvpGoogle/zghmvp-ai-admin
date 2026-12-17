@@ -72,7 +72,7 @@ const sampleCanvas: CanvasItem = {
   parameters: [],
   confirmations: {},
   python_provenance: {},
-  grants: [],
+  share_count: 0,
   can_edit: true,
   is_owner: true,
   definition: { schema_version: 2, edges: [], nodes: [] },

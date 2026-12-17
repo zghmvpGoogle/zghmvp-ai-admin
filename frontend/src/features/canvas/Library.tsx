@@ -1,20 +1,11 @@
 import { Button, TextArea } from '@heroui/react'
 import { useState } from 'react'
-import type {
-  AnalysisProjectItem,
-  CanvasItem,
-  DatasetGrant,
-  Parameter,
-  Plan,
-  RunParameters,
-  SqlNode,
-} from '@/api/generated/model'
+import type { AnalysisProjectItem, CanvasItem, Parameter, Plan, RunParameters, SqlNode } from '@/api/generated/model'
 import { getListAnalysisCanvasesQueryKey, useListAnalysisCanvases } from '@/api/generated/react-query/analysis/analysis'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
-import { Grants } from '@/features/analysis/DatasetsPage'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { Dialog, Text } from './Dialogs'
@@ -93,7 +84,9 @@ export function Library({
                   <Button
                     variant="ghost"
                     size="sm"
-                    isDisabled={common.busy || r.definition.nodes.some((n) => needsConfirmation(n, r))}
+                    isDisabled={
+                      common.busy || r.can_run === false || r.definition.nodes.some((n) => needsConfirmation(n, r))
+                    }
                     onPress={() => {
                       load(r, true)
                     }}
@@ -101,30 +94,30 @@ export function Library({
                     运行
                   </Button>
                 )}
+                {(r.can_reshare ?? (manage && r.is_owner)) && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    isDisabled={common.busy}
+                    onPress={() => {
+                      share(r)
+                    }}
+                  >
+                    内部分享
+                  </Button>
+                )}
                 {manage && r.is_owner && (
-                  <>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      isDisabled={common.busy}
-                      onPress={() => {
-                        share(r)
-                      }}
-                    >
-                      协作
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="text-danger"
-                      isDisabled={common.busy}
-                      onPress={() => {
-                        remove(r)
-                      }}
-                    >
-                      删除
-                    </Button>
-                  </>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="text-danger"
+                    isDisabled={common.busy}
+                    onPress={() => {
+                      remove(r)
+                    }}
+                  >
+                    删除
+                  </Button>
                 )}
               </div>
             ),
@@ -284,25 +277,6 @@ export function RunDialog({
           />
         )
       })}
-    </Dialog>
-  )
-}
-export function ShareDialog({
-  item,
-  submit,
-  ...common
-}: Common & { item: CanvasItem; submit: (grants: DatasetGrant[]) => void }) {
-  const [items, change] = useState(item.grants)
-  return (
-    <Dialog
-      title="设置协作者"
-      action="保存授权"
-      {...common}
-      submit={() => {
-        submit(items)
-      }}
-    >
-      <Grants items={items} change={change} canvas />
     </Dialog>
   )
 }

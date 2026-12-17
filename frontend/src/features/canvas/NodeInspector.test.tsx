@@ -174,7 +174,7 @@ describe('NodeInspector 非模态右侧属性面板', () => {
           parameters: [],
           confirmations: {},
           python_provenance: {},
-          grants: [],
+          share_count: 0,
         }}
         specs={specs}
         draft={draft}

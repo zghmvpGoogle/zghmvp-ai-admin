@@ -75,6 +75,10 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
             assert db.exec_driver_sql(
                 "SELECT has_table_privilege(%s, 'public.analysis_canvas_datasets', %s)", (APP_RUNTIME_ROLE, privilege)
             ).scalar_one()
+        for privilege in ("SELECT", "INSERT", "UPDATE", "DELETE"):
+            assert db.exec_driver_sql(
+                "SELECT has_table_privilege(%s, 'public.analysis_asset_shares', %s)", (APP_RUNTIME_ROLE, privilege)
+            ).scalar_one()
         for revision, content in drafts:
             identifier = content["definition"]["nodes"][0]["config"]["dataset_id"]
             content["dataset_versions"] = {identifier: content.pop("dataset_version")}
@@ -101,7 +105,12 @@ def test_canvas_ports_upgrade(platform_admin_url: str) -> None:
             "migrated": True,
             "code_sha256": digest("def compute(df): return 1"),
         }
-        assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 3
+        # ade912340025 将 3 张独立画布的历史 object_grants 一次性迁入 analysis_asset_shares
+        assert db.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 0
+        assert (
+            db.exec_driver_sql("SELECT count(*) FROM analysis_asset_shares WHERE asset_type = 'canvas'").scalar_one()
+            == 3
+        )
         definitions = db.exec_driver_sql("SELECT definition FROM analysis_canvases").scalars().all()
         assert len(definitions) == 3
         assert sum(len(d["nodes"]) == 4 for d in definitions) == 1

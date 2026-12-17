@@ -22,6 +22,10 @@ export interface ReportItem {
   version: number;
   owner_employee_id: string;
   can_edit: boolean;
+  can_interact?: boolean;
+  can_run?: boolean;
+  can_export?: boolean;
+  can_reshare?: boolean;
   created_at: string;
   updated_at: string;
 }

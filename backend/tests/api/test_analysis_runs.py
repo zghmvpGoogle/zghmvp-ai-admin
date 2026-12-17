@@ -557,15 +557,20 @@ def test_list_canvas_runs_metadata_and_isolation(platform_admin_url: str) -> Non
 
                 # 授权协作者只读画布后，协作者仅看到本人的运行记录（看不到创建者的运行记录）
                 grant_res = client.put(
-                    f"{API}/canvases/{canvas_id}/grants",
+                    f"{API}/internal-shares/canvas/{canvas_id}",
                     headers=owner,
                     json={
-                        "version": 1,
-                        "grants": [
+                        "expected_version": 1,
+                        "items": [
                             {
                                 "grantee_type": "employee",
                                 "grantee_id": collaborator_emp_id,
-                                "access_level": "read",
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
                             }
                         ],
                     },

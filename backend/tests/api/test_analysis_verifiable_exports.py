@@ -732,19 +732,27 @@ def test_external_market_export_revocation_field_hiding_verify_and_cross_tenant_
                     ]
                 )
                 grant_canvas = client.put(
-                    f"{ANALYSIS}/canvases/{canvas_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{canvas_id}",
                     headers=a1_headers,
                     json={
-                        "version": 1,
-                        "grants": [
-                            {"grantee_type": "employee", "grantee_id": str(analyst2_emp_id), "access_level": "read"},
-                            {"grantee_type": "employee", "grantee_id": str(narrow_emp_id), "access_level": "read"},
-                            {"grantee_type": "employee", "grantee_id": str(hidden_col_emp_id), "access_level": "read"},
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(gid),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
+                            for gid in (analyst2_emp_id, narrow_emp_id, hidden_col_emp_id)
                         ],
                     },
                 )
                 assert grant_canvas.status_code == 200, grant_canvas.text
-                canvas_ver = grant_canvas.json()["version"]
+                canvas_ver = grant_canvas.json()["asset_version"]
 
                 full_exp = client.post(
                     f"{ANALYSIS}/canvases/{canvas_id}/exports",
@@ -1225,12 +1233,21 @@ def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
                 assert org_canvas.status_code == 200, org_canvas.text
                 org_canvas_id = org_canvas.json()["id"]
                 grant_org = client.put(
-                    f"{ANALYSIS}/canvases/{org_canvas_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{org_canvas_id}",
                     headers=mgr_headers,
                     json={
-                        "version": 1,
-                        "grants": [
-                            {"grantee_type": "employee", "grantee_id": str(peer_emp_id), "access_level": "read"}
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(peer_emp_id),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
                         ],
                     },
                 )
@@ -1240,7 +1257,7 @@ def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
                     f"{ANALYSIS}/canvases/{org_canvas_id}/exports",
                     headers=mgr_headers,
                     json={
-                        "version": grant_org.json()["version"],
+                        "version": grant_org.json()["asset_version"],
                         "node_id": "om",
                         "port": "output",
                         "export_format": "csv",

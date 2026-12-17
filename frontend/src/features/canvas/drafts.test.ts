@@ -173,7 +173,7 @@ describe('工作副本', () => {
       version: 1,
       confirmations: {},
       python_provenance: {},
-      grants: [],
+      share_count: 0,
     }
     const editedPlan: Plan = { ...plan, positions: { root: { x: 40, y: 20 } } }
     const existingDraft: DraftContent = contentOf(
@@ -261,7 +261,7 @@ describe('工作副本', () => {
       version: 1,
       confirmations: {},
       python_provenance: {},
-      grants: [],
+      share_count: 0,
     })
     vi.mocked(getAnalysisCanvas)
       .mockReturnValueOnce(pendingA)

@@ -82,6 +82,7 @@ TENANT_NON_GET_READ_OPERATIONS: Mapping[str, TenantNonGetReadMode] = MappingProx
         "createAnalysisDeliverableReview": TenantNonGetReadMode.WRITE_GUARD,
         "decideAnalysisDeliverableReview": TenantNonGetReadMode.WRITE_GUARD,
         "revokeAnalysisShareLink": TenantNonGetReadMode.WRITE_GUARD,
+        "replaceAnalysisInternalShares": TenantNonGetReadMode.WRITE_GUARD,
     }
 )
 

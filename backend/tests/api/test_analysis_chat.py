@@ -453,7 +453,27 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
                 assert canvas.status_code == 200, canvas.text
                 cid = canvas.json()["id"]
                 resource = f"{ANALYSIS}/canvases/{cid}"
-                shared = client.put(resource + "/grants", headers=owner, json={"version": 1, "grants": grants})
+                shared = client.put(
+                    f"{ANALYSIS}/internal-shares/canvas/{cid}",
+                    headers=owner,
+                    json={
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": g["grantee_type"],
+                                "grantee_id": g["grantee_id"],
+                                "include_descendants": bool(g.get("include_descendants", False)),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": g.get("access_level") == "edit",
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
+                            for g in grants
+                        ],
+                    },
+                )
                 assert shared.status_code == 200, shared.text
 
                 def execute(headers: dict[str, str]) -> dict:

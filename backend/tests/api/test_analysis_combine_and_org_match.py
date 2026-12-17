@@ -1059,11 +1059,22 @@ def test_org_match_q56_permissions_partial_visibility_transfer_conflicts_and_rev
                 assert c_shared.status_code == 200, c_shared.text
                 shared_id = c_shared.json()["id"]
                 grant_res = client.put(
-                    f"{ANALYSIS}/canvases/{shared_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{shared_id}",
                     headers=admin_h,
                     json={
-                        "version": 1,
-                        "grants": [{"grantee_type": "employee", "grantee_id": str(li_id), "access_level": "read"}],
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(li_id),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
+                        ],
                     },
                 )
                 assert grant_res.status_code == 200, grant_res.text
@@ -1490,26 +1501,36 @@ def test_org_match_enforces_per_domain_intersection_with_analysis_permissions(pl
                 versions: dict[str, int] = {}
                 for cid in (emp_canvas_id, dept_canvas_id):
                     share = client.put(
-                        f"{ANALYSIS}/canvases/{cid}/grants",
+                        f"{ANALYSIS}/internal-shares/canvas/{cid}",
                         headers=admin_h,
                         json={
-                            "version": 1,
-                            "grants": [
+                            "expected_version": 1,
+                            "items": [
                                 {
                                     "grantee_type": "employee",
                                     "grantee_id": str(runner_partial_id),
-                                    "access_level": "read",
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": False,
+                                    "can_export": True,
+                                    "can_reshare": False,
                                 },
                                 {
                                     "grantee_type": "employee",
                                     "grantee_id": str(runner_disjoint_id),
-                                    "access_level": "read",
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": False,
+                                    "can_export": True,
+                                    "can_reshare": False,
                                 },
                             ],
                         },
                     )
                     assert share.status_code == 200, share.text
-                    versions[cid] = share.json()["version"]
+                    versions[cid] = share.json()["asset_version"]
 
                 # 1. 王芳（交集仅 sales_1）：sales_1 命中，越域 sales_2 员工/部门均输出 null
                 p_emp = client.post(

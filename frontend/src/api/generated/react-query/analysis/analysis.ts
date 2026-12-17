@@ -41,6 +41,7 @@ import type {
   AnalysisProjectUpdate,
   AnalysisQuotasSummaryResponse,
   AnalysisResult,
+  AnalysisShareAssetType,
   ApplyAutonomousDraftRequest,
   ApplyAutonomousDraftResponse,
   AutonomousBudgetSummaryResponse,
@@ -49,7 +50,6 @@ import type {
   CanvasCacheListResponse,
   CanvasCachePurgeResponse,
   CanvasChange,
-  CanvasGrantSave,
   CanvasItem,
   CanvasList,
   CanvasPresenceHeartbeatRequest,
@@ -124,6 +124,7 @@ import type {
   GetAnalysisDraftParams,
   GetPublicAnalysisShareParams,
   InspectAnalysisExcelBody,
+  InternalShareListResponse,
   ListAnalysisAutonomousTasksParams,
   ListAnalysisCanvasCacheParams,
   ListAnalysisCanvasRunsParams,
@@ -151,6 +152,7 @@ import type {
   ProposalReview,
   PublicAnalysisShareResponse,
   PurgeAnalysisCanvasCacheParams,
+  ReplaceInternalSharesRequest,
   ReportChange,
   ReportCreate,
   ReportDeleteResponse,
@@ -2971,97 +2973,6 @@ export const useDeleteAnalysisNodeComment = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getDeleteAnalysisNodeCommentMutationOptions(options), queryClient);
-    }
-    export type grantAnalysisCanvasResponse200 = {
-  data: CanvasChange
-  status: 200
-}
-
-export type grantAnalysisCanvasResponseDefault = {
-  data: ErrorResponse
-  status: Exclude<HTTPStatusCodes, 200>
-}
-
-export type grantAnalysisCanvasResponseSuccess = (grantAnalysisCanvasResponse200) & {
-  headers: Headers;
-};
-export type grantAnalysisCanvasResponseError = (grantAnalysisCanvasResponseDefault) & {
-  headers: Headers;
-};
-
-export type grantAnalysisCanvasResponse = (grantAnalysisCanvasResponseSuccess | grantAnalysisCanvasResponseError)
-
-export const getGrantAnalysisCanvasUrl = (canvasId: string,) => {
-
-
-
-
-  return `/api/v1/tenant/analysis/canvases/${canvasId}/grants`
-}
-
-/**
- * @summary 设置画布协作者
- */
-export const grantAnalysisCanvas = async (canvasId: string,
-    canvasGrantSave: CanvasGrantSave, options?: RequestInit): Promise<grantAnalysisCanvasResponse> => {
-
-  return apiFetch<grantAnalysisCanvasResponse>(getGrantAnalysisCanvasUrl(canvasId),
-  {
-    ...options,
-    method: 'PUT',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(canvasGrantSave)
-  }
-);}
-
-
-
-
-
-export const getGrantAnalysisCanvasMutationKey = () => ['grantAnalysisCanvas'] as const;
-
-export const getGrantAnalysisCanvasMutationOptions = <TError = ErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof grantAnalysisCanvas>>, TError,GrantAnalysisCanvasMutationVariables, TContext>, }
-): UseMutationOptions<Awaited<ReturnType<typeof grantAnalysisCanvas>>, TError,GrantAnalysisCanvasMutationVariables, TContext> => {
-
-const mutationKey = getGrantAnalysisCanvasMutationKey();
-const {mutation: mutationOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof grantAnalysisCanvas>>, GrantAnalysisCanvasMutationVariables> = (props) => {
-          const {canvasId,data} = props ?? {};
-
-          return  grantAnalysisCanvas(canvasId,data,)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type GrantAnalysisCanvasMutationResult = NonNullable<Awaited<ReturnType<typeof grantAnalysisCanvas>>>
-    export type GrantAnalysisCanvasMutationBody = CanvasGrantSave
-    export type GrantAnalysisCanvasMutationError = ErrorResponse
-    export type GrantAnalysisCanvasMutationVariables = {canvasId: string;data: CanvasGrantSave}
-
-    /** @summary 设置画布协作者 */
-export const useGrantAnalysisCanvas = <TError = ErrorResponse,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof grantAnalysisCanvas>>, TError,GrantAnalysisCanvasMutationVariables, TContext>, }
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof grantAnalysisCanvas>>,
-        TError,
-        GrantAnalysisCanvasMutationVariables,
-        TContext
-      > => {
-      return useMutation(getGrantAnalysisCanvasMutationOptions(options), queryClient);
     }
     export type confirmAnalysisPythonResponse200 = {
   data: CanvasChange
@@ -12482,7 +12393,227 @@ export function useListAnalysisShareLinkAccessLogs<TData = Awaited<ReturnType<ty
 
 
 
-export type getAnalysisQuotasResponse200 = {
+export type listAnalysisInternalSharesResponse200 = {
+  data: InternalShareListResponse
+  status: 200
+}
+
+export type listAnalysisInternalSharesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listAnalysisInternalSharesResponseSuccess = (listAnalysisInternalSharesResponse200) & {
+  headers: Headers;
+};
+export type listAnalysisInternalSharesResponseError = (listAnalysisInternalSharesResponseDefault) & {
+  headers: Headers;
+};
+
+export type listAnalysisInternalSharesResponse = (listAnalysisInternalSharesResponseSuccess | listAnalysisInternalSharesResponseError)
+
+export const getListAnalysisInternalSharesUrl = (assetType: AnalysisShareAssetType,
+    assetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/internal-shares/${assetType}/${assetId}`
+}
+
+/**
+ * @summary 查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关）
+ */
+export const listAnalysisInternalShares = async (assetType: AnalysisShareAssetType,
+    assetId: string, options?: RequestInit): Promise<listAnalysisInternalSharesResponse> => {
+
+  return apiFetch<listAnalysisInternalSharesResponse>(getListAnalysisInternalSharesUrl(assetType,assetId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAnalysisInternalSharesQueryKey = (assetType: AnalysisShareAssetType,
+    assetId: string,) => {
+    return [
+    `/api/v1/tenant/analysis/internal-shares/${assetType}/${assetId}`
+    ] as const;
+    }
+
+
+export const getListAnalysisInternalSharesQueryOptions = <TData = Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError = ErrorResponse>(assetType: AnalysisShareAssetType,
+    assetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAnalysisInternalSharesQueryKey(assetType,assetId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAnalysisInternalShares>>> = ({ signal }) => listAnalysisInternalShares(assetType,assetId, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: assetType !== null && assetType !== undefined && assetId !== null && assetId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAnalysisInternalSharesQueryResult = NonNullable<Awaited<ReturnType<typeof listAnalysisInternalShares>>>
+export type ListAnalysisInternalSharesQueryError = ErrorResponse
+
+
+/** @summary 查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关） */
+export function useListAnalysisInternalShares<TData = Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError = ErrorResponse>(
+ assetType: AnalysisShareAssetType,
+    assetId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisInternalShares>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisInternalShares>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关） */
+export function useListAnalysisInternalShares<TData = Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError = ErrorResponse>(
+ assetType: AnalysisShareAssetType,
+    assetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAnalysisInternalShares>>,
+          TError,
+          Awaited<ReturnType<typeof listAnalysisInternalShares>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关） */
+export function useListAnalysisInternalShares<TData = Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError = ErrorResponse>(
+ assetType: AnalysisShareAssetType,
+    assetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关） */
+export function useListAnalysisInternalShares<TData = Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError = ErrorResponse>(
+ assetType: AnalysisShareAssetType,
+    assetId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAnalysisInternalShares>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAnalysisInternalSharesQueryOptions(assetType,assetId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type replaceAnalysisInternalSharesResponse200 = {
+  data: InternalShareListResponse
+  status: 200
+}
+
+export type replaceAnalysisInternalSharesResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type replaceAnalysisInternalSharesResponseSuccess = (replaceAnalysisInternalSharesResponse200) & {
+  headers: Headers;
+};
+export type replaceAnalysisInternalSharesResponseError = (replaceAnalysisInternalSharesResponseDefault) & {
+  headers: Headers;
+};
+
+export type replaceAnalysisInternalSharesResponse = (replaceAnalysisInternalSharesResponseSuccess | replaceAnalysisInternalSharesResponseError)
+
+export const getReplaceAnalysisInternalSharesUrl = (assetType: AnalysisShareAssetType,
+    assetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/internal-shares/${assetType}/${assetId}`
+}
+
+/**
+ * @summary 更新分析画布、仪表盘或报告的细粒度内部分享配置（严格不转授底层数据，再次分享严防提权）
+ */
+export const replaceAnalysisInternalShares = async (assetType: AnalysisShareAssetType,
+    assetId: string,
+    replaceInternalSharesRequest: ReplaceInternalSharesRequest, options?: RequestInit): Promise<replaceAnalysisInternalSharesResponse> => {
+
+  return apiFetch<replaceAnalysisInternalSharesResponse>(getReplaceAnalysisInternalSharesUrl(assetType,assetId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(replaceInternalSharesRequest)
+  }
+);}
+
+
+
+
+
+export const getReplaceAnalysisInternalSharesMutationKey = () => ['replaceAnalysisInternalShares'] as const;
+
+export const getReplaceAnalysisInternalSharesMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisInternalShares>>, TError,ReplaceAnalysisInternalSharesMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisInternalShares>>, TError,ReplaceAnalysisInternalSharesMutationVariables, TContext> => {
+
+const mutationKey = getReplaceAnalysisInternalSharesMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof replaceAnalysisInternalShares>>, ReplaceAnalysisInternalSharesMutationVariables> = (props) => {
+          const {assetType,assetId,data} = props ?? {};
+
+          return  replaceAnalysisInternalShares(assetType,assetId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ReplaceAnalysisInternalSharesMutationResult = NonNullable<Awaited<ReturnType<typeof replaceAnalysisInternalShares>>>
+    export type ReplaceAnalysisInternalSharesMutationBody = ReplaceInternalSharesRequest
+    export type ReplaceAnalysisInternalSharesMutationError = ErrorResponse
+    export type ReplaceAnalysisInternalSharesMutationVariables = {assetType: AnalysisShareAssetType;assetId: string;data: ReplaceInternalSharesRequest}
+
+    /** @summary 更新分析画布、仪表盘或报告的细粒度内部分享配置（严格不转授底层数据，再次分享严防提权） */
+export const useReplaceAnalysisInternalShares = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof replaceAnalysisInternalShares>>, TError,ReplaceAnalysisInternalSharesMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof replaceAnalysisInternalShares>>,
+        TError,
+        ReplaceAnalysisInternalSharesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getReplaceAnalysisInternalSharesMutationOptions(options), queryClient);
+    }
+    export type getAnalysisQuotasResponse200 = {
   data: AnalysisQuotasSummaryResponse
   status: 200
 }

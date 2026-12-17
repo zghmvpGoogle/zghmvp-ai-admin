@@ -16,7 +16,12 @@ from uuid import UUID
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
-from app.db.tenant.analysis import AnalysisShareAccessOutcome, AnalysisShareTargetKind
+from app.db.tenant.analysis import (
+    AnalysisShareAccessOutcome,
+    AnalysisShareAssetType,
+    AnalysisShareGranteeType,
+    AnalysisShareTargetKind,
+)
 from app.engine.analytics.registry import Strict
 
 ShareLinkStatus = Literal["active", "expired", "revoked", "exhausted"]
@@ -355,15 +360,97 @@ class PublicAnalysisShareResponse(Strict):
     dashboard_widgets: list[PublicShareDashboardWidget] = Field(default_factory=list)
 
 
+class InternalShareEntryInput(Strict):
+    """单条分析资产内部分享配置入参（仅控制资产本身能力，绝不转授底层数据访问权）。"""
+
+    grantee_type: AnalysisShareGranteeType
+    grantee_id: UUID
+    include_descendants: bool = False
+    can_view: bool = True
+    can_interact: bool = False
+    can_run: bool = False
+    can_edit: bool = False
+    can_export: bool = False
+    can_reshare: bool = False
+
+    @model_validator(mode="after")
+    def _validate_entry(self) -> Self:
+        if not self.can_view:
+            raise ValueError("内部分享条目必须开启查看（can_view）权限")
+        if self.grantee_type is not AnalysisShareGranteeType.DEPARTMENT:
+            self.include_descendants = False
+        return self
+
+
+class InternalShareEntryItem(Strict):
+    """单条已生效分析资产内部分享记录展示。"""
+
+    id: UUID
+    grantee_type: AnalysisShareGranteeType
+    grantee_id: UUID
+    display_name: str
+    include_descendants: bool = False
+    can_view: bool = True
+    can_interact: bool = False
+    can_run: bool = False
+    can_edit: bool = False
+    can_export: bool = False
+    can_reshare: bool = False
+    granted_by_employee_id: UUID
+    granted_by_display_name: str
+    granted_at: datetime
+    updated_at: datetime
+    can_modify: bool = True
+
+
+class InternalShareCapabilitiesView(Strict):
+    """当前操作者对该分析资产的有效能力上限（用于前端禁用超出自身上限的再分享开关）。"""
+
+    can_view: bool
+    can_interact: bool
+    can_run: bool
+    can_edit: bool
+    can_export: bool
+    can_reshare: bool
+    is_owner: bool
+    via_manage_permission: bool
+    can_manage_all_entries: bool
+
+
+class InternalShareListResponse(Strict):
+    """分析资产内部分享清单响应。"""
+
+    asset_type: AnalysisShareAssetType
+    asset_id: UUID
+    asset_name: str
+    asset_version: int = Field(ge=1)
+    my_capabilities: InternalShareCapabilitiesView
+    items: list[InternalShareEntryItem] = Field(default_factory=list)
+
+
+class ReplaceInternalSharesRequest(Strict):
+    """整体替换分析资产内部分享集合请求（带乐观锁版本号；非所有者再分享者受严格反提权约束）。"""
+
+    expected_version: int = Field(ge=1, strict=True)
+    items: list[InternalShareEntryInput] = Field(default_factory=list, max_length=200)
+
+
 __all__ = [
     "AnalysisShareAccessOutcome",
+    "AnalysisShareAssetType",
+    "AnalysisShareGranteeType",
     "AnalysisShareTargetKind",
     "CreateShareLinkRequest",
     "CreateShareLinkResponse",
+    "InternalShareCapabilitiesView",
+    "InternalShareEntryInput",
+    "InternalShareEntryItem",
+    "InternalShareListResponse",
     "PublicAnalysisShareResponse",
     "PublicDeliverableBlockStatus",
     "PublicShareDashboardWidget",
     "PublicShareReportBlock",
+    "ReplaceInternalSharesRequest",
     "RevokeShareLinkRequest",
     "ShareLinkAccessLogItem",
     "ShareLinkAccessLogListResponse",

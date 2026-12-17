@@ -112,8 +112,23 @@ class Pipe:
         try:
             declared = check_stream(data, rows)
             frame = pl.read_ipc_stream(data, n_rows=rows + 1)
-        except (InvalidStream, pl.exceptions.PanicException, pl.exceptions.PolarsError) as exc:
+        except KeyboardInterrupt, SystemExit, Cancelled:
+            raise
+        except (
+            InvalidStream,
+            struct.error,
+            MemoryError,
+            ValueError,
+            OverflowError,
+            pl.exceptions.PanicException,
+            pl.exceptions.PolarsError,
+        ) as exc:
             raise LimitExceeded("分析数据帧格式或声明长度不符合要求") from exc
+        except BaseException as exc:
+            # 兜底 Rust/PyO3 FFI 在畸形 IPC 流上抛出的非 Exception 级 panic，避免绕过限制映射变成 500
+            if type(exc).__name__ == "PanicException":
+                raise LimitExceeded("分析数据帧触发底层解析异常，已中止接收") from exc
+            raise
         if (
             frame.height != declared
             or frame.width > 68

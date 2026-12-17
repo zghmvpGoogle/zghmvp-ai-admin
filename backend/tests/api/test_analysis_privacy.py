@@ -244,8 +244,27 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                     },
                 )
                 assert created.status_code == 200, created.text
-                path = API + "/canvases/" + created.json()["id"]
-                shared = client.put(path + "/grants", headers=owner, json={"version": 1, "grants": grants})
+                canvas_id = created.json()["id"]
+                path = API + "/canvases/" + canvas_id
+                share_items = [
+                    {
+                        "grantee_type": g["grantee_type"],
+                        "grantee_id": g["grantee_id"],
+                        "include_descendants": bool(g.get("include_descendants", False)),
+                        "can_view": True,
+                        "can_interact": True,
+                        "can_run": True,
+                        "can_edit": g.get("access_level") == "edit",
+                        "can_export": True,
+                        "can_reshare": False,
+                    }
+                    for g in grants
+                ]
+                shared = client.put(
+                    f"{API}/internal-shares/canvas/{canvas_id}",
+                    headers=owner,
+                    json={"expected_version": 1, "items": share_items},
+                )
                 assert shared.status_code == 200, shared.text
 
                 formal = client.get(path, headers=owner).json()["definition"]
@@ -512,7 +531,11 @@ def test_same_name_departments(platform_admin_url: str, source: str) -> None:
                         counts.append(node["small_groups"])
                     assert counts == [2, 2]
                     assert (
-                        client.put(path + "/grants", headers=owner, json={"version": 2, "grants": grants}).status_code
+                        client.put(
+                            f"{API}/internal-shares/canvas/{canvas_id}",
+                            headers=owner,
+                            json={"expected_version": 2, "items": share_items},
+                        ).status_code
                         == 200
                     )
                     assert client.get(API + "/draft", headers=owner, params=params).json()["conflict"]

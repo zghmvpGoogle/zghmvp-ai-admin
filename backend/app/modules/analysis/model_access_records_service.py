@@ -171,7 +171,7 @@ async def _require_readable_canvas_and_sources(
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "目标画布不存在或无权访问")
     access = await canvas_access(ctx, db, canvas)
-    if not access.can_read:
+    if not access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "目标画布不存在或无权访问")
     sources_ok = await _canvas_sources_readable(
         db,
@@ -378,7 +378,7 @@ async def list_model_access_records(
                     canvas_checked[cid] = None
                     continue
                 acc = access_map.get(cid)
-                if acc is None or not acc.can_read:
+                if acc is None or not acc.can_view:
                     canvas_checked[cid] = None
                     continue
                 if await _canvas_sources_readable(
@@ -437,7 +437,7 @@ async def list_model_access_records(
             for cid in missing_cids:
                 cobj = extra_by_id.get(cid)
                 acc = extra_access.get(cid) if cobj is not None else None
-                if cobj is None or acc is None or not acc.can_read:
+                if cobj is None or acc is None or not acc.can_view:
                     canvas_checked[cid] = None
                 elif await _canvas_sources_readable(
                     db,

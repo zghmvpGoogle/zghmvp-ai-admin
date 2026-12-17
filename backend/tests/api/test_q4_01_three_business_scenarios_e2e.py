@@ -2110,11 +2110,22 @@ def test_scenario_3_synthetic_channel_sales_e2e(
                 assert r_rec_aud_denied.status_code == 404, r_rec_aud_denied.text
 
                 r_share_aud = client.put(
-                    f"{ANALYSIS}/canvases/{c_sales_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{c_sales_id}",
                     headers=zhao_hdr,
                     json={
-                        "version": 2,
-                        "grants": [{"grantee_type": "employee", "grantee_id": str(chen_id), "access_level": "read"}],
+                        "expected_version": 2,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(chen_id),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
+                        ],
                     },
                 )
                 assert r_share_aud.status_code == 200, r_share_aud.text

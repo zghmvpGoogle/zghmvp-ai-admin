@@ -32,7 +32,6 @@ import {
   getListAnalysisCanvasesQueryKey,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisProjectsQueryKey,
-  grantAnalysisCanvas,
   saveAnalysisCanvas,
   useGetAnalysisDraft,
   useListAnalysisCanvases,
@@ -47,9 +46,9 @@ import { ApiError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
+import { InternalShareModal } from '@/features/analysis-deliverables/InternalShareModal'
 import { CanvasThumbnail } from './CanvasThumbnail'
 import { Dialog } from './Dialogs'
-import { ShareDialog } from './Library'
 import { savedPythonPending } from './model'
 
 const AnalysisQuotasCard = lazy(() => import('@/features/analysis/AnalysisQuotasCard'))
@@ -915,7 +914,9 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
           {filtered.map((meta) => {
             const { item, nodeCount, datasetNames, hasPerson, hasPython, pythonPending } = meta
             const canDuplicate = manage && (!hasPython || author)
-            const canRun = execute && !pythonPending
+            const canRun = execute && item.can_run !== false && !pythonPending
+            const canShareItem = item.can_reshare ?? (manage && item.is_owner)
+            const shareCount = item.share_count ?? 0
             const paramCount = item.parameters?.length ?? 0
             return (
               <Card
@@ -952,11 +953,11 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                       <p className="mt-1 truncate text-xs text-muted tabular-nums">
                         {formatNumber(nodeCount)} 节点 · 版本 {formatNumber(item.version)}
                         {paramCount > 0 ? ` · ${formatNumber(paramCount)} 个参数` : ''}
-                        {item.grants.length > 0 ? ` · ${formatNumber(item.grants.length)} 项授权` : ''}
+                        {shareCount > 0 ? ` · ${formatNumber(shareCount)} 项分享` : ''}
                       </p>
                     </div>
 
-                    {(item.is_owner || canDuplicate) && (
+                    {(canShareItem || item.is_owner || canDuplicate) && (
                       <Dropdown>
                         <Button
                           size="sm"
@@ -976,10 +977,10 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                               else if (key === 'delete') setModal({ type: 'delete', item })
                             }}
                           >
-                            {manage && item.is_owner ? (
-                              <Dropdown.Item id="share" textValue="设置协作者">
+                            {canShareItem ? (
+                              <Dropdown.Item id="share" textValue="内部分享">
                                 <Users size={14} className="shrink-0 text-muted" aria-hidden />
-                                <Label>设置协作者</Label>
+                                <Label>内部分享</Label>
                               </Dropdown.Item>
                             ) : null}
                             {canDuplicate ? (
@@ -1180,7 +1181,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                         size="sm"
                         variant="ghost"
                         className="text-link"
-                        isDisabled={pythonPending}
+                        isDisabled={pythonPending || item.can_run === false}
                         onPress={() => {
                           openCanvas(item.id, true)
                         }}
@@ -1188,7 +1189,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                         运行
                       </Button>
                     )}
-                    {manage && item.is_owner && (
+                    {(item.can_reshare ?? (manage && item.is_owner)) && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -1196,7 +1197,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                           setModal({ type: 'share', item })
                         }}
                       >
-                        协作
+                        内部分享
                       </Button>
                     )}
                     {canDuplicate && (
@@ -1232,19 +1233,16 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
       )}
 
       {modal?.type === 'share' && (
-        <ShareDialog
-          close={closeModal}
-          busy={action.isPending}
-          error={errorMessage}
-          item={modal.item}
-          submit={(grants) => {
-            action.mutate(async () => {
-              const res = await grantAnalysisCanvas(modal.item.id, { version: modal.item.version, grants })
-              if (res.status !== 200) throw new Error('授权保存失败')
-              await queryClient.invalidateQueries({ queryKey: allCanvasesQueryKey })
-              await queryClient.invalidateQueries({ queryKey: canvasesQueryKey })
-              closeModal()
-            })
+        <InternalShareModal
+          isOpen
+          assetType="canvas"
+          assetId={modal.item.id}
+          assetName={modal.item.name}
+          onClose={closeModal}
+          onSaved={() => {
+            void queryClient.invalidateQueries({ queryKey: allCanvasesQueryKey })
+            void queryClient.invalidateQueries({ queryKey: canvasesQueryKey })
+            setFeedback(`已更新「${modal.item.name}」的内部分享配置`)
           }}
         />
       )}

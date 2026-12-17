@@ -20,6 +20,7 @@ import {
   Table2,
   Trash2,
   Type,
+  Users,
 } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
@@ -100,6 +101,7 @@ import { sessionManager } from '@/lib/session-manager'
 
 const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
 const ExternalShareModal = lazy(() => import('@/features/analysis-deliverables/ExternalShareModal'))
+const InternalShareModal = lazy(() => import('@/features/analysis-deliverables/InternalShareModal'))
 
 export interface ReportsPageProps {
   onOpenCanvas?: (canvasId: string) => void
@@ -130,6 +132,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; target: ReportItem | null } | null>(null)
   const [publishModalOpen, setPublishModalOpen] = useState(false)
   const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false)
+  const [internalShareModalOpen, setInternalShareModalOpen] = useState(false)
   const [shareModalOpen, setShareModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ReportItem | null>(null)
   const [exportingFormat, setExportingFormat] = useState<ReportExportFormat | null>(null)
@@ -770,6 +773,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                       size="sm"
                       variant="primary"
                       isPending={renderDynamicMutation.isPending}
+                      isDisabled={activeReport.can_run === false}
                       onPress={handleRenderDynamic}
                     >
                       <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -780,7 +784,12 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                       type="button"
                       size="sm"
                       variant="primary"
-                      isDisabled={!activeReport.can_edit || hasUnsavedDraft}
+                      isDisabled={
+                        !activeReport.can_edit ||
+                        activeReport.can_run === false ||
+                        activeReport.can_export === false ||
+                        hasUnsavedDraft
+                      }
                       onPress={handleOpenPublishModal}
                     >
                       <ShieldCheck className="size-3.5" aria-hidden="true" />
@@ -801,11 +810,30 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                     <span>成果审核</span>
                   </Button>
 
+                  {activeReport.can_reshare ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="open-report-internal-share-btn"
+                      onPress={() => {
+                        setInternalShareModalOpen(true)
+                      }}
+                    >
+                      <Users className="size-3.5" aria-hidden="true" />
+                      <span>内部分享</span>
+                    </Button>
+                  ) : null}
+
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    isDisabled={effectiveSnapshotVersion === null}
+                    isDisabled={
+                      effectiveSnapshotVersion === null ||
+                      activeReport.can_reshare === false ||
+                      activeReport.can_export === false
+                    }
                     data-testid="open-report-share-btn"
                     onPress={() => {
                       setShareModalOpen(true)
@@ -901,6 +929,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                         <TextField
                           key={param.name}
                           isRequired={!param.allBlocksHaveDefault}
+                          isDisabled={activeReport.can_interact === false}
                           value={currentParamInputs[param.name] ?? ''}
                           onChange={(val) => {
                             handleUpdateRuntimeParamInput(param.name, val)
@@ -1513,6 +1542,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                               isPending={exportingFormat === item.format}
                               isDisabled={
                                 effectiveSnapshotVersion === null ||
+                                activeReport.can_export === false ||
                                 snapshotDetailQuery.isError ||
                                 (exportingFormat !== null && exportingFormat !== item.format)
                               }
@@ -1674,6 +1704,25 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
             canSubmit={activeReport.can_edit}
             onClose={() => {
               setReviewDrawerOpen(false)
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {/* 报告细粒度内部分享弹窗（按需懒加载） */}
+      {internalShareModalOpen && activeReport ? (
+        <Suspense fallback={null}>
+          <InternalShareModal
+            isOpen
+            assetType="report"
+            assetId={activeReport.id}
+            assetName={activeReport.title}
+            onClose={() => {
+              setInternalShareModalOpen(false)
+            }}
+            onSaved={() => {
+              setFeedback({ tone: 'success', message: `已更新报告「${activeReport.title}」的内部分享配置` })
+              void invalidateReports(activeReport.id)
             }}
           />
         </Suspense>

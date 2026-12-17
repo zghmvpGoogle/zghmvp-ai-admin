@@ -33287,9 +33287,13 @@
                   "version": 1,
                   "updated_at": "2026-12-12T00:00:00Z",
                   "confirmations": {},
-                  "grants": [],
+                  "share_count": 0,
                   "can_edit": true,
-                  "is_owner": true
+                  "is_owner": true,
+                  "can_interact": true,
+                  "can_run": true,
+                  "can_export": true,
+                  "can_reshare": true
                 }
               }
             }
@@ -33741,70 +33745,6 @@
         },
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:read"
-      }
-    },
-    "/api/v1/tenant/analysis/canvases/{canvas_id}/grants": {
-      "put": {
-        "tags": [
-          "analysis"
-        ],
-        "summary": "设置画布协作者",
-        "operationId": "grantAnalysisCanvas",
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "canvas_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid",
-              "title": "Canvas Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CanvasGrantSave"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CanvasChange"
-                },
-                "example": {
-                  "version": 1,
-                  "id": "00000000-0000-0000-0000-000000000001"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "错误：按 code 分支处理，message 可直接展示",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "x-route-category": "tenant",
-        "x-permission": "analysis:canvas:manage"
       }
     },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/python-nodes/{node_id}/confirm": {
@@ -36659,6 +36599,10 @@
                       "version": 1,
                       "owner_employee_id": "00000000-0000-0000-0000-000000000003",
                       "can_edit": true,
+                      "can_interact": true,
+                      "can_run": true,
+                      "can_export": true,
+                      "can_reshare": false,
                       "created_at": "2026-12-28T09:00:00Z",
                       "updated_at": "2026-12-28T09:00:00Z"
                     }
@@ -36781,6 +36725,10 @@
                   "version": 1,
                   "owner_employee_id": "00000000-0000-0000-0000-000000000003",
                   "can_edit": true,
+                  "can_interact": true,
+                  "can_run": true,
+                  "can_export": true,
+                  "can_reshare": false,
                   "created_at": "2026-12-28T09:00:00Z",
                   "updated_at": "2026-12-28T09:00:00Z"
                 }
@@ -37077,6 +37025,10 @@
                       "version": 1,
                       "owner_employee_id": "00000000-0000-0000-0000-000000000003",
                       "can_edit": true,
+                      "can_interact": true,
+                      "can_run": true,
+                      "can_export": true,
+                      "can_reshare": false,
                       "created_at": "2026-12-28T09:00:00Z",
                       "updated_at": "2026-12-28T09:00:00Z"
                     }
@@ -37210,6 +37162,10 @@
                   "version": 1,
                   "owner_employee_id": "00000000-0000-0000-0000-000000000003",
                   "can_edit": true,
+                  "can_interact": true,
+                  "can_run": true,
+                  "can_export": true,
+                  "can_reshare": false,
                   "created_at": "2026-12-28T09:00:00Z",
                   "updated_at": "2026-12-28T09:00:00Z"
                 }
@@ -41745,6 +41701,166 @@
                       "accessed_at": "2026-12-16T10:00:00Z"
                     }
                   ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/internal-shares/{asset_type}/{asset_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看分析画布、仪表盘或报告的细粒度内部分享列表（覆盖用户/部门/角色/项目及六项操作开关）",
+        "operationId": "listAnalysisInternalShares",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AnalysisShareAssetType"
+            }
+          },
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Asset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalShareListResponse"
+                },
+                "example": {
+                  "asset_type": "dashboard",
+                  "asset_id": "00000000-0000-4000-8000-000000000401",
+                  "asset_name": "华东渠道经营全景仪表盘",
+                  "asset_version": 2,
+                  "my_capabilities": {
+                    "can_view": true,
+                    "can_interact": true,
+                    "can_run": true,
+                    "can_edit": true,
+                    "can_export": true,
+                    "can_reshare": true,
+                    "is_owner": true,
+                    "via_manage_permission": false,
+                    "can_manage_all_entries": true
+                  },
+                  "items": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "更新分析画布、仪表盘或报告的细粒度内部分享配置（严格不转授底层数据，再次分享严防提权）",
+        "operationId": "replaceAnalysisInternalShares",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/AnalysisShareAssetType"
+            }
+          },
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Asset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceInternalSharesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InternalShareListResponse"
+                },
+                "example": {
+                  "asset_type": "dashboard",
+                  "asset_id": "00000000-0000-4000-8000-000000000401",
+                  "asset_name": "华东渠道经营全景仪表盘",
+                  "asset_version": 3,
+                  "my_capabilities": {
+                    "can_view": true,
+                    "can_interact": true,
+                    "can_run": true,
+                    "can_edit": true,
+                    "can_export": true,
+                    "can_reshare": true,
+                    "is_owner": true,
+                    "via_manage_permission": false,
+                    "can_manage_all_entries": true
+                  },
+                  "items": []
                 }
               }
             }
@@ -49821,6 +49937,27 @@
         "title": "AnalysisShareAccessOutcome",
         "description": "第四阶段外链访问台账结果枚举（Q47）。"
       },
+      "AnalysisShareAssetType": {
+        "type": "string",
+        "enum": [
+          "canvas",
+          "dashboard",
+          "report"
+        ],
+        "title": "AnalysisShareAssetType",
+        "description": "分析资产内部分享目标类型（画布、多画布仪表盘、协作分析报告）。"
+      },
+      "AnalysisShareGranteeType": {
+        "type": "string",
+        "enum": [
+          "employee",
+          "department",
+          "role",
+          "project"
+        ],
+        "title": "AnalysisShareGranteeType",
+        "description": "分析资产内部分享主体类型（用户、部门、角色、项目）。"
+      },
       "AnalysisShareTargetKind": {
         "type": "string",
         "enum": [
@@ -53357,30 +53494,6 @@
         "title": "CanvasEdgeDiffEntry",
         "description": "画布连线级结构差异条目。"
       },
-      "CanvasGrantSave": {
-        "properties": {
-          "version": {
-            "type": "integer",
-            "minimum": 1.0,
-            "title": "Version"
-          },
-          "grants": {
-            "items": {
-              "$ref": "#/components/schemas/DatasetGrant"
-            },
-            "type": "array",
-            "maxItems": 200,
-            "title": "Grants"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "version",
-          "grants"
-        ],
-        "title": "CanvasGrantSave"
-      },
       "CanvasItem": {
         "properties": {
           "name": {
@@ -53445,12 +53558,10 @@
             "type": "object",
             "title": "Confirmations"
           },
-          "grants": {
-            "items": {
-              "$ref": "#/components/schemas/DatasetGrant"
-            },
-            "type": "array",
-            "title": "Grants"
+          "share_count": {
+            "type": "integer",
+            "title": "Share Count",
+            "default": 0
           },
           "can_edit": {
             "type": "boolean",
@@ -53459,6 +53570,26 @@
           "is_owner": {
             "type": "boolean",
             "title": "Is Owner"
+          },
+          "can_interact": {
+            "type": "boolean",
+            "title": "Can Interact",
+            "default": true
+          },
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run",
+            "default": true
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export",
+            "default": true
+          },
+          "can_reshare": {
+            "type": "boolean",
+            "title": "Can Reshare",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -53471,7 +53602,6 @@
           "version",
           "updated_at",
           "confirmations",
-          "grants",
           "can_edit",
           "is_owner"
         ],
@@ -57837,6 +57967,26 @@
           "can_edit": {
             "type": "boolean",
             "title": "Can Edit"
+          },
+          "can_interact": {
+            "type": "boolean",
+            "title": "Can Interact",
+            "default": true
+          },
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run",
+            "default": true
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export",
+            "default": true
+          },
+          "can_reshare": {
+            "type": "boolean",
+            "title": "Can Reshare",
+            "default": false
           },
           "created_at": {
             "type": "string",
@@ -65283,6 +65433,252 @@
             "new": "#/components/schemas/NewInitialAdminInput"
           }
         }
+      },
+      "InternalShareCapabilitiesView": {
+        "properties": {
+          "can_view": {
+            "type": "boolean",
+            "title": "Can View"
+          },
+          "can_interact": {
+            "type": "boolean",
+            "title": "Can Interact"
+          },
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export"
+          },
+          "can_reshare": {
+            "type": "boolean",
+            "title": "Can Reshare"
+          },
+          "is_owner": {
+            "type": "boolean",
+            "title": "Is Owner"
+          },
+          "via_manage_permission": {
+            "type": "boolean",
+            "title": "Via Manage Permission"
+          },
+          "can_manage_all_entries": {
+            "type": "boolean",
+            "title": "Can Manage All Entries"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "can_view",
+          "can_interact",
+          "can_run",
+          "can_edit",
+          "can_export",
+          "can_reshare",
+          "is_owner",
+          "via_manage_permission",
+          "can_manage_all_entries"
+        ],
+        "title": "InternalShareCapabilitiesView",
+        "description": "当前操作者对该分析资产的有效能力上限（用于前端禁用超出自身上限的再分享开关）。"
+      },
+      "InternalShareEntryInput": {
+        "properties": {
+          "grantee_type": {
+            "$ref": "#/components/schemas/AnalysisShareGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          },
+          "can_view": {
+            "type": "boolean",
+            "title": "Can View",
+            "default": true
+          },
+          "can_interact": {
+            "type": "boolean",
+            "title": "Can Interact",
+            "default": false
+          },
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run",
+            "default": false
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "default": false
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export",
+            "default": false
+          },
+          "can_reshare": {
+            "type": "boolean",
+            "title": "Can Reshare",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "grantee_type",
+          "grantee_id"
+        ],
+        "title": "InternalShareEntryInput",
+        "description": "单条分析资产内部分享配置入参（仅控制资产本身能力，绝不转授底层数据访问权）。"
+      },
+      "InternalShareEntryItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "grantee_type": {
+            "$ref": "#/components/schemas/AnalysisShareGranteeType"
+          },
+          "grantee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Grantee Id"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "include_descendants": {
+            "type": "boolean",
+            "title": "Include Descendants",
+            "default": false
+          },
+          "can_view": {
+            "type": "boolean",
+            "title": "Can View",
+            "default": true
+          },
+          "can_interact": {
+            "type": "boolean",
+            "title": "Can Interact",
+            "default": false
+          },
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run",
+            "default": false
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "default": false
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export",
+            "default": false
+          },
+          "can_reshare": {
+            "type": "boolean",
+            "title": "Can Reshare",
+            "default": false
+          },
+          "granted_by_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Granted By Employee Id"
+          },
+          "granted_by_display_name": {
+            "type": "string",
+            "title": "Granted By Display Name"
+          },
+          "granted_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Granted At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          },
+          "can_modify": {
+            "type": "boolean",
+            "title": "Can Modify",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "grantee_type",
+          "grantee_id",
+          "display_name",
+          "granted_by_employee_id",
+          "granted_by_display_name",
+          "granted_at",
+          "updated_at"
+        ],
+        "title": "InternalShareEntryItem",
+        "description": "单条已生效分析资产内部分享记录展示。"
+      },
+      "InternalShareListResponse": {
+        "properties": {
+          "asset_type": {
+            "$ref": "#/components/schemas/AnalysisShareAssetType"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "asset_name": {
+            "type": "string",
+            "title": "Asset Name"
+          },
+          "asset_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Asset Version"
+          },
+          "my_capabilities": {
+            "$ref": "#/components/schemas/InternalShareCapabilitiesView"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InternalShareEntryItem"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_type",
+          "asset_id",
+          "asset_name",
+          "asset_version",
+          "my_capabilities"
+        ],
+        "title": "InternalShareListResponse",
+        "description": "分析资产内部分享清单响应。"
       },
       "Issue": {
         "properties": {
@@ -73341,6 +73737,30 @@
         ],
         "title": "ReorderDictionaryItemsRequest"
       },
+      "ReplaceInternalSharesRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InternalShareEntryInput"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "ReplaceInternalSharesRequest",
+        "description": "整体替换分析资产内部分享集合请求（带乐观锁版本号；非所有者再分享者受严格反提权约束）。"
+      },
       "ReportBlock": {
         "properties": {
           "block_id": {
@@ -73650,6 +74070,26 @@
           "can_edit": {
             "type": "boolean",
             "title": "Can Edit"
+          },
+          "can_interact": {
+            "type": "boolean",
+            "title": "Can Interact",
+            "default": true
+          },
+          "can_run": {
+            "type": "boolean",
+            "title": "Can Run",
+            "default": true
+          },
+          "can_export": {
+            "type": "boolean",
+            "title": "Can Export",
+            "default": true
+          },
+          "can_reshare": {
+            "type": "boolean",
+            "title": "Can Reshare",
+            "default": false
           },
           "created_at": {
             "type": "string",

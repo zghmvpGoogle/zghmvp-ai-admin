@@ -32,6 +32,7 @@ import {
   ShieldCheck,
   Trash2,
   Undo2,
+  Users,
   Workflow,
 } from 'lucide-react'
 import { useId, useMemo, useState } from 'react'
@@ -88,6 +89,7 @@ interface CanvasHeaderProps {
   onOpenVersionHistory?: () => void
   onOpenConflictMerge?: () => void
   onOpenDeliverableReview?: () => void
+  onOpenInternalShare?: () => void
   onOpenSubflows?: () => void
   useCache?: boolean
   onUseCacheChange?: (next: boolean) => void
@@ -343,6 +345,7 @@ export function CanvasHeader({
   onOpenVersionHistory,
   onOpenConflictMerge,
   onOpenDeliverableReview,
+  onOpenInternalShare,
   onOpenSubflows,
   useCache = true,
   onUseCacheChange,
@@ -620,6 +623,23 @@ export function CanvasHeader({
             >
               <ClipboardCheck size={14} aria-hidden />
               <span className="hidden xl:inline">成果审核</span>
+            </Button>
+          </HeaderTooltipButton>
+        )}
+
+        {saved && onOpenInternalShare && !catalogFailed && !corruptedMessage && (
+          <HeaderTooltipButton tooltip="按员工、部门、角色或项目细粒度配置该画布的内部分享边界">
+            <Button
+              size="sm"
+              variant="ghost"
+              className="h-7 gap-1 px-2 text-xs"
+              isDisabled={busy}
+              aria-label="内部分享"
+              data-testid="open-canvas-internal-share-btn"
+              onPress={onOpenInternalShare}
+            >
+              <Users size={14} aria-hidden />
+              <span className="hidden xl:inline">内部分享</span>
             </Button>
           </HeaderTooltipButton>
         )}

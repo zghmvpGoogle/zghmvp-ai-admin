@@ -430,7 +430,7 @@ async def _compute_autonomous_evidence_freshness(
             all_sources_runnable = False
             auth_datasets.append({"dataset_id": str(ds_id), "runnable": False, "denied_reason": "dataset_missing"})
             continue
-        eval_src, denied_reason = await scope_verify._evaluate_source_for_export(
+        eval_src, denied_reason = await scope_verify.evaluate_source_for_export(
             ctx,
             db,
             ds_row,
@@ -645,15 +645,21 @@ async def _load_autonomous_canvas_context(
 
     access = await canvas_access(ctx, db, row)
     if (
-        not access.can_read
+        not access.can_view
         or await authorized_dependencies(ctx, db, row.dataset_ids, project_id=row.project_id) is None
     ):
         raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
+    if not access.can_interact or (not access.can_run and not access.via_project_role):
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放对该画布执行自主分析探索",
+            detail={"reason": "canvas_run_denied" if not access.can_run else "canvas_interact_denied"},
+        )
 
     project_archived = False
     if row.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-        if not proj.can_read:
+        if not proj.can_read and not access.via_internal_share:
             raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
         project_archived = proj.archived
 

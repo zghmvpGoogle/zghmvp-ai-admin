@@ -278,7 +278,25 @@ async function acceptCodeRecipe(
   expect(capture).toContain('analysis_draft_sql')
   expect(capture).not.toMatch(/代码验收部门|协作代码配方|metric_0|SELECT name|department_name/)
   const url = `${api}/analysis/canvases/${recipe}`
-  expect((await page.request.put(`${url}/grants`, { headers, data: { version: 3, grants } })).ok()).toBe(true)
+  const shareItems = grants.map((g) => ({
+    grantee_type: g.grantee_type,
+    grantee_id: g.grantee_id,
+    include_descendants: false,
+    can_view: true,
+    can_interact: true,
+    can_run: true,
+    can_edit: g.access_level === 'edit',
+    can_export: true,
+    can_reshare: false,
+  }))
+  expect(
+    (
+      await page.request.put(`${api}/analysis/internal-shares/canvas/${recipe}`, {
+        headers,
+        data: { expected_version: 3, items: shareItems },
+      })
+    ).ok(),
+  ).toBe(true)
   const ctx = await openFreshContext(browser, env.baseURL)
   try {
     const peer = await ctx.newPage()
@@ -338,7 +356,7 @@ async function enterTenantByCode(page: Page, tenantCode: string): Promise<void> 
 
 async function checkAnalysisPromptOptions(page: Page, workspace: 'platform' | 'tenant'): Promise<void> {
   const trigger = page.getByTestId(`${workspace}-route-prompt-analysis_chat`)
-  await expect(trigger).toContainText('v5')
+  await expect(trigger).toContainText('v6')
   await trigger.click()
   for (const version of ['v1', 'v2']) {
     await expect(page.getByRole('option', { name: `${version} · 不支持代码起草与自主规划` })).toBeDisabled()
@@ -346,9 +364,10 @@ async function checkAnalysisPromptOptions(page: Page, workspace: 'platform' | 't
   await expect(page.getByRole('option', { name: 'v3 · 不支持自主规划' })).toBeDisabled()
   await expect(page.getByRole('option', { name: 'v4 · 不支持自然语言条件提案' })).toBeDisabled()
   await expect(page.getByRole('option', { name: /^v5/ })).toBeEnabled()
+  await expect(page.getByRole('option', { name: /^v6/ })).toBeEnabled()
   await page.screenshot({ path: resolve(SCREENSHOTS_DIR, `${workspace}-analysis-prompt.png`) })
   await page.keyboard.press('Escape')
-  await expect(trigger).toContainText('v5')
+  await expect(trigger).toContainText('v6')
 }
 
 async function openAiSidebarIfClosed(page: Page): Promise<void> {

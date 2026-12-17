@@ -9,6 +9,7 @@ from uuid import UUID
 import polars as pl
 
 from app.engine.analytics.combine import CombinationError, check_lookup_key, combine
+from app.engine.analytics.isolation import Job
 from app.engine.analytics.ml_ops import (
     AnomalyDetectNode,
     AssociationRulesNode,
@@ -49,6 +50,7 @@ from app.engine.analytics.plan import (
 )
 from app.engine.analytics.processing import ProcessingError, ProcessingNode
 from app.engine.analytics.python_sandbox import PersonReductionError
+from app.engine.analytics.python_sandbox import compute as compute_python
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import DEPARTMENT_KEY, DEPARTMENT_MATCH, ROW_DEPARTMENT, Limits, ScopeKind, View
 from app.engine.analytics.stats import PERSON_AGGREGATE_FORBIDDEN_METRICS
@@ -600,6 +602,7 @@ class PlanGraph:
         *,
         other_sources: dict[UUID, bool] | None = None,
         org_lookups: dict[str, pl.DataFrame] | None = None,
+        job: Job | None = None,
     ) -> None:
         self.issues = self._structural.copy()
         self.states.clear()
@@ -724,6 +727,15 @@ class PlanGraph:
                         schema_only=True,
                         port=port.name,
                         declarations=declarations,
+                        python_step=(
+                            (
+                                lambda code, groups, measures, frame, person, lim, _j=job: compute_python(
+                                    code, groups, measures, frame, person, lim, job=_j
+                                )
+                            )
+                            if job is not None
+                            else None
+                        ),
                     )
                     self.states[node.id, port.name] = upstream.advance(shape)
                 except ProcessingError as exc:

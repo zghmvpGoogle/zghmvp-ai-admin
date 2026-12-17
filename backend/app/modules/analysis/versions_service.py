@@ -474,9 +474,9 @@ async def _load_readable_canvas(
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, canvas)
-    if not access.can_read:
+    if not access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
-    if canvas.project_id is not None:
+    if canvas.project_id is not None and not access.via_internal_share:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
@@ -949,16 +949,16 @@ async def rollback_canvas_version(
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
 
     access = await canvas_access(ctx, db, canvas)
-    if not access.can_read:
+    if not access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     if canvas.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
-        if not proj.can_read:
+        if not proj.can_read and not access.via_internal_share:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         if proj.archived:
             raise AppError(ErrorCode.PERMISSION_DENIED, "已归档项目不可回滚画布版本")
         if not access.can_edit:
-            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权回滚该画布")
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或分享权限无权回滚该画布")
     elif not access.can_edit:
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权回滚该画布")
 

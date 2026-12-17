@@ -191,7 +191,7 @@ def _serialized_grants_cover_one(
     return False
 
 
-def _is_row_scope_at_least(
+def is_row_scope_at_least(
     current: Mapping[str, Any],
     baseline: Mapping[str, Any],
 ) -> bool:
@@ -301,7 +301,7 @@ async def _effective_department_ids_for_dataset(
     return visible
 
 
-def _parse_positive_int(raw: object) -> int | None:
+def parse_positive_int(raw: object) -> int | None:
     """严格解析正整数版本号（拒绝 bool、字符串或非正整数，供历史快照版本固定校验使用）。"""
     if type(raw) is int and raw >= 1:
         return raw
@@ -468,7 +468,7 @@ async def _verify_upstream_lineage_access(
                 detail={"dataset_id": str(up_ds_id), "reason": "upstream_derived_kind_mismatch"},
             )
         if up_derived_binding is not None:
-            up_snap_ver = _parse_positive_int(snap.get("input_version"))
+            up_snap_ver = parse_positive_int(snap.get("input_version"))
             if up_snap_ver is None:
                 raise AppError(
                     ErrorCode.PERMISSION_DENIED,
@@ -523,7 +523,7 @@ async def _verify_upstream_lineage_access(
                         "上游派生数据集字段策略已收窄，拒绝读取派生数据集",
                         detail={"dataset_id": str(up_ds_id), "reason": "upstream_field_policy_narrowed"},
                     )
-            if not _is_row_scope_at_least(cur_scope_detail, snap_scope_detail):
+            if not is_row_scope_at_least(cur_scope_detail, snap_scope_detail):
                 raise AppError(
                     ErrorCode.PERMISSION_DENIED,
                     "上游派生数据集行级范围已收窄，拒绝读取派生数据集",
@@ -546,7 +546,7 @@ async def _verify_upstream_lineage_access(
                         detail={"dataset_id": str(up_ds_id), "reason": f"{op}_operation_revoked"},
                     )
                 op_scope = _serialize_row_scope_detail(op_access, None)
-                if not _is_row_scope_at_least(op_scope, snap_scope_detail):
+                if not is_row_scope_at_least(op_scope, snap_scope_detail):
                     raise AppError(
                         ErrorCode.PERMISSION_DENIED,
                         "上游派生数据集所需组合或代码范围已收窄，拒绝读取派生数据集",
@@ -562,7 +562,7 @@ async def _verify_upstream_lineage_access(
                 require_export_operation=require_export_operation,
             )
         else:
-            evaluated, denied_reason = await _evaluate_source_for_export(
+            evaluated, denied_reason = await evaluate_source_for_export(
                 ctx,
                 db,
                 up_ds,
@@ -586,14 +586,14 @@ async def _verify_upstream_lineage_access(
                         "上游血缘数据集字段策略已收窄，拒绝读取派生数据集",
                         detail={"dataset_id": str(up_ds_id), "reason": "upstream_field_policy_narrowed"},
                     )
-            if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
+            if not is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
                 raise AppError(
                     ErrorCode.PERMISSION_DENIED,
                     "上游血缘数据集行级范围已收窄，拒绝读取派生数据集",
                     detail={"dataset_id": str(up_ds_id), "reason": "upstream_row_scope_narrowed"},
                 )
             if extra_ops:
-                op_ok, op_reason = await _verify_extra_operations_cover_scope(
+                op_ok, op_reason = await verify_extra_operations_cover_scope(
                     ctx,
                     db,
                     up_ds,
@@ -619,7 +619,7 @@ async def _verify_upstream_lineage_access(
 
     org_scope = lineage.get("org_match_scope")
     if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
-        covers_org, _ = await _org_match_scope_status(ctx, db, lineage)
+        covers_org, _ = await org_match_scope_status(ctx, db, lineage)
         if not covers_org:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
@@ -629,7 +629,7 @@ async def _verify_upstream_lineage_access(
 
 
 @dataclass(frozen=True, slots=True)
-class _EvaluatedSource:
+class EvaluatedSource:
     dataset_id: UUID
     dataset_name: str
     dataset_version: int
@@ -641,7 +641,7 @@ class _EvaluatedSource:
     active_batch_sha256s: tuple[str, ...]
 
 
-async def _evaluate_source_for_export(
+async def evaluate_source_for_export(
     ctx: TenantContext,
     db: AsyncSession,
     dataset: AnalysisDataset,
@@ -650,7 +650,7 @@ async def _evaluate_source_for_export(
     require_export_operation: bool,
     derived_snapshot_version: int | None = None,
     require_pinned_derived_snapshot: bool = False,
-) -> tuple[_EvaluatedSource | None, str | None]:
+) -> tuple[EvaluatedSource | None, str | None]:
     """统一评估单个依赖来源数据集的实时权限、派生上游历史快照血缘、字段级别与行级范围快照。"""
     if not has_permission(ctx, ANALYSIS_DATASET_READ):
         return None, "missing_dataset_read_permission"
@@ -660,7 +660,7 @@ async def _evaluate_source_for_export(
     extra_snap_cols: tuple[str, ...] = ()
     if definition.derived is not None:
         if derived_snapshot_version is not None:
-            target_snap_ver = _parse_positive_int(derived_snapshot_version)
+            target_snap_ver = parse_positive_int(derived_snapshot_version)
             if target_snap_ver is None:
                 return None, "missing_derived_snapshot_version"
         elif require_pinned_derived_snapshot:
@@ -773,7 +773,7 @@ async def _evaluate_source_for_export(
         batch_shas = tuple(str(sha) for sha in rows)
 
     return (
-        _EvaluatedSource(
+        EvaluatedSource(
             dataset_id=dataset.id,
             dataset_name=dataset.name,
             dataset_version=dataset.version,
@@ -788,7 +788,7 @@ async def _evaluate_source_for_export(
     )
 
 
-async def _verify_extra_operations_cover_scope(
+async def verify_extra_operations_cover_scope(
     ctx: TenantContext,
     db: AsyncSession,
     dataset: AnalysisDataset,
@@ -820,12 +820,12 @@ async def _verify_extra_operations_cover_scope(
             return False, f"{op}_operation_revoked"
         op_eff_depts = await _effective_department_ids_for_dataset(ctx, db, definition, op_access)
         op_scope_detail = _serialize_row_scope_detail(op_access, op_eff_depts)
-        if not _is_row_scope_at_least(op_scope_detail, baseline_scope_detail):
+        if not is_row_scope_at_least(op_scope_detail, baseline_scope_detail):
             return False, f"{op}_scope_narrowed"
     return True, None
 
 
-async def _org_match_scope_status(
+async def org_match_scope_status(
     ctx: TenantContext,
     db: AsyncSession,
     ev: Mapping[str, Any],
@@ -865,21 +865,21 @@ async def _org_match_scope_status(
     return covers, strictly_wider
 
 
-async def _reverify_consumed_source_before_commit(
+async def reverify_consumed_source_before_commit(
     ctx: TenantContext,
     db: AsyncSession,
     *,
     dataset: AnalysisDataset,
-    orig_eval: _EvaluatedSource,
+    orig_eval: EvaluatedSource,
     project_id: UUID | None,
     require_export_operation: bool,
     extra_operations: Sequence[str],
 ) -> None:
-    """写前事务守卫内按本次实际消费快照版本逐层复核权限、行列范围、字段策略、附加操作与输入版本一致性（防 TOCTOU）。"""
+    """写前事务守卫内按本次实际消费快照版本逐层复核权限、行列范围、字段策略与版本/文件批次一致性（防 TOCTOU）。"""
     consumed_derived_ver: int | None = None
     require_pinned = orig_eval.definition.derived is not None or orig_eval.definition.kind == "derived"
     if orig_eval.definition.derived is not None:
-        consumed_derived_ver = _parse_positive_int(orig_eval.definition.derived.snapshot_version)
+        consumed_derived_ver = parse_positive_int(orig_eval.definition.derived.snapshot_version)
     if require_pinned and consumed_derived_ver is None:
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
@@ -887,7 +887,7 @@ async def _reverify_consumed_source_before_commit(
             detail={"dataset_id": str(dataset.id), "reason": "missing_derived_snapshot_version"},
         )
 
-    rechecked, denied_reason = await _evaluate_source_for_export(
+    rechecked, denied_reason = await evaluate_source_for_export(
         ctx,
         db,
         dataset,
@@ -919,7 +919,7 @@ async def _reverify_consumed_source_before_commit(
                 detail={"dataset_id": str(dataset.id), "reason": "field_policy_degraded"},
             )
 
-    if not _is_row_scope_at_least(rechecked.row_scope_detail, orig_eval.row_scope_detail):
+    if not is_row_scope_at_least(rechecked.row_scope_detail, orig_eval.row_scope_detail):
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
             "依赖来源数据集访问范围或字段策略已收窄，请重试",
@@ -929,7 +929,7 @@ async def _reverify_consumed_source_before_commit(
             },
         )
 
-    op_ok, op_reason = await _verify_extra_operations_cover_scope(
+    op_ok, op_reason = await verify_extra_operations_cover_scope(
         ctx,
         db,
         dataset,
@@ -955,12 +955,30 @@ async def _reverify_consumed_source_before_commit(
             "依赖来源派生数据集在提交前已更新，请刷新后重试",
             detail={"dataset_id": str(dataset.id), "reason": "derived_snapshot_version_changed"},
         )
-    if orig_eval.definition.file is not None and (
-        rechecked.definition.file is None
-        or rechecked.definition.file.input_version != orig_eval.definition.file.input_version
-    ):
-        raise AppError(
-            ErrorCode.OBJECT_VERSION_CONFLICT,
-            "依赖来源持久文件在提交前已更新，请刷新后重试",
-            detail={"dataset_id": str(dataset.id), "reason": "file_input_version_changed"},
-        )
+    if orig_eval.definition.file is not None:
+        if (
+            rechecked.definition.file is None
+            or rechecked.definition.file.input_version != orig_eval.definition.file.input_version
+        ):
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "依赖来源持久文件在提交前已更新，请刷新后重试",
+                detail={"dataset_id": str(dataset.id), "reason": "file_input_version_changed"},
+            )
+        if rechecked.active_batch_sha256s != orig_eval.active_batch_sha256s:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "依赖来源持久文件有效批次摘要在提交前已变更，请刷新后重试",
+                detail={"dataset_id": str(dataset.id), "reason": "file_batch_sha256_changed"},
+            )
+
+
+__all__ = [
+    "EvaluatedSource",
+    "evaluate_source_for_export",
+    "is_row_scope_at_least",
+    "org_match_scope_status",
+    "parse_positive_int",
+    "reverify_consumed_source_before_commit",
+    "verify_extra_operations_cover_scope",
+]

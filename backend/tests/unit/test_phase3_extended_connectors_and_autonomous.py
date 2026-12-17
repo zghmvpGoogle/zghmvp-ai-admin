@@ -589,7 +589,8 @@ def test_extended_connector_blocks_dns_rebinding_pins_ip_and_hides_port_scan_ora
     assert rebind_exc.value.detail["reason"] == "ssrf_ip_forbidden"
     assert hit_inner is False
 
-    # DNS 重绑定切往未固定公网 IP 时同样必须被 _ReadonlyHttpsGuardTransport 拒绝（ssrf_dns_rebinding_blocked）。
+    # BL-033：合法多 IP CDN 在轮换公网全局 IP 时应放行并改绑新公网 IP，不误拒合法 CDN 域名；
+    # 若轮换结果混入任一非公网地址则立即按 ssrf_ip_forbidden 拦截。
     drift_calls = 0
 
     def _drifting_public_dns(_host: str, _port: int) -> list[str]:
@@ -597,17 +598,22 @@ def test_extended_connector_blocks_dns_rebinding_pins_ip_and_hides_port_scan_ora
         drift_calls += 1
         return [f"93.184.216.{33 + drift_calls}"]
 
-    with pytest.raises(AppError) as drift_exc:
-        extract_extended_table_sync(
-            target,
-            table_name="orders",
-            transport=httpx.MockTransport(_never_reached),
-            dns_resolver=_drifting_public_dns,
-        )
-    assert drift_exc.value.code is ErrorCode.PERMISSION_DENIED
-    assert drift_exc.value.detail is not None
-    assert drift_exc.value.detail["reason"] == "ssrf_dns_rebinding_blocked"
-    assert hit_inner is False
+    cdn_hit = False
+
+    def _cdn_ok(req: httpx.Request) -> httpx.Response:
+        nonlocal cdn_hit
+        cdn_hit = True
+        return httpx.Response(200, json=[{"city": "上海", "revenue": 100}])
+
+    cdn_frame = extract_extended_table_sync(
+        target,
+        table_name="orders",
+        transport=httpx.MockTransport(_cdn_ok),
+        dns_resolver=_drifting_public_dns,
+    )
+    assert cdn_hit is True
+    assert cdn_frame.height == 1
+    assert drift_calls >= 2
 
     # 2. _PinnedPublicIpBackend 直接向固定公网 IP 建连（绝不对主机名二次解析 DNS），并拒绝非预期域名/端口。
     connected_hosts: list[tuple[str, int]] = []

@@ -844,7 +844,7 @@ async def explain_rule_impact(
         if not _proj_visible(canvas.project_id):
             continue
         c_access = await canvas_access(ctx, db, canvas)
-        if not c_access.can_read:
+        if not c_access.can_view:
             continue
         dep_ids = extract_dataset_ids_from_definition(canvas.definition) | canvas.dataset_ids
         if not await check_dependencies_authorized(ctx, db, dep_ids, project_id=canvas.project_id):

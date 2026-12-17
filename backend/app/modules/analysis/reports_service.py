@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID, uuid4
@@ -35,7 +35,15 @@ from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
     evaluate_project_access,
-    list_accessible_project_ids,
+    evaluate_projects_access,
+)
+from app.auth.analysis_shares import (
+    DENIED_ASSET_CAPABILITIES,
+    AssetCapabilities,
+    delete_asset_shares,
+    evaluate_internal_shares_batch,
+    load_subject_memberships,
+    merge_capabilities,
 )
 from app.auth.authorization import align_read_grants_to_snapshot
 from app.auth.field_policy import FieldPolicyLevel, is_field_level_at_least
@@ -60,11 +68,12 @@ from app.db.tenant.analysis import (
     AnalysisReportSnapshot,
     AnalysisRuleSet,
     AnalysisRuleVersion,
+    AnalysisShareAssetType,
 )
 from app.db.tenant.employees import Employee, EmployeeType
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode, Scalar, SortNode, SplitNode
 from app.engine.analytics.plan import Parameter, Plan, State, digest
-from app.modules.analysis import export_formats, export_service
+from app.modules.analysis import export_formats, export_service, scope_verify
 from app.modules.analysis import phase2_deliverables_schemas as dto
 from app.modules.analysis.org_match_service import capture_org_match_scope
 from app.modules.analysis.validation import (
@@ -119,26 +128,139 @@ def _extract_report_canvas_ids(blocks: list[dto.ReportBlock]) -> list[str]:
     return list(seen.keys())
 
 
+async def evaluate_reports_capabilities_batch(
+    ctx: TenantContext,
+    db: AsyncSession,
+    rows: Sequence[AnalysisReport],
+) -> dict[UUID, AssetCapabilities]:
+    """批量判定分析报告细粒度访问能力（保留 BL-056 全局管理语义，并合并内部分享能力）。"""
+    if not rows:
+        return {}
+    if ctx.is_support_session:
+        return {row.id: DENIED_ASSET_CAPABILITIES for row in rows}
+
+    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    subject = await load_subject_memberships(db, ctx=ctx)
+    dept_sets = (set(subject.direct_depts), set(subject.ancestor_depts))
+    proj_ids = {row.project_id for row in rows if row.project_id is not None}
+    proj_map = (
+        await evaluate_projects_access(db, ctx=ctx, project_ids=proj_ids, department_sets=dept_sets) if proj_ids else {}
+    )
+    base_by_id: dict[UUID, AssetCapabilities] = {}
+    archived_by_id: dict[UUID, bool] = {}
+    need_share_ids: list[UUID] = []
+    for row in rows:
+        archived = False
+        if row.project_id is not None:
+            proj = proj_map.get(row.project_id)
+            if proj is not None:
+                archived = proj.archived
+            if proj is not None and proj.can_read:
+                is_owner = proj.can_manage_members or (
+                    proj.can_edit_assets and row.owner_employee_id == ctx.employee_id
+                )
+                base = AssetCapabilities(
+                    can_view=True,
+                    can_interact=True,
+                    can_run=proj.can_run,
+                    can_edit=proj.can_edit_assets and has_manage,
+                    can_export=proj.can_run,
+                    can_reshare=is_owner and has_manage and not archived,
+                    is_owner=is_owner,
+                    via_manage_permission=False,
+                    via_project_role=True,
+                    via_internal_share=False,
+                )
+            else:
+                base = DENIED_ASSET_CAPABILITIES
+        else:
+            is_owner = row.owner_employee_id == ctx.employee_id
+            if is_owner or has_manage:
+                base = AssetCapabilities(
+                    can_view=True,
+                    can_interact=True,
+                    can_run=True,
+                    can_edit=has_manage,
+                    can_export=True,
+                    can_reshare=has_manage,
+                    is_owner=is_owner,
+                    via_manage_permission=has_manage and not is_owner,
+                    via_project_role=False,
+                    via_internal_share=False,
+                )
+            else:
+                base = DENIED_ASSET_CAPABILITIES
+        base_by_id[row.id] = base
+        archived_by_id[row.id] = archived
+        if not base.via_project_role and not (
+            base.can_view
+            and base.can_interact
+            and base.can_run
+            and base.can_edit
+            and base.can_export
+            and base.can_reshare
+        ):
+            need_share_ids.append(row.id)
+
+    shared_map = (
+        await evaluate_internal_shares_batch(
+            db,
+            ctx=ctx,
+            asset_type=AnalysisShareAssetType.REPORT,
+            asset_ids=need_share_ids,
+            memberships=subject,
+        )
+        if need_share_ids
+        else {}
+    )
+
+    results: dict[UUID, AssetCapabilities] = {}
+    for row in rows:
+        base = base_by_id[row.id]
+        merged = merge_capabilities(
+            base,
+            shared_map.get(row.id, DENIED_ASSET_CAPABILITIES),
+            project_archived=archived_by_id[row.id],
+        )
+        clamp_edit = merged.can_edit and not has_manage
+        clamp_reshare = merged.can_reshare and (merged.is_owner or merged.via_manage_permission) and not has_manage
+        if clamp_edit or clamp_reshare:
+            merged = AssetCapabilities(
+                can_view=merged.can_view,
+                can_interact=merged.can_interact,
+                can_run=merged.can_run,
+                can_edit=False if clamp_edit else merged.can_edit,
+                can_export=merged.can_export,
+                can_reshare=False if clamp_reshare else merged.can_reshare,
+                is_owner=merged.is_owner,
+                via_manage_permission=merged.via_manage_permission,
+                via_project_role=merged.via_project_role,
+                via_internal_share=merged.via_internal_share,
+            )
+        results[row.id] = merged
+    return results
+
+
+async def evaluate_report_capabilities(
+    ctx: TenantContext,
+    db: AsyncSession,
+    row: AnalysisReport,
+) -> AssetCapabilities:
+    res = await evaluate_reports_capabilities_batch(ctx, db, (row,))
+    return res[row.id]
+
+
 async def _evaluate_report_access(
     ctx: TenantContext,
     db: AsyncSession,
     row: AnalysisReport,
 ) -> tuple[bool, bool]:
     """返回当前用户对单份报告的 (can_read, can_edit)。"""
-    if row.project_id is not None:
-        proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-        if not proj.can_read:
-            return False, False
-        return True, proj.can_edit_assets and has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-
-    is_owner = row.owner_employee_id == ctx.employee_id
-    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-    if is_owner or has_manage:
-        return True, True
-    return False, False
+    caps = await evaluate_report_capabilities(ctx, db, row)
+    return caps.can_view, caps.can_edit
 
 
-def _to_report_item(row: AnalysisReport, *, can_edit: bool) -> dto.ReportItem:
+def _to_report_item(row: AnalysisReport, *, caps: AssetCapabilities) -> dto.ReportItem:
     blocks = [dto.ReportBlock.model_validate(item) for item in (row.blocks_json or [])]
     canvas_uuids: list[UUID] = []
     for raw_cid in row.canvas_ids or []:
@@ -157,7 +279,11 @@ def _to_report_item(row: AnalysisReport, *, can_edit: bool) -> dto.ReportItem:
         latest_published_version=row.latest_published_version,
         version=row.version,
         owner_employee_id=row.owner_employee_id,
-        can_edit=can_edit,
+        can_edit=caps.can_edit,
+        can_interact=caps.can_interact,
+        can_run=caps.can_run,
+        can_export=caps.can_export,
+        can_reshare=caps.can_reshare,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -176,7 +302,7 @@ async def _validate_report_block_references(
         plan = canvas_cache.get(block.canvas_id)
         if plan is None:
             canvas = await db.get(AnalysisCanvas, block.canvas_id)
-            if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+            if canvas is None or not (await canvas_access(ctx, db, canvas)).can_view:
                 raise AppError(
                     ErrorCode.VALIDATION_FAILED,
                     "分析报告引用了不存在或当前无权访问的画布",
@@ -476,7 +602,6 @@ async def list_reports(
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
 
-    accessible_projects = await list_accessible_project_ids(db, ctx=ctx)
     stmt = sa.select(AnalysisReport).order_by(AnalysisReport.updated_at.desc(), AnalysisReport.id.asc())
     if project_id is not None:
         stmt = stmt.where(AnalysisReport.project_id == project_id)
@@ -484,14 +609,13 @@ async def list_reports(
         stmt = stmt.where(AnalysisReport.project_id.is_(None))
 
     rows = (await db.scalars(stmt)).all()
+    caps_map = await evaluate_reports_capabilities_batch(ctx, db, rows)
     items: list[dto.ReportItem] = []
     for row in rows:
-        if row.project_id is not None and row.project_id not in accessible_projects:
+        caps = caps_map[row.id]
+        if not caps.can_view:
             continue
-        can_read, can_edit = await _evaluate_report_access(ctx, db, row)
-        if not can_read:
-            continue
-        items.append(_to_report_item(row, can_edit=can_edit))
+        items.append(_to_report_item(row, caps=caps))
 
     return dto.ReportList(items=items, can_create=has_permission(ctx, ANALYSIS_CANVAS_MANAGE))
 
@@ -512,10 +636,10 @@ async def get_report(
     row = await db.get(AnalysisReport, report_id)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    can_read, can_edit = await _evaluate_report_access(ctx, db, row)
-    if not can_read:
+    caps = await evaluate_report_capabilities(ctx, db, row)
+    if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    return _to_report_item(row, can_edit=can_edit)
+    return _to_report_item(row, caps=caps)
 
 
 async def create_report(
@@ -664,17 +788,23 @@ async def delete_report(
     row = await db.get(AnalysisReport, report_id, with_for_update=True)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    can_read, can_edit = await _evaluate_report_access(ctx, db, row)
-    if not can_read:
+    caps = await evaluate_report_capabilities(ctx, db, row)
+    if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    if not can_edit:
-        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许删除该分析报告")
+    can_delete = caps.is_owner or caps.via_manage_permission or (caps.via_project_role and caps.can_edit)
+    if not can_delete:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前角色或分享权限不允许删除该分析报告",
+            detail={"reason": "report_delete_denied"},
+        )
     if version is not None and row.version != version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
 
     snap_title = row.title
     snap_version = row.version
     snap_mode = row.mode
+    await delete_asset_shares(db, asset_type=AnalysisShareAssetType.REPORT, asset_id=row.id)
     await db.delete(row)
     await db.flush()
 
@@ -716,7 +846,7 @@ class _PreparedReportBlockTask:
     parameter_values: dict[str, Scalar]
     policy_overrides: dict[UUID, EffectiveDatasetAccess]
     source_versions: list[dict[str, Any]]
-    evaluated_sources: list[export_service._EvaluatedSource]
+    evaluated_sources: list[scope_verify.EvaluatedSource]
     extra_ops_by_source: dict[UUID, tuple[str, ...]]
     org_match_scope: dict[str, Any]
 
@@ -741,9 +871,15 @@ async def render_dynamic_report(
     report = await db.get(AnalysisReport, report_id)
     if report is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    can_read, _can_edit = await _evaluate_report_access(ctx, db, report)
-    if not can_read:
+    caps = await evaluate_report_capabilities(ctx, db, report)
+    if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+    if not caps.can_run:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放动态渲染运行该分析报告",
+            detail={"reason": "report_run_denied"},
+        )
 
     report_id_val = report.id
     report_version_val = report.version
@@ -752,6 +888,12 @@ async def render_dynamic_report(
     blocks = [dto.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
     rendered_at = read_clock(clock)
     runtime_params = dict(parameter_values or {})
+    if runtime_params and not caps.can_interact:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放分析报告交互参数调整",
+            detail={"reason": "report_interact_denied"},
+        )
     can_execute_any = has_permission(ctx, ANALYSIS_CANVAS_EXECUTE) and has_permission(ctx, ANALYSIS_DATASET_READ)
 
     immediate_blocks: dict[str, dto.RenderedReportBlock] = {}
@@ -780,11 +922,15 @@ async def render_dynamic_report(
             continue
 
         canvas = await db.get(AnalysisCanvas, block.canvas_id)
-        if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+        if canvas is None:
+            immediate_blocks[block.block_id] = _denied_block(block)
+            continue
+        c_access = await canvas_access(ctx, db, canvas)
+        if not c_access.can_run:
             immediate_blocks[block.block_id] = _denied_block(block)
             continue
 
-        if canvas.project_id is not None:
+        if canvas.project_id is not None and not c_access.via_internal_share:
             proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
             if not proj.can_read or not proj.can_run:
                 immediate_blocks[block.block_id] = _denied_block(block)
@@ -810,7 +956,7 @@ async def render_dynamic_report(
 
         dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
         extra_ops_by_source = export_service._required_extra_operations_by_source(graph)
-        evaluated_sources: list[export_service._EvaluatedSource] = []
+        evaluated_sources: list[scope_verify.EvaluatedSource] = []
         policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
         source_versions: list[dict[str, Any]] = []
         denied_any = False
@@ -820,7 +966,7 @@ async def render_dynamic_report(
             if ds is None:
                 denied_any = True
                 break
-            evaluated, _reason = await export_service._evaluate_source_for_export(
+            evaluated, _reason = await scope_verify.evaluate_source_for_export(
                 ctx,
                 db,
                 ds,
@@ -830,7 +976,7 @@ async def render_dynamic_report(
             if evaluated is None:
                 denied_any = True
                 break
-            op_ok, _op_reason = await export_service._verify_extra_operations_cover_scope(
+            op_ok, _op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -1077,11 +1223,15 @@ async def publish_static_report(
     report = await db.get(AnalysisReport, report_id)
     if report is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    can_read, can_edit = await _evaluate_report_access(ctx, db, report)
-    if not can_read:
+    rep_caps = await evaluate_report_capabilities(ctx, db, report)
+    if not rep_caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    if not can_edit:
-        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许发布该分析报告")
+    if not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前角色、分享权限或项目归档状态不允许运行并封版发布该分析报告",
+            detail={"reason": "report_publish_denied"},
+        )
     if report.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
 
@@ -1099,7 +1249,7 @@ async def publish_static_report(
     source_evidence_entries: list[dict[str, Any]] = []
     seen_source_keys: set[tuple[UUID, UUID]] = set()
     baseline_sources_by_key: dict[
-        tuple[UUID, UUID], tuple[UUID | None, export_service._EvaluatedSource, tuple[str, ...]]
+        tuple[UUID, UUID], tuple[UUID | None, scope_verify.EvaluatedSource, tuple[str, ...]]
     ] = {}
     org_match_scopes: list[dict[str, Any]] = []
 
@@ -1119,13 +1269,14 @@ async def publish_static_report(
             raise AppError(ErrorCode.VALIDATION_FAILED, "数据报告块缺少关联画布或目标节点")
 
         canvas = await db.get(AnalysisCanvas, block.canvas_id)
-        if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+        c_access = await canvas_access(ctx, db, canvas) if canvas is not None else None
+        if canvas is None or c_access is None or not c_access.can_run or not c_access.can_export:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
-                "报告引用了不存在或无权访问的画布，无法发布静态快照",
+                "报告引用了不存在或无权运行/导出的画布，无法发布静态快照",
                 detail={"block_id": block.block_id, "canvas_id": str(block.canvas_id)},
             )
-        if canvas.project_id is not None:
+        if canvas.project_id is not None and not c_access.via_internal_share:
             proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
             if not proj.can_read or not proj.can_run:
                 raise AppError(
@@ -1159,7 +1310,7 @@ async def publish_static_report(
 
         dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
         extra_ops_by_source = export_service._required_extra_operations_by_source(graph)
-        evaluated_sources: list[export_service._EvaluatedSource] = []
+        evaluated_sources: list[scope_verify.EvaluatedSource] = []
         policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
         block_source_versions: list[dict[str, Any]] = []
 
@@ -1167,7 +1318,7 @@ async def publish_static_report(
             ds = await db.get(AnalysisDataset, ds_id)
             if ds is None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不存在或不可用，无法发布静态快照")
-            evaluated, denied_reason = await export_service._evaluate_source_for_export(
+            evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
                 ctx,
                 db,
                 ds,
@@ -1181,7 +1332,7 @@ async def publish_static_report(
                     detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
                 )
             extra_ops = extra_ops_by_source.get(ds_id, ())
-            op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -1394,19 +1545,24 @@ async def publish_static_report(
     live_report = await db.get(AnalysisReport, report_id_val, with_for_update=True)
     if live_report is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    live_can_read, live_can_edit = await _evaluate_report_access(ctx, db, live_report)
-    if not live_can_read:
+    live_rep_caps = await evaluate_report_capabilities(ctx, db, live_report)
+    if not live_rep_caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    if not live_can_edit:
-        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许发布该分析报告")
+    if not live_rep_caps.can_edit or not live_rep_caps.can_run or not live_rep_caps.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前角色、分享权限或项目归档状态不允许运行并封版发布该分析报告",
+            detail={"reason": "report_publish_denied"},
+        )
     if live_report.version != report_version_val:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
 
     # 防 TOCTOU 二次复核：确认所有画布版本与来源 run ∩ export / code / combine / org_match 权限均未收窄或撤销
     for cid, expected_cver in canvas_versions_map.items():
         live_canvas = await db.get(AnalysisCanvas, cid)
-        if live_canvas is None or not (await canvas_access(ctx, db, live_canvas)).can_read:
-            raise AppError(ErrorCode.PERMISSION_DENIED, "关联画布访问权限已变更，请重试")
+        live_c_access = await canvas_access(ctx, db, live_canvas) if live_canvas is not None else None
+        if live_canvas is None or live_c_access is None or not live_c_access.can_run or not live_c_access.can_export:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "关联画布访问或导出权限已变更，请重试")
         if live_canvas.version != expected_cver:
             raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "关联画布已更新，请重新发布静态快照")
 
@@ -1414,7 +1570,7 @@ async def publish_static_report(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效，请重试")
-        await export_service._reverify_consumed_source_before_commit(
+        await scope_verify.reverify_consumed_source_before_commit(
             ctx,
             db,
             dataset=ds,
@@ -1425,7 +1581,7 @@ async def publish_static_report(
         )
 
     for org_scope in org_match_scopes:
-        covers_org, _ = await export_service._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+        covers_org, _ = await scope_verify.org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
         if not covers_org:
             raise AppError(ErrorCode.PERMISSION_DENIED, "组织匹配可见范围已收窄，请重试")
 
@@ -1585,20 +1741,25 @@ async def _load_and_verify_snapshot_live_access(
     if snapshot is None:
         raise AppError(ErrorCode.NOT_FOUND, "指定版本的静态报告快照不存在")
 
-    # 1. 复核报告读权与所属项目实时读权
-    if report.project_id is not None:
-        proj = await evaluate_project_access(db, ctx=ctx, project_id=report.project_id)
-        if not proj.can_read:
+    # 1. 复核报告读权/导出权（含项目成员与细粒度内部分享）
+    rep_caps = await evaluate_report_capabilities(ctx, db, report)
+    if not rep_caps.can_view:
+        if report.project_id is not None:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
                 "您已失去该分析项目的访问权限，禁止访问静态报告快照",
                 detail={"reason": "project_access_revoked"},
             )
-    elif report.owner_employee_id != ctx.employee_id and not has_permission(ctx, ANALYSIS_CANVAS_MANAGE):
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
             "您无权访问该独立分析报告的静态快照",
             detail={"reason": "report_access_revoked"},
+        )
+    if require_export and not rep_caps.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放导出该静态报告快照",
+            detail={"reason": "report_export_denied"},
         )
 
     # 2. 复核冻结证据完整性与逐来源实时数据权限（run / run ∩ export + code/combine + 字段级别 + 行级范围）
@@ -1620,10 +1781,45 @@ async def _load_and_verify_snapshot_live_access(
             detail={"reason": "missing_source_evidence"},
         )
 
-    checked_canvas_ids: set[UUID] = set()
+    checked_canvas_shared: dict[UUID, bool] = {}
     checked_project_ids: set[UUID] = set()
     if report.project_id is not None:
         checked_project_ids.add(report.project_id)
+
+    async def _check_snapshot_canvas_access(cid: UUID) -> bool:
+        if cid in checked_canvas_shared:
+            return checked_canvas_shared[cid]
+        cv = await db.get(AnalysisCanvas, cid)
+        shared_ok = False
+        if cv is not None:
+            cv_caps = await canvas_access(ctx, db, cv)
+            if not cv_caps.can_view:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "您对静态快照关联画布的访问权限已撤销，禁止访问",
+                    detail={"reason": "canvas_access_revoked"},
+                )
+            if require_export and not cv_caps.can_export:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前分享权限未开放导出该静态快照关联的画布成果",
+                    detail={"reason": "canvas_export_denied"},
+                )
+            shared_ok = cv_caps.via_internal_share
+        checked_canvas_shared[cid] = shared_ok
+        return shared_ok
+
+    for raw_blk in snapshot.frozen_blocks_json or []:
+        if isinstance(raw_blk, Mapping) and raw_blk.get("canvas_id") is not None:
+            try:
+                blk_cid = UUID(str(raw_blk["canvas_id"]))
+            except ValueError:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "静态报告快照块关联画布标识无效，已拒绝访问",
+                    detail={"reason": "invalid_source_evidence"},
+                ) from None
+            await _check_snapshot_canvas_access(blk_cid)
 
     for snap_src in snap_sources:
         if not isinstance(snap_src, Mapping) or not snap_src.get("dataset_id"):
@@ -1643,25 +1839,17 @@ async def _load_and_verify_snapshot_live_access(
                 detail={"reason": "invalid_source_evidence"},
             ) from None
 
+        canvas_shared_ok = await _check_snapshot_canvas_access(src_canvas_id) if src_canvas_id is not None else False
+
         if src_project_id is not None and src_project_id not in checked_project_ids:
             src_proj = await evaluate_project_access(db, ctx=ctx, project_id=src_project_id)
-            if not src_proj.can_read:
+            if not src_proj.can_read and not canvas_shared_ok:
                 raise AppError(
                     ErrorCode.PERMISSION_DENIED,
                     "您已失去静态快照引用来源所属项目的访问权限，禁止访问",
                     detail={"reason": "source_project_access_revoked"},
                 )
             checked_project_ids.add(src_project_id)
-
-        if src_canvas_id is not None and src_canvas_id not in checked_canvas_ids:
-            cv = await db.get(AnalysisCanvas, src_canvas_id)
-            if cv is not None and not (await canvas_access(ctx, db, cv)).can_read:
-                raise AppError(
-                    ErrorCode.PERMISSION_DENIED,
-                    "您对静态快照关联画布的访问权限已撤销，禁止访问",
-                    detail={"reason": "canvas_access_revoked"},
-                )
-            checked_canvas_ids.add(src_canvas_id)
 
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
@@ -1671,7 +1859,7 @@ async def _load_and_verify_snapshot_live_access(
                 detail={"reason": "source_unavailable", "dataset_id": str(ds_id)},
             )
 
-        pinned_derived_ver = export_service._parse_positive_int(snap_src.get("input_version"))
+        pinned_derived_ver = scope_verify.parse_positive_int(snap_src.get("input_version"))
         if snap_src.get("kind") == "derived" and pinned_derived_ver is None:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
@@ -1679,7 +1867,7 @@ async def _load_and_verify_snapshot_live_access(
                 detail={"reason": "missing_derived_snapshot_version", "dataset_id": str(ds_id)},
             )
 
-        evaluated, denied_reason = await export_service._evaluate_source_for_export(
+        evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
             ctx,
             db,
             ds,
@@ -1712,7 +1900,7 @@ async def _load_and_verify_snapshot_live_access(
 
         # 行级范围与逐行字段绑定防收窄校验
         snap_scope_detail = snap_src.get("row_scope_detail")
-        if not isinstance(snap_scope_detail, Mapping) or not export_service._is_row_scope_at_least(
+        if not isinstance(snap_scope_detail, Mapping) or not scope_verify.is_row_scope_at_least(
             evaluated.row_scope_detail, snap_scope_detail
         ):
             raise AppError(
@@ -1725,7 +1913,7 @@ async def _load_and_verify_snapshot_live_access(
         raw_req_ops = snap_src.get("required_operations") or []
         extra_ops = tuple(sorted(str(op) for op in raw_req_ops if str(op) in {"code", "combine"}))
         if extra_ops:
-            op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -1747,7 +1935,7 @@ async def _load_and_verify_snapshot_live_access(
     if isinstance(org_scopes, list):
         for org_scope in org_scopes:
             if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
-                covers_org, _ = await export_service._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+                covers_org, _ = await scope_verify.org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
                 if not covers_org:
                     raise AppError(
                         ErrorCode.PERMISSION_DENIED,

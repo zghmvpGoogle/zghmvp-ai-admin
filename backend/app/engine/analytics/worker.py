@@ -31,7 +31,7 @@ def main() -> None:
         pipe.send(b"done")
     except TimeoutError:
         os._exit(Exit.TIMEOUT)
-    except MemoryError, LimitExceeded:
+    except MemoryError, LimitExceeded, pl.exceptions.PanicException:
         os._exit(Exit.LIMIT)
     except PermissionError, IsolationError:
         os._exit(Exit.ISOLATION)
@@ -42,6 +42,10 @@ def main() -> None:
     except TypeError, KeyError, OverflowError, pl.exceptions.PolarsError:
         os._exit(Exit.INVALID)
     except Exception:
+        os._exit(Exit.FAILED)
+    except BaseException as exc:
+        if type(exc).__name__ == "PanicException":
+            os._exit(Exit.LIMIT)
         os._exit(Exit.FAILED)
 
 

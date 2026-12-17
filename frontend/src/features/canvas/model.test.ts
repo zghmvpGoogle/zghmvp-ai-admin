@@ -129,7 +129,7 @@ const item: CanvasItem = {
   version: 1,
   confirmations: {},
   python_provenance: {},
-  grants: [],
+  share_count: 0,
 }
 const out = { id: 'out', type: 'output', config_version: 1, config: {} } as const
 

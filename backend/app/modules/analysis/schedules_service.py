@@ -423,8 +423,15 @@ async def _validate_schedule_target_on_write(
     if target_kind is AnalysisScheduleTargetKind.CANVAS_RUN:
         assert canvas_id is not None
         canvas = await db.get(AnalysisCanvas, canvas_id)
-        if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+        c_access = await canvas_access(ctx, db, canvas) if canvas is not None else None
+        if canvas is None or c_access is None or not c_access.can_view:
             raise AppError(ErrorCode.NOT_FOUND, "调度目标画布不存在")
+        if not c_access.can_run:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "当前分享权限或项目角色未开放运行该画布，无法创建定时调度",
+                detail={"reason": "canvas_run_denied"},
+            )
         _validate_canvas_delivery_config(stored_plan(canvas), delivery_config)
         target_project_id = canvas.project_id
     elif target_kind is AnalysisScheduleTargetKind.DERIVED_REFRESH:
@@ -449,17 +456,31 @@ async def _validate_schedule_target_on_write(
         )
         if latest_snap is None or latest_snap.source_canvas_id is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "派生数据集缺少有效的来源画布，无法创建刷新调度")
+        src_canvas = await db.get(AnalysisCanvas, latest_snap.source_canvas_id)
+        src_access = await canvas_access(ctx, db, src_canvas) if src_canvas is not None else None
+        if src_canvas is None or src_access is None or not src_access.can_view:
+            raise AppError(ErrorCode.NOT_FOUND, "派生数据集关联的来源画布不可用")
+        if not src_access.can_run or not src_access.can_export:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "当前分享权限未开放从来源画布刷新派生数据集，无法创建调度",
+                detail={"reason": "canvas_export_denied"},
+            )
         target_project_id = ds.project_id
     else:
         assert report_id is not None
         report = await db.get(AnalysisReport, report_id)
         if report is None:
             raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
-        can_read, can_edit = await reports_service._evaluate_report_access(ctx, db, report)
-        if not can_read:
+        rep_caps = await reports_service.evaluate_report_capabilities(ctx, db, report)
+        if not rep_caps.can_view:
             raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
-        if not can_edit:
-            raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许为该报告创建自动定期调度")
+        if not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "当前角色、分享权限或项目归档状态不允许为该报告创建自动定期发布调度",
+                detail={"reason": "report_schedule_denied"},
+            )
         target_project_id = report.project_id
 
     if requested_project_id is not None and target_project_id != requested_project_id:
@@ -704,7 +725,7 @@ async def _verify_viewer_live_access_for_draft(
 
         if src_canvas_id is not None and src_canvas_id not in checked_canvas_ids:
             cv = await db.get(AnalysisCanvas, src_canvas_id)
-            if cv is not None and not (await canvas_access(ctx, db, cv)).can_read:
+            if cv is not None and not (await canvas_access(ctx, db, cv)).can_view:
                 raise AppError(
                     ErrorCode.PERMISSION_DENIED,
                     "您对草稿关联画布的访问权限已撤销，禁止查看",
@@ -720,7 +741,7 @@ async def _verify_viewer_live_access_for_draft(
                 detail={"reason": "source_unavailable", "dataset_id": str(ds_id)},
             )
 
-        pinned_derived_ver = scope_verify._parse_positive_int(snap_src.get("input_version"))
+        pinned_derived_ver = scope_verify.parse_positive_int(snap_src.get("input_version"))
         is_derived = snap_src.get("kind") == "derived"
         if is_derived and pinned_derived_ver is None:
             raise AppError(
@@ -729,7 +750,7 @@ async def _verify_viewer_live_access_for_draft(
                 detail={"reason": "missing_derived_snapshot_version", "dataset_id": str(ds_id)},
             )
 
-        evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+        evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
             ctx,
             db,
             ds,
@@ -760,7 +781,7 @@ async def _verify_viewer_live_access_for_draft(
                     )
 
         snap_scope_detail = snap_src.get("row_scope_detail")
-        if not isinstance(snap_scope_detail, Mapping) or not scope_verify._is_row_scope_at_least(
+        if not isinstance(snap_scope_detail, Mapping) or not scope_verify.is_row_scope_at_least(
             evaluated.row_scope_detail, snap_scope_detail
         ):
             raise AppError(
@@ -772,7 +793,7 @@ async def _verify_viewer_live_access_for_draft(
         raw_req_ops = snap_src.get("required_operations") or []
         extra_ops = tuple(sorted(str(op) for op in raw_req_ops if str(op) in {"code", "combine"}))
         if extra_ops:
-            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -793,7 +814,7 @@ async def _verify_viewer_live_access_for_draft(
     if isinstance(org_scopes, list):
         for org_scope in org_scopes:
             if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
-                covers_org, _ = await scope_verify._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+                covers_org, _ = await scope_verify.org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
                 if not covers_org:
                     raise AppError(
                         ErrorCode.PERMISSION_DENIED,
@@ -1389,14 +1410,17 @@ async def _verify_canvas_sources_live_access(
     require_export_operation: bool,
 ) -> tuple[bool, str | None, str | None]:
     """核验单个画布子图下全部上游数据源的实时 run（或 run ∩ export）及 code/combine 权限。"""
-    if canvas.project_id is not None:
+    c_access = await canvas_access(owner_ctx, db, canvas)
+    if not c_access.can_view:
+        return False, "canvas_access_revoked", "调度负责人已失去目标画布的访问权限，调度已阻断"
+    if not c_access.can_run:
+        return False, "canvas_run_denied", "调度负责人已失去目标画布的运行权限，调度已阻断"
+    if require_export_operation and not c_access.can_export:
+        return False, "canvas_export_denied", "调度负责人已失去目标画布的导出权限，调度已阻断"
+    if canvas.project_id is not None and not c_access.via_internal_share:
         proj = await evaluate_project_access(db, ctx=owner_ctx, project_id=canvas.project_id)
         if not proj.can_read or proj.archived or not proj.can_run:
             return False, "project_access_revoked", "调度负责人已失去画布所属项目的执行权限，调度已阻断"
-
-    c_access = await canvas_access(owner_ctx, db, canvas)
-    if not c_access.can_read:
-        return False, "canvas_access_revoked", "调度负责人已失去目标画布的访问权限，调度已阻断"
 
     try:
         export_service._check_python_confirmed(canvas, graph.plan)
@@ -1409,7 +1433,7 @@ async def _verify_canvas_sources_live_access(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             return False, "source_dataset_missing", "依赖来源数据集已删除或不可用，调度已阻断"
-        evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+        evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
             owner_ctx,
             db,
             ds,
@@ -1422,7 +1446,7 @@ async def _verify_canvas_sources_live_access(
                 denied_reason or ("source_export_revoked" if require_export_operation else "source_run_revoked"),
                 "调度负责人已失去上游来源数据集的实时有效授权，调度已阻断",
             )
-        op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+        op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
             owner_ctx,
             db,
             ds,
@@ -1512,7 +1536,7 @@ async def _verify_schedule_owner_live_access(
             if not ds_proj.can_read or ds_proj.archived or not ds_proj.can_edit_assets:
                 return None, "project_membership_revoked", "调度负责人已失去派生数据集所属项目的编辑权限，调度已阻断"
         # 复核派生数据集自身及其现有血缘上游权限
-        own_eval, own_reason = await scope_verify._evaluate_source_for_export(
+        own_eval, own_reason = await scope_verify.evaluate_source_for_export(
             owner_ctx,
             db,
             ds,
@@ -1560,9 +1584,9 @@ async def _verify_schedule_owner_live_access(
     report = await db.get(AnalysisReport, schedule.report_id)
     if report is None:
         return None, "report_missing", "调度目标分析报告已删除，调度已阻断"
-    can_read, can_edit = await reports_service._evaluate_report_access(owner_ctx, db, report)
-    if not can_read or not can_edit:
-        return None, "report_access_revoked", "调度负责人已失去自动定期报告的访问或编辑权限，调度已阻断"
+    rep_caps = await reports_service.evaluate_report_capabilities(owner_ctx, db, report)
+    if not rep_caps.can_view or not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
+        return None, "report_access_revoked", "调度负责人已失去自动定期报告的访问、运行、编辑或导出权限，调度已阻断"
 
     blocks = [p2d.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
     for block in blocks:
@@ -1789,7 +1813,7 @@ async def _run_canvas_target(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集已失效")
-        evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+        evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
             owner_ctx,
             db,
             ds,
@@ -2028,7 +2052,7 @@ async def _run_auto_report_draft_target(
 
         dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
         extra_ops_by_source = export_service._required_extra_operations_by_source(graph)
-        evaluated_sources: list[scope_verify._EvaluatedSource] = []
+        evaluated_sources: list[scope_verify.EvaluatedSource] = []
         policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
         block_source_versions: list[dict[str, Any]] = []
 
@@ -2036,7 +2060,7 @@ async def _run_auto_report_draft_target(
             ds = await db.get(AnalysisDataset, ds_id)
             if ds is None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "自动定期报告依赖的数据集不存在")
-            evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+            evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
                 owner_ctx,
                 db,
                 ds,
@@ -2050,7 +2074,7 @@ async def _run_auto_report_draft_target(
                     detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
                 )
             extra_ops = extra_ops_by_source.get(ds_id, ())
-            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 owner_ctx,
                 db,
                 ds,
@@ -3452,8 +3476,9 @@ async def _verify_reviewer_live_sources_for_publish(
         if block.canvas_id is None or block.node_id is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "报告当前数据块定义不完整，无法批准发布")
         canvas = await db.get(AnalysisCanvas, block.canvas_id)
-        if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
-            raise AppError(ErrorCode.PERMISSION_DENIED, "审核人无权访问报告关联画布，禁止批准发布")
+        c_access = await canvas_access(ctx, db, canvas) if canvas is not None else None
+        if canvas is None or c_access is None or not c_access.can_run or not c_access.can_export:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "审核人无权运行或导出报告关联画布，禁止批准发布")
         if _canvas_contains_temp_excel(canvas):
             raise AppError(
                 ErrorCode.VALIDATION_FAILED,
@@ -3468,7 +3493,7 @@ async def _verify_reviewer_live_sources_for_publish(
             ds = await db.get(AnalysisDataset, ds_id)
             if ds is None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "报告当前依赖来源数据集已失效，禁止批准发布")
-            evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+            evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
                 ctx,
                 db,
                 ds,
@@ -3481,7 +3506,7 @@ async def _verify_reviewer_live_sources_for_publish(
                     "审核人缺少报告当前来源数据集的导出权限（run ∩ export），禁止批准发布",
                     detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
                 )
-            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -3532,12 +3557,12 @@ async def _verify_reviewer_live_sources_for_publish(
                 "待复核草稿依赖的来源数据集已失效，禁止批准发布",
                 detail={"dataset_id": str(ds_id), "reason": "source_unavailable"},
             )
-        pinned_derived_ver = scope_verify._parse_positive_int(src.get("input_version"))
+        pinned_derived_ver = scope_verify.parse_positive_int(src.get("input_version"))
         is_derived = src.get("kind") == "derived"
         if is_derived and pinned_derived_ver is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "待复核草稿缺少派生来源快照版本依据，禁止批准发布")
 
-        evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+        evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
             ctx,
             db,
             ds,
@@ -3568,7 +3593,7 @@ async def _verify_reviewer_live_sources_for_publish(
                     )
 
         snap_scope_detail = src.get("row_scope_detail")
-        if not isinstance(snap_scope_detail, Mapping) or not scope_verify._is_row_scope_at_least(
+        if not isinstance(snap_scope_detail, Mapping) or not scope_verify.is_row_scope_at_least(
             evaluated.row_scope_detail, snap_scope_detail
         ):
             raise AppError(
@@ -3580,7 +3605,7 @@ async def _verify_reviewer_live_sources_for_publish(
         raw_req_ops = src.get("required_operations") or []
         extra_ops = tuple(sorted(str(op) for op in raw_req_ops if str(op) in {"code", "combine"}))
         if extra_ops:
-            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -3601,7 +3626,7 @@ async def _verify_reviewer_live_sources_for_publish(
     if isinstance(org_scopes, list):
         for org_scope in org_scopes:
             if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
-                covers_org, _ = await scope_verify._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+                covers_org, _ = await scope_verify.org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
                 if not covers_org:
                     raise AppError(
                         ErrorCode.PERMISSION_DENIED,

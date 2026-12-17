@@ -375,7 +375,9 @@ async def _validate(
     candidate = dto.DraftContent.model_validate(
         {**base.draft.model_dump(), "definition": graph, "dataset_versions": base.dataset_versions}
     )
-    _, plan, stats = await validation.validate_candidate(ctx, db, candidate, box, settings, inference=tracker)
+    _, plan, stats = await validation.validate_candidate(
+        ctx, db, candidate, box, settings, inference=tracker, release_readonly_before_eval=True
+    )
     # 候选图自身的配置或连线错误与基线并发变更分开。基线由 proposal_input 在推导前和发布锁内复核。
     if stats.issues:
         raise validation.invalid_plan(stats.issues)
@@ -416,7 +418,13 @@ async def _audit(db: AsyncSession, row: AnalysisProposal, failure: str | None = 
 
 
 async def node_input(
-    ctx: TenantContext, db: AsyncSession, base: dto.ProposalBase, turn: AnalysisTurn, box: SecretBox, settings: Settings
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    base: dto.ProposalBase,
+    turn: AnalysisTurn,
+    box: SecretBox,
+    settings: Settings,
 ) -> None:
     kind = draft_kind(turn.intent)
     if not kind:
@@ -433,7 +441,27 @@ async def node_input(
         if len(edges) != 1:
             raise _conflict()
         source, port = edges[0].source, edges[0].source_port
-    _, _, stats = await validation.validate_candidate(ctx, db, base.draft, box, settings)
+    # BL-042：零行结构推导纳入并发名额保护，并在进入名额短事务前释放只读事务，避免持锁起子进程。
+    if db.in_transaction():
+        await db.rollback()
+    async with runs.RunTracker(
+        ctx,
+        db,
+        uuid4(),
+        validation.analysis_limits(ctx),
+        base.draft.canvas_id,
+        candidate=True,
+        platform=platform,
+    ) as tracker:
+        _, _, stats = await validation.validate_candidate(
+            ctx,
+            db,
+            base.draft,
+            box,
+            settings,
+            tracker=tracker,
+            release_readonly_before_eval=True,
+        )
     result = next((n for n in stats.nodes if n.node_id == source and n.port == port), None)
     upstream = stats._ports.get((source, port)) if port else None
     if not result or not upstream:

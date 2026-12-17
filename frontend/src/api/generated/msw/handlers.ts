@@ -4149,9 +4149,13 @@ export const responseExamples = {
       "version": 1,
       "updated_at": "2026-12-12T00:00:00Z",
       "confirmations": {},
-      "grants": [],
+      "share_count": 0,
       "can_edit": true,
-      "is_owner": true
+      "is_owner": true,
+      "can_interact": true,
+      "can_run": true,
+      "can_export": true,
+      "can_reshare": true
     }
   },
   "getAnalysisConversation": {
@@ -4187,6 +4191,10 @@ export const responseExamples = {
       "version": 1,
       "owner_employee_id": "00000000-0000-0000-0000-000000000003",
       "can_edit": true,
+      "can_interact": true,
+      "can_run": true,
+      "can_export": true,
+      "can_reshare": false,
       "created_at": "2026-12-28T09:00:00Z",
       "updated_at": "2026-12-28T09:00:00Z"
     }
@@ -4308,6 +4316,10 @@ export const responseExamples = {
       "version": 1,
       "owner_employee_id": "00000000-0000-0000-0000-000000000003",
       "can_edit": true,
+      "can_interact": true,
+      "can_run": true,
+      "can_export": true,
+      "can_reshare": false,
       "created_at": "2026-12-28T09:00:00Z",
       "updated_at": "2026-12-28T09:00:00Z"
     }
@@ -6134,12 +6146,6 @@ export const responseExamples = {
       "detail": null
     }
   },
-  "grantAnalysisCanvas": {
-    "200": {
-      "version": 1,
-      "id": "00000000-0000-0000-0000-000000000001"
-    }
-  },
   "heartbeatCanvasPresence": {
     "200": {
       "canvas_id": "00000000-0000-0000-0000-00000000000a",
@@ -6528,6 +6534,10 @@ export const responseExamples = {
           "version": 1,
           "owner_employee_id": "00000000-0000-0000-0000-000000000003",
           "can_edit": true,
+          "can_interact": true,
+          "can_run": true,
+          "can_export": true,
+          "can_reshare": false,
           "created_at": "2026-12-28T09:00:00Z",
           "updated_at": "2026-12-28T09:00:00Z"
         }
@@ -6642,6 +6652,26 @@ export const responseExamples = {
           "created_at": "2026-12-15T00:00:00Z"
         }
       ]
+    }
+  },
+  "listAnalysisInternalShares": {
+    "200": {
+      "asset_type": "dashboard",
+      "asset_id": "00000000-0000-4000-8000-000000000401",
+      "asset_name": "华东渠道经营全景仪表盘",
+      "asset_version": 2,
+      "my_capabilities": {
+        "can_view": true,
+        "can_interact": true,
+        "can_run": true,
+        "can_edit": true,
+        "can_export": true,
+        "can_reshare": true,
+        "is_owner": true,
+        "via_manage_permission": false,
+        "can_manage_all_entries": true
+      },
+      "items": []
     }
   },
   "listAnalysisModelAccessRecords": {
@@ -9912,6 +9942,10 @@ export const responseExamples = {
           "version": 1,
           "owner_employee_id": "00000000-0000-0000-0000-000000000003",
           "can_edit": true,
+          "can_interact": true,
+          "can_run": true,
+          "can_export": true,
+          "can_reshare": false,
           "created_at": "2026-12-28T09:00:00Z",
           "updated_at": "2026-12-28T09:00:00Z"
         }
@@ -13364,6 +13398,26 @@ export const responseExamples = {
   "replaceAnalysisDatasetPolicies": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000001"
+    }
+  },
+  "replaceAnalysisInternalShares": {
+    "200": {
+      "asset_type": "dashboard",
+      "asset_id": "00000000-0000-4000-8000-000000000401",
+      "asset_name": "华东渠道经营全景仪表盘",
+      "asset_version": 3,
+      "my_capabilities": {
+        "can_view": true,
+        "can_interact": true,
+        "can_run": true,
+        "can_edit": true,
+        "can_export": true,
+        "can_reshare": true,
+        "is_owner": true,
+        "via_manage_permission": false,
+        "can_manage_all_entries": true
+      },
+      "items": []
     }
   },
   "replaceAnalysisProjectMembers": {
@@ -18122,7 +18176,6 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/comments", () => HttpResponse.json(responseExamples["createAnalysisNodeComment"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/execute", () => HttpResponse.json(responseExamples["executeAnalysisCanvas"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/exports", () => HttpResponse.json(responseExamples["createAnalysisExport"]["200"], { status: 200 })),
-  http.put("*/api/v1/tenant/analysis/canvases/:canvas_id/grants", () => HttpResponse.json(responseExamples["grantAnalysisCanvas"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/merge-apply", () => HttpResponse.json(responseExamples["applyCanvasThreeWayMerge"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/merge-preview", () => HttpResponse.json(responseExamples["previewCanvasThreeWayMerge"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/presence", () => HttpResponse.json(responseExamples["getCanvasPresence"]["200"], { status: 200 })),
@@ -18170,6 +18223,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/users/exports/:export_id/file", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadEmployeeExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" } })),
   http.post("*/api/v1/tenant/users/exports/:export_id/retry", () => HttpResponse.json(responseExamples["retryEmployeeExport"]["202"], { status: 202 })),
   http.post("*/api/v1/tenant/grants/temporary/:source_type/:source_id/revoke", () => new HttpResponse(null, { status: 204 })),
+  http.get("*/api/v1/tenant/analysis/internal-shares/:asset_type/:asset_id", () => HttpResponse.json(responseExamples["listAnalysisInternalShares"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/internal-shares/:asset_type/:asset_id", () => HttpResponse.json(responseExamples["replaceAnalysisInternalShares"]["200"], { status: 200 })),
   http.patch("*/api/v1/platform/ai/models/:model_id", () => HttpResponse.json(responseExamples["updatePlatformAiModel"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/ai/providers/:provider_code", () => HttpResponse.json(responseExamples["updatePlatformAiProvider"]["200"], { status: 200 })),
   http.put("*/api/v1/platform/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updatePlatformAiSceneRoute"]["200"], { status: 200 })),
