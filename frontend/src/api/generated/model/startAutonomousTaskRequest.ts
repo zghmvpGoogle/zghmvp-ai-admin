@@ -20,6 +20,14 @@ export interface StartAutonomousTaskRequest {
   goal: string;
   /** 运行模式：autonomous 或 proactive_insight */
   mode?: StartAutonomousTaskRequestMode;
+  /** 可选：基于已有节点或洞察发现继续分支探索的结构化锚点节点标识（工作副本完整保留原分支） */
+  branch_from_node_id?: string | null;
+  /** 可选：多端口锚点节点的输出端口名（如 split 节点的 matched / unmatched） */
+  branch_from_port?: string | null;
+  /** 可选：发起分支探索所依据的同画布历史自主/主动洞察任务编号（复用其未过期且仍获准的工作副本） */
+  source_task_id?: string | null;
+  /** 可选：来源任务 findings 列表中的发现序号（服务端校验发现归属、版本与锚点一致性） */
+  source_finding_index?: number | null;
   /** 可选步数上限（留空采用租户配置上限，不得超过租户上限） */
   max_steps?: number | null;
   /** 可选令牌预算上限（留空采用租户配置上限，不得超过租户上限） */

@@ -15,4 +15,6 @@ export const ConditionConfigOp = {
   ge: 'ge',
   lt: 'lt',
   le: 'le',
+  in: 'in',
+  not_in: 'not_in',
 } as const;

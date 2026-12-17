@@ -22,16 +22,19 @@
 
 from __future__ import annotations
 
+import asyncio
+import base64
 import hashlib
 import hmac
 import ipaddress
 import logging
 import math
+import re
 import secrets
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, NoReturn
+from typing import Any, Literal, NoReturn
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -87,9 +90,17 @@ from app.db.tenant.analysis import (
 )
 from app.db.tenant.config import TenantConfigState
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.files import FileStatus
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, Scalar
 from app.engine.analytics.plan import Parameter, Plan
-from app.modules.analysis import dashboards_service, export_service, quotas_service, reports_service, scope_verify
+from app.modules.analysis import (
+    dashboards_service,
+    export_service,
+    quotas_service,
+    report_assets,
+    reports_service,
+    scope_verify,
+)
 from app.modules.analysis import phase2_deliverables_schemas as p2d
 from app.modules.analysis import phase4_shares_schemas as dto
 from app.modules.analysis.dataset_meta import readable, visible_fields_for_definition
@@ -99,6 +110,7 @@ from app.modules.analysis.validation import (
     require_permission,
     stored_plan,
 )
+from app.modules.files import service as files_service
 from app.tenancy.routing import TenantEnginePool, open_tenant_session
 from app.tenancy.schema_version import get_tenant_schema_head
 from app.tenancy.status import evaluate_tenant_access
@@ -108,6 +120,16 @@ logger = logging.getLogger(__name__)
 _SHARE_TOKEN_PREFIX = "shr_"
 _SHARE_TOKEN_DISPLAY_PREFIX_LEN = 8
 _CLIENT_IP_HMAC_DOMAIN = b"zghmvp:analysis_share:client_ip_hmac:v1"
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+PUBLIC_SHARE_MAX_INLINE_IMAGE_BYTES: int = 2 * 1024 * 1024
+PUBLIC_SHARE_MAX_INLINE_TOTAL_BYTES: int = 6 * 1024 * 1024
+_IMAGE_EXT_TO_MIME: dict[str, Literal["image/png", "image/jpeg", "image/webp", "image/gif"]] = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
 _ACCESS_LOG_PAGE_LIMIT = 200
 _PUBLIC_DASHBOARD_MAX_ROWS_PER_WIDGET = 500
 _PUBLIC_RATE_LIMIT_MAX_REQUESTS = 60
@@ -320,6 +342,167 @@ def _derive_client_ip_hmac_key(*, settings: Settings, box: SecretBox | None = No
     signing_secret = settings.token_signing_key.get_secret_value().encode("utf-8")
     domain = _CLIENT_IP_HMAC_DOMAIN if box is None else (_CLIENT_IP_HMAC_DOMAIN + b":" + box.fingerprint)
     return hmac.new(signing_secret, domain, hashlib.sha256).digest()
+
+
+async def _load_public_share_inline_images_in_tx(
+    db: AsyncSession,
+    *,
+    tenant_id: UUID,
+    report_id: UUID,
+    snapshot: AnalysisReportSnapshot,
+    report_blocks: Sequence[dto.PublicShareReportBlock],
+    report_brand_style: Mapping[str, JsonValue] | None,
+    settings: Settings,
+    default_headers: dict[str, str],
+) -> dict[str, dto.PublicShareInlineImage]:
+    """在单一只读一致性快照内校验并有界内联静态报告已授权受控图片与品牌 Logo。
+
+    安全不变量：
+    - 仅收集经脱敏与权限校验后实际展示的公开块及品牌页眉引用的 file_id（denied/suppressed 块图片绝不加载）；
+    - 严禁放行缺失合法 64 位 SHA-256 摘要或磁盘字节与摘要不符的快照图片（Fail-Fast 500）；
+    - 严格遵守单图与总字节上限（PUBLIC_SHARE_MAX_INLINE_IMAGE_BYTES / PUBLIC_SHARE_MAX_INLINE_TOTAL_BYTES）。
+    """
+    ordered_ids: list[str] = []
+    seen_ids: set[str] = set()
+
+    def _add_id(raw_id: object) -> None:
+        if isinstance(raw_id, UUID):
+            cleaned = str(raw_id)
+        elif isinstance(raw_id, str):
+            cleaned = raw_id.strip()
+        else:
+            return
+        if cleaned and cleaned not in seen_ids:
+            seen_ids.add(cleaned)
+            ordered_ids.append(cleaned)
+
+    for blk in report_blocks:
+        if blk.suppressed or blk.status in {"denied", "suppressed", "error"}:
+            continue
+        if blk.block_type == "image":
+            _add_id(blk.image_file_id)
+        elif blk.block_type == "text" and blk.content:
+            for inline_fid in p2d.extract_text_block_inline_image_ids(blk.content):
+                _add_id(str(inline_fid))
+
+    if report_brand_style is not None:
+        _add_id(report_brand_style.get("logo_file_id"))
+
+    if not ordered_ids:
+        return {}
+
+    ev = snapshot.evidence_json or {}
+    raw_images = ev.get("images")
+    image_meta_by_id: dict[str, tuple[str, str, str | None]] = {}
+    if isinstance(raw_images, list):
+        for entry in raw_images:
+            if isinstance(entry, Mapping) and entry.get("file_id") is not None:
+                fid_key = str(entry["file_id"])
+                raw_sha = entry.get("sha256")
+                image_meta_by_id[fid_key] = (
+                    report_assets.REPORT_IMAGE_OBJECT_TYPE,
+                    str(report_id),
+                    raw_sha.strip().lower() if isinstance(raw_sha, str) else None,
+                )
+
+    raw_brand = ev.get("brand_style")
+    if isinstance(raw_brand, Mapping) and raw_brand.get("logo_file_id") is not None:
+        logo_fid_key = str(raw_brand["logo_file_id"])
+        raw_logo_sha = raw_brand.get("logo_sha256")
+        image_meta_by_id.setdefault(
+            logo_fid_key,
+            (
+                report_assets.REPORT_BRAND_OBJECT_TYPE,
+                report_assets.REPORT_BRAND_OBJECT_ID,
+                raw_logo_sha.strip().lower() if isinstance(raw_logo_sha, str) else None,
+            ),
+        )
+
+    inline_images: dict[str, dto.PublicShareInlineImage] = {}
+    total_bytes = 0
+
+    for fid_str in ordered_ids:
+        meta = image_meta_by_id.get(fid_str)
+        if meta is None:
+            continue
+        expected_object_type, expected_object_id, expected_sha256 = meta
+        if not expected_sha256 or not _SHA256_HEX_RE.match(expected_sha256):
+            raise AppError(
+                ErrorCode.INTERNAL_ERROR,
+                "静态报告快照图片缺少有效的完整性摘要（sha256），已按安全策略拒绝交付",
+                detail={"reason": "snapshot_image_sha256_missing"},
+                headers=default_headers,
+            )
+        try:
+            fid_uuid = UUID(fid_str)
+        except ValueError:
+            continue
+
+        sf = await files_service.get_stored_file_by_id(db, fid_uuid)
+        if (
+            sf is None
+            or sf.status != FileStatus.BOUND.value
+            or sf.bound_object_type != expected_object_type
+            or sf.bound_object_id != expected_object_id
+        ):
+            raise AppError(
+                ErrorCode.INTERNAL_ERROR,
+                "静态报告快照受控图片归属校验失败，已拒绝交付",
+                detail={"reason": "snapshot_image_binding_invalid"},
+                headers=default_headers,
+            )
+        ext = sf.extension.lower()
+        mime_type = _IMAGE_EXT_TO_MIME.get(ext)
+        if mime_type is None or ext not in files_service.INLINE_IMAGE_EXTENSIONS:
+            raise AppError(
+                ErrorCode.INTERNAL_ERROR,
+                "静态报告快照受控图片类型不受允许",
+                detail={"reason": "snapshot_image_type_invalid"},
+                headers=default_headers,
+            )
+        if not hmac.compare_digest((sf.sha256 or "").lower(), expected_sha256):
+            raise AppError(
+                ErrorCode.INTERNAL_ERROR,
+                "静态报告快照图片完整性校验失败",
+                detail={"reason": "snapshot_image_sha256_mismatch"},
+                headers=default_headers,
+            )
+        if sf.size_bytes <= 0 or sf.size_bytes > PUBLIC_SHARE_MAX_INLINE_IMAGE_BYTES:
+            continue
+        if total_bytes + sf.size_bytes > PUBLIC_SHARE_MAX_INLINE_TOTAL_BYTES:
+            continue
+
+        bound_file = await files_service.verify_and_resolve_bound_file_path(
+            db,
+            tenant_id=tenant_id,
+            file_id=sf.id,
+            object_type=expected_object_type,
+            object_id=expected_object_id,
+            storage_root=settings.file_storage_root,
+        )
+        raw_bytes = await asyncio.to_thread(bound_file.path.read_bytes)
+        if len(raw_bytes) <= 0 or len(raw_bytes) > PUBLIC_SHARE_MAX_INLINE_IMAGE_BYTES:
+            continue
+        if total_bytes + len(raw_bytes) > PUBLIC_SHARE_MAX_INLINE_TOTAL_BYTES:
+            continue
+        actual_sha = hashlib.sha256(raw_bytes).hexdigest()
+        if not hmac.compare_digest(actual_sha, expected_sha256):
+            raise AppError(
+                ErrorCode.INTERNAL_ERROR,
+                "静态报告快照图片磁盘字节完整性校验失败",
+                detail={"reason": "snapshot_image_disk_sha256_mismatch"},
+                headers=default_headers,
+            )
+
+        total_bytes += len(raw_bytes)
+        inline_images[fid_str] = dto.PublicShareInlineImage(
+            content_type=mime_type,
+            data_base64=base64.b64encode(raw_bytes).decode("ascii"),
+            sha256=expected_sha256,
+            size_bytes=len(raw_bytes),
+        )
+
+    return inline_images
 
 
 def compute_client_ip_hash(
@@ -858,7 +1041,7 @@ def _sanitize_json_scalar(value: object) -> JsonValue:
 
 def _sanitize_report_snapshot_for_public(
     snapshot: AnalysisReportSnapshot,
-) -> tuple[dict[str, Any], list[dto.PublicShareReportBlock], dict[str, JsonValue]]:
+) -> tuple[dict[str, Any], list[dto.PublicShareReportBlock], dict[str, JsonValue], dict[str, JsonValue] | None]:
     """构造剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息的公开只读报告载荷。"""
     sanitized_blocks: list[dto.PublicShareReportBlock] = []
     for raw_blk in snapshot.frozen_blocks_json or []:
@@ -904,6 +1087,9 @@ def _sanitize_report_snapshot_for_public(
                 title=blk.title,
                 status=public_status,
                 content=blk.content,
+                image_file_id=blk.image_file_id,
+                image_alt=blk.image_alt,
+                image_caption=blk.image_caption,
                 conclusion_category=blk.conclusion_category,
                 evidence_note=blk.evidence_note,
                 columns=dict(blk.columns),
@@ -920,6 +1106,23 @@ def _sanitize_report_snapshot_for_public(
     raw_sources = ev.get("sources")
     sources = raw_sources if isinstance(raw_sources, list) else []
     suppressed_count = sum(1 for item in sanitized_blocks if item.suppressed)
+    raw_brand = ev.get("brand_style")
+    sanitized_brand: dict[str, JsonValue] | None = None
+    if isinstance(raw_brand, Mapping):
+        sanitized_brand = {
+            k: _sanitize_json_scalar(raw_brand.get(k))
+            for k in (
+                "header_title",
+                "header_subtitle",
+                "footer_text",
+                "accent_color",
+                "header_bg_color",
+                "theme_preset",
+                "logo_file_id",
+            )
+            if raw_brand.get(k) is not None
+        } or None
+
     report_content_json: dict[str, Any] = {
         "title": snapshot.title,
         "publish_version": snapshot.publish_version,
@@ -937,7 +1140,7 @@ def _sanitize_report_snapshot_for_public(
         "block_count": len(sanitized_blocks),
         "suppressed_block_count": suppressed_count,
     }
-    return report_content_json, sanitized_blocks, provenance_summary
+    return report_content_json, sanitized_blocks, provenance_summary, sanitized_brand
 
 
 async def _prepare_shareable_dashboard_in_tx(
@@ -2104,21 +2307,33 @@ async def access_public_share_link(
 
             report_content_json: dict[str, Any] | None = None
             report_blocks: list[dto.PublicShareReportBlock] = []
+            report_brand_style: dict[str, JsonValue] | None = None
+            report_inline_images: dict[str, dto.PublicShareInlineImage] = {}
             dashboard_widgets: list[dto.PublicShareDashboardWidget] = []
             provenance_summary: dict[str, JsonValue] = {}
             resolved_version = link_target_version
 
             try:
                 if link_target_kind is AnalysisShareTargetKind.REPORT_SNAPSHOT:
-                    _report, snapshot = await _verify_report_snapshot_live_access_in_tx(
+                    report_row, snapshot = await _verify_report_snapshot_live_access_in_tx(
                         creator_ctx,
                         db,
                         report_id=link_target_id,
                         publish_version=link_target_version,
                         for_create=False,
                     )
-                    report_content_json, report_blocks, provenance_summary = _sanitize_report_snapshot_for_public(
-                        snapshot
+                    report_content_json, report_blocks, provenance_summary, report_brand_style = (
+                        _sanitize_report_snapshot_for_public(snapshot)
+                    )
+                    report_inline_images = await _load_public_share_inline_images_in_tx(
+                        db,
+                        tenant_id=tenant_id,
+                        report_id=report_row.id,
+                        snapshot=snapshot,
+                        report_blocks=report_blocks,
+                        report_brand_style=report_brand_style,
+                        settings=settings,
+                        default_headers=default_headers,
                     )
                     resolved_version = snapshot.publish_version
                 else:
@@ -2148,6 +2363,8 @@ async def access_public_share_link(
                         "suppressed_widget_count": sum(1 for w in dashboard_widgets if w.suppressed),
                     }
             except AppError as exc:
+                if exc.code is ErrorCode.INTERNAL_ERROR:
+                    raise
                 deny_reason = str((exc.detail or {}).get("reason") or "creator_access_revoked")
                 await _deny_and_raise(
                     reason=deny_reason,
@@ -2265,6 +2482,8 @@ async def access_public_share_link(
                 max_views=link_max_views,
                 generated_at=now,
                 provenance_summary=provenance_summary,
+                brand_style=report_brand_style,
+                inline_images=report_inline_images,
                 report_content_json=report_content_json,
                 report_blocks=report_blocks,
                 dashboard_widgets=dashboard_widgets,
@@ -2514,6 +2733,8 @@ async def evaluate_public_share_embed_policy(
 
 
 __all__ = [
+    "PUBLIC_SHARE_MAX_INLINE_IMAGE_BYTES",
+    "PUBLIC_SHARE_MAX_INLINE_TOTAL_BYTES",
     "access_public_share_link",
     "build_public_share_security_headers",
     "cleanup_expired_share_links_and_logs",

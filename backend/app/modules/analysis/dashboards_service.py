@@ -13,18 +13,37 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
 from uuid import UUID, uuid4
 
 import polars as pl
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from pydantic import JsonValue
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.ai.dashboard_propose import (
+    DashboardProposeEncodedContext,
+    DashboardProposeTurn,
+    EncodedDashboardCanvas,
+    EncodedDashboardColumn,
+    EncodedDashboardNode,
+    EncodedDashboardParam,
+    run_dashboard_propose,
+    validate_dashboard_propose_prompt_version,
+)
+from app.ai.gateway import GatewayModel, InnerModelBuilder, resolve_scene_route
+from app.ai.metering import classify_analysis_app_error, record_analysis_model_access
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
+    evaluate_dataset_access,
     evaluate_project_access,
     evaluate_projects_access,
 )
@@ -36,29 +55,60 @@ from app.auth.analysis_shares import (
     load_subject_memberships,
     merge_capabilities,
 )
-from app.auth.authorization import align_read_grants_to_snapshot
-from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
+from app.auth.authorization import align_read_grants_to_snapshot, refresh_tenant_grants
+from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, verify_live_tenant_session
 from app.auth.permissions import (
+    AI_ASSISTANT_USE,
     ANALYSIS_CANVAS_EXECUTE,
     ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_READ,
 )
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
+from app.core.config_store import ensure_tenant_config_loaded
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
-from app.db.tenant.analysis import AnalysisCanvas, AnalysisDashboard, AnalysisDataset, AnalysisShareAssetType
-from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode, Scalar, SplitNode
-from app.engine.analytics.plan import Parameter, Plan
+from app.db.ai_enums import AiScene
+from app.db.platform.ai import AiModel, AiProvider
+from app.db.tenant.analysis import (
+    AnalysisCanvas,
+    AnalysisDashboard,
+    AnalysisDataset,
+    AnalysisShareAssetType,
+    DatasetModelAccessLevel,
+)
+from app.engine.analytics.combine import combine
+from app.engine.analytics.graph import PlanGraph
+from app.engine.analytics.nodes import (
+    ChartNode,
+    DatasetNode,
+    ExcelNode,
+    FilterNode,
+    JoinNode,
+    LookupNode,
+    OutputNode,
+    Scalar,
+    SourceNode,
+    SplitNode,
+    UnionNode,
+)
+from app.engine.analytics.plan import Parameter, Plan, State, step
+from app.engine.analytics.sandbox import View
 from app.modules.analysis import export_service, scope_verify
 from app.modules.analysis import phase2_deliverables_schemas as dto
+from app.modules.analysis.model_access import SourceAccessInput, ensure_model_target_authorized
+from app.modules.analysis.schemas import DatasetDefinition
 from app.modules.analysis.validation import (
+    _load,
+    all_columns_for_definition,
+    analysis_limits,
     canvas_access,
     has_permission,
     require_permission,
     stored_plan,
 )
+from app.tenancy import TenantEnginePool, open_tenant_session
 
 _DENIED_WIDGET_MESSAGE = "当前账号无权查看该组件数据或结果未完成涉人保护"
 _ERROR_WIDGET_MESSAGE = "组件计算未能完成，请检查筛选参数或关联画布配置"
@@ -666,7 +716,7 @@ async def query_dashboard_data(
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
-    linkage_filters: Mapping[str, Scalar] | None = None,
+    linkage_filters: Mapping[str, Scalar | Sequence[Scalar]] | None = None,
     source_widget_id: str | None = None,
     max_rows_per_widget: int = 500,
 ) -> dto.DashboardDataResponse:
@@ -695,7 +745,8 @@ async def query_dashboard_data(
     global_filters = [dto.DashboardGlobalFilter.model_validate(item) for item in (row.global_filters_json or [])]
     executed_at = read_clock(clock)
     raw_filters = dict(filter_values or {})
-    if raw_filters and not caps.can_interact:
+    has_linkage_interaction = bool(linkage_filters)
+    if (raw_filters or has_linkage_interaction) and not caps.can_interact:
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
             "当前分享权限未开放仪表盘交互筛选或联动过滤",
@@ -886,14 +937,20 @@ async def query_dashboard_data(
             )
             continue
 
-        # Q41 组件联动过滤：仅在目标组件自身获准输出列与声明 linkage_keys 交集上使用 Polars 表达式过滤
+        # Q41 组件联动过滤（支持单选与矩形框选多选）：仅在目标组件获准输出列与声明 linkage_keys 交集上用 Polars 过滤
         final_frame = visible_frame
         if linkage_filters and widget.widget_id != source_widget_id and widget.linkage_keys:
-            filter_exprs = [
-                pl.col(link_col).cast(pl.String) == str(linkage_filters[link_col])
-                for link_col in widget.linkage_keys
-                if link_col in linkage_filters and link_col in final_frame.columns
-            ]
+            filter_exprs: list[pl.Expr] = []
+            for link_col in widget.linkage_keys:
+                if link_col not in linkage_filters or link_col not in final_frame.columns:
+                    continue
+                raw_link_val = linkage_filters[link_col]
+                if isinstance(raw_link_val, Sequence) and not isinstance(raw_link_val, str | bytes):
+                    str_vals = [str(item) for item in raw_link_val]
+                    if str_vals:
+                        filter_exprs.append(pl.col(link_col).cast(pl.String).is_in(str_vals).fill_null(False))
+                else:
+                    filter_exprs.append((pl.col(link_col).cast(pl.String) == str(raw_link_val)).fill_null(False))
             if filter_exprs:
                 combined = filter_exprs[0]
                 for expr in filter_exprs[1:]:
@@ -941,11 +998,812 @@ async def query_dashboard_data(
     )
 
 
+def pack_dashboard_widgets(
+    widgets: Sequence[dto.DashboardWidget],
+    *,
+    columns: int = 12,
+) -> list[dto.DashboardWidget]:
+    """确定性二维栅格辅助排版：按给定宽高在 columns 列画布中顺序落位，保证零重叠且坐标合法。"""
+    cols = max(1, min(24, columns))
+    occupied: set[tuple[int, int]] = set()
+    placed: list[dto.DashboardWidget] = []
+
+    for widget in widgets:
+        w = max(1, min(cols, int(widget.position.w)))
+        h = max(1, min(16, int(widget.position.h)))
+        found_x = 0
+        found_y = 0
+        placed_ok = False
+        for y in range(0, 500):
+            for x in range(0, cols - w + 1):
+                if all((cx, cy) not in occupied for cx in range(x, x + w) for cy in range(y, y + h)):
+                    found_x, found_y = x, y
+                    placed_ok = True
+                    break
+            if placed_ok:
+                break
+        for cx in range(found_x, found_x + w):
+            for cy in range(found_y, found_y + h):
+                occupied.add((cx, cy))
+        placed.append(
+            widget.model_copy(
+                update={
+                    "position": dto.DashboardWidgetPosition(x=found_x, y=found_y, w=w, h=h),
+                }
+            )
+        )
+    return placed
+
+
+def _coarse_dtype(dtype: pl.DataType) -> Literal["string", "number", "date", "boolean", "other"]:
+    if dtype == pl.Boolean:
+        return "boolean"
+    if dtype.is_numeric():
+        return "number"
+    if dtype == pl.Date or isinstance(dtype, pl.Datetime):
+        return "date"
+    if dtype == pl.String:
+        return "string"
+    return "other"
+
+
+@dataclass(frozen=True, slots=True)
+class _DecodedNodeMeta:
+    canvas_id: UUID
+    canvas_name: str
+    node_id: str
+    node_kind: str
+    port: str
+    grouped: bool
+    dimensions: tuple[str, ...]
+    measures: tuple[str, ...]
+    col_dtypes: dict[str, str]
+    field_code_to_col: dict[str, str]
+    preferred_visual: str | None
+
+
+async def _record_dashboard_propose_preflight_block(
+    db: AsyncSession,
+    *,
+    run_id: UUID,
+    account_id: UUID,
+    employee_id: UUID,
+    source_ids: Sequence[str],
+    error: AppError,
+    now: datetime,
+    model_id: UUID | None = None,
+    model_name: str | None = None,
+    provider_code: str | None = None,
+) -> None:
+    recheck_result, denied_reason = classify_analysis_app_error(error, is_fallback=False)
+    await record_analysis_model_access(
+        db,
+        run_id=run_id,
+        scene=AiScene.ANALYSIS_CHAT.value,
+        access_scope="dashboard_propose",
+        canvas_id=None,
+        task_id=None,
+        conversation_id=None,
+        account_id=account_id,
+        employee_id=employee_id,
+        attempt="preflight",
+        request_no=0,
+        provider_code=provider_code,
+        model_id=model_id,
+        model_name=model_name,
+        effective_model_access_level="none",
+        source_ids=source_ids,
+        payload_bytes=0,
+        catalog_count=0,
+        group_count=0,
+        sample_row_count=0,
+        input_tokens=0,
+        output_tokens=0,
+        cost_cny=Decimal("0"),
+        latency_ms=0,
+        dispatched_to_provider=False,
+        outcome="blocked",
+        recheck_result=recheck_result,
+        denied_reason=denied_reason,
+        now=now,
+    )
+    await db.commit()
+
+
+async def _load_dashboard_propose_context(
+    ctx: TenantContext,
+    db: AsyncSession,
+    *,
+    canvas_ids: Sequence[UUID],
+    box: SecretBox,
+    settings: Settings,
+) -> tuple[
+    list[tuple[AnalysisCanvas, Plan, PlanGraph, dict[str, State], list[Parameter]]],
+    list[SourceAccessInput],
+    str,
+]:
+    """零行加载全部目标画布的授权结构与上游来源模型访问策略，并计算权限/版本一致指纹。"""
+    limits = analysis_limits(ctx)
+    loaded_canvases: list[tuple[AnalysisCanvas, Plan, PlanGraph, dict[str, State], list[Parameter]]] = []
+    source_inputs_by_id: dict[str, SourceAccessInput] = {}
+    fingerprint_parts: list[dict[str, object]] = []
+
+    for cid in canvas_ids:
+        canvas = await db.get(AnalysisCanvas, cid)
+        if canvas is None:
+            raise AppError(ErrorCode.NOT_FOUND, "参与仪表盘提案的画布不存在")
+        c_access = await canvas_access(ctx, db, canvas)
+        if not c_access.can_view:
+            raise AppError(ErrorCode.NOT_FOUND, "参与仪表盘提案的画布不存在")
+        if canvas.project_id is not None and not c_access.via_internal_share:
+            proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
+            if not proj.can_read:
+                raise AppError(ErrorCode.NOT_FOUND, "参与仪表盘提案的画布不存在")
+
+        plan = stored_plan(canvas)
+        graph = PlanGraph(plan)
+        if any(isinstance(node, ExcelNode) for node in graph.order):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "包含未持久化临时表格的画布无法用于生成共享仪表盘提案，请先保存为持久文件数据集",
+                detail={"reason": "temp_excel_not_dashboard_eligible", "canvas_id": str(canvas.id)},
+            )
+
+        parameters = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+        declarations = {p.name: p.kind for p in parameters}
+        dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
+        views_by_dataset: dict[UUID, View] = {}
+        canvas_source_fps: list[dict[str, object]] = []
+
+        for ds_id in dep_ids:
+            ds = await db.get(AnalysisDataset, ds_id)
+            if ds is None:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不存在或无权读取")
+            definition = DatasetDefinition.model_validate(ds.definition)
+            effective_access = await evaluate_dataset_access(
+                db,
+                ctx=ctx,
+                dataset=ds,
+                target_project_id=canvas.project_id,
+                required_operation="read",
+                all_columns=all_columns_for_definition(definition),
+            )
+            if not effective_access.allowed:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号无权读取画布依赖的数据集")
+            view, _ = await _load(
+                ctx,
+                db,
+                ds_id,
+                box,
+                settings,
+                (ANALYSIS_DATASET_READ,),
+                structure_only=True,
+                project_id=canvas.project_id,
+                policy_override=effective_access,
+            )
+            views_by_dataset[ds_id] = view
+            sid = f"dataset:{ds.id}"
+            source_inputs_by_id[sid] = SourceAccessInput(
+                source_id=sid,
+                source_kind=definition.kind,
+                person_related=bool(
+                    view.person_key is not None or (definition.external and definition.external.person_related)
+                ),
+                policy_model_access_level=effective_access.model_access_level,
+            )
+            canvas_source_fps.append(
+                {
+                    "dataset_id": str(ds.id),
+                    "version": int(ds.version),
+                    "file_input_version": definition.file.input_version if definition.file else None,
+                    "level": effective_access.model_access_level.value,
+                    "columns": sorted(view.frame.columns),
+                }
+            )
+
+        # 零行结构推导（schema_only=True）：绝不读取原始业务行，兼容单输入与多输入关联/追加节点
+        states_by_node: dict[str, State] = {}
+        outputs_by_port: dict[tuple[str, str], State] = {}
+        for node in graph.order:
+            try:
+                if isinstance(node, DatasetNode):
+                    loaded_view = views_by_dataset[node.config.dataset_id]
+                    out_state = State(view=loaded_view)
+                    states_by_node[node.id] = out_state
+                    outputs_by_port[(node.id, "output")] = out_state
+                elif isinstance(node, SourceNode):
+                    continue
+                else:
+                    in_edges = graph.inputs[node.id]
+                    if not in_edges or not all((e.source, e.source_port) in outputs_by_port for e in in_edges):
+                        continue
+                    if isinstance(node, (JoinNode, LookupNode, UnionNode)):
+                        ordered_edges = sorted(
+                            in_edges,
+                            key=lambda e: (
+                                0 if e.target_port == "left" else (1 if e.target_port == "right" else 2),
+                                e.ordinal,
+                            ),
+                        )
+                        ordered_inputs = [outputs_by_port[(edge.source, edge.source_port)] for edge in ordered_edges]
+                        out_state = combine(node, ordered_inputs, limits)
+                    else:
+                        primary_in = outputs_by_port[(in_edges[0].source, in_edges[0].source_port)]
+                        step_declarations: dict[str, str] = {k: str(v) for k, v in declarations.items()}
+                        out_state = step(
+                            node,
+                            primary_in,
+                            {},
+                            limits,
+                            schema_only=True,
+                            declarations=step_declarations,
+                        )
+                    states_by_node[node.id] = out_state
+                    for port_spec in node.info.outputs:
+                        outputs_by_port[(node.id, port_spec.name)] = out_state
+            except Exception:
+                continue
+
+        loaded_canvases.append((canvas, plan, graph, states_by_node, parameters))
+        fingerprint_parts.append(
+            {
+                "canvas_id": str(canvas.id),
+                "version": int(canvas.version),
+                "sources": canvas_source_fps,
+            }
+        )
+
+    fingerprint = hashlib.sha256(
+        json.dumps(fingerprint_parts, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    return loaded_canvases, list(source_inputs_by_id.values()), fingerprint
+
+
+# 不注册为 AI 工具：多画布仪表盘 AI 提案面向人工交互确认流程，绝不自动保存入库。
+async def propose_dashboard(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    payload: dto.DashboardProposeRequest,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None = None,
+    inner_model_builder: InnerModelBuilder | None = None,
+) -> dto.DashboardProposalResponse:
+    """由核准 AI 模型基于严格代号白名单生成多画布仪表盘提案，辅助结构排版落位，须人工确认保存。"""
+    now = read_clock(clock)
+    await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=db, platform_session=platform)
+    ctx = await refresh_tenant_grants(ctx, db, platform_session=platform, now=now)
+    actor_account_id, actor_employee_id = _require_dashboard_employee(ctx)
+    require_permission(ctx, AI_ASSISTANT_USE)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    require_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+
+    if payload.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
+        if not proj.can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
+        if not proj.can_edit_assets:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许新建或编辑仪表盘")
+
+    loaded_canvases, source_inputs, baseline_fp = await _load_dashboard_propose_context(
+        ctx,
+        db,
+        canvas_ids=payload.canvas_ids,
+        box=box,
+        settings=settings,
+    )
+    source_ids = [s.source_id for s in source_inputs]
+    run_id = uuid4()
+
+    # 1. 解析场景路由、提示词版本（须 v7）与 Q16 主模型结构档位预检
+    try:
+        route = await resolve_scene_route(
+            platform,
+            db,
+            tenant_id=ctx.tenant_id,
+            scene=AiScene.ANALYSIS_CHAT,
+            app_env=settings.app_env,
+            secret_box=box,
+            allow_backup_only=True,
+        )
+        validate_dashboard_propose_prompt_version(route.prompt_version)
+    except AppError as exc:
+        await _record_dashboard_propose_preflight_block(
+            db,
+            run_id=run_id,
+            account_id=actor_account_id,
+            employee_id=actor_employee_id,
+            source_ids=source_ids,
+            error=exc,
+            now=now,
+        )
+        raise
+
+    try:
+        ensure_model_target_authorized(
+            model_id=route.primary.model_id,
+            model_name=route.primary.model_name,
+            provider_code=route.primary.provider_code.value,
+            is_backup=False,
+            tenant_id=ctx.tenant_id,
+            sources=tuple(source_inputs),
+            purpose="structure_proposal",
+            requested_level=DatasetModelAccessLevel.SCHEMA,
+        )
+    except AppError as exc:
+        await _record_dashboard_propose_preflight_block(
+            db,
+            run_id=run_id,
+            account_id=actor_account_id,
+            employee_id=actor_employee_id,
+            source_ids=source_ids,
+            error=exc,
+            now=now,
+            model_id=route.primary.model_id,
+            model_name=route.primary.model_name,
+            provider_code=route.primary.provider_code.value,
+        )
+        raise
+
+    # 2. 构造严格代号白名单上下文（零真实画布名、零真实列名、零业务数据行）
+    dim_canvas_presence: dict[str, set[UUID]] = {}
+    param_canvas_presence: dict[tuple[str, str], set[UUID]] = {}
+    for canvas, _plan, graph, states_by_node, parameters in loaded_canvases:
+        for node in graph.order:
+            st = states_by_node.get(node.id)
+            if st is None:
+                continue
+            for dim_col in st.view.dimensions:
+                dim_canvas_presence.setdefault(dim_col, set()).add(canvas.id)
+        for p in parameters:
+            param_canvas_presence.setdefault((p.name, p.kind), set()).add(canvas.id)
+
+    shared_key_to_code: dict[str, str] = {}
+    code_to_shared_key: dict[str, str] = {}
+    for dim_col in sorted(dim_canvas_presence):
+        if len(dim_canvas_presence[dim_col]) >= 1 and len(shared_key_to_code) < 20:
+            code = f"K{len(shared_key_to_code) + 1}"
+            shared_key_to_code[dim_col] = code
+            code_to_shared_key[code] = dim_col
+
+    shared_param_to_code: dict[tuple[str, str], str] = {}
+    code_to_shared_param: dict[str, tuple[str, str, list[UUID]]] = {}
+    for (pname, pkind), cset in sorted(param_canvas_presence.items()):
+        if len(shared_param_to_code) < 10:
+            gcode = f"G{len(shared_param_to_code) + 1}"
+            shared_param_to_code[(pname, pkind)] = gcode
+            code_to_shared_param[gcode] = (pname, pkind, [c.id for c, *_ in loaded_canvases if c.id in cset])
+
+    encoded_canvases: list[EncodedDashboardCanvas] = []
+    canvas_code_map: dict[str, AnalysisCanvas] = {}
+    node_meta_by_pair: dict[tuple[str, str], _DecodedNodeMeta] = {}
+    param_meta_by_pair: dict[tuple[str, str], tuple[UUID, Parameter]] = {}
+    source_summaries: list[dto.DashboardProposalSourceSummary] = []
+
+    for c_idx, (canvas, _plan, graph, states_by_node, parameters) in enumerate(loaded_canvases, start=1):
+        c_code = f"C{c_idx}"
+        canvas_code_map[c_code] = canvas
+        encoded_nodes: list[EncodedDashboardNode] = []
+
+        # 优先纳入汇总/图表/统计/输出及末端节点（剔除未受保护涉人明细节点）
+        candidate_nodes = [
+            node
+            for node in graph.order
+            if node.id in states_by_node and states_by_node[node.id].view.person_key is None
+        ]
+        # 优先排列图表、输出、汇总与统计节点
+        candidate_nodes.sort(
+            key=lambda n: (
+                0
+                if isinstance(n, ChartNode)
+                else (1 if states_by_node[n.id].grouped else (2 if isinstance(n, OutputNode) else 3))
+            )
+        )
+
+        for node in candidate_nodes[:16]:
+            st = states_by_node[node.id]
+            n_code = f"N{len(encoded_nodes) + 1}"
+            field_code_to_col: dict[str, str] = {}
+            enc_dims: list[EncodedDashboardColumn] = []
+            enc_measures: list[EncodedDashboardColumn] = []
+            col_dtypes: dict[str, str] = {}
+            f_seq = 0
+            for d_col in list(st.view.dimensions)[:16]:
+                if d_col not in st.view.frame.columns:
+                    continue
+                f_seq += 1
+                f_code = f"F{f_seq}"
+                dtype_label = _coarse_dtype(st.view.frame.schema[d_col])
+                col_dtypes[d_col] = dtype_label
+                field_code_to_col[f_code] = d_col
+                enc_dims.append(
+                    EncodedDashboardColumn(
+                        code=f_code,
+                        role="dimension",
+                        dtype=dtype_label,
+                        shared_key_code=shared_key_to_code.get(d_col),
+                    )
+                )
+            for m_col in list(st.view.measures)[:16]:
+                if m_col not in st.view.frame.columns or m_col in st.view.dimensions:
+                    continue
+                f_seq += 1
+                f_code = f"F{f_seq}"
+                dtype_label = _coarse_dtype(st.view.frame.schema[m_col])
+                col_dtypes[m_col] = dtype_label
+                field_code_to_col[f_code] = m_col
+                enc_measures.append(
+                    EncodedDashboardColumn(
+                        code=f_code,
+                        role="measure",
+                        dtype="number" if dtype_label == "number" else "other",
+                    )
+                )
+
+            preferred_visual: str | None = None
+            if isinstance(node, ChartNode):
+                preferred_visual = node.config.chart_type
+            elif st.grouped and enc_measures:
+                preferred_visual = "bar" if enc_dims else "kpi"
+            else:
+                preferred_visual = "table"
+
+            port_name = node.info.outputs[0].name if node.info.outputs else "output"
+            encoded_nodes.append(
+                EncodedDashboardNode(
+                    code=n_code,
+                    node_kind=node.type,  # type: ignore[arg-type]
+                    grouped=bool(st.grouped),
+                    preferred_visual=preferred_visual,  # type: ignore[arg-type]
+                    dimensions=tuple(enc_dims),
+                    measures=tuple(enc_measures),
+                )
+            )
+            node_meta_by_pair[(c_code, n_code)] = _DecodedNodeMeta(
+                canvas_id=canvas.id,
+                canvas_name=canvas.name,
+                node_id=node.id,
+                node_kind=node.type,
+                port=port_name,
+                grouped=bool(st.grouped),
+                dimensions=tuple(c for c in st.view.dimensions if c in st.view.frame.columns),
+                measures=tuple(c for c in st.view.measures if c in st.view.frame.columns),
+                col_dtypes=col_dtypes,
+                field_code_to_col=field_code_to_col,
+                preferred_visual=preferred_visual,
+            )
+
+        if not encoded_nodes:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"画布「{canvas.name}」缺少可用于仪表盘展示的已保护汇总或输出节点",
+                detail={"canvas_id": str(canvas.id)},
+            )
+
+        enc_params: list[EncodedDashboardParam] = []
+        for p_idx, param in enumerate(parameters[:12], start=1):
+            p_code = f"P{p_idx}"
+            param_meta_by_pair[(c_code, p_code)] = (canvas.id, param)
+            enc_params.append(
+                EncodedDashboardParam(
+                    code=p_code,
+                    kind=param.kind,
+                    shared_param_code=shared_param_to_code.get((param.name, param.kind)),
+                )
+            )
+
+        encoded_canvases.append(
+            EncodedDashboardCanvas(
+                code=c_code,
+                nodes=tuple(encoded_nodes),
+                parameters=tuple(enc_params),
+            )
+        )
+        source_summaries.append(
+            dto.DashboardProposalSourceSummary(
+                canvas_id=canvas.id,
+                canvas_name=canvas.name,
+                canvas_version=canvas.version,
+                candidate_node_count=len(encoded_nodes),
+            )
+        )
+
+    encoded_context = DashboardProposeEncodedContext(
+        focus_style=payload.focus_style,
+        max_widgets=payload.max_widgets,
+        canvases=tuple(encoded_canvases),
+    )
+
+    # 3. 实时权限与主备逐次模型访问校验回调
+    async def _recheck() -> None:
+        live_now = read_clock(clock)
+        async with (
+            platform_session_factory() as ps,
+            open_tenant_session(ctx.tenant_id, platform_session=ps, engine_pool=engine_pool, now=live_now) as ts,
+        ):
+            await verify_live_tenant_session(ctx, ps, now=live_now)
+            await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
+            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=live_now)
+            require_permission(current, AI_ASSISTANT_USE)
+            require_permission(current, ANALYSIS_CANVAS_READ)
+            require_permission(current, ANALYSIS_CANVAS_MANAGE)
+            _, _, live_fp = await _load_dashboard_propose_context(
+                current,
+                ts,
+                canvas_ids=payload.canvas_ids,
+                box=box,
+                settings=settings,
+            )
+            if live_fp != baseline_fp:
+                raise AppError(
+                    ErrorCode.OBJECT_VERSION_CONFLICT,
+                    "画布结构、依赖版本或授权策略在提案期间已变更，请重新发起 AI 仪表盘提案",
+                    detail={"reason": "dashboard_propose_context_changed"},
+                )
+
+    async def _authorize_target(
+        model_id: UUID,
+        model_name: str,
+        provider_code: str,
+        is_backup: bool,
+    ) -> tuple[str, UUID]:
+        live_now = read_clock(clock)
+        async with (
+            platform_session_factory() as ps,
+            open_tenant_session(ctx.tenant_id, platform_session=ps, engine_pool=engine_pool, now=live_now) as ts,
+        ):
+            await verify_live_tenant_session(ctx, ps, now=live_now)
+            target_row = (
+                await ps.execute(
+                    sa.select(AiModel, AiProvider)
+                    .join(AiProvider, AiProvider.provider_code == AiModel.provider_code)
+                    .where(AiModel.id == model_id)
+                    .execution_options(populate_existing=True)
+                )
+            ).one_or_none()
+            if (
+                target_row is None
+                or not target_row[0].enabled
+                or not target_row[1].enabled
+                or target_row[0].model_name != model_name
+                or target_row[0].provider_code.value != provider_code
+            ):
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "目标分析模型或供应商已停用或身份已变更，已停止本次提案",
+                    detail={
+                        "reason": "fallback_model_not_authorized" if is_backup else "model_access_denied",
+                        "denied_reason": "model_disabled",
+                        "model_id": str(model_id),
+                    },
+                )
+            await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
+            current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=live_now)
+            _, live_sources, live_fp = await _load_dashboard_propose_context(
+                current,
+                ts,
+                canvas_ids=payload.canvas_ids,
+                box=box,
+                settings=settings,
+            )
+            if live_fp != baseline_fp:
+                raise AppError(
+                    ErrorCode.OBJECT_VERSION_CONFLICT,
+                    "画布结构、依赖版本或授权策略在提案期间已变更，请重新发起 AI 仪表盘提案",
+                    detail={"reason": "dashboard_propose_context_changed"},
+                )
+        decision = ensure_model_target_authorized(
+            model_id=model_id,
+            model_name=model_name,
+            provider_code=provider_code,
+            is_backup=is_backup,
+            tenant_id=ctx.tenant_id,
+            sources=tuple(live_sources),
+            purpose="structure_proposal",
+            requested_level=DatasetModelAccessLevel.SCHEMA,
+        )
+        assert decision.used_model_id is not None
+        return decision.effective_level.value, decision.used_model_id
+
+    if db.in_transaction():
+        await db.rollback()
+
+    turn = DashboardProposeTurn(
+        context=encoded_context,
+        check=_recheck,
+        authorize_target=_authorize_target,
+        retry_limit=1,
+    )
+    gateway_model = GatewayModel(
+        route=route,
+        platform_session_factory=platform_session_factory,
+        tenant_id=ctx.tenant_id,
+        account_id=actor_account_id,
+        employee_id=actor_employee_id,
+        run_id=run_id,
+        conversation_id=None,
+        canvas_id=payload.canvas_ids[0] if len(payload.canvas_ids) == 1 else None,
+        task_id=None,
+        access_scope="dashboard_propose",
+        source_ids=source_ids,
+        engine_pool=engine_pool,
+        clock=lambda: read_clock(clock),
+        inner_model_builder=inner_model_builder,
+    )
+    gateway_model.analysis = turn
+    propose_res = await run_dashboard_propose(gateway_model, turn=turn)
+
+    # 4. 返回真实名称前二次实时鉴权复核（防等待期间撤权或换源）
+    await _recheck()
+    if propose_res.model_id is not None:
+        await _authorize_target(
+            propose_res.model_id,
+            propose_res.model_name or "",
+            propose_res.provider_code or "",
+            propose_res.attempt == "fallback",
+        )
+
+    # 5. 严格按白名单解码模型提案，并用确定性二维栅格算法辅助落位
+    decoded_widgets: list[dto.DashboardWidget] = []
+    widget_reasons: dict[str, str] = {}
+    for raw_w in propose_res.output.widgets[: payload.max_widgets]:
+        meta = node_meta_by_pair.get((raw_w.canvas_code, raw_w.node_code))
+        if meta is None:
+            continue
+        vis = raw_w.visual_type
+        if vis != "table" and not meta.grouped:
+            vis = "table"
+        if vis == "kpi" and not meta.measures:
+            vis = "table"
+
+        widget_id = f"ai_w_{len(decoded_widgets) + 1}"
+        x_col = meta.field_code_to_col.get(raw_w.x_field_code) if raw_w.x_field_code else None
+        y_col = meta.field_code_to_col.get(raw_w.y_field_code) if raw_w.y_field_code else None
+        m_cols = [
+            meta.field_code_to_col[fc]
+            for fc in raw_w.measure_codes
+            if fc in meta.field_code_to_col and meta.field_code_to_col[fc] in meta.measures
+        ]
+        m_cols = list(dict.fromkeys(m_cols))
+        if not m_cols and meta.measures:
+            m_cols = list(meta.measures[: (2 if vis == "scatter" else 1)])
+
+        if vis in {"pie", "funnel"} and (not meta.dimensions or len(m_cols) != 1):
+            vis = "bar" if (meta.dimensions and m_cols) else "table"
+        if vis == "scatter" and len(m_cols) < 2:
+            vis = "bar" if (meta.dimensions and m_cols) else "table"
+
+        linkage_cols: list[str] = []
+        for k_code in raw_w.linkage_key_codes:
+            col_name = code_to_shared_key.get(k_code)
+            if col_name and col_name in meta.dimensions and col_name not in linkage_cols:
+                linkage_cols.append(col_name)
+
+        chart_cfg: dict[str, JsonValue] = {}
+        widget_type: dto.DashboardWidgetType
+        metric_col: str | None = None
+        if vis == "kpi":
+            widget_type = "metric"
+            metric_col = m_cols[0] if m_cols else None
+        elif vis == "table":
+            widget_type = "table"
+        else:
+            widget_type = "chart"
+            chart_cfg = {"chart_type": vis}
+            resolved_x = x_col if x_col in meta.dimensions else (meta.dimensions[0] if meta.dimensions else None)
+            if resolved_x:
+                chart_cfg["x_field"] = resolved_x
+            if y_col and y_col in meta.dimensions and y_col != resolved_x and vis == "heatmap":
+                chart_cfg["y_field"] = y_col
+            if m_cols:
+                chart_cfg["measures"] = list(m_cols)
+                chart_cfg["value_field"] = m_cols[0]
+
+        decoded_widgets.append(
+            dto.DashboardWidget(
+                widget_id=widget_id,
+                title=raw_w.title_hint[:120],
+                widget_type=widget_type,
+                canvas_id=meta.canvas_id,
+                node_id=meta.node_id,
+                port=meta.port,
+                position=dto.DashboardWidgetPosition(
+                    x=0,
+                    y=0,
+                    w=int(raw_w.width_span),
+                    h=int(raw_w.height_rows),
+                ),
+                linkage_keys=linkage_cols,
+                metric_column=metric_col,
+                chart_config=chart_cfg,
+            )
+        )
+        widget_reasons[widget_id] = raw_w.reason
+
+    if not decoded_widgets:
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "核准模型未引用任何有效的已授权画布节点，提案已拒绝，请重试或手工添加组件",
+            detail={"reason": "dashboard_propose_invalid_output"},
+        )
+
+    packed_widgets = pack_dashboard_widgets(decoded_widgets, columns=12)
+
+    decoded_filters: list[dto.DashboardGlobalFilter] = []
+    seen_filter_keys: set[tuple[str, str]] = set()
+    for raw_flt in propose_res.output.global_filters[:8]:
+        if raw_flt.shared_param_code and raw_flt.shared_param_code in code_to_shared_param:
+            pname, pkind_raw, target_cids = code_to_shared_param[raw_flt.shared_param_code]
+            pkind_typed: dto.FilterKind = (
+                "department" if pkind_raw == "department" else ("number" if pkind_raw == "number" else "dimension")
+            )
+            if (pname, pkind_typed) in seen_filter_keys:
+                continue
+            seen_filter_keys.add((pname, pkind_typed))
+            decoded_filters.append(
+                dto.DashboardGlobalFilter(
+                    filter_id=f"flt_{len(decoded_filters) + 1}",
+                    label=raw_flt.label_hint[:80],
+                    kind=pkind_typed,
+                    parameter_name=pname,
+                    bindings=[dto.DashboardFilterBinding(canvas_id=cid, parameter_name=pname) for cid in target_cids],
+                )
+            )
+        elif raw_flt.canvas_code and raw_flt.param_code:
+            pair = param_meta_by_pair.get((raw_flt.canvas_code, raw_flt.param_code))
+            if pair is None:
+                continue
+            target_cid, param_obj = pair
+            if (param_obj.name, param_obj.kind) in seen_filter_keys:
+                continue
+            seen_filter_keys.add((param_obj.name, param_obj.kind))
+            decoded_filters.append(
+                dto.DashboardGlobalFilter(
+                    filter_id=f"flt_{len(decoded_filters) + 1}",
+                    label=raw_flt.label_hint[:80],
+                    kind=param_obj.kind,
+                    parameter_name=param_obj.name,
+                    bindings=[dto.DashboardFilterBinding(canvas_id=target_cid, parameter_name=param_obj.name)],
+                )
+            )
+
+    primary_canvas_name = source_summaries[0].canvas_name
+    suggested_name = (
+        propose_res.output.suggested_title_theme[:80]
+        if propose_res.output.suggested_title_theme
+        else f"{primary_canvas_name} · 综合分析看板"[:80]
+    )
+    return dto.DashboardProposalResponse(
+        auto_saved=False,
+        suggested_name=suggested_name,
+        suggested_description=propose_res.output.rationale[:255],
+        rationale=propose_res.output.rationale,
+        layout=dto.DashboardLayout(columns=12, widgets=packed_widgets),
+        global_filters=decoded_filters,
+        widget_reasons=widget_reasons,
+        sources=source_summaries,
+        model_name=propose_res.model_name,
+        provider_code=propose_res.provider_code,
+        attempt=propose_res.attempt,
+        effective_model_access_level=propose_res.effective_model_access_level,
+        input_tokens=propose_res.input_tokens,
+        output_tokens=propose_res.output_tokens,
+        cost_cny=f"{propose_res.cost_cny:.6f}",
+        latency_ms=propose_res.latency_ms,
+    )
+
+
 __all__ = [
     "create_dashboard",
     "delete_dashboard",
     "get_dashboard",
     "list_dashboards",
+    "pack_dashboard_widgets",
+    "propose_dashboard",
     "query_dashboard_data",
     "update_dashboard",
 ]

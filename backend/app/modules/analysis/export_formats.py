@@ -11,10 +11,12 @@
 
 from __future__ import annotations
 
+import base64
 import html
 import io
 import json
 import math
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from decimal import Decimal
@@ -693,6 +695,72 @@ def render_extended_export(
     )
 
 
+_SAFE_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_INLINE_FIGURE_IMG_RE = re.compile(
+    r"""<figure\b[^>]*data-rich-text-image=["']true["'][^>]*data-file-id=["']([0-9a-fA-F-]{36})["'][^>]*(?:data-alt=["']([^"']*)["'])?[^>]*>\s*</figure>"""
+    r"""|<figure\b[^>]*data-file-id=["']([0-9a-fA-F-]{36})["'][^>]*data-rich-text-image=["']true["'][^>]*(?:data-alt=["']([^"']*)["'])?[^>]*>\s*</figure>""",
+    re.IGNORECASE,
+)
+
+
+def _safe_hex_color(value: object, default: str) -> str:
+    if isinstance(value, str) and _SAFE_HEX_COLOR_RE.fullmatch(value.strip()):
+        return value.strip().upper()
+    return default
+
+
+def _render_text_content_html_with_images(
+    raw_content: str,
+    embedded_images: Mapping[str, tuple[str, bytes]],
+) -> str:
+    """安全渲染文本块正文：按字面转义文本，并将受控内嵌图片节点替换为已校验位图 data URI。"""
+    parts: list[str] = []
+    pos = 0
+    for match in _INLINE_FIGURE_IMG_RE.finditer(raw_content):
+        before = raw_content[pos : match.start()]
+        if before.strip():
+            parts.append(f"<p>{_escape_html(before)}</p>")
+        file_id = (match.group(1) or match.group(3) or "").lower()
+        alt = (match.group(2) or match.group(4) or "报告插图").strip() or "报告插图"
+        img_entry = embedded_images.get(file_id)
+        if img_entry is not None:
+            mime, raw_bytes = img_entry
+            b64 = base64.b64encode(raw_bytes).decode("ascii")
+            parts.append(
+                "<figure>"
+                f'<img src="data:{_escape_html(mime)};base64,{b64}" alt="{_escape_html(alt)}" '
+                'style="max-width:100%;height:auto;border-radius:6px;border:1px solid #e2e8f0;" />'
+                f'<figcaption class="note">{_escape_html(alt)}</figcaption>'
+                "</figure>"
+            )
+        else:
+            parts.append(
+                f'<div class="notice">受控内嵌图片（{_escape_html(alt)}，文件编号 {_escape_html(file_id)}）</div>'
+            )
+        pos = match.end()
+    tail = raw_content[pos:]
+    if tail.strip():
+        parts.append(f"<p>{_escape_html(tail)}</p>")
+    return "".join(parts) if parts else f"<p>{_escape_html(raw_content)}</p>"
+
+
+def _render_text_content_md_with_images(raw_content: str) -> str:
+    parts: list[str] = []
+    pos = 0
+    for match in _INLINE_FIGURE_IMG_RE.finditer(raw_content):
+        before = raw_content[pos : match.start()]
+        if before:
+            parts.append(_escape_md_inline(before))
+        file_id = (match.group(1) or match.group(3) or "").lower()
+        alt = (match.group(2) or match.group(4) or "报告插图").strip() or "报告插图"
+        parts.append(f"\n\n![{_escape_md_inline(alt)}](report-image://{_escape_md_inline(file_id)})\n\n")
+        pos = match.end()
+    tail = raw_content[pos:]
+    if tail:
+        parts.append(_escape_md_inline(tail))
+    return "".join(parts) if parts else _escape_md_inline(raw_content)
+
+
 def render_report_snapshot_export(
     fmt: str | ReportExportFormat,
     *,
@@ -706,8 +774,9 @@ def render_report_snapshot_export(
     frozen_blocks: Sequence[Mapping[str, Any]],
     evidence_payload: Mapping[str, Any],
     exported_at: datetime,
+    embedded_images: Mapping[str, tuple[str, bytes]] | None = None,
 ) -> tuple[bytes, str]:
-    """将不可变静态报告快照渲染为可复核 HTML / Markdown / JSON 文档（严格防 XSS 与带水印复核节）。"""
+    """将不可变静态报告快照渲染为可复核 HTML / Markdown / JSON 文档（含品牌页眉、受控图片与水印复核节）。"""
     key = _normalize_format_key(fmt)
     if key not in {ReportExportFormat.HTML.value, ReportExportFormat.MD.value, ReportExportFormat.JSON.value}:
         raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的报告快照导出格式：{fmt}")
@@ -715,6 +784,9 @@ def render_report_snapshot_export(
     media_type = media_type_for_export_format(key)
     published_ts = exports_service.format_export_datetime(published_at)
     exported_ts = exports_service.format_export_datetime(exported_at)
+    img_map = embedded_images or {}
+    raw_brand = evidence_payload.get("brand_style")
+    brand_style = raw_brand if isinstance(raw_brand, Mapping) else None
 
     if key == ReportExportFormat.JSON.value:
         doc = _json_safe(
@@ -728,6 +800,7 @@ def render_report_snapshot_export(
                 "published_at": published_ts,
                 "exported_at": exported_ts,
                 "watermark": watermark_text,
+                "brand_style": dict(brand_style) if brand_style is not None else None,
                 "frozen_blocks": list(frozen_blocks),
                 "evidence": dict(evidence_payload),
             }
@@ -738,8 +811,18 @@ def render_report_snapshot_export(
 
     sources = evidence_payload.get("sources") or []
     rule_versions = evidence_payload.get("rule_versions") or {}
+    images_ev = evidence_payload.get("images") or []
 
     if key == ReportExportFormat.HTML.value:
+        accent_hex = _safe_hex_color(brand_style.get("accent_color") if brand_style else None, "#1D4ED8")
+        header_bg_hex = _safe_hex_color(brand_style.get("header_bg_color") if brand_style else None, "#F8FAFC")
+        brand_css = (
+            f".brand-header{{background:{header_bg_hex};border-left:4px solid {accent_hex};"
+            "padding:14px 18px;border-radius:8px;margin-bottom:16px;display:flex;align-items:center;gap:14px;}"
+            f".brand-title{{font-size:15px;font-weight:700;color:{accent_hex};margin:0;}}"
+            ".brand-sub{font-size:12px;color:#475569;margin:2px 0 0;}"
+            ".brand-footer{margin-top:24px;padding-top:12px;border-top:1px solid #cbd5e1;font-size:12px;color:#64748b;}"
+        )
         parts: list[str] = [
             "<!DOCTYPE html>",
             '<html lang="zh-CN">',
@@ -747,19 +830,42 @@ def render_report_snapshot_export(
             '<meta charset="utf-8">',
             '<meta name="viewport" content="width=device-width, initial-scale=1.0">',
             f"<title>{_escape_html(title)}（v{publish_version}）</title>",
-            f"<style>{_HTML_STYLE}</style>",
+            f"<style>{_HTML_STYLE}\n{brand_css}</style>",
             "</head>",
             "<body>",
             f'<div class="watermark">{_escape_html(watermark_text)}</div>',
-            f"<h1>{_escape_html(title)}</h1>",
-            (
-                '<div class="meta">'
-                f"静态发布版本：v{publish_version} · "
-                f"发布时间：{_escape_html(published_ts)} · "
-                f"快照摘要：{_escape_html(snapshot_sha256)}"
-                "</div>"
-            ),
         ]
+        if brand_style and (
+            brand_style.get("header_title") or brand_style.get("header_subtitle") or brand_style.get("logo_file_id")
+        ):
+            parts.append('<header class="brand-header">')
+            logo_id = brand_style.get("logo_file_id")
+            if logo_id and f"brand_logo:{logo_id}" in img_map:
+                logo_mime, logo_bytes = img_map[f"brand_logo:{logo_id}"]
+                logo_b64 = base64.b64encode(logo_bytes).decode("ascii")
+                parts.append(
+                    f'<img src="data:{_escape_html(logo_mime)};base64,{logo_b64}" alt="品牌图标" '
+                    'style="height:36px;width:auto;object-fit:contain;" />'
+                )
+            parts.append("<div>")
+            if brand_style.get("header_title"):
+                parts.append(f'<p class="brand-title">{_escape_html(brand_style["header_title"])}</p>')
+            if brand_style.get("header_subtitle"):
+                parts.append(f'<p class="brand-sub">{_escape_html(brand_style["header_subtitle"])}</p>')
+            parts.append("</div></header>")
+
+        parts.extend(
+            [
+                f"<h1>{_escape_html(title)}</h1>",
+                (
+                    '<div class="meta">'
+                    f"静态发布版本：v{publish_version} · "
+                    f"发布时间：{_escape_html(published_ts)} · "
+                    f"快照摘要：{_escape_html(snapshot_sha256)}"
+                    "</div>"
+                ),
+            ]
+        )
         if publish_note:
             parts.append(f'<div class="notice">发布说明：{_escape_html(publish_note)}</div>')
 
@@ -769,6 +875,30 @@ def render_report_snapshot_export(
             b_status = str(block.get("status", "ok"))
             parts.append('<section class="block-card">')
             parts.append(f"<h2>{_escape_html(b_title)}</h2>")
+            if b_type == "image":
+                img_fid = str(block.get("image_file_id") or "").lower()
+                img_alt = str(block.get("image_alt") or b_title)
+                img_caption = block.get("image_caption")
+                if img_fid and img_fid in img_map:
+                    mime, raw_bytes = img_map[img_fid]
+                    b64 = base64.b64encode(raw_bytes).decode("ascii")
+                    parts.append("<figure>")
+                    parts.append(
+                        f'<img src="data:{_escape_html(mime)};base64,{b64}" alt="{_escape_html(img_alt)}" '
+                        'style="max-width:100%;height:auto;border-radius:6px;border:1px solid #e2e8f0;" />'
+                    )
+                    if img_caption:
+                        parts.append(f'<figcaption class="note">{_escape_html(img_caption)}</figcaption>')
+                    parts.append("</figure>")
+                else:
+                    parts.append(
+                        f'<div class="notice">受控报告图片（{_escape_html(img_alt)}，'
+                        f"文件编号 {_escape_html(img_fid)}）</div>"
+                    )
+                if block.get("evidence_note"):
+                    parts.append(f'<p class="note">说明：{_escape_html(block.get("evidence_note"))}</p>')
+                parts.append("</section>")
+                continue
             if b_type == "ai_conclusion":
                 cat = block.get("conclusion_category")
                 if cat:
@@ -804,7 +934,10 @@ def render_report_snapshot_export(
                         if ev_bits:
                             parts.append(f'<p class="note">同次运行依据：{_escape_html(" · ".join(ev_bits))}</p>')
             if block.get("content"):
-                parts.append(f"<p>{_escape_html(block.get('content'))}</p>")
+                if b_type == "text":
+                    parts.append(_render_text_content_html_with_images(str(block["content"]), img_map))
+                else:
+                    parts.append(f"<p>{_escape_html(block.get('content'))}</p>")
             if block.get("evidence_note"):
                 parts.append(f'<p class="note">口径与局限说明：{_escape_html(block.get("evidence_note"))}</p>')
             if b_status == "suppressed" or block.get("suppressed"):
@@ -876,20 +1009,47 @@ def render_report_snapshot_export(
                     "required_operations": src.get("required_operations"),
                 }
                 ev_rows.append((f"来源证据 {idx}", json.dumps(_json_safe(compact), ensure_ascii=False, sort_keys=True)))
+        for idx, img_ev in enumerate(images_ev, start=1):
+            if isinstance(img_ev, Mapping):
+                ev_rows.append(
+                    (
+                        f"受控图片证据 {idx}",
+                        json.dumps(
+                            _json_safe(
+                                {
+                                    "file_id": img_ev.get("file_id"),
+                                    "sha256": img_ev.get("sha256"),
+                                    "mime_type": img_ev.get("mime_type"),
+                                    "retention_policy": img_ev.get("retention_policy"),
+                                }
+                            ),
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                    )
+                )
         for k_label, v_text in ev_rows:
             parts.append(f"<tr><th>{_escape_html(k_label)}</th><td>{_escape_html(v_text)}</td></tr>")
         parts.append("</tbody></table>")
+        if brand_style and brand_style.get("footer_text"):
+            parts.append(f'<footer class="brand-footer">{_escape_html(brand_style["footer_text"])}</footer>')
         parts.append("</body></html>")
         return "\n".join(parts).encode("utf-8"), media_type
 
     # Markdown 格式
-    md_lines: list[str] = [
-        f"# {_escape_md_inline(title)}（静态发布 v{publish_version}）",
-        "",
-        f"> 水印：{_escape_md_inline(watermark_text)}",
-        f"> 发布时间：{_escape_md_inline(published_ts)} ｜ 快照摘要：`{_escape_md_inline(snapshot_sha256)}`",
-        "",
-    ]
+    md_lines: list[str] = []
+    if brand_style and (brand_style.get("header_title") or brand_style.get("header_subtitle")):
+        brand_bits = [str(brand_style[k]) for k in ("header_title", "header_subtitle") if brand_style.get(k)]
+        md_lines.extend([f"> 品牌页眉：{' · '.join(_escape_md_inline(b) for b in brand_bits)}", ""])
+    md_lines.extend(
+        [
+            f"# {_escape_md_inline(title)}（静态发布 v{publish_version}）",
+            "",
+            f"> 水印：{_escape_md_inline(watermark_text)}",
+            f"> 发布时间：{_escape_md_inline(published_ts)} ｜ 快照摘要：`{_escape_md_inline(snapshot_sha256)}`",
+            "",
+        ]
+    )
     if publish_note:
         md_lines.extend([f"> 发布说明：{_escape_md_inline(publish_note)}", ""])
 
@@ -897,6 +1057,15 @@ def render_report_snapshot_export(
         b_title = str(block.get("title") or f"内容块 {idx}")
         md_lines.append(f"## {_escape_md_inline(b_title)}")
         md_lines.append("")
+        if block.get("block_type") == "image":
+            img_fid = str(block.get("image_file_id") or "")
+            img_alt = str(block.get("image_alt") or b_title)
+            md_lines.append(f"![{_escape_md_inline(img_alt)}](report-image://{_escape_md_inline(img_fid)})")
+            md_lines.append("")
+            if block.get("image_caption"):
+                md_lines.append(f"*{_escape_md_inline(block['image_caption'])}*")
+                md_lines.append("")
+            continue
         if block.get("block_type") == "ai_conclusion":
             if block.get("conclusion_category"):
                 cat = str(block["conclusion_category"])
@@ -932,7 +1101,10 @@ def render_report_snapshot_export(
                         md_lines.append(f"> 同次运行依据：{' · '.join(_escape_md_inline(b) for b in ev_bits_md)}")
                 md_lines.append("")
         if block.get("content"):
-            md_lines.append(_escape_md_inline(block["content"]))
+            if block.get("block_type") == "text":
+                md_lines.append(_render_text_content_md_with_images(str(block["content"])))
+            else:
+                md_lines.append(_escape_md_inline(block["content"]))
             md_lines.append("")
         if block.get("evidence_note"):
             md_lines.append(f"*口径与局限说明：{_escape_md_inline(block['evidence_note'])}*")
@@ -989,6 +1161,23 @@ def render_report_snapshot_export(
             }
             compact_text = json.dumps(_json_safe(compact), ensure_ascii=False, sort_keys=True)
             md_lines.append(f"| 来源证据 {idx} | {_escape_md_cell(compact_text)} |")
+    for idx, img_ev in enumerate(images_ev, start=1):
+        if isinstance(img_ev, Mapping):
+            img_compact = json.dumps(
+                _json_safe(
+                    {
+                        "file_id": img_ev.get("file_id"),
+                        "sha256": img_ev.get("sha256"),
+                        "mime_type": img_ev.get("mime_type"),
+                        "retention_policy": img_ev.get("retention_policy"),
+                    }
+                ),
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+            md_lines.append(f"| 受控图片证据 {idx} | {_escape_md_cell(img_compact)} |")
+    if brand_style and brand_style.get("footer_text"):
+        md_lines.extend(["", "---", "", _escape_md_inline(brand_style["footer_text"])])
     md_lines.append("")
     return "\n".join(md_lines).encode("utf-8"), media_type
 

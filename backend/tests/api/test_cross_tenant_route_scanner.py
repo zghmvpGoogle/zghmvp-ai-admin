@@ -334,6 +334,7 @@ def _build_minimal_payload(
         },
         "refreshAnalysisDerivedDataset": {"expected_version": 1},
         "createAnalysisDashboard": {"name": "跨租户探测仪表盘"},
+        "proposeAnalysisDashboard": {"canvas_ids": [tenant_b_ids["canvas_id"]]},
         "updateAnalysisDashboard": {"version": 1, "name": "跨租户篡改仪表盘"},
         "queryAnalysisDashboardData": {"filter_values": {}},
         "createAnalysisReport": {
@@ -343,6 +344,15 @@ def _build_minimal_payload(
         "updateAnalysisReport": {"version": 1, "title": "跨租户篡改报告"},
         "renderAnalysisDynamicReport": {"parameter_values": {}},
         "publishAnalysisStaticReport": {"version": 1, "publish_note": "跨租户探测发布"},
+        "saveAnalysisReportAsTemplate": {"name": "跨租户探测模板"},
+        "updateAnalysisReportTemplate": {"version": 1, "name": "跨租户篡改模板"},
+        "createAnalysisReportFromTemplate": {"title": "跨租户基于模板新建"},
+        "appendFindingToAnalysisReport": {
+            "source_task_id": tenant_b_ids["task_id"],
+            "finding_index": 0,
+            "target_report_id": tenant_b_ids["report_id"],
+        },
+        "updateAnalysisReportBrandSettings": {"version": 1, "header_title": "跨租户探测品牌头"},
         "deriveAnalysisSchema": {"version": 1},
         "confirmAnalysisPython": {"version": 1, "code_sha256": "a" * 64},
         "createAnalysisNodeComment": {"node_id": "root", "body": "跨租户探测评论"},
@@ -975,6 +985,29 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 assert pub_resp.status_code == 200, pub_resp.text
 
+                canary_report_tpl = f"CANARY_TB_RPT_TPL_{uuid4().hex[:8]}"
+                tb_rpt_tpl_resp = client.post(
+                    f"/api/v1/tenant/analysis/reports/{tb_report_id}/save-as-template",
+                    headers=tb_headers,
+                    json={"name": canary_report_tpl, "include_brand_style": True},
+                )
+                assert tb_rpt_tpl_resp.status_code == 200, tb_rpt_tpl_resp.text
+                tb_report_tpl_id = tb_rpt_tpl_resp.json()["id"]
+
+                # 为租户 B 预置受控图片，验证跨租户不可读取暂存图/报告图/模板图
+                tiny_png = (
+                    b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
+                    b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\nIDATx\x9cc\x00\x01"
+                    b"\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+                )
+                tb_img_resp = client.post(
+                    "/api/v1/tenant/analysis/reports/images",
+                    headers=tb_headers,
+                    files={"file": ("canary_tb.png", tiny_png, "image/png")},
+                )
+                assert tb_img_resp.status_code == 200, tb_img_resp.text
+                tb_report_img_id = tb_img_resp.json()["file_id"]
+
                 canary_schedule = f"CANARY_TB_SCHED_{uuid4().hex[:8]}"
                 sched_resp = client.post(
                     "/api/v1/tenant/analysis/schedules",
@@ -1130,6 +1163,9 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                     canary_dashboard,
                     tb_report_id,
                     canary_report,
+                    tb_report_tpl_id,
+                    canary_report_tpl,
+                    tb_report_img_id,
                     tb_schedule_id,
                     canary_schedule,
                     tb_task_id,
@@ -1169,6 +1205,28 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                 )
                 ta_headers = _auth_headers(ta_token)
 
+                # 为租户 A 配置合法品牌 Logo，使 downloadAnalysisReportBrandLogo
+                # 集合读接口真实返回租户 A 自身资产（零泄露租户 B）
+                ta_logo_up = client.post(
+                    "/api/v1/tenant/analysis/reports/images",
+                    headers=ta_headers,
+                    files={"file": ("ta_logo.png", tiny_png, "image/png")},
+                )
+                assert ta_logo_up.status_code == 200, ta_logo_up.text
+                ta_logo_file_id = ta_logo_up.json()["file_id"]
+                ta_brand_cur = client.get("/api/v1/tenant/analysis/reports/brand-settings", headers=ta_headers)
+                assert ta_brand_cur.status_code == 200, ta_brand_cur.text
+                ta_brand_upd = client.put(
+                    "/api/v1/tenant/analysis/reports/brand-settings",
+                    headers=ta_headers,
+                    json={
+                        "version": ta_brand_cur.json()["version"],
+                        "header_title": "租户A品牌页眉",
+                        "logo_file_id": ta_logo_file_id,
+                    },
+                )
+                assert ta_brand_upd.status_code == 200, ta_brand_upd.text
+
                 required_query_params: dict[str, dict[str, str]] = {
                     "deleteAnalysisDataset": {"version": "1"},
                     "deleteAnalysisDatasetBatch": {"version": "1"},
@@ -1197,11 +1255,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                         params = _PATH_PARAM_RE.findall(path_tpl)
                         concrete_path = path_tpl
                         for p in params:
-                            param_val = (
-                                tb_analysis_conv_id
-                                if p == "conversation_id" and "/tenant/ai/analysis/conversations/" in path_tpl
-                                else tenant_b_ids[p]
-                            )
+                            if p == "conversation_id" and "/tenant/ai/analysis/conversations/" in path_tpl:
+                                param_val = tb_analysis_conv_id
+                            elif p == "template_id" and "/tenant/analysis/report-templates/" in path_tpl:
+                                param_val = tb_report_tpl_id
+                            elif p == "file_id" and "/tenant/analysis/report" in path_tpl:
+                                param_val = tb_report_img_id
+                            else:
+                                param_val = tenant_b_ids[p]
                             concrete_path = concrete_path.replace(f"{{{p}}}", param_val)
 
                         # 区分：按 UUID 访问租户 B 具体对象 vs 集合接口/租户配置键接口
@@ -1288,6 +1349,14 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "listAnalysisReportSnapshots",
                             "getAnalysisReportSnapshot",
                             "exportAnalysisReportSnapshot",
+                            "downloadAnalysisReportImage",
+                            "downloadAnalysisReportStagedImage",
+                            "saveAnalysisReportAsTemplate",
+                            "getAnalysisReportTemplate",
+                            "updateAnalysisReportTemplate",
+                            "deleteAnalysisReportTemplate",
+                            "createAnalysisReportFromTemplate",
+                            "downloadAnalysisReportTemplateImage",
                             "listAnalysisCanvasCache",
                             "purgeAnalysisCanvasCache",
                             "createAnalysisSchedule",

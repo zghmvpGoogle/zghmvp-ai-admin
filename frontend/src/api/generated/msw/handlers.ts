@@ -175,6 +175,15 @@ export const responseExamples = {
       "total_rows": 5
     }
   },
+  "appendFindingToAnalysisReport": {
+    "200": {
+      "report_id": "00000000-0000-0000-0000-00000000003d",
+      "report_title": "华东月度渠道分析报告",
+      "report_version": 2,
+      "block_id": "finding_a1b2c3d4e5",
+      "created_new": false
+    }
+  },
   "applyAnalysisAutonomousDraft": {
     "200": {
       "task_id": "00000000-0000-0000-0000-00000000004d",
@@ -210,6 +219,9 @@ export const responseExamples = {
           "edges": []
         },
         "base_canvas_version": 1,
+        "branch_anchor_node_id": null,
+        "branch_anchor_port": null,
+        "source_task_id": null,
         "findings": [],
         "applied_to_draft": false,
         "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -1099,6 +1111,18 @@ export const responseExamples = {
       "version": 1
     }
   },
+  "createAnalysisReportFromTemplate": {
+    "200": {
+      "id": "00000000-0000-0000-0000-00000000003d",
+      "version": 1
+    }
+  },
+  "createAnalysisReportTemplate": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000040",
+      "version": 1
+    }
+  },
   "createAnalysisRuleSet": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000015",
@@ -1117,6 +1141,7 @@ export const responseExamples = {
       "canvas_id": "00000000-0000-0000-0000-000000000047",
       "derived_dataset_id": null,
       "report_id": null,
+      "report_template_id": null,
       "trigger_kind": "cron",
       "cron_expr": "0 9 * * *",
       "timezone": "Asia/Shanghai",
@@ -2685,6 +2710,11 @@ export const responseExamples = {
       "id": "00000000-0000-0000-0000-00000000003d"
     }
   },
+  "deleteAnalysisReportTemplate": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000040"
+    }
+  },
   "deleteAnalysisRuleSet": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000015",
@@ -3382,6 +3412,78 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "downloadAnalysisReportBrandLogo": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "静态报告快照不存在",
+      "detail": null
+    }
+  },
+  "downloadAnalysisReportImage": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "静态报告快照不存在",
+      "detail": null
+    }
+  },
+  "downloadAnalysisReportStagedImage": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "静态报告快照不存在",
+      "detail": null
+    }
+  },
+  "downloadAnalysisReportTemplateImage": {
+    "200": "iVBORw0KGgo=",
+    "401": {
+      "code": "AUTH_REQUIRED",
+      "message": "请先登录",
+      "detail": null
+    },
+    "403": {
+      "code": "PERMISSION_DENIED",
+      "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+      "detail": null
+    },
+    "404": {
+      "code": "NOT_FOUND",
+      "message": "静态报告快照不存在",
+      "detail": null
+    }
+  },
   "downloadAnnouncementAsset": {
     "200": "iVBORw0KGgo=",
     "401": {
@@ -4065,6 +4167,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -4301,6 +4406,9 @@ export const responseExamples = {
           "block_type": "text",
           "title": "执行摘要",
           "content": "本月渠道增长稳健。",
+          "image_file_id": null,
+          "image_alt": null,
+          "image_caption": null,
           "canvas_id": null,
           "node_id": null,
           "port": "output",
@@ -4324,6 +4432,20 @@ export const responseExamples = {
       "updated_at": "2026-12-28T09:00:00Z"
     }
   },
+  "getAnalysisReportBrandSettings": {
+    "200": {
+      "header_title": "经营分析中心",
+      "header_subtitle": "月度数据复盘报告",
+      "footer_text": "内部数据报告 · 仅供授权人员查阅",
+      "accent_color": "#1D4ED8",
+      "header_bg_color": "#F8FAFC",
+      "theme_preset": "classic",
+      "logo_file_id": null,
+      "version": 1,
+      "can_edit": true,
+      "updated_at": "2026-12-28T09:00:00Z"
+    }
+  },
   "getAnalysisReportSnapshot": {
     "200": {
       "id": "00000000-0000-0000-0000-00000000003e",
@@ -4335,8 +4457,43 @@ export const responseExamples = {
       "published_by_account_id": "00000000-0000-0000-0000-000000000004",
       "published_by_employee_id": "00000000-0000-0000-0000-000000000003",
       "published_at": "2026-12-28T09:00:00Z",
+      "brand_style": null,
       "frozen_blocks": [],
       "evidence": {}
+    }
+  },
+  "getAnalysisReportTemplate": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000040",
+      "project_id": null,
+      "name": "月度渠道复盘标准模板",
+      "description": "包含执行摘要与渠道汇总图表结构的通用月报模板",
+      "mode": "static",
+      "blocks": [
+        {
+          "block_id": "intro",
+          "block_type": "text",
+          "title": "执行摘要",
+          "content": "请补充本月关键亮点。",
+          "image_file_id": null,
+          "image_alt": null,
+          "image_caption": null,
+          "canvas_id": null,
+          "node_id": null,
+          "port": "output",
+          "parameters": {},
+          "metric_column": null,
+          "chart_config": {},
+          "conclusion_category": null,
+          "evidence_note": null
+        }
+      ],
+      "brand_style": null,
+      "version": 1,
+      "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+      "can_edit": true,
+      "created_at": "2026-12-28T09:00:00Z",
+      "updated_at": "2026-12-28T09:00:00Z"
     }
   },
   "getAnalysisRuleSet": {
@@ -4389,6 +4546,7 @@ export const responseExamples = {
       "canvas_id": "00000000-0000-0000-0000-000000000047",
       "derived_dataset_id": null,
       "report_id": null,
+      "report_template_id": null,
       "trigger_kind": "cron",
       "cron_expr": "0 9 * * *",
       "timezone": "Asia/Shanghai",
@@ -5634,6 +5792,8 @@ export const responseExamples = {
         "type": "doc",
         "content": []
       },
+      "brand_style": null,
+      "inline_images": {},
       "report_blocks": [],
       "dashboard_widgets": []
     }
@@ -6105,6 +6265,33 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "getTenantWorkspaceOverview": {
+    "200": {
+      "generated_at": "2026-12-28T09:00:00Z",
+      "capabilities": {
+        "can_use_ai": true,
+        "can_read_canvas": true,
+        "can_create_canvas": true,
+        "can_read_datasets": true,
+        "can_create_dataset": true,
+        "can_read_reports": true,
+        "can_read_dashboards": true,
+        "can_read_tasks": true
+      },
+      "summary_counts": {
+        "canvas_count": 1,
+        "project_count": 1,
+        "dataset_count": 1,
+        "report_count": 1,
+        "active_task_count": 0
+      },
+      "recent_canvases": [],
+      "projects": [],
+      "recent_data_updates": [],
+      "active_tasks": [],
+      "recent_reports": []
+    }
+  },
   "getUserGroup": {
     "200": {
       "group_id": "00000000-0000-4000-8000-000000000501",
@@ -6430,6 +6617,9 @@ export const responseExamples = {
             "edges": []
           },
           "base_canvas_version": 1,
+          "branch_anchor_node_id": null,
+          "branch_anchor_port": null,
+          "source_task_id": null,
           "findings": [],
           "applied_to_draft": false,
           "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -6897,7 +7087,9 @@ export const responseExamples = {
                   "gt",
                   "ge",
                   "lt",
-                  "le"
+                  "le",
+                  "in",
+                  "not_in"
                 ],
                 "title": "比较方式",
                 "type": "string",
@@ -6905,9 +7097,11 @@ export const responseExamples = {
                   "eq": "等于",
                   "ge": "大于等于",
                   "gt": "大于",
+                  "in": "属于（多选）",
                   "le": "小于等于",
                   "lt": "小于",
-                  "ne": "不等于"
+                  "ne": "不等于",
+                  "not_in": "不属于（多选）"
                 }
               },
               "parameter": {
@@ -6926,6 +7120,16 @@ export const responseExamples = {
                 "x-initial": "condition",
                 "x-literal": "value",
                 "x-port": "main",
+                "x-visible-if": {
+                  "op": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "ge",
+                    "lt",
+                    "le"
+                  ]
+                },
                 "x-widget": "param"
               },
               "value": {
@@ -6940,11 +7144,43 @@ export const responseExamples = {
                 "default": null,
                 "title": "筛选值",
                 "x-visible-if": {
+                  "op": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "ge",
+                    "lt",
+                    "le"
+                  ],
                   "parameter": {
                     "empty": true
                   }
                 },
                 "x-widget": "number"
+              },
+              "values": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Scalar"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。",
+                "title": "多选筛选值列表",
+                "x-visible-if": {
+                  "op": [
+                    "in",
+                    "not_in"
+                  ]
+                }
               }
             },
             "required": [
@@ -7033,7 +7269,9 @@ export const responseExamples = {
                   "gt",
                   "ge",
                   "lt",
-                  "le"
+                  "le",
+                  "in",
+                  "not_in"
                 ],
                 "title": "比较方式",
                 "type": "string",
@@ -7041,9 +7279,11 @@ export const responseExamples = {
                   "eq": "等于",
                   "ge": "大于等于",
                   "gt": "大于",
+                  "in": "属于（多选）",
                   "le": "小于等于",
                   "lt": "小于",
-                  "ne": "不等于"
+                  "ne": "不等于",
+                  "not_in": "不属于（多选）"
                 }
               },
               "parameter": {
@@ -7062,6 +7302,16 @@ export const responseExamples = {
                 "x-initial": "condition",
                 "x-literal": "value",
                 "x-port": "main",
+                "x-visible-if": {
+                  "op": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "ge",
+                    "lt",
+                    "le"
+                  ]
+                },
                 "x-widget": "param"
               },
               "value": {
@@ -7076,11 +7326,43 @@ export const responseExamples = {
                 "default": null,
                 "title": "筛选值",
                 "x-visible-if": {
+                  "op": [
+                    "eq",
+                    "ne",
+                    "gt",
+                    "ge",
+                    "lt",
+                    "le"
+                  ],
                   "parameter": {
                     "empty": true
                   }
                 },
                 "x-widget": "number"
+              },
+              "values": {
+                "anyOf": [
+                  {
+                    "items": {
+                      "$ref": "#/$defs/Scalar"
+                    },
+                    "maxItems": 200,
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。",
+                "title": "多选筛选值列表",
+                "x-visible-if": {
+                  "op": [
+                    "in",
+                    "not_in"
+                  ]
+                }
               }
             },
             "required": [
@@ -10963,6 +11245,20 @@ export const responseExamples = {
                 "x-visible-if": {
                   "chart_type": "line"
                 }
+              },
+              "drill_hierarchy": {
+                "description": "可选配置多个上游分类维度，支持在图表中逐层下钻与面包屑上卷。",
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 6,
+                "title": "多层级下钻维度（按层级顺序）",
+                "type": "array",
+                "x-port": "main",
+                "x-pure-style": true,
+                "x-role": "dimensions",
+                "x-widget": "columns"
               }
             },
             "required": [
@@ -11169,6 +11465,9 @@ export const responseExamples = {
               "block_type": "text",
               "title": "执行摘要",
               "content": "本月渠道增长稳健。",
+              "image_file_id": null,
+              "image_alt": null,
+              "image_caption": null,
               "canvas_id": null,
               "node_id": null,
               "port": "output",
@@ -11199,6 +11498,45 @@ export const responseExamples = {
     "200": {
       "report_id": "00000000-0000-0000-0000-00000000003d",
       "items": []
+    }
+  },
+  "listAnalysisReportTemplates": {
+    "200": {
+      "items": [
+        {
+          "id": "00000000-0000-0000-0000-000000000040",
+          "project_id": null,
+          "name": "月度渠道复盘标准模板",
+          "description": "包含执行摘要与渠道汇总图表结构的通用月报模板",
+          "mode": "static",
+          "blocks": [
+            {
+              "block_id": "intro",
+              "block_type": "text",
+              "title": "执行摘要",
+              "content": "请补充本月关键亮点。",
+              "image_file_id": null,
+              "image_alt": null,
+              "image_caption": null,
+              "canvas_id": null,
+              "node_id": null,
+              "port": "output",
+              "parameters": {},
+              "metric_column": null,
+              "chart_config": {},
+              "conclusion_category": null,
+              "evidence_note": null
+            }
+          ],
+          "brand_style": null,
+          "version": 1,
+          "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+          "can_edit": true,
+          "created_at": "2026-12-28T09:00:00Z",
+          "updated_at": "2026-12-28T09:00:00Z"
+        }
+      ],
+      "can_create": true
     }
   },
   "listAnalysisRuleSets": {
@@ -11280,6 +11618,7 @@ export const responseExamples = {
           "canvas_id": "00000000-0000-0000-0000-000000000047",
           "derived_dataset_id": null,
           "report_id": null,
+          "report_template_id": null,
           "trigger_kind": "cron",
           "cron_expr": "0 9 * * *",
           "timezone": "Asia/Shanghai",
@@ -13954,6 +14293,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -14021,6 +14363,7 @@ export const responseExamples = {
       "canvas_id": "00000000-0000-0000-0000-000000000047",
       "derived_dataset_id": null,
       "report_id": null,
+      "report_template_id": null,
       "trigger_kind": "cron",
       "cron_expr": "0 9 * * *",
       "timezone": "Asia/Shanghai",
@@ -14141,6 +14484,36 @@ export const responseExamples = {
       }
     }
   },
+  "proposeAnalysisDashboard": {
+    "200": {
+      "auto_saved": false,
+      "suggested_name": "渠道经营全景看板草案",
+      "suggested_description": "模型基于获准画布节点结构生成的 12 列看板草案，请人工核对后显式保存",
+      "rationale": "按指标总览在上、趋势与明细在下的顺序排布",
+      "layout": {
+        "columns": 12,
+        "widgets": []
+      },
+      "global_filters": [],
+      "widget_reasons": {},
+      "sources": [
+        {
+          "canvas_id": "00000000-0000-0000-0000-000000000001",
+          "canvas_name": "华东渠道分析画布",
+          "canvas_version": 1,
+          "candidate_node_count": 2
+        }
+      ],
+      "model_name": "deepseek-chat",
+      "provider_code": "deepseek",
+      "attempt": "primary",
+      "effective_model_access_level": "schema",
+      "input_tokens": 320,
+      "output_tokens": 180,
+      "cost_cny": "0.001200",
+      "latency_ms": 420
+    }
+  },
   "publishAnalysisRuleVersion": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000015",
@@ -14160,6 +14533,7 @@ export const responseExamples = {
       "published_by_account_id": "00000000-0000-0000-0000-000000000004",
       "published_by_employee_id": "00000000-0000-0000-0000-000000000003",
       "published_at": "2026-12-28T09:00:00Z",
+      "brand_style": null,
       "frozen_blocks": [],
       "evidence": {}
     }
@@ -14574,6 +14948,7 @@ export const responseExamples = {
       "title": "华东月度渠道分析报告",
       "mode": "dynamic",
       "rendered_at": "2026-12-28T09:00:00Z",
+      "brand_style": null,
       "blocks": []
     }
   },
@@ -14714,6 +15089,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -14781,6 +15159,7 @@ export const responseExamples = {
       "canvas_id": "00000000-0000-0000-0000-000000000047",
       "derived_dataset_id": null,
       "report_id": null,
+      "report_template_id": null,
       "trigger_kind": "cron",
       "cron_expr": "0 9 * * *",
       "timezone": "Asia/Shanghai",
@@ -15633,6 +16012,12 @@ export const responseExamples = {
       "unavailable": false
     }
   },
+  "saveAnalysisReportAsTemplate": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000040",
+      "version": 1
+    }
+  },
   "startAnalysisAutonomousTask": {
     "200": {
       "id": "00000000-0000-0000-0000-00000000004d",
@@ -15658,6 +16043,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -15740,6 +16128,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -15822,6 +16213,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -15958,6 +16352,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -16312,6 +16709,9 @@ export const responseExamples = {
         "edges": []
       },
       "base_canvas_version": 1,
+      "branch_anchor_node_id": null,
+      "branch_anchor_port": null,
+      "source_task_id": null,
       "findings": [],
       "applied_to_draft": false,
       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -16405,6 +16805,26 @@ export const responseExamples = {
       "version": 1
     }
   },
+  "updateAnalysisReportBrandSettings": {
+    "200": {
+      "header_title": "经营分析中心",
+      "header_subtitle": "月度数据复盘报告",
+      "footer_text": "内部数据报告 · 仅供授权人员查阅",
+      "accent_color": "#1D4ED8",
+      "header_bg_color": "#F8FAFC",
+      "theme_preset": "classic",
+      "logo_file_id": null,
+      "version": 1,
+      "can_edit": true,
+      "updated_at": "2026-12-28T09:00:00Z"
+    }
+  },
+  "updateAnalysisReportTemplate": {
+    "200": {
+      "id": "00000000-0000-0000-0000-000000000040",
+      "version": 1
+    }
+  },
   "updateAnalysisSchedule": {
     "200": {
       "id": "00000000-0000-0000-0000-000000000048",
@@ -16415,6 +16835,7 @@ export const responseExamples = {
       "canvas_id": "00000000-0000-0000-0000-000000000047",
       "derived_dataset_id": null,
       "report_id": null,
+      "report_template_id": null,
       "trigger_kind": "cron",
       "cron_expr": "0 9 * * *",
       "timezone": "Asia/Shanghai",
@@ -17970,6 +18391,15 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "uploadAnalysisReportImage": {
+    "200": {
+      "file_id": "00000000-0000-0000-0000-00000000003f",
+      "original_name": "trend_chart.png",
+      "extension": "png",
+      "mime_type": "image/png",
+      "size_bytes": 24576
+    }
+  },
   "uploadAnnouncementAsset": {
     "200": {
       "file_id": "00000000-0000-4000-8000-000000000803",
@@ -18501,6 +18931,26 @@ export const errorHandlers = {
     "403": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["403"], { status: 403 })),
     "404": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["404"], { status: 404 })),
     "409": http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => HttpResponse.json(responseExamples["downloadAnalysisExport"]["409"], { status: 409 })),
+  },
+  "downloadAnalysisReportBrandLogo": {
+    "401": http.get("*/api/v1/tenant/analysis/reports/brand-settings/logo", () => HttpResponse.json(responseExamples["downloadAnalysisReportBrandLogo"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/analysis/reports/brand-settings/logo", () => HttpResponse.json(responseExamples["downloadAnalysisReportBrandLogo"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/analysis/reports/brand-settings/logo", () => HttpResponse.json(responseExamples["downloadAnalysisReportBrandLogo"]["404"], { status: 404 })),
+  },
+  "downloadAnalysisReportImage": {
+    "401": http.get("*/api/v1/tenant/analysis/reports/:report_id/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportImage"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/analysis/reports/:report_id/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportImage"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/analysis/reports/:report_id/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportImage"]["404"], { status: 404 })),
+  },
+  "downloadAnalysisReportStagedImage": {
+    "401": http.get("*/api/v1/tenant/analysis/reports/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportStagedImage"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/analysis/reports/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportStagedImage"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/analysis/reports/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportStagedImage"]["404"], { status: 404 })),
+  },
+  "downloadAnalysisReportTemplateImage": {
+    "401": http.get("*/api/v1/tenant/analysis/report-templates/:template_id/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportTemplateImage"]["401"], { status: 401 })),
+    "403": http.get("*/api/v1/tenant/analysis/report-templates/:template_id/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportTemplateImage"]["403"], { status: 403 })),
+    "404": http.get("*/api/v1/tenant/analysis/report-templates/:template_id/images/:file_id", () => HttpResponse.json(responseExamples["downloadAnalysisReportTemplateImage"]["404"], { status: 404 })),
   },
   "downloadAnnouncementAsset": {
     "401": http.get("*/api/v1/tenant/announcements/:announcement_id/assets/:file_id", () => HttpResponse.json(responseExamples["downloadAnnouncementAsset"]["401"], { status: 401 })),
@@ -19366,6 +19816,7 @@ export const errorHandlers = {
 } as const
 
 export const handlers = [
+  http.get("*/api/v1/tenant/analysis/reports/brand-settings/logo", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisReportBrandLogo"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/plans/:plan_id/cancel", () => HttpResponse.json(responseExamples["cancelAnalysisPlan"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/analysis/conversations/:conversation_id/chat", () => new HttpResponse(responseExamples["streamAnalysisChat"]["200"], { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/apply-draft", () => HttpResponse.json(responseExamples["applyAnalysisAutonomousDraft"]["200"], { status: 200 })),
@@ -19378,6 +19829,7 @@ export const handlers = [
   http.delete("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAnalysisConversation"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/autonomous/tasks/:task_id", () => HttpResponse.json(responseExamples["getAnalysisAutonomousTask"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports/images/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisReportStagedImage"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.get("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["listAnalysisConversations"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/analysis/conversations", () => HttpResponse.json(responseExamples["createAnalysisConversation"]["201"], { status: 201 })),
   http.get("*/api/v1/tenant/analysis/autonomous/budget", () => HttpResponse.json(responseExamples["getAnalysisAutonomousBudget"]["200"], { status: 200 })),
@@ -19385,11 +19837,17 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/autonomous/tasks", () => HttpResponse.json(responseExamples["startAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/cache/cleanup", () => HttpResponse.json(responseExamples["cleanupExpiredAnalysisCache"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/inspect-node-diff", () => HttpResponse.json(responseExamples["inspectAnalysisNodeDiff"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/dashboards/propose", () => HttpResponse.json(responseExamples["proposeAnalysisDashboard"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets/file", () => HttpResponse.json(responseExamples["createAnalysisFileDataset"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/excel/inspect", () => HttpResponse.json(responseExamples["inspectAnalysisExcel"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reports/append-finding", () => HttpResponse.json(responseExamples["appendFindingToAnalysisReport"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/reports/brand-settings", () => HttpResponse.json(responseExamples["getAnalysisReportBrandSettings"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/reports/brand-settings", () => HttpResponse.json(responseExamples["updateAnalysisReportBrandSettings"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reports/images", () => HttpResponse.json(responseExamples["uploadAnalysisReportImage"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/rules/recommend-mappings", () => HttpResponse.json(responseExamples["recommendAnalysisRuleMappings"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/workspace/overview", () => HttpResponse.json(responseExamples["getTenantWorkspaceOverview"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/diff", () => HttpResponse.json(responseExamples["diffCanvasVersions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/rollback", () => HttpResponse.json(responseExamples["rollbackCanvasVersion"]["200"], { status: 200 })),
@@ -19403,6 +19861,8 @@ export const handlers = [
   http.delete("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["deleteAnalysisNodeComment"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/canvases/:canvas_id/comments/:comment_id", () => HttpResponse.json(responseExamples["updateAnalysisNodeComment"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/datasets/:dataset_id/batches/:batch_id", () => HttpResponse.json(responseExamples["deleteAnalysisDatasetBatch"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/report-templates/:template_id/images/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisReportTemplateImage"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
+  http.get("*/api/v1/tenant/analysis/reports/:report_id/images/:file_id", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisReportImage"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots/:publish_version", () => HttpResponse.json(responseExamples["getAnalysisReportSnapshot"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/files/multipart/:session_id/parts/:part_number", () => HttpResponse.json(responseExamples["uploadMultipartPart"]["200"], { status: 200 })),
   http.post("*/api/v1/platform/ai/providers/:provider_code/models", () => HttpResponse.json(responseExamples["createPlatformAiModel"]["201"], { status: 201 })),
@@ -19437,8 +19897,10 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/exports/:export_id/download", () => new HttpResponse(Uint8Array.from(atob(responseExamples["downloadAnalysisExport"]["200"]), (c) => c.charCodeAt(0)), { status: 200, headers: { 'Content-Type': "application/octet-stream" } })),
   http.post("*/api/v1/tenant/analysis/exports/:export_id/verify", () => HttpResponse.json(responseExamples["verifyAnalysisExport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/projects/:project_id/members", () => HttpResponse.json(responseExamples["replaceAnalysisProjectMembers"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/report-templates/:template_id/create-report", () => HttpResponse.json(responseExamples["createAnalysisReportFromTemplate"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reports/:report_id/publish", () => HttpResponse.json(responseExamples["publishAnalysisStaticReport"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reports/:report_id/render", () => HttpResponse.json(responseExamples["renderAnalysisDynamicReport"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/reports/:report_id/save-as-template", () => HttpResponse.json(responseExamples["saveAnalysisReportAsTemplate"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports/:report_id/snapshots", () => HttpResponse.json(responseExamples["listAnalysisReportSnapshots"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reviews/:review_id/decision", () => HttpResponse.json(responseExamples["decideAnalysisDeliverableReview"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/rules/:rule_set_id/diff", () => HttpResponse.json(responseExamples["diffAnalysisRuleVersions"]["200"], { status: 200 })),
@@ -19488,6 +19950,9 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/projects/:project_id", () => HttpResponse.json(responseExamples["getAnalysisProject"]["200"], { status: 200 })),
   http.patch("*/api/v1/tenant/analysis/projects/:project_id", () => HttpResponse.json(responseExamples["updateAnalysisProject"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/proposals/:conversation_id", () => HttpResponse.json(responseExamples["reviewAnalysisProposal"]["200"], { status: 200 })),
+  http.delete("*/api/v1/tenant/analysis/report-templates/:template_id", () => HttpResponse.json(responseExamples["deleteAnalysisReportTemplate"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/report-templates/:template_id", () => HttpResponse.json(responseExamples["getAnalysisReportTemplate"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/analysis/report-templates/:template_id", () => HttpResponse.json(responseExamples["updateAnalysisReportTemplate"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/analysis/reports/:report_id", () => HttpResponse.json(responseExamples["deleteAnalysisReport"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports/:report_id", () => HttpResponse.json(responseExamples["getAnalysisReport"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/reports/:report_id", () => HttpResponse.json(responseExamples["updateAnalysisReport"]["200"], { status: 200 })),
@@ -19561,6 +20026,8 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["listAnalysisProjects"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/projects", () => HttpResponse.json(responseExamples["createAnalysisProject"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/quotas", () => HttpResponse.json(responseExamples["getAnalysisQuotas"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/report-templates", () => HttpResponse.json(responseExamples["listAnalysisReportTemplates"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/report-templates", () => HttpResponse.json(responseExamples["createAnalysisReportTemplate"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["listAnalysisReports"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reports", () => HttpResponse.json(responseExamples["createAnalysisReport"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reviews", () => HttpResponse.json(responseExamples["listAnalysisDeliverableReviews"]["200"], { status: 200 })),

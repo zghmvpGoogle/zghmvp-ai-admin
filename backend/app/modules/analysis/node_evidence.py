@@ -94,6 +94,8 @@ _COMPARE_OP_LABELS: dict[str, str] = {
     "ge": ">=",
     "lt": "<",
     "le": "<=",
+    "in": "属于（多选）",
+    "not_in": "不属于（多选）",
 }
 
 _CHART_TYPE_LABELS: dict[str, str] = {
@@ -667,13 +669,23 @@ def summarize_node_logic(
 
     if isinstance(node, FilterNode):
         op_label = _COMPARE_OP_LABELS.get(node.config.op, node.config.op)
-        rhs = f"参数({node.config.parameter})" if node.config.parameter else str(node.config.value)
+        if node.config.op in {"in", "not_in"} and node.config.values:
+            preview = "、".join(str(v) for v in node.config.values[:6])
+            suffix = f" 等 {len(node.config.values)} 项" if len(node.config.values) > 6 else ""
+            rhs = f"[{preview}{suffix}]"
+        else:
+            rhs = f"参数({node.config.parameter})" if node.config.parameter else str(node.config.value)
         return [f"筛选条件：{node.config.column} {op_label} {rhs}"]
 
     if isinstance(node, SplitNode):
         branch = "匹配分支" if port == "matched" else "未匹配分支"
         op_label = _COMPARE_OP_LABELS.get(node.config.op, node.config.op)
-        rhs = f"参数({node.config.parameter})" if node.config.parameter else str(node.config.value)
+        if node.config.op in {"in", "not_in"} and node.config.values:
+            preview = "、".join(str(v) for v in node.config.values[:6])
+            suffix = f" 等 {len(node.config.values)} 项" if len(node.config.values) > 6 else ""
+            rhs = f"[{preview}{suffix}]"
+        else:
+            rhs = f"参数({node.config.parameter})" if node.config.parameter else str(node.config.value)
         return [f"条件分流（{branch}）：{node.config.column} {op_label} {rhs}"]
 
     if isinstance(node, DeduplicateNode):

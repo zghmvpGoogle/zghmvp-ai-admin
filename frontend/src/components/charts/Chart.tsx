@@ -44,6 +44,10 @@ export interface ChartProps {
   onChartReady?: (instance: EChartsType) => void
   /** 点击数据项回调 */
   onItemClick?: (params: ECElementEvent) => void
+  /** 矩形框选完成回调（ECharts brushEnd） */
+  onBrushEnd?: (params: unknown) => void
+  /** 矩形框选变化回调（ECharts brushSelected） */
+  onBrushSelected?: (params: unknown) => void
   /** 容器额外类名 */
   className?: string
   /** 测试标识 */
@@ -197,6 +201,8 @@ export function Chart({
   framed,
   onChartReady,
   onItemClick,
+  onBrushEnd,
+  onBrushSelected,
   className = '',
   'data-testid': testId,
 }: ChartProps) {
@@ -206,6 +212,8 @@ export function Chart({
   const notMergeRef = useRef<boolean>(notMerge)
   const onChartReadyRef = useRef(onChartReady)
   const onItemClickRef = useRef(onItemClick)
+  const onBrushEndRef = useRef(onBrushEnd)
+  const onBrushSelectedRef = useRef(onBrushSelected)
 
   const [runtimeError, setRuntimeError] = useState<string | null>(null)
   const [runtimeAttempt, setRuntimeAttempt] = useState(0)
@@ -219,7 +227,9 @@ export function Chart({
     notMergeRef.current = notMerge
     onChartReadyRef.current = onChartReady
     onItemClickRef.current = onItemClick
-  }, [option, notMerge, onChartReady, onItemClick])
+    onBrushEndRef.current = onBrushEnd
+    onBrushSelectedRef.current = onBrushSelected
+  }, [option, notMerge, onChartReady, onItemClick, onBrushEnd, onBrushSelected])
 
   useEffect(() => {
     if (!shouldRenderChart) {
@@ -237,6 +247,12 @@ export function Chart({
     const handleClick = (params: ECElementEvent) => {
       onItemClickRef.current?.(params)
     }
+    const handleBrushEnd = (params: unknown) => {
+      onBrushEndRef.current?.(params)
+    }
+    const handleBrushSelected = (params: unknown) => {
+      onBrushSelectedRef.current?.(params)
+    }
 
     void loadEChartsRuntime()
       .then((runtime) => {
@@ -253,6 +269,8 @@ export function Chart({
         }
 
         chart.on('click', handleClick)
+        chart.on('brushEnd', handleBrushEnd)
+        chart.on('brushSelected', handleBrushSelected)
         onChartReadyRef.current?.(chart)
 
         if (typeof ResizeObserver !== 'undefined') {
@@ -284,6 +302,8 @@ export function Chart({
       const chart = instanceRef.current
       if (chart) {
         chart.off('click', handleClick)
+        chart.off('brushEnd', handleBrushEnd)
+        chart.off('brushSelected', handleBrushSelected)
         chart.dispose()
         instanceRef.current = null
       }

@@ -112,6 +112,8 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_derived_snapshots",
         "analysis_dashboards",
         "analysis_reports",
+        "analysis_report_templates",
+        "analysis_report_brand_settings",
         "analysis_report_snapshots",
         "analysis_node_cache",
         "analysis_schedules",

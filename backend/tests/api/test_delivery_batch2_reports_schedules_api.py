@@ -539,8 +539,8 @@ def test_delivery_batch2_reports_parameters_dual_branch_and_stale_recovery(
                         assert raw_snap is not None
                         assert raw_snap.frozen_blocks_json[0]["status"] == "ok"
                         assert raw_snap.snapshot_sha256 == legacy_sha
-                        _content_json, public_blocks, _meta = shares_service._sanitize_report_snapshot_for_public(
-                            raw_snap
+                        _content_json, public_blocks, _brand_style, _meta = (
+                            shares_service._sanitize_report_snapshot_for_public(raw_snap)
                         )
                         assert public_blocks[0].status == "unverified"
                         assert public_blocks[0].message is not None

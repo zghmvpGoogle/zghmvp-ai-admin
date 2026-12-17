@@ -16,7 +16,11 @@ import {
   type ScheduleItem,
   type UpdateScheduleRequest,
 } from '@/api/generated/model'
-import { useCreateAnalysisSchedule, useUpdateAnalysisSchedule } from '@/api/generated/react-query/analysis/analysis'
+import {
+  useCreateAnalysisSchedule,
+  useListAnalysisReportTemplates,
+  useUpdateAnalysisSchedule,
+} from '@/api/generated/react-query/analysis/analysis'
 import { FormField } from '@/components/common/FormField'
 import { ProRadioGroup } from '@/components/common/ProRadioGroup'
 import { ProSelect, type ProSelectOption } from '@/components/common/ProSelect'
@@ -147,6 +151,21 @@ function ScheduleFormModalContent({
   const [selectedReportId, setSelectedReportId] = useState(() =>
     mode === 'edit' && target ? (target.report_id ?? '') : '',
   )
+  const [selectedReportTemplateId, setSelectedReportTemplateId] = useState(() =>
+    mode === 'edit' && target ? (target.report_template_id ?? '') : '',
+  )
+  const [autoReportSourceMode, setAutoReportSourceMode] = useState<'report' | 'template'>(() =>
+    mode === 'edit' && target?.report_template_id ? 'template' : 'report',
+  )
+  const templatesQuery = useListAnalysisReportTemplates(undefined, {
+    query: {
+      enabled: targetKind === AnalysisScheduleTargetKind.auto_report,
+    },
+  })
+  const reportTemplates = useMemo(
+    () => (templatesQuery.data?.status === 200 ? templatesQuery.data.data.items : []),
+    [templatesQuery.data],
+  )
   const [triggerKind, setTriggerKind] = useState<AnalysisScheduleTriggerKind>(() =>
     mode === 'edit' && target ? target.trigger_kind : AnalysisScheduleTriggerKind.cron,
   )
@@ -202,6 +221,16 @@ function ScheduleFormModalContent({
     [projectMap, reports],
   )
 
+  const reportTemplateOptions = useMemo<ProSelectOption[]>(
+    () =>
+      reportTemplates.map((item) => ({
+        value: item.id,
+        label: item.name,
+        meta: `${item.project_id ? resolveScopeLabel(item.project_id, projectMap) : '全租户可见'} · v${String(item.version)}`,
+      })),
+    [projectMap, reportTemplates],
+  )
+
   const timezoneOptions = useMemo<ProSelectOption[]>(() => {
     const exists = SCHEDULE_TIMEZONE_OPTIONS.some((opt) => opt.value === timezone)
     if (exists || !timezone.trim()) {
@@ -210,36 +239,51 @@ function ScheduleFormModalContent({
     return [{ value: timezone, label: `${timezone}（自定义）` }, ...SCHEDULE_TIMEZONE_OPTIONS]
   }, [timezone])
 
+  const isTemplateAutoReport =
+    targetKind === AnalysisScheduleTargetKind.auto_report && autoReportSourceMode === 'template'
+
   const currentAssetOptions =
     targetKind === AnalysisScheduleTargetKind.canvas_run
       ? canvasOptions
       : targetKind === AnalysisScheduleTargetKind.derived_refresh
         ? derivedDatasetOptions
-        : reportOptions
+        : isTemplateAutoReport
+          ? reportTemplateOptions
+          : reportOptions
 
   const currentAssetValue =
     targetKind === AnalysisScheduleTargetKind.canvas_run
       ? selectedCanvasId
       : targetKind === AnalysisScheduleTargetKind.derived_refresh
         ? selectedDerivedDatasetId
-        : selectedReportId
+        : isTemplateAutoReport
+          ? selectedReportTemplateId
+          : selectedReportId
 
   const currentAssetLabel =
     targetKind === AnalysisScheduleTargetKind.canvas_run
       ? '目标分析画布'
       : targetKind === AnalysisScheduleTargetKind.derived_refresh
         ? '目标派生数据集'
-        : '目标分析报告'
+        : isTemplateAutoReport
+          ? '目标报告模板'
+          : '目标分析报告'
 
   const currentAssetEmptyText =
     targetKind === AnalysisScheduleTargetKind.canvas_run
       ? '暂无可选分析画布'
       : targetKind === AnalysisScheduleTargetKind.derived_refresh
         ? '暂无可选派生数据集（仅 kind=derived 支持后台刷新）'
-        : '暂无可选分析报告'
+        : isTemplateAutoReport
+          ? '暂无可选报告模板（可先在协作分析报告页存为模板）'
+          : '暂无可选分析报告'
 
   const selectedCanvas = useMemo(() => canvases.find((c) => c.id === selectedCanvasId), [canvases, selectedCanvasId])
   const selectedReport = useMemo(() => reports.find((r) => r.id === selectedReportId), [reports, selectedReportId])
+  const selectedReportTemplate = useMemo(
+    () => reportTemplates.find((tpl) => tpl.id === selectedReportTemplateId),
+    [reportTemplates, selectedReportTemplateId],
+  )
 
   const canvasTargetNodeOptions = useMemo<ProSelectOption[]>(() => {
     const base: ProSelectOption[] = [
@@ -269,15 +313,20 @@ function ScheduleFormModalContent({
       for (const p of selectedCanvas.parameters) {
         declared.push({ name: p.name, kind: p.kind, required: true })
       }
-    } else if (targetKind === AnalysisScheduleTargetKind.auto_report && selectedReport) {
-      const collected = collectReportParameters(selectedReport.blocks ?? [], canvases)
-      for (const sp of collected.sharedParams) {
-        declared.push({ name: sp.name, kind: sp.kind, required: !sp.allBlocksHaveDefault })
+    } else if (targetKind === AnalysisScheduleTargetKind.auto_report) {
+      const targetBlocks = isTemplateAutoReport
+        ? (selectedReportTemplate?.blocks ?? [])
+        : (selectedReport?.blocks ?? [])
+      if (targetBlocks.length > 0) {
+        const collected = collectReportParameters(targetBlocks, canvases)
+        for (const sp of collected.sharedParams) {
+          declared.push({ name: sp.name, kind: sp.kind, required: !sp.allBlocksHaveDefault })
+        }
+        conflicts = collected.conflictingParams.map((c) => ({
+          name: c.name,
+          detail: c.declarations.map((d) => `${d.canvasName}:${PARAMETER_KIND_LABELS[d.kind]}`).join(' / '),
+        }))
       }
-      conflicts = collected.conflictingParams.map((c) => ({
-        name: c.name,
-        detail: c.declarations.map((d) => `${d.canvasName}:${PARAMETER_KIND_LABELS[d.kind]}`).join(' / '),
-      }))
     }
 
     // 编辑模式下若既有 parameters 包含未在列表中声明的参数键，完整保留展示，绝不静默丢弃
@@ -295,7 +344,7 @@ function ScheduleFormModalContent({
     }
 
     return { declared, conflicts }
-  }, [canvases, mode, selectedCanvas, selectedReport, target, targetKind])
+  }, [canvases, isTemplateAutoReport, mode, selectedCanvas, selectedReport, selectedReportTemplate, target, targetKind])
 
   const isSubmitting = createMutation.isPending || updateMutation.isPending
 
@@ -408,7 +457,12 @@ function ScheduleFormModalContent({
           canvas_id: targetKind === AnalysisScheduleTargetKind.canvas_run ? selectedCanvasId : null,
           derived_dataset_id:
             targetKind === AnalysisScheduleTargetKind.derived_refresh ? selectedDerivedDatasetId : null,
-          report_id: targetKind === AnalysisScheduleTargetKind.auto_report ? selectedReportId : null,
+          report_id:
+            targetKind === AnalysisScheduleTargetKind.auto_report && !isTemplateAutoReport ? selectedReportId : null,
+          report_template_id:
+            targetKind === AnalysisScheduleTargetKind.auto_report && isTemplateAutoReport
+              ? selectedReportTemplateId
+              : null,
           trigger_kind: triggerKind,
           cron_expr: cleanCron,
           timezone: cleanTimezone,
@@ -565,6 +619,9 @@ function ScheduleFormModalContent({
                 } else if (targetKind === AnalysisScheduleTargetKind.derived_refresh) {
                   setSelectedDerivedDatasetId(next)
                   setParamInputs({})
+                } else if (isTemplateAutoReport) {
+                  setSelectedReportTemplateId(next)
+                  setParamInputs({})
                 } else {
                   setSelectedReportId(next)
                   setParamInputs({})
@@ -574,6 +631,38 @@ function ScheduleFormModalContent({
             />
           </FormField>
         </div>
+
+        {targetKind === AnalysisScheduleTargetKind.auto_report ? (
+          <div className="rounded-lg border border-separator bg-surface-secondary p-3">
+            <FormField
+              htmlFor="schedule-auto-report-source-mode"
+              label="自动报告来源"
+              description={
+                mode === 'edit'
+                  ? '编辑时不可切换既有报告与模板绑定方式'
+                  : '可绑定已有报告草稿，或绑定可复用报告模板（审核批准后按模板自动生成新报告并封版 v1）'
+              }
+            >
+              <ProRadioGroup
+                aria-label="自动报告来源"
+                orientation="horizontal"
+                value={autoReportSourceMode}
+                disabled={mode === 'edit' || isSubmitting}
+                options={[
+                  { value: 'report', label: '已有分析报告' },
+                  { value: 'template', label: '可复用报告模板' },
+                ]}
+                onChange={(next) => {
+                  if (next === 'report' || next === 'template') {
+                    setAutoReportSourceMode(next)
+                    setParamInputs({})
+                    setFieldErrors((prev) => ({ ...prev, targetAsset: undefined, parameters: undefined }))
+                  }
+                }}
+              />
+            </FormField>
+          </div>
+        ) : null}
 
         {targetKind === AnalysisScheduleTargetKind.canvas_run && selectedCanvasId ? (
           <div className="grid grid-cols-1 gap-3 rounded-lg border border-separator bg-surface-secondary p-3 sm:grid-cols-2">

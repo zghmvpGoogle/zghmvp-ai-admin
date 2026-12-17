@@ -4,13 +4,17 @@ import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  BookTemplate,
   ClipboardCheck,
   Download,
   Eye,
   FileText,
   Gauge,
   History,
+  Image as ImageIcon,
+  ImagePlus,
   Lock,
+  Palette,
   Pencil,
   RefreshCw,
   Save,
@@ -22,7 +26,8 @@ import {
   Type,
   Users,
 } from 'lucide-react'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
+import { FileTrigger } from 'react-aria-components'
 import { useStore } from 'zustand'
 
 import {
@@ -37,6 +42,9 @@ import {
   type ReportUpdate,
 } from '@/api/generated/model'
 import {
+  downloadAnalysisReportBrandLogo,
+  downloadAnalysisReportImage,
+  downloadAnalysisReportStagedImage,
   exportAnalysisReportSnapshot,
   getGetAnalysisReportQueryKey,
   getGetAnalysisReportSnapshotQueryKey,
@@ -55,12 +63,21 @@ import {
   usePublishAnalysisStaticReport,
   useRenderAnalysisDynamicReport,
   useUpdateAnalysisReport,
+  useUploadAnalysisReportImage,
 } from '@/api/generated/react-query/analysis/analysis'
 import { ProChip } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
+import type { RichTextAssetFetcher } from '@/components/common/rich-text/types'
+import { AuthenticatedImageFigure } from '@/features/analysis-deliverables/components/AuthenticatedImageFigure'
+import { ReportBrandBanner, ReportBrandFooter } from '@/features/analysis-deliverables/components/ReportBrandBanner'
 import { ReportRichTextEditor } from '@/features/analysis-deliverables/components/ReportRichText'
 import { ScopeFilterBar } from '@/features/analysis-deliverables/components/ScopeFilterBar'
 import { RenderedBlockCard } from '@/features/analysis-deliverables/reports/RenderedBlockCard'
+import { ReportBrandSettingsModal } from '@/features/analysis-deliverables/reports/ReportBrandSettingsModal'
+import {
+  ReportTemplatesLibraryModal,
+  SaveReportAsTemplateModal,
+} from '@/features/analysis-deliverables/reports/ReportTemplatesModal'
 import {
   CONCLUSION_CATEGORY_LABELS,
   CONCLUSION_CATEGORY_OPTIONS,
@@ -122,21 +139,32 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
 
   const [scope, setScope] = useState<string>(SCOPE_ALL)
   const [keyword, setKeyword] = useState('')
-  const [selectedReportId, setSelectedReportId] = useState<string | null>(null)
+  const [selectedReportId, setSelectedReportId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null
+    const params = new URLSearchParams(window.location.search)
+    return params.get('reportId')?.trim() || null
+  })
   const [activeTab, setActiveTab] = useState<StudioTab>('editor')
   const [draftEdits, setDraftEdits] = useState<DraftReportEdits | null>(null)
   const [liveRenderResult, setLiveRenderResult] = useState<DynamicReportRenderResponse | null>(null)
   const [selectedSnapshotVersion, setSelectedSnapshotVersion] = useState<number | null>(null)
   const [paramInputsByReport, setParamInputsByReport] = useState<Record<string, Record<string, string>>>({})
+  const [stagedImageIds, setStagedImageIds] = useState<ReadonlySet<string>>(() => new Set())
+  const [uploadingBlockImageId, setUploadingBlockImageId] = useState<string | null>(null)
 
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; target: ReportItem | null } | null>(null)
   const [publishModalOpen, setPublishModalOpen] = useState(false)
   const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false)
   const [internalShareModalOpen, setInternalShareModalOpen] = useState(false)
   const [shareModalOpen, setShareModalOpen] = useState(false)
+  const [templatesModalOpen, setTemplatesModalOpen] = useState(false)
+  const [saveAsTemplateOpen, setSaveAsTemplateOpen] = useState(false)
+  const [brandModalOpen, setBrandModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<ReportItem | null>(null)
   const [exportingFormat, setExportingFormat] = useState<ReportExportFormat | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
+
+  const uploadImageMutation = useUploadAnalysisReportImage()
 
   const scopeParams = useMemo(() => buildScopeQueryParams(scope), [scope])
 
@@ -328,6 +356,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
     setDraftEdits(null)
     setLiveRenderResult(null)
     setSelectedSnapshotVersion(null)
+    setStagedImageIds(new Set())
     setFeedback(null)
   }
 
@@ -424,6 +453,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
         onSuccess: (res) => {
           if (res.status === 200) {
             setDraftEdits(null)
+            setStagedImageIds(new Set())
             setFeedback({ tone: 'success', message: `已保存分析报告（v${String(res.data.version)}）` })
             void invalidateReports(activeReport.id).then(() => {
               afterSave?.()
@@ -551,6 +581,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
             setDraftEdits(null)
             setLiveRenderResult(null)
             setSelectedSnapshotVersion(null)
+            setStagedImageIds(new Set())
             setActiveTab('editor')
             setFeedback({ tone: 'success', message: '已创建协作分析报告，请开始编排内容块' })
             void invalidateReports(res.data.id)
@@ -600,6 +631,66 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
     )
   }
 
+  const activeReportId = activeReport?.id ?? null
+
+  const handleUploadControlledImage = useCallback(
+    async (file: File): Promise<{ fileId: string; alt: string } | null> => {
+      try {
+        const res = await uploadImageMutation.mutateAsync({ data: { file } })
+        if (res.status === 200) {
+          setStagedImageIds((prev) => new Set(prev).add(res.data.file_id))
+          return { fileId: res.data.file_id, alt: res.data.original_name || file.name }
+        }
+        return null
+      } catch (error) {
+        throw new Error(formatDeliverableError(error, '上传受控图片失败，仅支持 PNG/JPG/WEBP/GIF 格式'), {
+          cause: error,
+        })
+      }
+    },
+    [uploadImageMutation],
+  )
+
+  const fetchEditorOrLiveReportAsset = useCallback<RichTextAssetFetcher>(
+    async (fileId, signal) => {
+      if (stagedImageIds.has(fileId)) {
+        const staged = await downloadAnalysisReportStagedImage(fileId, { signal })
+        if (staged.status === 200) return staged.data
+      }
+      if (activeReportId) {
+        const saved = await downloadAnalysisReportImage(activeReportId, fileId, undefined, { signal })
+        if (saved.status === 200) return saved.data
+      }
+      const fallback = await downloadAnalysisReportStagedImage(fileId, { signal })
+      if (fallback.status === 200) return fallback.data
+      throw new Error('加载受控图片失败')
+    },
+    [activeReportId, stagedImageIds],
+  )
+
+  const fetchBrandLogoForLive = useCallback<RichTextAssetFetcher>(async (_fileId, signal) => {
+    const res = await downloadAnalysisReportBrandLogo(undefined, { signal })
+    if (res.status === 200) return res.data
+    throw new Error('加载品牌 Logo 失败')
+  }, [])
+
+  const fetchSnapshotAsset = useCallback<RichTextAssetFetcher>(
+    async (fileId, signal) => {
+      if (!activeReportId || effectiveSnapshotVersion === null) {
+        throw new Error('缺少静态快照版本')
+      }
+      const res = await downloadAnalysisReportImage(
+        activeReportId,
+        fileId,
+        { publish_version: effectiveSnapshotVersion },
+        { signal },
+      )
+      if (res.status === 200) return res.data
+      throw new Error('加载静态快照图片失败')
+    },
+    [activeReportId, effectiveSnapshotVersion],
+  )
+
   const activeLiveRender =
     liveRenderResult && activeReport && liveRenderResult.report_id === activeReport.id ? liveRenderResult : null
 
@@ -621,8 +712,32 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
             编排富文本、多画布图表/表格/指标与带口径分类的 AI 结论；支持动态实时刷新与静态封版不漂移导出。
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums">
           <span>可见报告 {formatNumber(rawItems.length)} 篇</span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="open-report-templates-btn"
+            onPress={() => {
+              setTemplatesModalOpen(true)
+            }}
+          >
+            <BookTemplate className="size-3.5" aria-hidden="true" />
+            <span>模板库</span>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="open-report-brand-settings-btn"
+            onPress={() => {
+              setBrandModalOpen(true)
+            }}
+          >
+            <Palette className="size-3.5" aria-hidden="true" />
+            <span>品牌样式</span>
+          </Button>
         </div>
       </div>
 
@@ -843,6 +958,21 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                     <span>外部分享</span>
                   </Button>
 
+                  {activeReport.can_edit && activeReport.can_reshare ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="open-save-as-template-btn"
+                      onPress={() => {
+                        setSaveAsTemplateOpen(true)
+                      }}
+                    >
+                      <BookTemplate className="size-3.5" aria-hidden="true" />
+                      <span>存为模板</span>
+                    </Button>
+                  ) : null}
+
                   {activeReport.can_edit ? (
                     <>
                       {hasUnsavedDraft ? (
@@ -982,6 +1112,21 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
 
                 {/* Tab 1: 多块文档编排器 */}
                 <Tabs.Panel id="editor" className="flex flex-col gap-3 pt-3">
+                  {activeReport.can_edit && activeReport.can_reshare ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      data-testid="open-save-as-template-btn"
+                      onPress={() => {
+                        setSaveAsTemplateOpen(true)
+                      }}
+                    >
+                      <BookTemplate className="size-3.5" aria-hidden="true" />
+                      <span>存为模板</span>
+                    </Button>
+                  ) : null}
+
                   {activeReport.can_edit ? (
                     <div className="flex flex-wrap items-end justify-between gap-2.5 rounded-md border border-separator bg-surface-secondary p-3">
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -996,6 +1141,18 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                         >
                           <Type className="size-3.5" aria-hidden="true" />
                           <span>富文本</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid="add-report-image-block-btn"
+                          onPress={() => {
+                            handleAddBlock(ReportBlockBlockType.image)
+                          }}
+                        >
+                          <ImageIcon className="size-3.5" aria-hidden="true" />
+                          <span>受控图片</span>
                         </Button>
                         <Button
                           type="button"
@@ -1092,6 +1249,21 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                                 <span className="font-mono text-[11px] text-muted">{block.block_id}</span>
                               </div>
 
+                              {activeReport.can_edit && activeReport.can_reshare ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  data-testid="open-save-as-template-btn"
+                                  onPress={() => {
+                                    setSaveAsTemplateOpen(true)
+                                  }}
+                                >
+                                  <BookTemplate className="size-3.5" aria-hidden="true" />
+                                  <span>存为模板</span>
+                                </Button>
+                              ) : null}
+
                               {activeReport.can_edit ? (
                                 <div className="flex items-center gap-1">
                                   <Button
@@ -1150,15 +1322,105 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
 
                             {block.block_type === ReportBlockBlockType.text ? (
                               <div className="flex flex-col gap-1">
-                                <span className="text-xs font-medium text-foreground">正文内容（富文本）</span>
+                                <span className="text-xs font-medium text-foreground">
+                                  正文内容（富文本 · 支持受控插图）
+                                </span>
                                 <ReportRichTextEditor
                                   value={block.content ?? ''}
                                   isDisabled={!activeReport.can_edit}
                                   ariaLabel={`${block.title ?? '富文本块'}内容编辑器`}
+                                  fetchAsset={fetchEditorOrLiveReportAsset}
+                                  onUploadImage={activeReport.can_edit ? handleUploadControlledImage : undefined}
                                   onChange={(nextHtml) => {
                                     handleUpdateBlock(block.block_id, { content: nextHtml })
                                   }}
                                 />
+                              </div>
+                            ) : block.block_type === ReportBlockBlockType.image ? (
+                              <div data-testid={`image-block-editor-${block.block_id}`} className="flex flex-col gap-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs">
+                                  <span className="text-muted">
+                                    仅允许上传受控图片（PNG/JPG/WEBP/GIF），静态封版时自动冻结并受实时权限复核保护。
+                                  </span>
+                                  {activeReport.can_edit ? (
+                                    <FileTrigger
+                                      acceptedFileTypes={['image/png', 'image/jpeg', 'image/webp', 'image/gif']}
+                                      onSelect={(fileList) => {
+                                        const file = fileList?.[0]
+                                        if (!file) return
+                                        setUploadingBlockImageId(block.block_id)
+                                        setFeedback(null)
+                                        void handleUploadControlledImage(file)
+                                          .then((uploaded) => {
+                                            if (uploaded) {
+                                              handleUpdateBlock(block.block_id, {
+                                                image_file_id: uploaded.fileId,
+                                                image_alt: block.image_alt?.trim() || uploaded.alt,
+                                              })
+                                            }
+                                          })
+                                          .catch((err: unknown) => {
+                                            setFeedback({
+                                              tone: 'danger',
+                                              message: err instanceof Error ? err.message : '上传受控图片失败',
+                                            })
+                                          })
+                                          .finally(() => {
+                                            setUploadingBlockImageId(null)
+                                          })
+                                      }}
+                                    >
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        data-testid={`upload-image-block-btn-${block.block_id}`}
+                                        isPending={uploadingBlockImageId === block.block_id}
+                                      >
+                                        <ImagePlus className="size-3.5" aria-hidden="true" />
+                                        <span>
+                                          {uploadingBlockImageId === block.block_id
+                                            ? '正在上传…'
+                                            : block.image_file_id
+                                              ? '更换受控图片'
+                                              : '上传受控图片'}
+                                        </span>
+                                      </Button>
+                                    </FileTrigger>
+                                  ) : null}
+                                </div>
+
+                                <AuthenticatedImageFigure
+                                  fileId={block.image_file_id}
+                                  alt={block.image_alt || block.title}
+                                  caption={block.image_caption}
+                                  fetchAsset={fetchEditorOrLiveReportAsset}
+                                  testId={`editor-image-preview-${block.block_id}`}
+                                />
+
+                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                  <TextField
+                                    isDisabled={!activeReport.can_edit}
+                                    value={block.image_alt ?? ''}
+                                    onChange={(val) => {
+                                      handleUpdateBlock(block.block_id, { image_alt: val })
+                                    }}
+                                  >
+                                    <Label>图片替代文本（无障碍说明）</Label>
+                                    <Input placeholder="简述图片关键信息" maxLength={200} />
+                                  </TextField>
+
+                                  <TextField
+                                    isDisabled={!activeReport.can_edit}
+                                    value={block.image_caption ?? ''}
+                                    onChange={(val) => {
+                                      handleUpdateBlock(block.block_id, { image_caption: val })
+                                    }}
+                                  >
+                                    <Label>图注说明（可选）</Label>
+                                    <Input placeholder="例如：图 1 · 华东大区季度趋势截图" maxLength={200} />
+                                  </TextField>
+                                </div>
                               </div>
                             ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
                               <div className="flex flex-col gap-3">
@@ -1476,9 +1738,20 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                     </div>
                   ) : activeLiveRender ? (
                     <div className="flex flex-col gap-3">
+                      <ReportBrandBanner
+                        brandStyle={activeLiveRender.brand_style}
+                        fetchLogoAsset={fetchBrandLogoForLive}
+                        testId="live-report-brand-banner"
+                      />
                       {activeLiveRender.blocks.map((block) => (
-                        <RenderedBlockCard key={block.block_id} block={block} onOpenCanvas={onOpenCanvas} />
+                        <RenderedBlockCard
+                          key={block.block_id}
+                          block={block}
+                          onOpenCanvas={onOpenCanvas}
+                          fetchAsset={fetchEditorOrLiveReportAsset}
+                        />
                       ))}
+                      <ReportBrandFooter brandStyle={activeLiveRender.brand_style} testId="live-report-brand-footer" />
                     </div>
                   ) : (
                     <div
@@ -1635,12 +1908,26 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                             ) : null}
                           </div>
 
-                          {/* 冻结内容块 */}
+                          {/* 冻结品牌页眉与内容块 */}
+                          <ReportBrandBanner
+                            brandStyle={snapshotDetail.brand_style}
+                            fetchLogoAsset={fetchSnapshotAsset}
+                            testId="snapshot-report-brand-banner"
+                          />
                           <div className="flex flex-col gap-3">
                             {(snapshotDetail.frozen_blocks ?? []).map((block) => (
-                              <RenderedBlockCard key={block.block_id} block={block} onOpenCanvas={onOpenCanvas} />
+                              <RenderedBlockCard
+                                key={block.block_id}
+                                block={block}
+                                onOpenCanvas={onOpenCanvas}
+                                fetchAsset={fetchSnapshotAsset}
+                              />
                             ))}
                           </div>
+                          <ReportBrandFooter
+                            brandStyle={snapshotDetail.brand_style}
+                            testId="snapshot-report-brand-footer"
+                          />
                         </div>
                       ) : null}
                     </>
@@ -1651,6 +1938,55 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
           )}
         </Card>
       </div>
+
+      {/* 报告模板库弹窗 */}
+      <ReportTemplatesLibraryModal
+        isOpen={templatesModalOpen}
+        projects={projects}
+        projectMap={projectMap}
+        canCreateReport={canCreate}
+        tenantId={tenantId}
+        onClose={() => {
+          setTemplatesModalOpen(false)
+        }}
+        onCreatedReport={(created) => {
+          setTemplatesModalOpen(false)
+          setSelectedReportId(created.id)
+          setDraftEdits(null)
+          setLiveRenderResult(null)
+          setSelectedSnapshotVersion(null)
+          setActiveTab('editor')
+          setFeedback({ tone: 'success', message: `已基于模板新建分析报告「${created.title}」` })
+          void invalidateReports(created.id)
+        }}
+      />
+
+      {/* 保存当前报告为可复用模板弹窗 */}
+      <SaveReportAsTemplateModal
+        isOpen={saveAsTemplateOpen}
+        report={activeReport}
+        projectMap={projectMap}
+        tenantId={tenantId}
+        onClose={() => {
+          setSaveAsTemplateOpen(false)
+        }}
+        onSaved={(tpl) => {
+          setSaveAsTemplateOpen(false)
+          setFeedback({ tone: 'success', message: `已保存可复用报告模板「${tpl.name}」` })
+        }}
+      />
+
+      {/* 租户报告品牌样式配置弹窗 */}
+      <ReportBrandSettingsModal
+        isOpen={brandModalOpen}
+        tenantId={tenantId}
+        onClose={() => {
+          setBrandModalOpen(false)
+        }}
+        onUpdated={() => {
+          setFeedback({ tone: 'success', message: '已保存租户报告品牌样式配置' })
+        }}
+      />
 
       {/* 新建 / 编辑报告信息弹窗 */}
       {metaModal ? (

@@ -6,6 +6,7 @@
  */
 import type { AnalysisReportMode } from './analysisReportMode';
 import type { RenderedReportBlock } from './renderedReportBlock';
+import type { ReportBrandStyle } from './reportBrandStyle';
 
 /**
  * 动态分析报告实时渲染结果。
@@ -16,5 +17,6 @@ export interface DynamicReportRenderResponse {
   title: string;
   mode: AnalysisReportMode;
   rendered_at: string;
+  brand_style?: ReportBrandStyle | null;
   blocks: RenderedReportBlock[];
 }

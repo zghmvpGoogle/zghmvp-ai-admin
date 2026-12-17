@@ -66,6 +66,7 @@ const ACCESS_SCOPE_LABELS: Readonly<Record<ModelAccessRecordItemAccessScope, str
   autonomous_explore: '自主探索',
   proactive_insight: '主动洞察',
   rule_recommend: '规则映射推荐',
+  dashboard_propose: 'AI 仪表盘提案',
 }
 
 const ATTEMPT_LABELS: Readonly<Record<ModelAccessRecordItemAttempt, string>> = {
@@ -104,6 +105,7 @@ const ACCESS_SCOPE_OPTIONS = [
   { value: 'autonomous_explore', label: '自主探索' },
   { value: 'proactive_insight', label: '主动洞察' },
   { value: 'rule_recommend', label: '规则映射推荐' },
+  { value: 'dashboard_propose', label: 'AI 仪表盘提案' },
 ] as const
 
 const RECHECK_OPTIONS = [

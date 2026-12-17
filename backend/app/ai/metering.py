@@ -39,7 +39,7 @@ _SAFE_SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(
 )
 _VALID_LEVELS: Final[frozenset[str]] = frozenset({"none", "schema", "summary", "sample", "detail"})
 _VALID_SCOPES: Final[frozenset[str]] = frozenset(
-    {"analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"}
+    {"analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend", "dashboard_propose"}
 )
 _VALID_ATTEMPTS: Final[frozenset[str]] = frozenset({"primary", "fallback", "preflight"})
 _VALID_OUTCOMES: Final[frozenset[str]] = frozenset(

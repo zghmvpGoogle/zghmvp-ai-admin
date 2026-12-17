@@ -688,12 +688,12 @@ async def _validate_route_model_choice(
 
 def _route_prompt(scene: AiScene, version: str) -> PromptVersion:
     prompt = get_prompt_version(scene, version)
-    # 分析路由同时服务只读、提案、代码起草、自主探索、自然语言条件规划与规则映射推荐，已发布的早期版本仅供查阅。
-    if scene is AiScene.ANALYSIS_CHAT and prompt.version in {"v1", "v2", "v3", "v4", "v5"}:
+    # 分析路由同时服务只读、提案、代码起草、自主探索、自然语言条件规划、规则推荐与多画布仪表盘提案，早期版本仅供查阅。
+    if scene is AiScene.ANALYSIS_CHAT and prompt.version in {"v1", "v2", "v3", "v4", "v5", "v6"}:
         raise _field_error(
             ["body", "prompt_version"],
             "ai_prompt_version_incompatible",
-            "该版本不支持自然语言条件提案、自主探索规划与规则映射推荐，请选择 v6。",
+            "该版本不支持自然语言条件提案、自主探索规划、规则映射推荐与 AI 仪表盘提案，请选择 v7。",
         )
     return prompt
 

@@ -1,6 +1,6 @@
 import { Alert, Button, Card, CloseButton } from '@heroui/react'
 import { useLocation, useRouter } from '@tanstack/react-router'
-import { Building2, Lock, LogOut, Moon, Sun, Sparkles } from 'lucide-react'
+import { Building2, LayoutGrid, Lock, LogOut, Moon, Sun, Sparkles } from 'lucide-react'
 import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
@@ -18,6 +18,7 @@ import { WorkspaceSwitcher } from '@/features/session/components/WorkspaceSwitch
 import { PageWatermark } from '@/features/settings/components/PageWatermark'
 import { SupportSessionBanner } from '@/features/support/components/SupportSessionBanner'
 import { TaskIndicator } from '@/features/tasks/components/TaskIndicator'
+import { TenantWorkspaceOverviewPage } from '@/features/workspace/TenantWorkspaceOverviewPage'
 import { isGloballyHandledClientError } from '@/lib/api-client'
 import type { SessionManager } from '@/lib/session-manager'
 
@@ -244,6 +245,23 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
               <WorkspaceSwitcher sessionManager={sessionManager} />
             </div>
           ) : null}
+
+          {isTenantSessionReady ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={normalizedPathname === '/workspace' ? 'secondary' : 'ghost'}
+              aria-current={normalizedPathname === '/workspace' ? 'page' : undefined}
+              data-testid="tenant-workspace-overview-link"
+              className="hidden h-7 px-2 text-xs sm:inline-flex"
+              onPress={() => {
+                void router.navigate({ href: '/workspace' })
+              }}
+            >
+              <LayoutGrid className="size-3.5" aria-hidden="true" />
+              <span>工作台</span>
+            </Button>
+          ) : null}
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 sm:gap-1.5 lg:gap-2">
@@ -407,34 +425,5 @@ export interface TenantWorkspaceHomePageProps {
 }
 
 export function TenantWorkspaceHomePage({ sessionManager }: TenantWorkspaceHomePageProps) {
-  const router = useRouter()
-  const session = useStore(sessionManager.store, (state) => state.session)
-  const firstMenuPath = session?.menus[0]?.path ?? null
-
-  useEffect(() => {
-    if (firstMenuPath !== null) {
-      void router.navigate({ href: firstMenuPath, replace: true })
-    }
-  }, [firstMenuPath, router])
-
-  if (firstMenuPath !== null) {
-    return null
-  }
-
-  return (
-    <Card className="rounded-lg border border-separator bg-surface p-10">
-      <div className="mx-auto flex max-w-md flex-col items-center gap-3 text-center">
-        <span
-          aria-hidden="true"
-          className="flex size-11 items-center justify-center rounded-md border border-separator bg-surface-secondary text-muted"
-        >
-          <Building2 className="size-5" />
-        </span>
-        <h1 className="text-base font-semibold text-foreground">当前工作区暂无可用功能菜单</h1>
-        <p className="text-sm text-muted">
-          您已进入单位工作区，但当前尚未获授可见业务菜单，请联系租户管理员分配角色权限或切换其他工作区。
-        </p>
-      </div>
-    </Card>
-  )
+  return <TenantWorkspaceOverviewPage sessionManager={sessionManager} />
 }

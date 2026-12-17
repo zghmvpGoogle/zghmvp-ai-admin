@@ -42,7 +42,13 @@ import {
   useListAnalysisProjects,
 } from '@/api/generated/react-query/analysis/analysis'
 import { GetAnalysisRun200Response } from '@/api/generated/zod/analysis/analysis.zod'
+import { canEnableChartSelection, type ChartBranchSelection } from '@/components/charts/chart-interactions'
 import { hasPermission } from '@/components/common/Can'
+import {
+  buildSessionActorKey,
+  clearPendingCanvasBranchHandoff,
+  consumePendingCanvasBranchHandoff,
+} from '@/features/analysis-deliverables/utils/canvas-branch-handoff'
 import { ProSelect } from '@/components/common/ProSelect'
 import { useAnalysisBinding } from '@/features/ai/analysis-context'
 import { ApiError } from '@/lib/api-client'
@@ -1362,6 +1368,144 @@ export function CanvasPage({
     edit(updateNode(latest, updatedNode))
   }
 
+  const handleCreateBranchFromSelection = (
+    sourceNodeId: string,
+    selection: ChartBranchSelection,
+    sourcePortOverride?: string,
+  ) => {
+    const predicates = selection.predicates.filter((p) => p.field.trim() && p.values.length > 0)
+    if (!editable || busy || !planSafe || predicates.length === 0) return
+    const latest = store.getState().current
+    const sourceNode = latest.plan.nodes.find((n) => n.id === sourceNodeId)
+    if (!sourceNode) return
+
+    // 隐私与受保护结果拦截：受保护、小样本抑制或仅结构结果绝不可绕过建分支
+    const portToCheck = sourcePortOverride?.trim() || 'output'
+    const existingPortResult = visibleResults[address(sourceNodeId, portToCheck)]
+    const nodeInfo = structure(latest.plan, sourceNodeId, datasets, versions ? known : {}, specs)
+    if (
+      !canEnableChartSelection({
+        suppressed: existingPortResult?.suppressed,
+        protectedDisplay: Boolean(existingPortResult?.protected_display),
+        schemaOnly: existingPortResult?.schema_only,
+        personal: nodeInfo.personal,
+      })
+    ) {
+      showToast('受保护或小样本抑制结果禁止通过选区创建分析分支')
+      return
+    }
+
+    if (latest.plan.nodes.length + predicates.length > 64 || latest.plan.edges.length + predicates.length > 128) {
+      showToast('画布节点或连线数量将超过上限，未创建选区分支（原画布保持不变）')
+      return
+    }
+
+    // 若选区来自图表节点，则从其上游数据节点并行分叉，完整保留原图表分支与下游结构
+    const incomingEdge =
+      sourceNode.type === 'chart' ? latest.plan.edges.find((e) => e.target === sourceNode.id) : undefined
+    let prevNodeId = incomingEdge ? incomingEdge.source : sourceNode.id
+    let prevPort = incomingEdge ? incomingEdge.source_port : portToCheck
+
+    const rawParentPos = latest.plan.positions?.[prevNodeId] as { x?: number; y?: number } | undefined
+    const baseX = typeof rawParentPos?.x === 'number' ? rawParentPos.x : 160
+    const baseY = typeof rawParentPos?.y === 'number' ? rawParentPos.y : 120
+
+    let workingDraft = latest
+    let suffix = workingDraft.plan.nodes.length + 1
+    let lastBranchId = prevNodeId
+
+    // 串联保留全部父层下钻路径 + 当前框选谓词，防止同名子级跨父级混入
+    for (let idx = 0; idx < predicates.length; idx += 1) {
+      const predicate = predicates[idx]
+      if (!predicate) continue
+      while (workingDraft.plan.nodes.some((n) => n.id === `branch_filter_${String(suffix)}`)) {
+        suffix += 1
+      }
+      const branchId = `branch_filter_${String(suffix)}`
+      suffix += 1
+      const filterStep = {
+        id: branchId,
+        type: 'filter',
+        config_version: 1,
+        label: `选区分支·${predicate.field}`,
+        config:
+          predicate.values.length > 1
+            ? { column: predicate.field, op: 'in', values: [...predicate.values] }
+            : { column: predicate.field, op: 'eq', value: predicate.values[0] },
+      } as Step
+      workingDraft = updateNode(workingDraft, filterStep, undefined, {
+        source: prevNodeId,
+        sourceHandle: prevPort,
+        target: branchId,
+        targetHandle: 'main',
+      })
+      workingDraft.plan.positions = {
+        ...workingDraft.plan.positions,
+        [branchId]: { x: Math.round(baseX + 260 * (idx + 1)), y: Math.round(baseY + 140) },
+      }
+      prevNodeId = branchId
+      prevPort = 'output'
+      lastBranchId = branchId
+    }
+
+    edit({ ...workingDraft, selected: lastBranchId, port: 'output' })
+    showToast(`已保留完整 ${formatNumber(predicates.length)} 层选区路径新建并行分析分支，原分支保持不变`)
+  }
+
+  // 一次性内存接收来自仪表盘的选区分叉请求（严禁从 URL 读取真实业务值），并严格校验租户会话、画布 ID/版本、节点端口与结果未过期
+  const currentActorKey = useMemo(() => buildSessionActorKey(session), [session])
+  useEffect(() => {
+    return () => {
+      clearPendingCanvasBranchHandoff()
+    }
+  }, [tenant, currentActorKey])
+
+  const branchHandoffActionRef = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    branchHandoffActionRef.current = () => {
+      if (!ready || !editable || comparison || !saved || !tenant || !currentActorKey) return
+      const availableNodeIds = new Set(plan.nodes.map((n) => n.id))
+      const allowedPortsByNode = new Map<string, ReadonlySet<string>>()
+      for (const n of plan.nodes) {
+        const spec = specs[n.type]
+        const ports = spec?.outputs.length ? spec.outputs.map((o) => o.name) : ['output']
+        allowedPortsByNode.set(n.id, new Set(ports))
+      }
+      const result = consumePendingCanvasBranchHandoff({
+        tenantId: tenant,
+        actorKey: currentActorKey,
+        canvasId: saved.id,
+        currentCanvasVersion: saved.version,
+        availableNodeIds,
+        allowedPortsByNode,
+        staleNodeIds: stale,
+        hasUnsavedDraft: dirty,
+        isNodeProtected: false,
+      })
+      if (!result.ok) {
+        if (result.reason !== 'empty') {
+          showToast('仪表盘选区分叉凭证已失效、草稿已有未保存改动或画布版本/节点已变更，已忽略此次跨页分叉请求')
+        }
+        return
+      }
+      handleCreateBranchFromSelection(
+        result.handoff.sourceNodeId,
+        { predicates: [...result.handoff.predicates] },
+        result.handoff.sourcePort,
+      )
+    }
+  })
+
+  useEffect(() => {
+    if (!ready || !saved || !tenant || !currentActorKey) return
+    const timer = window.setTimeout(() => {
+      branchHandoffActionRef.current?.()
+    }, 0)
+    return () => {
+      window.clearTimeout(timer)
+    }
+  }, [currentActorKey, ready, saved, tenant])
+
   const diffParameters = useMemo<Record<string, Scalar> | undefined>(() => {
     const raw = portRuns[key]?.parameters ?? lastRun?.parameters
     if (!raw) return undefined
@@ -2318,6 +2462,9 @@ export function CanvasPage({
                   : undefined
               }
               onQuickChartChange={editable && !busy && planSafe && !comparison ? handleQuickChartChange : undefined}
+              onCreateBranchFromSelection={
+                editable && !busy && planSafe && !comparison ? handleCreateBranchFromSelection : undefined
+              }
               diffContextBase={diffContextBase}
               prepareExcelForNode={prepareExcelForNode}
               progress={progress}

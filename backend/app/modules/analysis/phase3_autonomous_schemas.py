@@ -147,6 +147,24 @@ class StartAutonomousTaskRequest(_StrictAutonomousSchema):
     canvas_id: UUID = Field(description="作为基线的正式画布标识（任务仅拷贝至独立工作副本，绝不覆写正式画布）")
     goal: Annotated[str, Field(min_length=1, max_length=1000)] = Field(description="探索目标或待核查问题")
     mode: AutonomousTaskMode = Field(default="autonomous", description="运行模式：autonomous 或 proactive_insight")
+    branch_from_node_id: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
+        default=None,
+        description="可选：基于已有节点或洞察发现继续分支探索的结构化锚点节点标识（工作副本完整保留原分支）",
+    )
+    branch_from_port: Annotated[str, Field(min_length=1, max_length=64)] | None = Field(
+        default=None,
+        description="可选：多端口锚点节点的输出端口名（如 split 节点的 matched / unmatched）",
+    )
+    source_task_id: UUID | None = Field(
+        default=None,
+        description="可选：发起分支探索所依据的同画布历史自主/主动洞察任务编号（复用其未过期且仍获准的工作副本）",
+    )
+    source_finding_index: int | None = Field(
+        default=None,
+        ge=0,
+        strict=True,
+        description="可选：来源任务 findings 列表中的发现序号（服务端校验发现归属、版本与锚点一致性）",
+    )
     max_steps: int | None = Field(
         default=None,
         ge=1,
@@ -168,6 +186,22 @@ class StartAutonomousTaskRequest(_StrictAutonomousSchema):
         if isinstance(value, str):
             return value.strip()
         return value
+
+    @field_validator("branch_from_node_id", "branch_from_port", mode="before")
+    @classmethod
+    def _strip_branch_fields(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+    @model_validator(mode="after")
+    def _validate_branch_provenance(self) -> Self:
+        if self.source_finding_index is not None and self.source_task_id is None:
+            raise ValueError("指定 source_finding_index 时必须同时提供 source_task_id")
+        if self.branch_from_port is not None and self.branch_from_node_id is None and self.source_finding_index is None:
+            raise ValueError("指定 branch_from_port 时必须指定锚点节点或来源发现")
+        return self
 
 
 class StepAutonomousTaskRequest(_StrictAutonomousSchema):
@@ -372,6 +406,9 @@ class AutonomousTaskItem(_StrictAutonomousSchema):
     model_access_level_ceiling: DatasetModelAccessLevel
     working_plan_json: dict[str, Any]
     base_canvas_version: int = Field(ge=1)
+    branch_anchor_node_id: str | None = None
+    branch_anchor_port: str | None = None
+    source_task_id: UUID | None = None
     findings: list[AutonomousFindingItem] = Field(default_factory=list)
     applied_to_draft: bool = False
     owner_employee_id: UUID
@@ -484,7 +521,13 @@ class AutonomousStreamErrorFrame(_StrictAutonomousSchema):
     task: AutonomousTaskItem | None = None
 
 
-ModelAccessScope = Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"]
+ModelAccessScope = Literal[
+    "analysis_chat",
+    "autonomous_explore",
+    "proactive_insight",
+    "rule_recommend",
+    "dashboard_propose",
+]
 ModelAccessAttempt = Literal["primary", "fallback", "preflight"]
 ModelAccessOutcome = Literal[
     "ok",

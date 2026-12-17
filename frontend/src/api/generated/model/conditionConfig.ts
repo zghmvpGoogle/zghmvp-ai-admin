@@ -13,4 +13,6 @@ export interface ConditionConfig {
   op?: ConditionConfigOp;
   parameter?: string | null;
   value?: Scalar | null;
+  /** 当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。 */
+  values?: Scalar[] | null;
 }

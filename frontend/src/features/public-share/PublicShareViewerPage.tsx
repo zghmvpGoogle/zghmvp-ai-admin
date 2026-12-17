@@ -9,6 +9,8 @@
 import { Button, Card, Chip, Spinner } from '@heroui/react'
 import { Clock, Eye, FileBarChart2, LayoutDashboard, Lock, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react'
 
+import { useCallback, useMemo } from 'react'
+
 import {
   AnalysisShareTargetKind,
   ErrorCode,
@@ -19,13 +21,17 @@ import {
   type PublicAnalysisShareResponse,
   type PublicShareDashboardWidget,
   type PublicShareReportBlock,
+  type ReportBrandStyle,
   type Scalar,
 } from '@/api/generated/model'
 import { useGetPublicAnalysisShare } from '@/api/generated/react-query/analysis/analysis'
 import { KpiCard } from '@/components/charts/KpiCard'
 import { ProChip } from '@/components/common/ProChip'
+import type { RichTextAssetFetcher } from '@/components/common/rich-text/types'
+import { AuthenticatedImageFigure } from '@/features/analysis-deliverables/components/AuthenticatedImageFigure'
 import { DeliverableChart } from '@/features/analysis-deliverables/components/DeliverableChart'
 import { DeliverableDataTable } from '@/features/analysis-deliverables/components/DeliverableDataTable'
+import { ReportBrandBanner, ReportBrandFooter } from '@/features/analysis-deliverables/components/ReportBrandBanner'
 import { ReportRichTextView } from '@/features/analysis-deliverables/components/ReportRichText'
 import { getGridColSpanClass } from '@/features/analysis-deliverables/dashboards/dashboard-helpers'
 import {
@@ -57,6 +63,7 @@ function isConclusionCategory(value: string | null | undefined): value is NonNul
 function resolveBlockTypeLabel(blockType: string): string {
   switch (blockType) {
     case ReportBlockBlockType.text:
+    case ReportBlockBlockType.image:
     case ReportBlockBlockType.canvas_chart:
     case ReportBlockBlockType.canvas_table:
     case ReportBlockBlockType.canvas_metric:
@@ -248,7 +255,32 @@ function MaskedUnavailableNotice({ testId, variant }: { testId: string; variant:
   )
 }
 
-function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
+function parsePublicBrandStyle(raw: Record<string, unknown> | null | undefined): ReportBrandStyle | null {
+  if (!isPlainRecord(raw)) {
+    return null
+  }
+  const preset =
+    raw.theme_preset === 'classic' || raw.theme_preset === 'executive' || raw.theme_preset === 'minimal'
+      ? raw.theme_preset
+      : undefined
+  return {
+    header_title: typeof raw.header_title === 'string' ? raw.header_title : null,
+    header_subtitle: typeof raw.header_subtitle === 'string' ? raw.header_subtitle : null,
+    footer_text: typeof raw.footer_text === 'string' ? raw.footer_text : null,
+    accent_color: typeof raw.accent_color === 'string' ? raw.accent_color : undefined,
+    header_bg_color: typeof raw.header_bg_color === 'string' ? raw.header_bg_color : undefined,
+    theme_preset: preset,
+    logo_file_id: typeof raw.logo_file_id === 'string' ? raw.logo_file_id : null,
+  }
+}
+
+function PublicReportBlockCard({
+  block,
+  fetchAsset,
+}: {
+  block: PublicShareReportBlock
+  fetchAsset?: RichTextAssetFetcher
+}) {
   const title = block.title?.trim() || resolveBlockTypeLabel(block.block_type)
   const runtimeStatus: string = block.status
   const isSuppressed = block.suppressed === true || block.status === PublicShareReportBlockStatus.suppressed
@@ -287,7 +319,19 @@ function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
       ) : runtimeStatus === 'error' ? (
         <MaskedUnavailableNotice testId={`public-report-block-error-${block.block_id}`} variant="error" />
       ) : block.block_type === ReportBlockBlockType.text ? (
-        <ReportRichTextView content={block.content} testId={`public-report-text-${block.block_id}`} />
+        <ReportRichTextView
+          content={block.content}
+          fetchAsset={fetchAsset}
+          testId={`public-report-text-${block.block_id}`}
+        />
+      ) : block.block_type === ReportBlockBlockType.image ? (
+        <AuthenticatedImageFigure
+          fileId={block.image_file_id}
+          alt={block.image_alt || title}
+          caption={block.image_caption}
+          fetchAsset={fetchAsset}
+          testId={`public-report-image-${block.block_id}`}
+        />
       ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
         <div className="flex flex-col gap-2.5">
           {isUnverified ? (
@@ -365,7 +409,11 @@ function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
       ) : normalizedRows.length > 0 ? (
         <DeliverableDataTable title={title} columns={columns} rows={normalizedRows} rowCount={block.row_count} />
       ) : (
-        <ReportRichTextView content={block.content} testId={`public-report-text-${block.block_id}`} />
+        <ReportRichTextView
+          content={block.content}
+          fetchAsset={fetchAsset}
+          testId={`public-report-text-${block.block_id}`}
+        />
       )}
     </Card>
   )
@@ -543,6 +591,33 @@ export function PublicShareViewerPage({ tenantCode, token, embed = false }: Publ
     },
   })
 
+  const payload = shareQuery.data?.status === 200 ? shareQuery.data.data : null
+  const inlineImages = payload?.inline_images
+
+  const fetchPublicImage = useCallback<RichTextAssetFetcher>(
+    (fileId, signal) => {
+      if (signal?.aborted) {
+        return Promise.reject(new Error('图片加载已取消'))
+      }
+      const entry = inlineImages?.[fileId]
+      if (!entry?.data_base64) {
+        return Promise.reject(new Error('该受控图片超出公开内联体积上限或未包含于当前快照'))
+      }
+      const binary = atob(entry.data_base64)
+      const bytes = new Uint8Array(binary.length)
+      for (let i = 0; i < binary.length; i += 1) {
+        bytes[i] = binary.charCodeAt(i)
+      }
+      return Promise.resolve(new Blob([bytes], { type: entry.content_type }))
+    },
+    [inlineImages],
+  )
+  const publicAssetFetcher = payload ? fetchPublicImage : undefined
+  const frozenBrandStyle = useMemo(
+    () => parsePublicBrandStyle(payload?.brand_style as Record<string, unknown> | null | undefined),
+    [payload?.brand_style],
+  )
+
   const containerClass = embed
     ? 'min-h-screen bg-background p-3 text-foreground sm:p-4'
     : 'min-h-screen bg-background px-4 py-6 text-foreground sm:px-6 sm:py-8'
@@ -587,7 +662,7 @@ export function PublicShareViewerPage({ tenantCode, token, embed = false }: Publ
     )
   }
 
-  if (shareQuery.isError || shareQuery.data?.status !== 200) {
+  if (shareQuery.isError || !payload) {
     const errInfo = classifyPublicShareError(shareQuery.error)
     return (
       <main className={containerClass} data-testid="public-share-viewer-page">
@@ -626,7 +701,6 @@ export function PublicShareViewerPage({ tenantCode, token, embed = false }: Publ
     )
   }
 
-  const payload = shareQuery.data.data
   const reportBlocks = payload.report_blocks ?? []
   const dashboardWidgets = payload.dashboard_widgets ?? []
 
@@ -636,17 +710,25 @@ export function PublicShareViewerPage({ tenantCode, token, embed = false }: Publ
         <PublicShareHeader payload={payload} embed={embed} />
 
         {payload.target_kind === AnalysisShareTargetKind.report_snapshot ? (
-          reportBlocks.length === 0 ? (
-            <Card className="rounded-lg border border-separator bg-surface p-8 text-center text-xs text-muted">
-              该静态报告快照暂无可展示的内容块。
-            </Card>
-          ) : (
-            <section aria-label="静态报告快照内容" className="grid gap-4" data-testid="public-report-blocks-section">
-              {reportBlocks.map((block) => (
-                <PublicReportBlockCard key={block.block_id} block={block} />
-              ))}
-            </section>
-          )
+          <>
+            <ReportBrandBanner
+              brandStyle={frozenBrandStyle}
+              fetchLogoAsset={publicAssetFetcher}
+              testId="public-share-brand-banner"
+            />
+            {reportBlocks.length === 0 ? (
+              <Card className="rounded-lg border border-separator bg-surface p-8 text-center text-xs text-muted">
+                该静态报告快照暂无可展示的内容块。
+              </Card>
+            ) : (
+              <section aria-label="静态报告快照内容" className="grid gap-4" data-testid="public-report-blocks-section">
+                {reportBlocks.map((block) => (
+                  <PublicReportBlockCard key={block.block_id} block={block} fetchAsset={publicAssetFetcher} />
+                ))}
+              </section>
+            )}
+            <ReportBrandFooter brandStyle={frozenBrandStyle} testId="public-share-brand-footer" />
+          </>
         ) : dashboardWidgets.length === 0 ? (
           <Card className="rounded-lg border border-separator bg-surface p-8 text-center text-xs text-muted">
             该只读仪表盘暂无可展示的组件。

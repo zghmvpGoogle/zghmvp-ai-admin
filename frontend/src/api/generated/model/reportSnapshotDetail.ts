@@ -5,10 +5,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RenderedReportBlock } from './renderedReportBlock';
+import type { ReportBrandStyle } from './reportBrandStyle';
 import type { ReportSnapshotDetailEvidence } from './reportSnapshotDetailEvidence';
 
 /**
- * 静态报告发布快照完整详情（含冻结内容块与来源复核依据）。
+ * 静态报告发布快照完整详情（含冻结内容块、品牌样式与来源复核依据）。
  */
 export interface ReportSnapshotDetail {
   id: string;
@@ -21,6 +22,7 @@ export interface ReportSnapshotDetail {
   published_by_account_id: string;
   published_by_employee_id: string;
   published_at: string;
+  brand_style?: ReportBrandStyle | null;
   frozen_blocks?: RenderedReportBlock[];
   evidence?: ReportSnapshotDetailEvidence;
 }

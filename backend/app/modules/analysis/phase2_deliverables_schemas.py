@@ -238,12 +238,76 @@ class DashboardDeleteResponse(Strict):
 
 
 class DashboardDataQuery(Strict):
-    """实时查询仪表盘数据请求体（支持全局筛选与组件联动）。"""
+    """实时查询仪表盘数据请求体（支持全局筛选与单选/框选多选组件联动）。"""
 
     filter_values: dict[str, Scalar | None] = Field(default_factory=dict, max_length=32)
-    linkage_filters: dict[str, Scalar] = Field(default_factory=dict, max_length=16)
+    linkage_filters: dict[str, Scalar | list[Scalar]] = Field(default_factory=dict, max_length=16)
     source_widget_id: WidgetId | None = None
     max_rows_per_widget: int = Field(default=500, ge=1, le=2000)
+
+    @field_validator("linkage_filters")
+    @classmethod
+    def _validate_linkage_filters(cls, value: dict[str, Scalar | list[Scalar]]) -> dict[str, Scalar | list[Scalar]]:
+        for key, item in value.items():
+            if isinstance(item, list) and (not item or len(item) > 100):
+                raise ValueError(f"联动多选过滤条件 {key} 必须包含 1 至 100 个值")
+        return value
+
+
+DashboardProposeFocusStyle = Literal[
+    "executive_overview",
+    "trend_diagnosis",
+    "comparison_matrix",
+    "detail_audit",
+]
+
+
+class DashboardProposeRequest(Strict):
+    """基于授权画布结构代号由核准 AI 模型生成仪表盘提案请求（绝不自动保存）。"""
+
+    canvas_ids: list[UUID] = Field(min_length=1, max_length=5, description="参与编排的已授权画布编号列表（1–5 个）")
+    focus_style: DashboardProposeFocusStyle = Field(
+        default="executive_overview",
+        description="看板编排风格：executive_overview / trend_diagnosis / comparison_matrix / detail_audit",
+    )
+    max_widgets: int = Field(default=6, ge=1, le=12, description="建议生成的最大组件数量（1–12）")
+    project_id: UUID | None = Field(default=None, description="可选所属分析项目编号（仅用于新建权限校验）")
+
+    @model_validator(mode="after")
+    def _validate_unique_canvases(self) -> Self:
+        if len(set(self.canvas_ids)) != len(self.canvas_ids):
+            raise ValueError("参与仪表盘提案的画布编号不能重复")
+        return self
+
+
+class DashboardProposalSourceSummary(Strict):
+    """提案引用的已授权画布摘要。"""
+
+    canvas_id: UUID
+    canvas_name: str
+    canvas_version: int
+    candidate_node_count: int
+
+
+class DashboardProposalResponse(Strict):
+    """核准 AI 模型产出的多画布仪表盘布局与筛选提案（auto_saved 恒为 False，须人工预览确认后保存）。"""
+
+    auto_saved: Literal[False] = False
+    suggested_name: str
+    suggested_description: str | None = None
+    rationale: str
+    layout: DashboardLayout
+    global_filters: list[DashboardGlobalFilter] = Field(default_factory=list)
+    widget_reasons: dict[str, str] = Field(default_factory=dict)
+    sources: list[DashboardProposalSourceSummary] = Field(default_factory=list)
+    model_name: str | None = None
+    provider_code: str | None = None
+    attempt: str | None = None
+    effective_model_access_level: str | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_cny: str = "0.000000"
+    latency_ms: int = 0
 
 
 class DashboardWidgetData(Strict):
@@ -282,9 +346,44 @@ class DashboardDataResponse(Strict):
 # 动态/静态分析报告与不可变静态发布快照 DTO（Q42 / Q43 / Q48）
 # ---------------------------------------------------------------------------
 
-ReportBlockType = Literal["text", "canvas_chart", "canvas_table", "canvas_metric", "ai_conclusion"]
+ReportBlockType = Literal["text", "image", "canvas_chart", "canvas_table", "canvas_metric", "ai_conclusion"]
 ReportBlockStatus = Literal["ok", "denied", "suppressed", "error", "unverified"]
 AiConclusionCategory = Literal["fact", "statistical_finding", "hypothesis", "recommendation", "limitation"]
+ReportBrandThemePreset = Literal["classic", "executive", "minimal"]
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_INLINE_IMAGE_FIGURE_TAG_RE = re.compile(
+    r"""<figure\b[^>]*data-rich-text-image=["']true["'][^>]*>""",
+    re.IGNORECASE,
+)
+_INLINE_IMAGE_FILE_ID_ATTR_RE = re.compile(
+    r"""data-file-id=["']([^"']+)["']""",
+    re.IGNORECASE,
+)
+
+
+def extract_text_block_inline_image_ids(content: str | None) -> list[UUID]:
+    """提取并校验富文本块内所有受控鉴权插图（SystemImageNode）的文件编号。
+
+    普通文本中的原始 HTML 标签字符（如历史报告或纯文本中的 `<img>` / `<script>` 字面量）
+    由导出器与前端白名单渲染器严格转义，不作为 HTML 执行；
+    受控插图标记 `<figure data-rich-text-image="true" ...>` 必须携带合法 UUID `data-file-id`。
+    """
+    if not content:
+        return []
+    found: list[UUID] = []
+    for tag_match in _INLINE_IMAGE_FIGURE_TAG_RE.finditer(content):
+        tag_text = tag_match.group(0)
+        id_match = _INLINE_IMAGE_FILE_ID_ATTR_RE.search(tag_text)
+        if id_match is None:
+            raise ValueError("富文本受控内嵌图片缺少合法的文件编号（data-file-id）")
+        raw_id = id_match.group(1).strip()
+        try:
+            found.append(UUID(raw_id))
+        except ValueError as exc:
+            raise ValueError(f"富文本内嵌图片文件编号格式无效：{raw_id}") from exc
+    return list(dict.fromkeys(found))
+
 
 _AI_CONCLUSION_BOUND_CATEGORIES = frozenset({"fact", "statistical_finding"})
 _AI_CONCLUSION_NUMERIC_RE = re.compile(
@@ -327,12 +426,15 @@ def _assert_write_blocks_ai_conclusion_binding(blocks: list[ReportBlock]) -> Non
 
 
 class ReportBlock(Strict):
-    """分析报告内容块定义（支持文字、画布图表/表格/指标与带口径依据分类的 AI 结论）。"""
+    """分析报告内容块定义（支持文字/插图混排、受控图片块、画布图表/表格/指标与带口径依据分类的 AI 结论）。"""
 
     block_id: WidgetId
     block_type: ReportBlockType
     title: Annotated[str, Field(max_length=120)] | None = None
-    content: Annotated[str, Field(max_length=10000)] | None = None
+    content: Annotated[str, Field(max_length=20000)] | None = None
+    image_file_id: UUID | None = None
+    image_alt: Annotated[str, Field(max_length=200)] | None = None
+    image_caption: Annotated[str, Field(max_length=300)] | None = None
     canvas_id: UUID | None = None
     node_id: Identifier | None = None
     port: Identifier = "output"
@@ -342,7 +444,7 @@ class ReportBlock(Strict):
     conclusion_category: AiConclusionCategory | None = None
     evidence_note: Annotated[str, Field(max_length=500)] | None = None
 
-    @field_validator("title")
+    @field_validator("title", "image_alt", "image_caption")
     @classmethod
     def _clean_title(cls, value: str | None) -> str | None:
         if value is None:
@@ -352,12 +454,22 @@ class ReportBlock(Strict):
 
     @model_validator(mode="after")
     def _validate_block(self) -> Self:
+        if self.block_type == "image":
+            if self.image_file_id is None:
+                raise ValueError("图片块必须提供已上传的受控文件编号（image_file_id）")
+            if self.canvas_id is not None or self.node_id is not None:
+                raise ValueError("图片块不能绑定画布或节点标识")
+            return self
+        if self.image_file_id is not None:
+            raise ValueError("仅图片块可设置 image_file_id")
         if self.block_type in {"canvas_chart", "canvas_table", "canvas_metric"}:
             if self.canvas_id is None or self.node_id is None:
                 raise ValueError("画布数据块必须绑定画布编号与节点标识")
         elif self.block_type == "text":
-            if (self.content is None or not self.content.strip()) and not self.title:
-                raise ValueError("文本块必须提供标题或正文内容")
+            inline_images = extract_text_block_inline_image_ids(self.content)
+            has_text = bool(self.content and self.content.strip())
+            if not has_text and not self.title and not inline_images:
+                raise ValueError("文本块必须提供标题、正文内容或受控内嵌图片")
         elif self.block_type == "ai_conclusion":
             if self.content is None or not self.content.strip():
                 raise ValueError("AI 结论块必须提供结论正文")
@@ -467,6 +579,338 @@ class ReportDeleteResponse(Strict):
     id: UUID
 
 
+class ReportBrandStyle(Strict):
+    """分析报告品牌页眉、配色主题与受控 Logo 样式配置（Q46 / BL-031）。"""
+
+    header_title: Annotated[str, Field(max_length=120)] | None = None
+    header_subtitle: Annotated[str, Field(max_length=200)] | None = None
+    footer_text: Annotated[str, Field(max_length=240)] | None = None
+    accent_color: str = Field(default="#1D4ED8")
+    header_bg_color: str = Field(default="#F8FAFC")
+    theme_preset: ReportBrandThemePreset = "classic"
+    logo_file_id: UUID | None = None
+
+    @field_validator("header_title", "header_subtitle", "footer_text")
+    @classmethod
+    def _clean_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        return clean or None
+
+    @field_validator("accent_color", "header_bg_color")
+    @classmethod
+    def _validate_hex(cls, value: str) -> str:
+        clean = value.strip()
+        if not _HEX_COLOR_RE.fullmatch(clean):
+            raise ValueError("品牌主题颜色必须为 6 位十六进制色值（如 #1D4ED8）")
+        return clean.upper()
+
+
+class ReportBrandSettingItem(ReportBrandStyle):
+    """租户级报告品牌样式配置详情。"""
+
+    version: int = Field(default=1, ge=1)
+    can_edit: bool = False
+    updated_at: datetime | None = None
+
+
+class ReportBrandSettingUpdate(Strict):
+    """更新租户级报告品牌样式配置请求（带乐观锁版本号）。"""
+
+    version: int = Field(ge=1)
+    header_title: Annotated[str, Field(max_length=120)] | None = None
+    header_subtitle: Annotated[str, Field(max_length=200)] | None = None
+    footer_text: Annotated[str, Field(max_length=240)] | None = None
+    accent_color: str = Field(default="#1D4ED8")
+    header_bg_color: str = Field(default="#F8FAFC")
+    theme_preset: ReportBrandThemePreset = "classic"
+    logo_file_id: UUID | None = None
+
+    @field_validator("header_title", "header_subtitle", "footer_text")
+    @classmethod
+    def _clean_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        return clean or None
+
+    @field_validator("accent_color", "header_bg_color")
+    @classmethod
+    def _validate_hex(cls, value: str) -> str:
+        clean = value.strip()
+        if not _HEX_COLOR_RE.fullmatch(clean):
+            raise ValueError("品牌主题颜色必须为 6 位十六进制色值（如 #1D4ED8）")
+        return clean.upper()
+
+
+class UploadedReportImageResponse(Strict):
+    """分析报告图片暂存上传响应（仅返回受控文件编号与嗅探元信息，绝不返回未鉴权直链）。"""
+
+    file_id: UUID
+    original_name: str
+    extension: str
+    mime_type: str
+    size_bytes: int
+
+
+class ReportTemplateCreate(Strict):
+    """创建可复用分析报告模板请求（Q46 / BL-031）。"""
+
+    name: ReportTitle
+    description: ProjectDescription | None = None
+    project_id: UUID | None = None
+    mode: AnalysisReportMode = AnalysisReportMode.DYNAMIC
+    blocks: list[ReportBlock] = Field(default_factory=list, max_length=100)
+    brand_style: ReportBrandStyle | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("模板名称不能为空")
+        return clean
+
+    @model_validator(mode="after")
+    def _validate_blocks(self) -> Self:
+        seen: set[str] = set()
+        for block in self.blocks:
+            if block.block_id in seen:
+                raise ValueError(f"报告模板块标识重复：{block.block_id}")
+            seen.add(block.block_id)
+        _assert_write_blocks_ai_conclusion_binding(self.blocks)
+        return self
+
+
+class ReportTemplateFromReportCreate(Strict):
+    """从现有分析报告保存为可复用模板请求。"""
+
+    name: ReportTitle
+    description: ProjectDescription | None = None
+    include_brand_style: bool = True
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("模板名称不能为空")
+        return clean
+
+
+class ReportTemplateUpdate(Strict):
+    """更新可复用分析报告模板请求（带乐观锁版本号）。"""
+
+    version: int = Field(ge=1)
+    name: ReportTitle | None = None
+    description: ProjectDescription | None = None
+    mode: AnalysisReportMode | None = None
+    blocks: list[ReportBlock] | None = Field(default=None, max_length=100)
+    brand_style: ReportBrandStyle | None = None
+
+    @field_validator("name")
+    @classmethod
+    def _clean_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        if not clean:
+            raise ValueError("模板名称不能为空")
+        return clean
+
+    @model_validator(mode="after")
+    def _validate_blocks(self) -> Self:
+        if self.blocks is not None:
+            seen: set[str] = set()
+            for block in self.blocks:
+                if block.block_id in seen:
+                    raise ValueError(f"报告模板块标识重复：{block.block_id}")
+                seen.add(block.block_id)
+            _assert_write_blocks_ai_conclusion_binding(self.blocks)
+        return self
+
+
+class ReportTemplateItem(Strict):
+    """可复用分析报告模板详情。"""
+
+    id: UUID
+    project_id: UUID | None = None
+    name: str
+    description: str | None = None
+    mode: AnalysisReportMode
+    blocks: list[ReportBlock] = Field(default_factory=list)
+    brand_style: ReportBrandStyle | None = None
+    version: int
+    owner_employee_id: UUID
+    can_edit: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class ReportTemplateList(Strict):
+    """当前用户可见的分析报告模板列表。"""
+
+    items: list[ReportTemplateItem]
+    can_create: bool
+
+
+class ReportTemplateChange(Strict):
+    """分析报告模板写操作返回标识与新版本。"""
+
+    id: UUID
+    version: int
+
+
+class ReportTemplateDeleteResponse(Strict):
+    """分析报告模板删除结果。"""
+
+    id: UUID
+
+
+class ReportFromTemplateCreate(Strict):
+    """基于可复用报告模板一键新建分析报告请求。"""
+
+    title: ReportTitle
+    description: ProjectDescription | None = None
+    project_id: UUID | None = None
+    mode: AnalysisReportMode | None = None
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: str) -> str:
+        clean = value.strip()
+        if not clean:
+            raise ValueError("报告标题不能为空")
+        return clean
+
+
+class AppendFindingToReportRequest(Strict):
+    """将主动洞察或自主探索发现加入分析报告草稿请求（Q44 / Q43 / BL-009C，服务端按来源任务权威核验，严禁伪造）。"""
+
+    canvas_id: UUID = Field(description="发现所属已授权正式画布编号")
+    source_task_id: UUID = Field(description="来源自主探索或主动洞察任务编号（服务端权威读取并校验版本与归属）")
+    finding_index: int = Field(ge=0, strict=True, description="来源任务 findings 列表中的发现序号")
+    target_report_id: UUID | None = Field(
+        default=None,
+        description="可选：追加到已有可编辑报告草稿编号；为空时自动新建报告草稿",
+    )
+    expected_version: int | None = Field(
+        default=None,
+        ge=1,
+        description="追加到已有报告时的乐观锁版本号",
+    )
+    new_report_title: ReportTitle | None = Field(
+        default=None,
+        description="新建报告草稿时的标题（留空时自动基于发现标题生成）",
+    )
+
+    @field_validator("new_report_title")
+    @classmethod
+    def _strip_optional(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        clean = value.strip()
+        return clean or None
+
+
+class AppendFindingToReportResponse(Strict):
+    """将发现加入分析报告草稿返回结果。"""
+
+    report_id: UUID
+    report_title: str
+    report_version: int
+    block_id: str
+    created_new: bool
+
+
+class WorkspaceOverviewCapabilities(Strict):
+    """当前用户在租户工作台概览页的实时功能可见与操作权限开关（Q51 / BL-032A）。"""
+
+    can_use_ai: bool
+    can_read_canvas: bool
+    can_create_canvas: bool
+    can_read_datasets: bool
+    can_create_dataset: bool
+    can_read_reports: bool
+    can_read_dashboards: bool
+    can_read_tasks: bool
+
+
+class WorkspaceOverviewCanvasItem(Strict):
+    id: UUID
+    name: str
+    project_id: UUID | None = None
+    project_name: str | None = None
+    version: int
+    is_recipe: bool
+    can_edit: bool
+    updated_at: datetime
+
+
+class WorkspaceOverviewProjectItem(Strict):
+    id: UUID
+    name: str
+    description: str | None = None
+    archived: bool
+    my_role: str
+    canvas_count: int
+    updated_at: datetime
+
+
+class WorkspaceOverviewDataUpdateItem(Strict):
+    dataset_id: UUID
+    name: str
+    kind: str
+    version: int
+    input_version: int | None = None
+    project_id: UUID | None = None
+    project_name: str | None = None
+    updated_at: datetime | None = None
+
+
+class WorkspaceOverviewTaskItem(Strict):
+    id: UUID
+    task_type: str
+    title: str
+    status: str
+    progress_percent: int | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class WorkspaceOverviewReportItem(Strict):
+    id: UUID
+    title: str
+    mode: AnalysisReportMode
+    project_id: UUID | None = None
+    project_name: str | None = None
+    latest_published_version: int
+    can_edit: bool
+    updated_at: datetime
+
+
+class WorkspaceOverviewSummaryCounts(Strict):
+    canvas_count: int
+    project_count: int
+    dataset_count: int
+    report_count: int
+    active_task_count: int
+
+
+class TenantWorkspaceOverviewResponse(Strict):
+    """按当前登录用户实时权限聚合的独立租户工作台概览数据（绝不越权计数或泄漏无权资产）。"""
+
+    generated_at: datetime
+    capabilities: WorkspaceOverviewCapabilities
+    summary_counts: WorkspaceOverviewSummaryCounts
+    recent_canvases: list[WorkspaceOverviewCanvasItem] = Field(default_factory=list)
+    projects: list[WorkspaceOverviewProjectItem] = Field(default_factory=list)
+    recent_data_updates: list[WorkspaceOverviewDataUpdateItem] = Field(default_factory=list)
+    active_tasks: list[WorkspaceOverviewTaskItem] = Field(default_factory=list)
+    recent_reports: list[WorkspaceOverviewReportItem] = Field(default_factory=list)
+
+
 class RenderedReportBlock(Strict):
     """单个报告块的实时渲染结果或静态发布冻结块。"""
 
@@ -475,6 +919,9 @@ class RenderedReportBlock(Strict):
     title: str | None = None
     status: ReportBlockStatus
     content: str | None = None
+    image_file_id: UUID | None = None
+    image_alt: str | None = None
+    image_caption: str | None = None
     conclusion_category: AiConclusionCategory | None = None
     evidence_note: str | None = None
     canvas_id: UUID | None = None
@@ -507,6 +954,7 @@ class DynamicReportRenderResponse(Strict):
     title: str
     mode: AnalysisReportMode
     rendered_at: datetime
+    brand_style: ReportBrandStyle | None = None
     blocks: list[RenderedReportBlock]
 
 
@@ -548,8 +996,9 @@ class ReportSnapshotList(Strict):
 
 
 class ReportSnapshotDetail(ReportSnapshotSummary):
-    """静态报告发布快照完整详情（含冻结内容块与来源复核依据）。"""
+    """静态报告发布快照完整详情（含冻结内容块、品牌样式与来源复核依据）。"""
 
+    brand_style: ReportBrandStyle | None = None
     frozen_blocks: list[RenderedReportBlock] = Field(default_factory=list)
     evidence: dict[str, Any] = Field(default_factory=dict)
 
@@ -611,6 +1060,8 @@ __all__ = [
     "UNBOUND_AI_CONCLUSION_MESSAGE",
     "UNBOUND_LEGACY_NEEDS_BINDING_MESSAGE",
     "AiConclusionCategory",
+    "AppendFindingToReportRequest",
+    "AppendFindingToReportResponse",
     "DashboardChange",
     "DashboardCreate",
     "DashboardDataQuery",
@@ -621,6 +1072,10 @@ __all__ = [
     "DashboardItem",
     "DashboardLayout",
     "DashboardList",
+    "DashboardProposalResponse",
+    "DashboardProposalSourceSummary",
+    "DashboardProposeFocusStyle",
+    "DashboardProposeRequest",
     "DashboardUpdate",
     "DashboardWidget",
     "DashboardWidgetData",
@@ -636,20 +1091,42 @@ __all__ = [
     "ReportBlock",
     "ReportBlockStatus",
     "ReportBlockType",
+    "ReportBrandSettingItem",
+    "ReportBrandSettingUpdate",
+    "ReportBrandStyle",
+    "ReportBrandThemePreset",
     "ReportChange",
     "ReportCreate",
     "ReportDeleteResponse",
     "ReportExportFormat",
+    "ReportFromTemplateCreate",
     "ReportItem",
     "ReportList",
     "ReportPublishRequest",
     "ReportSnapshotDetail",
     "ReportSnapshotList",
     "ReportSnapshotSummary",
+    "ReportTemplateChange",
+    "ReportTemplateCreate",
+    "ReportTemplateDeleteResponse",
+    "ReportTemplateFromReportCreate",
+    "ReportTemplateItem",
+    "ReportTemplateList",
+    "ReportTemplateUpdate",
     "ReportTitle",
     "ReportUpdate",
+    "TenantWorkspaceOverviewResponse",
+    "UploadedReportImageResponse",
     "WidgetId",
+    "WorkspaceOverviewCanvasItem",
+    "WorkspaceOverviewCapabilities",
+    "WorkspaceOverviewDataUpdateItem",
+    "WorkspaceOverviewProjectItem",
+    "WorkspaceOverviewReportItem",
+    "WorkspaceOverviewSummaryCounts",
+    "WorkspaceOverviewTaskItem",
     "ai_conclusion_contains_numeric_claim",
     "ai_conclusion_requires_binding",
+    "extract_text_block_inline_image_ids",
     "normalize_rendered_ai_conclusion_for_view",
 ]

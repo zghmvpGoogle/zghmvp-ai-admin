@@ -151,6 +151,27 @@ def _condition_predicate(node: FilterNode | SplitNode, frame: pl.DataFrame, para
     condition = node.config
     col_name = condition.column
     dtype = frame.schema[col_name]
+    if condition.op in {"in", "not_in"}:
+        assert condition.values is not None
+        lit_expr_col = pl.col(col_name)
+        parsed_values: list[object] = []
+        for item in condition.values:
+            if isinstance(item, str) and (dtype == pl.Date or isinstance(dtype, pl.Datetime)):
+                parsed_values.append(date.fromisoformat(item))
+                if isinstance(dtype, pl.Datetime):
+                    lit_expr_col = lit_expr_col.dt.date()
+            else:
+                parsed_values.append(item)
+        if dtype.is_float():
+            if condition.op == "in":
+                expr = lit_expr_col.is_not_null() & lit_expr_col.is_not_nan() & lit_expr_col.is_in(parsed_values)
+                return expr.fill_null(False)
+            return (
+                lit_expr_col.is_not_null() & (lit_expr_col.is_nan() | ~lit_expr_col.is_in(parsed_values))
+            ).fill_null(False)
+        if condition.op == "in":
+            return (lit_expr_col.is_not_null() & lit_expr_col.is_in(parsed_values)).fill_null(False)
+        return (lit_expr_col.is_not_null() & ~lit_expr_col.is_in(parsed_values)).fill_null(False)
     if condition.parameter is not None:
         value = params[condition.parameter]
         return _OPS[condition.op](pl.col(col_name), pl.lit(value)).fill_null(False)

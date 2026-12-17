@@ -137,7 +137,13 @@ describe('按节点目录生成表单', () => {
   it('保存校验问题高亮对应字段，示例保留空条件规则', () => {
     render(<Form type="split" invalidFields={['column']} />)
     expect(screen.getByRole('alert')).toHaveTextContent('请检查筛选列')
-    expect(specFor(specs, 'filter').form.properties.value?.['x-visible-if']).toEqual({ parameter: { empty: true } })
+    expect(specFor(specs, 'filter').form.properties.value?.['x-visible-if']).toEqual({
+      parameter: { empty: true },
+      op: ['eq', 'ne', 'gt', 'ge', 'lt', 'le'],
+    })
+    expect(specFor(specs, 'filter').form.properties.values?.['x-visible-if']).toEqual({
+      op: ['in', 'not_in'],
+    })
   })
   it('根据端口选择度量，配置错误直接报错', () => {
     const spec = specFor(specs, 'post_calc')

@@ -13,4 +13,5 @@ export const ListAnalysisModelAccessRecordsAccessScope = {
   autonomous_explore: 'autonomous_explore',
   proactive_insight: 'proactive_insight',
   rule_recommend: 'rule_recommend',
+  dashboard_propose: 'dashboard_propose',
 } as const;

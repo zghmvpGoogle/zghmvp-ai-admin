@@ -669,7 +669,13 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                 node_types_1 = [n["type"] for n in cand1["nodes"]]
                 assert {"dataset", "filter", "deduplicate", "aggregate", "sort"} <= set(node_types_1), node_types_1
                 flt1 = next(n for n in cand1["nodes"] if n["type"] == "filter")
-                assert flt1["config"] == {"column": "region", "op": "eq", "parameter": None, "value": "华东区"}
+                assert flt1["config"] == {
+                    "column": "region",
+                    "op": "eq",
+                    "parameter": None,
+                    "value": "华东区",
+                    "values": None,
+                }
                 dedup1 = next(n for n in cand1["nodes"] if n["type"] == "deduplicate")
                 assert dedup1["config"]["keys"] == ["collect_id"]
                 agg1 = next(n for n in cand1["nodes"] if n["type"] == "aggregate")
@@ -747,7 +753,13 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
                     chart_ab = next(n for n in cand_ab["nodes"] if n["type"] == "chart")
                     results_ab.append((flt_ab["config"], agg_ab["config"]["groups"], chart_ab["config"]["chart_type"]))
                 assert results_ab[0] == results_ab[1]
-                assert results_ab[0][0] == {"column": "price", "op": "le", "parameter": None, "value": 500}
+                assert results_ab[0][0] == {
+                    "column": "price",
+                    "op": "le",
+                    "parameter": None,
+                    "value": 500,
+                    "values": None,
+                }
                 assert results_ab[0][1] == ["city", "brand"]
                 assert results_ab[0][2] == "bar"
 

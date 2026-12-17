@@ -16,6 +16,8 @@ import {
   CheckCircle2,
   Compass,
   FileCheck2,
+  FilePlus2,
+  GitBranch,
   HelpCircle,
   Lightbulb,
   Lock,
@@ -65,6 +67,12 @@ import {
 } from '@/api/generated/react-query/analysis/analysis'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
+import {
+  AppendFindingToReportModal,
+  BranchFromFindingModal,
+  type AppendFindingTarget,
+  type BranchFromFindingTarget,
+} from '@/features/canvas/FindingActionsModals'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { EMPTY_DISPLAY, formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
@@ -367,6 +375,11 @@ export interface EpistemicFindingCardProps {
   currentPlanDigest?: string | null
   savedCanvasVersion?: number | null
   isDraftDirty?: boolean
+  canContinueBranch?: boolean
+  onContinueBranch?: (finding: AutonomousFindingItem, index: number, anchorNodeId: string, anchorPort: string) => void
+  canAppendToReport?: boolean
+  onAppendToReport?: (finding: AutonomousFindingItem, index: number, isWorkingCopyOnly: boolean) => void
+  actionPrefix?: string
 }
 
 export function EpistemicFindingCard({
@@ -385,6 +398,11 @@ export function EpistemicFindingCard({
   currentPlanDigest,
   savedCanvasVersion,
   isDraftDirty,
+  canContinueBranch,
+  onContinueBranch,
+  canAppendToReport,
+  onAppendToReport,
+  actionPrefix = 'finding',
 }: EpistemicFindingCardProps) {
   const isUnverifiedStat = finding.category === 'statistical_finding' && finding.execution_verified !== true
   const meta = EPISTEMIC_CATEGORY_META[finding.category]
@@ -392,6 +410,10 @@ export function EpistemicFindingCard({
   const badgeLabel = isUnverifiedStat ? '待执行核验（非统计发现）' : meta.label
   // 反例 3 铁律：仅当步骤已真实执行验证且后端签发了 calculation_evidence 时才展示计算证据，未执行假设/建议绝不伪造。
   const verifiedEvidence = finding.execution_verified === true ? (finding.calculation_evidence ?? null) : null
+  const anchorNodeId = verifiedEvidence?.node_id ?? finding.evidence_node_id ?? null
+  const anchorPort = verifiedEvidence?.port ?? 'output'
+  const isWorkingCopyOnly = Boolean(anchorNodeId && canvasNodeIds && !canvasNodeIds.has(anchorNodeId))
+  const showActions = (Boolean(onContinueBranch) && Boolean(anchorNodeId)) || Boolean(onAppendToReport)
   return (
     <article
       data-testid={`epistemic-finding-${finding.category}-${String(index)}`}
@@ -471,6 +493,42 @@ export function EpistemicFindingCard({
           testIdPrefix={`finding-calc-evidence-${String(index)}`}
         />
       )}
+      {showActions ? (
+        <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-separator/70 pt-2">
+          {onContinueBranch && anchorNodeId ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isDisabled={!canContinueBranch}
+              data-testid={`${actionPrefix}-continue-branch-${String(index)}`}
+              className="h-7 px-2 text-[11px]"
+              onPress={() => {
+                onContinueBranch(finding, index, anchorNodeId, anchorPort)
+              }}
+            >
+              <GitBranch className="size-3" aria-hidden="true" />
+              <span>基于此发现继续分支探索</span>
+            </Button>
+          ) : null}
+          {onAppendToReport ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              isDisabled={!canAppendToReport}
+              data-testid={`${actionPrefix}-append-report-${String(index)}`}
+              className="h-7 px-2 text-[11px]"
+              onPress={() => {
+                onAppendToReport(finding, index, isWorkingCopyOnly)
+              }}
+            >
+              <FilePlus2 className="size-3" aria-hidden="true" />
+              <span>加入分析报告草稿</span>
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
     </article>
   )
 }
@@ -575,6 +633,9 @@ function AutonomousExploreContent({
   const [actionKind, setActionKind] = useState<string>('')
   const [stepInstruction, setStepInstruction] = useState('')
   const [proactiveGoal, setProactiveGoal] = useState('')
+  const [branchModalTarget, setBranchModalTarget] = useState<BranchFromFindingTarget | null>(null)
+  const [branchModalError, setBranchModalError] = useState<string | null>(null)
+  const [appendReportTarget, setAppendReportTarget] = useState<AppendFindingTarget | null>(null)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
   const [localTaskOverride, setLocalTaskOverride] = useState<AutonomousTaskItem | null>(null)
@@ -969,6 +1030,44 @@ function AutonomousExploreContent({
     }
   }
 
+  const handleConfirmBranchFromFinding = async (payload: {
+    goal: string
+    branchFromNodeId: string
+    branchFromPort: string
+    sourceTaskId: string
+    sourceFindingIndex: number
+  }) => {
+    if (!canExecute) return
+    invalidateActiveStream()
+    setStreamStopReason(null)
+    setBranchModalError(null)
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    try {
+      const res = await startMutation.mutateAsync({
+        data: {
+          canvas_id: canvasId,
+          goal: payload.goal,
+          mode: 'autonomous',
+          branch_from_node_id: payload.branchFromNodeId,
+          branch_from_port: payload.branchFromPort,
+          source_task_id: payload.sourceTaskId,
+          source_finding_index: payload.sourceFindingIndex,
+          ...(maxStepsInput != null ? { max_steps: maxStepsInput } : {}),
+          ...(tokenBudgetInput != null ? { token_budget: tokenBudgetInput } : {}),
+        },
+      })
+      if (res.status !== 200) throw new Error('启动基于发现的分支探索失败')
+      setBranchModalTarget(null)
+      setActiveTab('autonomous')
+      await syncTaskQueries(res.data)
+      setSuccessMessage(`已基于节点 ${payload.branchFromNodeId} 创建分支探索工作副本（保留原分支与正式画布）。`)
+    } catch (error) {
+      const msg = resolveAutonomousError(error)
+      if (msg) setBranchModalError(msg)
+    }
+  }
+
   const handleGenerateProactive = async () => {
     if (proactiveDisabled || !canExecute) return
     setErrorMessage(null)
@@ -1132,11 +1231,11 @@ function AutonomousExploreContent({
     onPreviewStateChange,
   ])
 
-  // 侧边停靠模式支持 Escape 快捷关闭（流式或写操作进行中不误关）
+  // 侧边停靠模式支持 Escape 快捷关闭（流式、写操作或二级弹窗打开时不误关）
   useEffect(() => {
     if (!isSide) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !mutating && !isStreaming) {
+      if (event.key === 'Escape' && !mutating && !isStreaming && !branchModalTarget && !appendReportTarget) {
         event.stopPropagation()
         onClose()
       }
@@ -1145,7 +1244,7 @@ function AutonomousExploreContent({
     return () => {
       window.removeEventListener('keydown', onKeyDown)
     }
-  }, [isSide, mutating, isStreaming, onClose])
+  }, [isSide, mutating, isStreaming, branchModalTarget, appendReportTarget, onClose])
 
   const refreshAll = () => {
     void Promise.all([
@@ -1849,6 +1948,27 @@ function AutonomousExploreContent({
                           currentPlanDigest={currentPlanDigest}
                           savedCanvasVersion={savedCanvasVersion}
                           isDraftDirty={isDraftDirty}
+                          actionPrefix="autonomous-finding"
+                          canContinueBranch={canExecute && !mutating && !isStreaming}
+                          onContinueBranch={(item, findingIndex, anchorNodeId, anchorPort) => {
+                            setBranchModalError(null)
+                            setBranchModalTarget({
+                              finding: item,
+                              findingIndex,
+                              sourceTaskId: activeTask.id,
+                              anchorNodeId,
+                              anchorPort,
+                            })
+                          }}
+                          canAppendToReport={Boolean(activeTask.id)}
+                          onAppendToReport={(item, findingIndex, isWorkingCopyOnly) => {
+                            setAppendReportTarget({
+                              finding: item,
+                              findingIndex,
+                              sourceTaskId: activeTask.id,
+                              isWorkingCopyOnly,
+                            })
+                          }}
                         />
                       )
                     })}
@@ -1937,6 +2057,35 @@ function AutonomousExploreContent({
                         currentPlanDigest={currentPlanDigest}
                         savedCanvasVersion={savedCanvasVersion}
                         isDraftDirty={isDraftDirty}
+                        actionPrefix="proactive-finding"
+                        canContinueBranch={canExecute && !mutating && !isStreaming && Boolean(proactiveData?.task_id)}
+                        onContinueBranch={
+                          proactiveData?.task_id
+                            ? (item, findingIndex, anchorNodeId, anchorPort) => {
+                                setBranchModalError(null)
+                                setBranchModalTarget({
+                                  finding: item,
+                                  findingIndex,
+                                  sourceTaskId: proactiveData.task_id ?? '',
+                                  anchorNodeId,
+                                  anchorPort,
+                                })
+                              }
+                            : undefined
+                        }
+                        canAppendToReport={Boolean(proactiveData?.task_id)}
+                        onAppendToReport={
+                          proactiveData?.task_id
+                            ? (item, findingIndex, isWorkingCopyOnly) => {
+                                setAppendReportTarget({
+                                  finding: item,
+                                  findingIndex,
+                                  sourceTaskId: proactiveData.task_id ?? '',
+                                  isWorkingCopyOnly,
+                                })
+                              }
+                            : undefined
+                        }
                       />
                     ))}
                   </div>
@@ -1949,199 +2098,239 @@ function AutonomousExploreContent({
     </div>
   )
 
+  const findingActionModals = (
+    <>
+      <BranchFromFindingModal
+        isOpen={Boolean(branchModalTarget)}
+        target={branchModalTarget}
+        isPending={startMutation.isPending}
+        errorMessage={branchModalError}
+        onClose={() => {
+          setBranchModalTarget(null)
+          setBranchModalError(null)
+        }}
+        onConfirm={(payload) => {
+          void handleConfirmBranchFromFinding(payload)
+        }}
+      />
+      <AppendFindingToReportModal
+        isOpen={Boolean(appendReportTarget)}
+        canvasId={canvasId}
+        tenant={tenant}
+        target={appendReportTarget}
+        onClose={() => {
+          setAppendReportTarget(null)
+        }}
+        onAppended={(res) => {
+          setSuccessMessage(
+            res.created_new
+              ? `已新建分析报告「${res.report_title}」并写入该发现。`
+              : `已将该发现追加至分析报告「${res.report_title}」。`,
+          )
+        }}
+      />
+    </>
+  )
+
   if (isSide) {
     return (
-      <aside
-        role="dialog"
-        aria-modal="false"
-        aria-label={canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
-        data-testid="autonomous-side-workbench"
-        style={
-          panelWidth != null
-            ? ({ '--canvas-right-width': `${String(panelWidth)}px` } as React.CSSProperties)
-            : undefined
-        }
-        // React Flow 约定类名，防止画布拦截侧栏键盘输入
-        // eslint-disable-next-line better-tailwindcss/no-unknown-classes
-        className="nokey flex max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[640px]:max-h-none @min-[640px]:w-(--canvas-right-width,376px) @min-[640px]:border-s @min-[640px]:border-t-0"
-      >
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-separator px-3.5 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <Compass className="size-4 shrink-0 text-accent" aria-hidden="true" />
-            <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold text-foreground">
-                {canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
-              </h2>
-              <p className="truncate text-[11px] text-muted">左侧画布实时预览隔离工作副本，正式画布零改动。</p>
+      <>
+        <aside
+          role="dialog"
+          aria-modal="false"
+          aria-label={canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
+          data-testid="autonomous-side-workbench"
+          style={
+            panelWidth != null
+              ? ({ '--canvas-right-width': `${String(panelWidth)}px` } as React.CSSProperties)
+              : undefined
+          }
+          // React Flow 约定类名，防止画布拦截侧栏键盘输入
+          // eslint-disable-next-line better-tailwindcss/no-unknown-classes
+          className="nokey flex max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[640px]:max-h-none @min-[640px]:w-(--canvas-right-width,376px) @min-[640px]:border-s @min-[640px]:border-t-0"
+        >
+          <header className="flex shrink-0 items-center justify-between gap-2 border-b border-separator px-3.5 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              <Compass className="size-4 shrink-0 text-accent" aria-hidden="true" />
+              <div className="min-w-0">
+                <h2 className="truncate text-sm font-semibold text-foreground">
+                  {canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
+                </h2>
+                <p className="truncate text-[11px] text-muted">左侧画布实时预览隔离工作副本，正式画布零改动。</p>
+              </div>
             </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {onOpenModelAccessRecords && (
+            <div className="flex shrink-0 items-center gap-1">
+              {onOpenModelAccessRecords && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  isIconOnly
+                  aria-label="查看模型访问记录"
+                  data-testid="autonomous-open-model-access-records-btn"
+                  onPress={() => {
+                    onOpenModelAccessRecords({
+                      taskId: activeTab === 'autonomous' ? (activeTask?.id ?? undefined) : undefined,
+                    })
+                  }}
+                >
+                  <ShieldCheck className="size-3.5" aria-hidden="true" />
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
                 isIconOnly
-                aria-label="查看模型访问记录"
-                data-testid="autonomous-open-model-access-records-btn"
-                onPress={() => {
-                  onOpenModelAccessRecords({
-                    taskId: activeTab === 'autonomous' ? (activeTask?.id ?? undefined) : undefined,
-                  })
-                }}
-              >
-                <ShieldCheck className="size-3.5" aria-hidden="true" />
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              isIconOnly
-              isDisabled={mutating || isStreaming}
-              aria-label="刷新探索数据"
-              onPress={refreshAll}
-            >
-              <RefreshCw className="size-3.5" aria-hidden="true" />
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              isIconOnly
-              isDisabled={mutating || isStreaming}
-              aria-label="关闭"
-              onPress={onClose}
-            >
-              <X className="size-3.5" aria-hidden="true" />
-            </Button>
-          </div>
-        </header>
-
-        {onSwitchToChatMode && (
-          <div
-            role="group"
-            aria-label="分析工作模式"
-            data-testid="autonomous-work-mode-switcher"
-            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-surface-secondary/40 px-3.5 py-1.5 text-xs"
-          >
-            <span className="shrink-0 font-medium text-muted">工作模式</span>
-            <div className="grid grid-cols-3 gap-1 rounded-md border border-separator bg-surface p-0.5">
-              <Button
-                size="sm"
-                variant="ghost"
-                data-testid="autonomous-switch-manual-btn"
-                aria-pressed={false}
                 isDisabled={mutating || isStreaming}
-                className="h-6 min-w-0 px-2 text-xs"
-                onPress={() => {
-                  onSwitchToChatMode('manual')
-                }}
+                aria-label="刷新探索数据"
+                onPress={refreshAll}
               >
-                手动
+                <RefreshCw className="size-3.5" aria-hidden="true" />
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
-                data-testid="autonomous-switch-collaborative-btn"
-                aria-pressed={false}
+                isIconOnly
                 isDisabled={mutating || isStreaming}
-                className="h-6 min-w-0 px-2 text-xs"
-                onPress={() => {
-                  onSwitchToChatMode('collaborative')
-                }}
+                aria-label="关闭"
+                onPress={onClose}
               >
-                协作
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                data-testid="autonomous-mode-active-btn"
-                aria-pressed
-                className="h-6 min-w-0 px-2 text-xs"
-              >
-                自主
+                <X className="size-3.5" aria-hidden="true" />
               </Button>
             </div>
-          </div>
-        )}
+          </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3 text-sm">{bodyContent}</div>
+          {onSwitchToChatMode && (
+            <div
+              role="group"
+              aria-label="分析工作模式"
+              data-testid="autonomous-work-mode-switcher"
+              className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-surface-secondary/40 px-3.5 py-1.5 text-xs"
+            >
+              <span className="shrink-0 font-medium text-muted">工作模式</span>
+              <div className="grid grid-cols-3 gap-1 rounded-md border border-separator bg-surface p-0.5">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="autonomous-switch-manual-btn"
+                  aria-pressed={false}
+                  isDisabled={mutating || isStreaming}
+                  className="h-6 min-w-0 px-2 text-xs"
+                  onPress={() => {
+                    onSwitchToChatMode('manual')
+                  }}
+                >
+                  手动
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="autonomous-switch-collaborative-btn"
+                  aria-pressed={false}
+                  isDisabled={mutating || isStreaming}
+                  className="h-6 min-w-0 px-2 text-xs"
+                  onPress={() => {
+                    onSwitchToChatMode('collaborative')
+                  }}
+                >
+                  协作
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="autonomous-mode-active-btn"
+                  aria-pressed
+                  className="h-6 min-w-0 px-2 text-xs"
+                >
+                  自主
+                </Button>
+              </div>
+            </div>
+          )}
 
-        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-separator px-3.5 py-2">
-          <Button size="sm" variant="outline" isDisabled={mutating || isStreaming} onPress={onClose}>
-            关闭
-          </Button>
-        </footer>
-      </aside>
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3 text-sm">{bodyContent}</div>
+
+          <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-separator px-3.5 py-2">
+            <Button size="sm" variant="outline" isDisabled={mutating || isStreaming} onPress={onClose}>
+              关闭
+            </Button>
+          </footer>
+        </aside>
+        {findingActionModals}
+      </>
     )
   }
 
   return (
-    <Modal.Backdrop
-      isOpen
-      onOpenChange={(open) => {
-        if (!open && !mutating && !isStreaming) onClose()
-      }}
-    >
-      <Modal.Container placement="center" className="p-4 sm:p-6">
-        <Modal.Dialog
-          // React Flow 约定类名，防止底层画布拦截弹窗键盘事件
-          // eslint-disable-next-line better-tailwindcss/no-unknown-classes
-          className="nokey flex max-h-[min(85dvh,840px)] w-full max-w-[880px] flex-col overflow-hidden rounded-lg"
-        >
-          <Modal.CloseTrigger isDisabled={mutating || isStreaming} />
-          <Modal.Header className="shrink-0">
-            <div className="flex items-center justify-between gap-2 pe-6">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <Compass className="size-5 shrink-0 text-accent" aria-hidden="true" />
-                <div className="min-w-0">
-                  <Modal.Heading>
-                    {canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
-                  </Modal.Heading>
-                  <p className="mt-0.5 text-xs text-muted">
-                    仅在隔离工作副本中按步推进并受预算约束，绝不直接改动正式画布。
-                  </p>
+    <>
+      <Modal.Backdrop
+        isOpen
+        onOpenChange={(open) => {
+          if (!open && !mutating && !isStreaming) onClose()
+        }}
+      >
+        <Modal.Container placement="center" className="p-4 sm:p-6">
+          <Modal.Dialog
+            // React Flow 约定类名，防止底层画布拦截弹窗键盘事件
+            // eslint-disable-next-line better-tailwindcss/no-unknown-classes
+            className="nokey flex max-h-[min(85dvh,840px)] w-full max-w-[880px] flex-col overflow-hidden rounded-lg"
+          >
+            <Modal.CloseTrigger isDisabled={mutating || isStreaming} />
+            <Modal.Header className="shrink-0">
+              <div className="flex items-center justify-between gap-2 pe-6">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Compass className="size-5 shrink-0 text-accent" aria-hidden="true" />
+                  <div className="min-w-0">
+                    <Modal.Heading>
+                      {canvasName ? `${canvasName} · 有界自主探索与主动洞察` : '有界自主探索与主动洞察'}
+                    </Modal.Heading>
+                    <p className="mt-0.5 text-xs text-muted">
+                      仅在隔离工作副本中按步推进并受预算约束，绝不直接改动正式画布。
+                    </p>
+                  </div>
                 </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {onOpenModelAccessRecords && (
+                <div className="flex shrink-0 items-center gap-1">
+                  {onOpenModelAccessRecords && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-label="查看模型访问记录"
+                      data-testid="autonomous-open-model-access-records-btn"
+                      onPress={() => {
+                        onOpenModelAccessRecords({
+                          taskId: activeTab === 'autonomous' ? (activeTask?.id ?? undefined) : undefined,
+                        })
+                      }}
+                    >
+                      <ShieldCheck className="size-3.5" aria-hidden="true" />
+                      访问记录
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
-                    aria-label="查看模型访问记录"
-                    data-testid="autonomous-open-model-access-records-btn"
-                    onPress={() => {
-                      onOpenModelAccessRecords({
-                        taskId: activeTab === 'autonomous' ? (activeTask?.id ?? undefined) : undefined,
-                      })
-                    }}
+                    isDisabled={mutating || isStreaming}
+                    aria-label="刷新探索数据"
+                    onPress={refreshAll}
                   >
-                    <ShieldCheck className="size-3.5" aria-hidden="true" />
-                    访问记录
+                    <RefreshCw className="size-3.5" aria-hidden="true" />
+                    刷新
                   </Button>
-                )}
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  isDisabled={mutating || isStreaming}
-                  aria-label="刷新探索数据"
-                  onPress={refreshAll}
-                >
-                  <RefreshCw className="size-3.5" aria-hidden="true" />
-                  刷新
-                </Button>
+                </div>
               </div>
-            </div>
-          </Modal.Header>
+            </Modal.Header>
 
-          <Modal.Body className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm">{bodyContent}</Modal.Body>
+            <Modal.Body className="min-h-0 flex-1 overflow-y-auto overscroll-contain text-sm">{bodyContent}</Modal.Body>
 
-          <Modal.Footer className="shrink-0">
-            <Button size="sm" variant="outline" isDisabled={mutating || isStreaming} onPress={onClose}>
-              关闭
-            </Button>
-          </Modal.Footer>
-        </Modal.Dialog>
-      </Modal.Container>
-    </Modal.Backdrop>
+            <Modal.Footer className="shrink-0">
+              <Button size="sm" variant="outline" isDisabled={mutating || isStreaming} onPress={onClose}>
+                关闭
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+      {findingActionModals}
+    </>
   )
 }
 

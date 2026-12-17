@@ -606,6 +606,66 @@ def _sql_filter_predicate(
     raise ValueError("筛选值类型不支持")
 
 
+def _sql_filter_in_predicate(
+    column: str,
+    dtype: pl.DataType,
+    op: str,
+    values: Sequence[Scalar],
+    *,
+    scope_kind: ScopeKind,
+) -> str:
+    """构造与 plan.py 100% 语义等价的多选（in / not_in）DuckDB WHERE 谓词。"""
+    if op not in {"in", "not_in"} or not values:
+        raise ValueError("不支持的筛选运算符")
+    col_sql = _quote_ident(column)
+    lhs = col_sql
+    sql_literals: list[str] = []
+    for val in values:
+        if isinstance(val, bool):
+            if dtype != pl.Boolean:
+                raise ValueError("筛选值与列类型不匹配")
+            sql_literals.append("TRUE" if val else "FALSE")
+        elif isinstance(val, int | float):
+            if not math.isfinite(float(val)):
+                raise ValueError("筛选值无效")
+            if abs(val) >= 1_000_000_000:
+                raise ValueError("长数字条件须使用运行时参数")
+            if not _is_numeric_dtype(dtype):
+                raise ValueError("筛选值与列类型不匹配")
+            sql_literals.append(repr(float(val)) if isinstance(val, float) else str(val))
+        elif isinstance(val, str):
+            if scope_kind == "department_domain":
+                raise ValueError("文本条件须使用运行时参数")
+            if not val or len(val) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in val):
+                raise ValueError("文本筛选值无效")
+            if _PII_LITERAL_RE.search(val):
+                raise ValueError("文本筛选值不得包含个人信息常量")
+            if dtype == pl.String:
+                sql_literals.append(_sql_string_literal(val))
+            elif dtype == pl.Date or isinstance(dtype, pl.Datetime):
+                if _ISO_DATE_RE.fullmatch(val) is None:
+                    raise ValueError("筛选值与列类型不匹配")
+                try:
+                    date.fromisoformat(val)
+                except ValueError as exc:
+                    raise ValueError("筛选值与列类型不匹配") from exc
+                if isinstance(dtype, pl.Datetime):
+                    lhs = f"CAST({col_sql} AS DATE)"
+                sql_literals.append(f"DATE {_sql_string_literal(val)}")
+            else:
+                raise ValueError("筛选值与列类型不匹配")
+        else:
+            raise ValueError("筛选值类型不支持")
+    in_list = ", ".join(sql_literals)
+    if _is_float_dtype(dtype):
+        if op == "in":
+            return f"COALESCE(({lhs} IS NOT NULL AND NOT isnan({lhs}) AND {lhs} IN ({in_list})), FALSE)"
+        return f"COALESCE(({lhs} IS NOT NULL AND (isnan({lhs}) OR {lhs} NOT IN ({in_list}))), FALSE)"
+    if op == "in":
+        return f"COALESCE(({lhs} IS NOT NULL AND {lhs} IN ({in_list})), FALSE)"
+    return f"COALESCE(({lhs} IS NOT NULL AND {lhs} NOT IN ({in_list})), FALSE)"
+
+
 def _parquet_row_group_size(ws: OutOfCoreWorkspace) -> int:
     # 低内存预算下缩小 Parquet 行组缓冲，避免写出阶段额外占用过多工作内存。
     return 16_384 if ws.config.memory_mb <= 128 else 65_536
@@ -2174,21 +2234,28 @@ def _execute_single_node_ooc(
 
     if isinstance(node, FilterNode | SplitNode):
         cond = node.config
-        if (cond.parameter is None) == (cond.value is None) or cond.column not in upstream.schema:
+        if cond.column not in upstream.schema:
             raise ValueError("筛选列或参数无效")
         dtype = upstream.schema[cond.column]
-        if cond.parameter is not None:
-            if cond.parameter not in params:
-                raise ValueError("缺少运行时参数")
-            value = params[cond.parameter]
-            pred = _sql_filter_predicate(
-                cond.column, dtype, cond.op, value, scope_kind=upstream.scope_kind, is_literal=False
-            )
+        if cond.op in {"in", "not_in"}:
+            if not cond.values or cond.parameter is not None or cond.value is not None:
+                raise ValueError("筛选列或参数无效")
+            pred = _sql_filter_in_predicate(cond.column, dtype, cond.op, cond.values, scope_kind=upstream.scope_kind)
         else:
-            assert cond.value is not None
-            pred = _sql_filter_predicate(
-                cond.column, dtype, cond.op, cond.value, scope_kind=upstream.scope_kind, is_literal=True
-            )
+            if (cond.parameter is None) == (cond.value is None):
+                raise ValueError("筛选列或参数无效")
+            if cond.parameter is not None:
+                if cond.parameter not in params:
+                    raise ValueError("缺少运行时参数")
+                value = params[cond.parameter]
+                pred = _sql_filter_predicate(
+                    cond.column, dtype, cond.op, value, scope_kind=upstream.scope_kind, is_literal=False
+                )
+            else:
+                assert cond.value is not None
+                pred = _sql_filter_predicate(
+                    cond.column, dtype, cond.op, cond.value, scope_kind=upstream.scope_kind, is_literal=True
+                )
         where_expr = f"NOT ({pred})" if port == "unmatched" else pred
         sql = f"SELECT * FROM {_quote_ident(upstream.view_name)} WHERE {where_expr}"
         pq_path = None

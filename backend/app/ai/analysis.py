@@ -98,7 +98,7 @@ type ValueCode = Annotated[str, Field(pattern=r"^V[1-9][0-9]?$", max_length=3)]
 type ParamCode = Annotated[str, Field(pattern=r"^P[1-9][0-9]?$", max_length=3)]
 
 # 仅 v5 及以上 analysis_chat 提示词版本登记了自然语言受控条件提案规划指令（v1–v4 严格 Fail-Fast 拒绝）。
-NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v5", "v6"})
+NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v5", "v6", "v7"})
 
 
 class Fragment(BaseModel):

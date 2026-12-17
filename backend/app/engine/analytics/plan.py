@@ -823,6 +823,8 @@ def step(
             raise ValueError("图表只能展示汇总结果")
         if len(set(chart.measures)) != len(chart.measures) or not set(chart.measures) <= v.measures:
             raise ValueError("请选择互不重复的汇总度量")
+        if chart.drill_hierarchy and not set(chart.drill_hierarchy) <= set(v.dimensions):
+            raise ValueError("多层级下钻维度必须全部来自上游分组维度")
         if chart.chart_type in {"bar", "line", "pie", "table"}:
             if chart.secondary_axis is not None:
                 raise ValueError("仅热力矩阵支持第二分类维度")
@@ -986,11 +988,80 @@ def step(
         )
     if isinstance(node, FilterNode | SplitNode):
         condition = node.config
-        if (condition.parameter is None) == (condition.value is None) or condition.column not in frame.columns:
+        if condition.column not in frame.columns:
             raise ValueError("筛选列或参数无效")
         if v.person_key or state.person_aggregate:
             raise ValueError("涉人数据不允许筛选")
         dtype = frame.schema[condition.column]
+
+        def _validate_single_literal(literal: Scalar, *, op_name: str) -> tuple[pl.Expr, object]:
+            expr_col = pl.col(condition.column)
+            if isinstance(literal, bool):
+                if dtype != pl.Boolean or op_name not in {"eq", "ne", "in", "not_in"}:
+                    raise ValueError("筛选值与列类型不匹配")
+                return expr_col, literal
+            if isinstance(literal, int | float):
+                if not math.isfinite(float(literal)):
+                    raise ValueError("筛选值无效")
+                if abs(literal) >= 1_000_000_000:
+                    raise ValueError("长数字条件须使用运行时参数")
+                if not dtype.is_numeric():
+                    raise ValueError("筛选值与列类型不匹配")
+                return expr_col, literal
+            if isinstance(literal, str):
+                # 内部部门域表（含内置部门与旧部门域映射表）继续禁止字面值文本常量，防止跨范围泄露部门名称。
+                if v.scope_kind == "department_domain":
+                    raise ValueError("文本条件须使用运行时参数")
+                if not literal or len(literal) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in literal):
+                    raise ValueError("文本筛选值无效")
+                if re.search(r"[0-9]{7,}|@", literal):
+                    raise ValueError("文本筛选值不得包含个人信息常量")
+                if dtype == pl.String:
+                    return expr_col, literal
+                if dtype == pl.Date or isinstance(dtype, pl.Datetime):
+                    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", literal):
+                        raise ValueError("筛选值与列类型不匹配")
+                    try:
+                        parsed_date = date.fromisoformat(literal)
+                    except ValueError as exc:
+                        raise ValueError("筛选值与列类型不匹配") from exc
+                    if isinstance(dtype, pl.Datetime):
+                        expr_col = expr_col.dt.date()
+                    return expr_col, parsed_date
+                raise ValueError("筛选值与列类型不匹配")
+            raise ValueError("筛选值类型不支持")
+
+        if condition.op in {"in", "not_in"}:
+            if not condition.values or condition.parameter is not None or condition.value is not None:
+                raise ValueError("筛选列或参数无效")
+            lit_expr_col = pl.col(condition.column)
+            parsed_values: list[object] = []
+            for raw_item in condition.values:
+                lit_expr_col, parsed_val = _validate_single_literal(raw_item, op_name=condition.op)
+                parsed_values.append(parsed_val)
+            if schema_only:
+                return state
+            if dtype.is_float():
+                in_match = lit_expr_col.is_not_null() & lit_expr_col.is_not_nan() & lit_expr_col.is_in(parsed_values)
+                predicate = (
+                    in_match.fill_null(False)
+                    if condition.op == "in"
+                    else (
+                        lit_expr_col.is_not_null() & (lit_expr_col.is_nan() | ~lit_expr_col.is_in(parsed_values))
+                    ).fill_null(False)
+                )
+            else:
+                in_match = lit_expr_col.is_not_null() & lit_expr_col.is_in(parsed_values)
+                predicate = (
+                    in_match.fill_null(False)
+                    if condition.op == "in"
+                    else (lit_expr_col.is_not_null() & ~lit_expr_col.is_in(parsed_values)).fill_null(False)
+                )
+            filtered = frame.lazy().filter(~predicate if port == "unmatched" else predicate).collect()
+            return replace(state, view=replace(v, frame=filtered))
+
+        if (condition.parameter is None) == (condition.value is None):
+            raise ValueError("筛选列或参数无效")
         if condition.parameter is not None:
             if schema_only:
                 kind = (declarations or {}).get(condition.parameter)
@@ -1009,41 +1080,7 @@ def step(
         # 字面值条件在结构推导（schema_only）与正式执行阶段共用同一套安全与类型边界校验。
         literal = condition.value
         assert literal is not None
-        lit_expr_col = pl.col(condition.column)
-        lit_value: object = literal
-        if isinstance(literal, bool):
-            if dtype != pl.Boolean or condition.op not in {"eq", "ne"}:
-                raise ValueError("筛选值与列类型不匹配")
-        elif isinstance(literal, int | float):
-            if not math.isfinite(float(literal)):
-                raise ValueError("筛选值无效")
-            if abs(literal) >= 1_000_000_000:
-                raise ValueError("长数字条件须使用运行时参数")
-            if not dtype.is_numeric():
-                raise ValueError("筛选值与列类型不匹配")
-        elif isinstance(literal, str):
-            # 内部部门域表（含内置部门与旧部门域映射表）继续禁止字面值文本常量，防止跨范围泄露部门名称。
-            if v.scope_kind == "department_domain":
-                raise ValueError("文本条件须使用运行时参数")
-            if not literal or len(literal) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in literal):
-                raise ValueError("文本筛选值无效")
-            if re.search(r"[0-9]{7,}|@", literal):
-                raise ValueError("文本筛选值不得包含个人信息常量")
-            if dtype == pl.String:
-                lit_value = literal
-            elif dtype == pl.Date or isinstance(dtype, pl.Datetime):
-                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", literal):
-                    raise ValueError("筛选值与列类型不匹配")
-                try:
-                    lit_value = date.fromisoformat(literal)
-                except ValueError as exc:
-                    raise ValueError("筛选值与列类型不匹配") from exc
-                if isinstance(dtype, pl.Datetime):
-                    lit_expr_col = lit_expr_col.dt.date()
-            else:
-                raise ValueError("筛选值与列类型不匹配")
-        else:
-            raise ValueError("筛选值类型不支持")
+        lit_expr_col, lit_value = _validate_single_literal(literal, op_name=condition.op)
         if schema_only:
             return state
         predicate = _OPS[condition.op](lit_expr_col, pl.lit(lit_value)).fill_null(False)

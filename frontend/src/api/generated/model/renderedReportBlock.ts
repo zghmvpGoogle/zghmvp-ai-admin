@@ -22,6 +22,9 @@ export interface RenderedReportBlock {
   title?: string | null;
   status: RenderedReportBlockStatus;
   content?: string | null;
+  image_file_id?: string | null;
+  image_alt?: string | null;
+  image_caption?: string | null;
   conclusion_category?: RenderedReportBlockConclusionCategory;
   evidence_note?: string | null;
   canvas_id?: string | null;

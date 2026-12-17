@@ -20,6 +20,7 @@ from app.db.tenant.analysis import (
     AnalysisDataset,
     AnalysisDerivedSnapshot,
     AnalysisReport,
+    AnalysisReportTemplate,
     AnalysisSchedule,
     AnalysisScheduleRun,
     AnalysisScheduleRunStatus,
@@ -73,15 +74,31 @@ async def schedule_depends_on_dataset(
                 return True
         return False
 
-    if schedule.target_kind == AnalysisScheduleTargetKind.AUTO_REPORT.value and schedule.report_id is not None:
-        report = await db.get(AnalysisReport, schedule.report_id)
-        if report is None:
-            return False
-        for raw_cid in report.canvas_ids or []:
-            with contextlib.suppress(ValueError):
-                canvas = await db.get(AnalysisCanvas, UUID(str(raw_cid)))
-                if canvas is not None and dataset_id in (canvas.dataset_ids or []):
-                    return True
+    if schedule.target_kind == AnalysisScheduleTargetKind.AUTO_REPORT.value:
+        if schedule.report_id is not None:
+            report = await db.get(AnalysisReport, schedule.report_id)
+            if report is None:
+                return False
+            for raw_cid in report.canvas_ids or []:
+                with contextlib.suppress(ValueError):
+                    canvas = await db.get(AnalysisCanvas, UUID(str(raw_cid)))
+                    if canvas is not None and dataset_id in (canvas.dataset_ids or []):
+                        return True
+        elif schedule.report_template_id is not None:
+            template = await db.get(AnalysisReportTemplate, schedule.report_template_id)
+            if template is None:
+                return False
+            seen_cids: set[UUID] = set()
+            for raw_blk in template.blocks_json or []:
+                if isinstance(raw_blk, dict) and raw_blk.get("canvas_id"):
+                    with contextlib.suppress(ValueError):
+                        cid = UUID(str(raw_blk["canvas_id"]))
+                        if cid in seen_cids:
+                            continue
+                        seen_cids.add(cid)
+                        canvas = await db.get(AnalysisCanvas, cid)
+                        if canvas is not None and dataset_id in (canvas.dataset_ids or []):
+                            return True
     return False
 
 
