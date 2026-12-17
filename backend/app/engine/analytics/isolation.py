@@ -289,7 +289,7 @@ class Job:
     @contextmanager
     def process(
         self,
-        kind: Literal["plan", "python", "excel", "plan_ooc"],
+        kind: Literal["plan", "python", "excel", "plan_ooc", "node_diff"],
         *,
         workspace: OutOfCoreWorkspace | None = None,
     ) -> Generator[Pipe]:

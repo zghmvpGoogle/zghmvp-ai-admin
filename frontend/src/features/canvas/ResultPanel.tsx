@@ -8,14 +8,16 @@ import { KpiCard } from '@/components/charts/KpiCard'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
 import { EMPTY_DISPLAY, formatNumber, formatPercent } from '@/lib/format'
-import { modes, protection, rowSummary, type Display, type PortResult, type Step } from './model'
+import { isSource, modes, protection, rowSummary, type Display, type PortResult, type Step } from './model'
+import { NodeDiffPanel, type InspectNodeDiffFn, type NodeDiffPanelContext } from './NodeDiffPanel'
 import { extractNodeEvidence, NodeEvidencePanel, type PortResultWithEvidence } from './NodeEvidencePanel'
 import { stateLabels } from './run'
 import { formatDataType } from './schema'
 
-export type ResultView = '数据' | '结构' | '质量' | '日志'
+export type ResultView = '数据' | '结构' | '质量' | '差异核查' | '日志'
 
 export const RESULT_VIEWS: readonly ResultView[] = ['数据', '结构', '质量', '日志']
+export const RESULT_VIEWS_WITH_DIFF: readonly ResultView[] = ['数据', '结构', '质量', '差异核查', '日志']
 
 function cell(v: Scalar | null | undefined) {
   return typeof v === 'number'
@@ -239,7 +241,14 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     return <ResultTable result={{ ...result, columns: selected }} />
   }
   const labels = result.rows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
-  const legend = { type: 'scroll', top: 0, selectedMode: false } as const
+  const chartTitle = chart?.title?.trim() || undefined
+  const showLegend = chart?.show_legend !== false
+  const titleOption = chartTitle
+    ? { text: chartTitle, left: 'center', top: 2, textStyle: { fontSize: 13, fontWeight: 600 } }
+    : undefined
+  const legendTop = chartTitle ? 26 : 0
+  const gridTop = (chartTitle ? 26 : 0) + (showLegend ? 36 : 16)
+  const legend = { type: 'scroll', top: legendTop, show: showLegend, selectedMode: false } as const
   const chartTypeLabels: Record<string, string> = {
     bar: '柱状',
     line: '折线',
@@ -250,10 +259,15 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     boxplot: '箱线',
     kpi: '指标卡',
   }
-  const ariaLabel = `汇总${chartTypeLabels[type] ?? '柱状'}图 · ${values.join('、')}`
+  const ariaLabel = chartTitle
+    ? `${chartTitle} · 汇总${chartTypeLabels[type] ?? '柱状'}图 · ${values.join('、')}`
+    : `汇总${chartTypeLabels[type] ?? '柱状'}图 · ${values.join('、')}`
   // ECharts 绘制时会重写容器的无障碍名称，显式沿用加载前的名称。
   const aria = { enabled: true, label: { description: ariaLabel } }
   if (type === 'kpi') {
+    const titleBanner = chartTitle ? (
+      <div className="col-span-full text-xs font-semibold text-foreground">{chartTitle}</div>
+    ) : null
     if (result.rows.length === 1) {
       const row = result.rows[0]
       const contextLabel = dims.length > 0 && row ? dims.map((d) => cell(row[d])).join(' · ') : '汇总结果'
@@ -263,6 +277,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           aria-label={ariaLabel}
           className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-4"
         >
+          {titleBanner}
           {values.map((measure) => {
             const raw = row?.[measure]
             return (
@@ -285,6 +300,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           aria-label={ariaLabel}
           className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-4"
         >
+          {titleBanner}
           {result.rows.map((row, index) => {
             const raw = row[measure]
             return (
@@ -305,6 +321,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
         aria-label={ariaLabel}
         className="grid min-h-0 flex-1 grid-cols-1 content-start gap-3 overflow-y-auto p-3 sm:grid-cols-2 lg:grid-cols-4"
       >
+        {titleBanner}
         {values.map((measure) => {
           const nums = result.rows
             .map((r) => r[measure])
@@ -343,6 +360,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           ariaLabel={ariaLabel}
           option={{
             aria,
+            ...(titleOption ? { title: titleOption } : {}),
             tooltip: { trigger: 'item', renderMode: 'richText' },
             legend: { ...legend, data: labels },
             series: [
@@ -350,7 +368,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
                 type,
                 name,
                 radius: '62%',
-                center: ['50%', '56%'],
+                center: ['50%', chartTitle ? '60%' : '56%'],
                 data: data.map((d) => ({ name: d.name, value: Number(d.value) })),
               },
             ],
@@ -388,9 +406,10 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           ariaLabel={ariaLabel}
           option={{
             aria,
+            ...(titleOption ? { title: titleOption } : {}),
             tooltip: { trigger: 'item', renderMode: 'richText' },
             legend: { ...legend, data: [`${xMeasure} / ${yMeasure}`] },
-            grid: { top: 40, left: 56, right: 28, bottom: 40 },
+            grid: { top: gridTop, left: 56, right: 28, bottom: 40 },
             xAxis: { type: 'value', name: xMeasure, nameLocation: 'middle', nameGap: 24 },
             yAxis: { type: 'value', name: yMeasure },
             series: [
@@ -474,8 +493,9 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           ariaLabel={ariaLabel}
           option={{
             aria,
+            ...(titleOption ? { title: titleOption } : {}),
             tooltip: { trigger: 'item', position: 'top', renderMode: 'richText' },
-            grid: { top: 20, left: 72, right: 24, bottom: 56 },
+            grid: { top: chartTitle ? 36 : 20, left: 72, right: 24, bottom: 56 },
             xAxis: { type: 'category', data: xCategories, splitArea: { show: true }, axisLabel: { hideOverlap: true } },
             yAxis: { type: 'category', data: yCategories, splitArea: { show: true } },
             visualMap: {
@@ -526,6 +546,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           ariaLabel={ariaLabel}
           option={{
             aria,
+            ...(titleOption ? { title: titleOption } : {}),
             tooltip: { trigger: 'item', renderMode: 'richText' },
             legend: { ...legend, data: labels },
             series: [
@@ -534,7 +555,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
                 name,
                 left: '12%',
                 width: '76%',
-                top: 36,
+                top: gridTop,
                 bottom: 16,
                 sort: 'descending',
                 gap: 2,
@@ -596,9 +617,10 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
           ariaLabel={ariaLabel}
           option={{
             aria,
+            ...(titleOption ? { title: titleOption } : {}),
             tooltip: { trigger: 'item', renderMode: 'richText' },
             legend: { ...legend, data: ['分布统计'] },
-            grid: { top: 40, left: 56, right: 24, bottom: 32 },
+            grid: { top: gridTop, left: 56, right: 24, bottom: 32 },
             xAxis: { type: 'category', data: categories, axisLabel: { hideOverlap: true } },
             yAxis: { type: 'value' },
             series: [
@@ -620,14 +642,17 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
         ariaLabel={ariaLabel}
         option={{
           aria,
+          ...(titleOption ? { title: titleOption } : {}),
           tooltip: { trigger: 'axis', renderMode: 'richText' },
           legend: { ...legend, data: values },
-          grid: { top: 40, left: 48, right: 24, bottom: 32 },
+          grid: { top: gridTop, left: 48, right: 24, bottom: 32 },
           xAxis: { type: 'category', data: labels, axisLabel: { hideOverlap: true } },
           yAxis: { type: 'value' },
           series: values.map((name) => ({
             type: cartesianType,
             name,
+            ...(chart?.stacked ? { stack: 'total' } : {}),
+            ...(cartesianType === 'line' && chart?.smooth ? { smooth: true } : {}),
             data: result.rows.map((r) => {
               const v = r[name]
               return typeof v === 'number' ? v : '-'
@@ -1014,6 +1039,8 @@ export function ResultPanel({
   onViewChange,
   display: controlledDisplay,
   onDisplayChange,
+  diffContext,
+  inspectDiffApi,
 }: {
   node?: Step
   label?: string
@@ -1038,6 +1065,8 @@ export function ResultPanel({
   onViewChange?: (next: ResultView) => void
   display?: Display
   onDisplayChange?: (next: Display) => void
+  diffContext?: NodeDiffPanelContext
+  inspectDiffApi?: InspectNodeDiffFn
 }) {
   const [internalView, setInternalView] = useState<ResultView>('数据')
   const [internalDisplay, setInternalDisplay] = useState<Display>(() => defaultDisplayForNode(node, input))
@@ -1139,6 +1168,18 @@ export function ResultPanel({
             </p>
           )}
         </div>
+      )
+    }
+
+    if (view === '差异核查') {
+      return diffContext ? (
+        <NodeDiffPanel context={diffContext} inspectApi={inspectDiffApi} />
+      ) : (
+        <p className="p-3 text-xs text-muted">
+          {node && isSource(node)
+            ? '数据源节点无前置行变更，请选择下游清洗、去重、筛选、标准化或关联节点核查逐行差异。'
+            : '当前节点暂未就绪或缺少运行权限，无法发起逐行差异核查。'}
+        </p>
       )
     }
 

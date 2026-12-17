@@ -23,23 +23,33 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { DatasetItem, NodeStatus } from '@/api/generated/model'
+import type { ChartConfig, DatasetItem, NodeStatus } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
 import {
   address,
   incoming,
+  isValidChartConfig,
   modes,
   nodeDisplayName,
   rowSummary,
+  safeAncestors,
   structure,
   type Display,
   type Draft,
+  type PortResult,
   type Results,
 } from './model'
+import {
+  SUPPORTED_NODE_DIFF_TYPES,
+  type InspectNodeDiffFn,
+  type NodeDiffPanelContext,
+  type PreparedExcelDiffInputs,
+} from './NodeDiffPanel'
 import {
   defaultDisplayForNode,
   resolveDisplayControls,
   RESULT_VIEWS,
+  RESULT_VIEWS_WITH_DIFF,
   ResultPanel,
   RunProgressList,
   type ResultView,
@@ -281,6 +291,19 @@ interface Props {
   saveDerivedDisabled?: boolean
   onOpenBranchCompare?: (leftKey?: string) => void
   locateNode?: (nodeId: string) => void
+  onQuickChartChange?: (nodeId: string, patch: Partial<ChartConfig>) => void
+  diffContextBase?: Omit<
+    NodeDiffPanelContext,
+    | 'nodeId'
+    | 'nodeType'
+    | 'port'
+    | 'hasExcelUpstream'
+    | 'prepareExcelInputs'
+    | 'hasPriorPreview'
+    | 'isPriorSamplePreview'
+  >
+  prepareExcelForNode?: (nodeId: string) => Promise<PreparedExcelDiffInputs | null>
+  inspectDiffApi?: InspectNodeDiffFn
   progress: NodeStatus[]
   stale: Set<string>
   candidate?: boolean
@@ -307,6 +330,10 @@ export function ResultDock({
   saveDerivedDisabled = false,
   onOpenBranchCompare,
   locateNode,
+  onQuickChartChange,
+  diffContextBase,
+  prepareExcelForNode,
+  inspectDiffApi,
   progress,
   stale,
   candidate,
@@ -441,7 +468,23 @@ export function ResultDock({
   const key = address(source.id, output)
   const active = edge ? `in:${edge.id}` : `out:${output}`
   const info = structure(plan, source.id, datasets, schema, specs, output)
-  const result = results[key]
+  const directResult = results[key]
+  // 纯前端图表展示节点若尚未单独缓存结果，仅当轴/度量与上游维度严格满足后端 plan.py 规则时才复用上游汇总结果
+  const reusedChartResult: PortResult | undefined = (() => {
+    if (directResult || edge || source.type !== 'chart' || stale.has(source.id)) return undefined
+    const upEdge = edges[0]
+    if (!upEdge || stale.has(upEdge.source)) return undefined
+    const upRes = results[address(upEdge.source, upEdge.source_port)]
+    if (!upRes || upRes.schema_only || upRes.suppressed || upRes.protected_display) return undefined
+    const upColNames = Object.keys(upRes.columns)
+    const upAvailable = {
+      dimensions: upRes.dimensions,
+      measures: upColNames.filter((c) => !upRes.dimensions.includes(c)),
+    }
+    if (!isValidChartConfig(source.config, upAvailable)) return undefined
+    return { ...upRes, node_id: source.id, port: output }
+  })()
+  const result = directResult ?? reusedChartResult
   const status = progress.find((n) => n.node_id === source.id)
   const origin = specFor(specs, source.type)
   const sourceName = nodeDisplayName(plan, source.id, specs)
@@ -451,6 +494,22 @@ export function ResultDock({
   const scopedFailure = !result && portInRun ? failure : undefined
   const scopedWaiting = running && !result && !!status && portInRun
   const activeResult = result ?? schema[key]
+  const showDiffTab = Boolean(diffContextBase && SUPPORTED_NODE_DIFF_TYPES.has(source.type))
+  const visibleTabs = showDiffTab ? RESULT_VIEWS_WITH_DIFF : RESULT_VIEWS
+  const effectiveView: ResultView = view === '差异核查' && !showDiffTab ? '数据' : view
+  const nodeDiffContext: NodeDiffPanelContext | undefined =
+    showDiffTab && diffContextBase
+      ? {
+          ...diffContextBase,
+          nodeId: source.id,
+          nodeType: source.type,
+          port: output,
+          hasExcelUpstream: safeAncestors(plan, source.id).some((n) => n.type === 'excel'),
+          prepareExcelInputs: prepareExcelForNode,
+          hasPriorPreview: Boolean(result && !result.schema_only),
+          isPriorSamplePreview: Boolean(result && !result.schema_only && (result.truncated || Boolean(candidate))),
+        }
+      : undefined
   const hidden = activeResult?.suppressed || !!activeResult?.protected_display
   const summaryText =
     activeResult && !hidden && !info.personal && !activeResult.schema_only && !stale.has(source.id) && !scopedFailure
@@ -528,7 +587,7 @@ export function ResultDock({
 
         <Tabs
           aria-label="结果视图"
-          selectedKey={view}
+          selectedKey={effectiveView}
           className="shrink-0"
           onSelectionChange={(id) => {
             setView(String(id) as ResultView)
@@ -536,7 +595,7 @@ export function ResultDock({
         >
           <Tabs.ListContainer>
             <Tabs.List aria-label="结果视图" className="h-7 p-0.5">
-              {RESULT_VIEWS.map((tab) => (
+              {visibleTabs.map((tab) => (
                 <Tabs.Tab key={tab} id={tab} className="h-6 px-2 text-xs whitespace-nowrap">
                   {tab}
                   <Tabs.Indicator />
@@ -575,7 +634,63 @@ export function ResultDock({
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
-          {view === '数据' && canToggleChartTable && (
+          {effectiveView === '数据' &&
+            !edge &&
+            source.type === 'chart' &&
+            onQuickChartChange &&
+            !disabled &&
+            activeResult &&
+            !hidden &&
+            !info.personal &&
+            !activeResult.schema_only &&
+            info.grouped &&
+            (() => {
+              const colNames = Object.keys(activeResult.columns)
+              const chartAvailable = {
+                dimensions: activeResult.dimensions,
+                measures: colNames.filter((c) => !activeResult.dimensions.includes(c)),
+              }
+              const quickOptions = (
+                [
+                  { id: 'bar', label: '柱状' },
+                  { id: 'line', label: '折线' },
+                  { id: 'pie', label: '饼图' },
+                  { id: 'table', label: '表格' },
+                ] as const
+              ).filter((item) =>
+                isValidChartConfig({ ...source.config, chart_type: item.id, secondary_axis: null }, chartAvailable),
+              )
+              if (quickOptions.length === 0) return null
+              return (
+                <div
+                  className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5"
+                  role="group"
+                  aria-label="快速切换图表类型"
+                  data-testid="quick-chart-type-switcher"
+                >
+                  {quickOptions.map((item) => {
+                    const activeChartType = (source.config.chart_type ?? 'bar') === item.id
+                    return (
+                      <Button
+                        key={item.id}
+                        size="sm"
+                        variant={activeChartType ? 'secondary' : 'ghost'}
+                        className="h-5 px-1.5 text-xs"
+                        aria-pressed={activeChartType}
+                        data-testid={`quick-chart-type-${item.id}`}
+                        onPress={() => {
+                          setDisplay('chart')
+                          onQuickChartChange(source.id, { chart_type: item.id, secondary_axis: null })
+                        }}
+                      >
+                        {item.label}
+                      </Button>
+                    )
+                  })}
+                </div>
+              )
+            })()}
+          {effectiveView === '数据' && canToggleChartTable && (
             <Button
               size="sm"
               variant="secondary"
@@ -587,7 +702,7 @@ export function ResultDock({
               {display === 'chart' ? '查看数据表' : '返回图表'}
             </Button>
           )}
-          {view === '数据' && switchable && (
+          {effectiveView === '数据' && switchable && (
             <div className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5">
               {(['table', 'chart', 'pivot'] as const).map((mode) => (
                 <Button
@@ -685,10 +800,12 @@ export function ResultDock({
         key={`${active}:${key}:${panelKey}`}
         embeddedHeader
         hideHeader
-        view={view}
+        view={effectiveView}
         onViewChange={setView}
         display={display}
         onDisplayChange={setDisplay}
+        diffContext={nodeDiffContext}
+        inspectDiffApi={inspectDiffApi}
         node={source}
         label={label}
         input={!!edge}

@@ -112,12 +112,26 @@ class SecretBox:
         key_bytes = decode_encryption_key(master_key) if isinstance(master_key, str) else master_key
         if not isinstance(key_bytes, bytes) or len(key_bytes) != MASTER_KEY_BYTES:
             raise ValueError(f"主密钥必须为 {MASTER_KEY_BYTES} 字节")
+        self._key_bytes = bytes(key_bytes)
         self._aesgcm = AESGCM(key_bytes)
         self._fingerprint = compute_key_fingerprint(key_bytes)
 
     @property
     def fingerprint(self) -> bytes:
         return self._fingerprint
+
+    def compute_hmac_hex(self, *, purpose: str, message: bytes) -> str:
+        """按用途域隔离派生子密钥并计算不可逆 HMAC-SHA256 十六进制摘要（不暴露主密钥）。"""
+        if not isinstance(purpose, str) or not purpose.strip() or purpose.strip() != purpose:
+            raise ValueError("HMAC 用途标识 purpose 必须为不含首尾空白的非空字符串")
+        if not isinstance(message, (bytes, bytearray, memoryview)):
+            raise TypeError("HMAC 消息载荷必须为字节串")
+        subkey = hmac.new(
+            self._key_bytes,
+            b"secret_box_hmac_v1:" + purpose.encode("utf-8"),
+            hashlib.sha256,
+        ).digest()
+        return hmac.new(subkey, bytes(message), hashlib.sha256).hexdigest()
 
     def encrypt(self, plaintext: str, *, aad: bytes) -> bytes:
         """使用 12 字节随机 nonce 与 AES-256-GCM 加密明文并附加版本与主密钥指纹。"""

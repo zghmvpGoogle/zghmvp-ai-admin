@@ -142,6 +142,8 @@ import type {
   ListAnalysisShareLinksParams,
   ListAnalysisSubflowsParams,
   ModelAccessRecordListResponse,
+  NodeDiffInspectRequest,
+  NodeDiffInspectResponse,
   NodeTypes,
   PauseAnalysisScheduleParams,
   ProactiveInsightsResponse,
@@ -162,6 +164,8 @@ import type {
   ReviewScheduleRunRequest,
   RevokeShareLinkRequest,
   RuleImpactReport,
+  RuleMappingRecommendRequest,
+  RuleMappingRecommendResponse,
   RuleSetChange,
   RuleSetCreate,
   RuleSetItem,
@@ -4126,6 +4130,96 @@ export const useExecuteAnalysisCanvas = <TError = ErrorResponse,
       > => {
       return useMutation(getExecuteAnalysisCanvasMutationOptions(options), queryClient);
     }
+    export type inspectAnalysisNodeDiffResponse200 = {
+  data: NodeDiffInspectResponse
+  status: 200
+}
+
+export type inspectAnalysisNodeDiffResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type inspectAnalysisNodeDiffResponseSuccess = (inspectAnalysisNodeDiffResponse200) & {
+  headers: Headers;
+};
+export type inspectAnalysisNodeDiffResponseError = (inspectAnalysisNodeDiffResponseDefault) & {
+  headers: Headers;
+};
+
+export type inspectAnalysisNodeDiffResponse = (inspectAnalysisNodeDiffResponseSuccess | inspectAnalysisNodeDiffResponseError)
+
+export const getInspectAnalysisNodeDiffUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/inspect-node-diff`
+}
+
+/**
+ * @summary 对正式画布或个人草稿节点执行同次受控隔离逐行差异核查（分页快照一致校验，涉人零行外泄）
+ */
+export const inspectAnalysisNodeDiff = async (nodeDiffInspectRequest: NodeDiffInspectRequest, options?: RequestInit): Promise<inspectAnalysisNodeDiffResponse> => {
+
+  return apiFetch<inspectAnalysisNodeDiffResponse>(getInspectAnalysisNodeDiffUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(nodeDiffInspectRequest)
+  }
+);}
+
+
+
+
+
+export const getInspectAnalysisNodeDiffMutationKey = () => ['inspectAnalysisNodeDiff'] as const;
+
+export const getInspectAnalysisNodeDiffMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisNodeDiff>>, TError,InspectAnalysisNodeDiffMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisNodeDiff>>, TError,InspectAnalysisNodeDiffMutationVariables, TContext> => {
+
+const mutationKey = getInspectAnalysisNodeDiffMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof inspectAnalysisNodeDiff>>, InspectAnalysisNodeDiffMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  inspectAnalysisNodeDiff(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type InspectAnalysisNodeDiffMutationResult = NonNullable<Awaited<ReturnType<typeof inspectAnalysisNodeDiff>>>
+    export type InspectAnalysisNodeDiffMutationBody = NodeDiffInspectRequest
+    export type InspectAnalysisNodeDiffMutationError = ErrorResponse
+    export type InspectAnalysisNodeDiffMutationVariables = {data: NodeDiffInspectRequest}
+
+    /** @summary 对正式画布或个人草稿节点执行同次受控隔离逐行差异核查（分页快照一致校验，涉人零行外泄） */
+export const useInspectAnalysisNodeDiff = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof inspectAnalysisNodeDiff>>, TError,InspectAnalysisNodeDiffMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof inspectAnalysisNodeDiff>>,
+        TError,
+        InspectAnalysisNodeDiffMutationVariables,
+        TContext
+      > => {
+      return useMutation(getInspectAnalysisNodeDiffMutationOptions(options), queryClient);
+    }
     export type createAnalysisExportResponse200 = {
   data: AnalysisExportItem
   status: 200
@@ -5131,6 +5225,96 @@ export const useCreateAnalysisRuleSet = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getCreateAnalysisRuleSetMutationOptions(options), queryClient);
+    }
+    export type recommendAnalysisRuleMappingsResponse200 = {
+  data: RuleMappingRecommendResponse
+  status: 200
+}
+
+export type recommendAnalysisRuleMappingsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type recommendAnalysisRuleMappingsResponseSuccess = (recommendAnalysisRuleMappingsResponse200) & {
+  headers: Headers;
+};
+export type recommendAnalysisRuleMappingsResponseError = (recommendAnalysisRuleMappingsResponseDefault) & {
+  headers: Headers;
+};
+
+export type recommendAnalysisRuleMappingsResponse = (recommendAnalysisRuleMappingsResponseSuccess | recommendAnalysisRuleMappingsResponseError)
+
+export const getRecommendAnalysisRuleMappingsUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/analysis/rules/recommend-mappings`
+}
+
+/**
+ * @summary 基于获准脱敏列值样本经核准模型网关推荐业务值映射候选（仅供人工审核勾选，绝不自动保存）
+ */
+export const recommendAnalysisRuleMappings = async (ruleMappingRecommendRequest: RuleMappingRecommendRequest, options?: RequestInit): Promise<recommendAnalysisRuleMappingsResponse> => {
+
+  return apiFetch<recommendAnalysisRuleMappingsResponse>(getRecommendAnalysisRuleMappingsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(ruleMappingRecommendRequest)
+  }
+);}
+
+
+
+
+
+export const getRecommendAnalysisRuleMappingsMutationKey = () => ['recommendAnalysisRuleMappings'] as const;
+
+export const getRecommendAnalysisRuleMappingsMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recommendAnalysisRuleMappings>>, TError,RecommendAnalysisRuleMappingsMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof recommendAnalysisRuleMappings>>, TError,RecommendAnalysisRuleMappingsMutationVariables, TContext> => {
+
+const mutationKey = getRecommendAnalysisRuleMappingsMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recommendAnalysisRuleMappings>>, RecommendAnalysisRuleMappingsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  recommendAnalysisRuleMappings(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecommendAnalysisRuleMappingsMutationResult = NonNullable<Awaited<ReturnType<typeof recommendAnalysisRuleMappings>>>
+    export type RecommendAnalysisRuleMappingsMutationBody = RuleMappingRecommendRequest
+    export type RecommendAnalysisRuleMappingsMutationError = ErrorResponse
+    export type RecommendAnalysisRuleMappingsMutationVariables = {data: RuleMappingRecommendRequest}
+
+    /** @summary 基于获准脱敏列值样本经核准模型网关推荐业务值映射候选（仅供人工审核勾选，绝不自动保存） */
+export const useRecommendAnalysisRuleMappings = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recommendAnalysisRuleMappings>>, TError,RecommendAnalysisRuleMappingsMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof recommendAnalysisRuleMappings>>,
+        TError,
+        RecommendAnalysisRuleMappingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRecommendAnalysisRuleMappingsMutationOptions(options), queryClient);
     }
     export type getAnalysisRuleSetResponse200 = {
   data: RuleSetItem

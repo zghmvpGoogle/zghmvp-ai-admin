@@ -38,7 +38,9 @@ _SAFE_SOURCE_ID_RE: Final[re.Pattern[str]] = re.compile(
     r"^(?:dataset:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|excel:[A-Za-z0-9_.:-]{1,64})$"
 )
 _VALID_LEVELS: Final[frozenset[str]] = frozenset({"none", "schema", "summary", "sample", "detail"})
-_VALID_SCOPES: Final[frozenset[str]] = frozenset({"analysis_chat", "autonomous_explore", "proactive_insight"})
+_VALID_SCOPES: Final[frozenset[str]] = frozenset(
+    {"analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"}
+)
 _VALID_ATTEMPTS: Final[frozenset[str]] = frozenset({"primary", "fallback", "preflight"})
 _VALID_OUTCOMES: Final[frozenset[str]] = frozenset(
     {"ok", "timeout", "rate_limited", "server_error", "auth_failed", "bad_request", "network", "cancelled", "blocked"}

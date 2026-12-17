@@ -312,6 +312,107 @@ async def check_dependencies_authorized(
     return True
 
 
+def parse_version_int_map(
+    raw: object,
+    *,
+    field_name: str,
+    error_code: ErrorCode = ErrorCode.INTERNAL_ERROR,
+) -> dict[str, int] | None:
+    """严格解析 `dataset_id -> int` 版本映射；None 表示历史未记录（未知），损坏格式 Fail-Fast。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise AppError(
+            error_code,
+            f"{field_name} 格式损坏：必须为数据集版本映射对象",
+            detail={"reason": "invalid_dataset_versions_format", "field": field_name},
+        )
+    out: dict[str, int] = {}
+    for raw_key, raw_val in raw.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            raise AppError(
+                error_code,
+                f"{field_name} 包含非法的数据集标识",
+                detail={"reason": "invalid_dataset_versions_format", "field": field_name},
+            )
+        try:
+            key = str(UUID(raw_key.strip()))
+        except ValueError as exc:
+            raise AppError(
+                error_code,
+                f"{field_name} 包含无效的 UUID 数据集标识",
+                detail={"reason": "invalid_dataset_versions_format", "field": field_name},
+            ) from exc
+        if isinstance(raw_val, bool) or not isinstance(raw_val, int) or raw_val < 1:
+            raise AppError(
+                error_code,
+                f"{field_name}[{key}] 包含非法数据集版本号",
+                detail={"reason": "invalid_dataset_versions_format", "field": field_name, "dataset_id": key},
+            )
+        out[key] = int(raw_val)
+    return dict(sorted(out.items()))
+
+
+async def _capture_live_data_version_maps(
+    db: AsyncSession,
+    dataset_ids: set[UUID],
+) -> tuple[dict[str, int], dict[str, int]]:
+    """在同一事务内读取指定数据集当前版本号与持久化文件数据集输入批次版本号。"""
+    if not dataset_ids:
+        return {}, {}
+    rows = (await db.scalars(sa.select(AnalysisDataset).where(AnalysisDataset.id.in_(dataset_ids)))).all()
+    ds_versions: dict[str, int] = {}
+    file_versions: dict[str, int] = {}
+    for row in rows:
+        key = str(row.id)
+        ds_versions[key] = int(row.version)
+        definition = dto.DatasetDefinition.model_validate(row.definition)
+        if definition.file is not None:
+            file_versions[key] = int(definition.file.input_version)
+    return dict(sorted(ds_versions.items())), dict(sorted(file_versions.items()))
+
+
+async def _collect_visible_live_dataset_meta(
+    ctx: TenantContext,
+    db: AsyncSession,
+    dataset_ids: set[UUID],
+    *,
+    project_id: UUID | None,
+) -> tuple[dict[str, int], dict[str, int], dict[str, str]]:
+    """仅返回当前账号有权读取的数据集当前版本、文件批次版本与名称（严禁泄露无权数据集名）。"""
+    if not dataset_ids or not has_permission(ctx, ANALYSIS_DATASET_READ):
+        return {}, {}, {}
+    rows = (await db.scalars(sa.select(AnalysisDataset).where(AnalysisDataset.id.in_(dataset_ids)))).all()
+    live_ds: dict[str, int] = {}
+    live_file: dict[str, int] = {}
+    names: dict[str, str] = {}
+    for row in rows:
+        ds_def = dto.DatasetDefinition.model_validate(row.definition)
+        raw_cols: list[str] = []
+        if ds_def.external is not None:
+            raw_cols = list(ds_def.external.columns)
+        elif ds_def.file is not None:
+            raw_cols = list(ds_def.file.columns)
+        elif ds_def.derived is not None:
+            raw_cols = list(ds_def.derived.columns)
+        access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=row,
+            target_project_id=project_id,
+            required_operation="read",
+            all_columns=raw_cols,
+        )
+        if not access.allowed:
+            continue
+        key = str(row.id)
+        live_ds[key] = int(row.version)
+        names[key] = row.name
+        if ds_def.file is not None:
+            live_file[key] = int(ds_def.file.input_version)
+    return dict(sorted(live_ds.items())), dict(sorted(live_file.items())), dict(sorted(names.items()))
+
+
 async def record_canvas_version_snapshot(
     db: AsyncSession,
     *,
@@ -320,10 +421,16 @@ async def record_canvas_version_snapshot(
     note: str | None = None,
     restored_from_version: int | None = None,
     created_at: datetime | None = None,
+    record_data_versions: bool = True,
 ) -> AnalysisCanvasVersion:
     """在同一写事务内写入不可变画布历史版本快照并 flush（绝不自行 commit）。"""
-    ds_ids = sorted(str(did) for did in extract_dataset_ids_from_definition(canvas.definition))
+    ds_uuid_ids = extract_dataset_ids_from_definition(canvas.definition)
+    ds_ids = sorted(str(did) for did in ds_uuid_ids)
     rule_versions = extract_rule_versions_from_definition(canvas.definition)
+    if record_data_versions:
+        ds_versions, file_input_versions = await _capture_live_data_version_maps(db, ds_uuid_ids)
+    else:
+        ds_versions, file_input_versions = None, None
     plan_sha256 = compute_canonical_plan_sha256(canvas.definition, canvas.parameters)
     clean_note = note.strip()[:255] or None if isinstance(note, str) else None
     resolved_created_at = created_at
@@ -342,6 +449,8 @@ async def record_canvas_version_snapshot(
         is_recipe=canvas.is_recipe,
         dataset_ids=ds_ids,
         rule_versions=rule_versions,
+        dataset_versions=ds_versions,
+        file_input_versions=file_input_versions,
         plan_sha256=plan_sha256,
         restored_from_version=restored_from_version,
         created_by=actor_employee_id,
@@ -378,6 +487,9 @@ async def _load_readable_canvas(
 
 
 def _snapshot_to_item(row: AnalysisCanvasVersion, *, current_version: int) -> p2.CanvasVersionItem:
+    ds_vers = parse_version_int_map(row.dataset_versions, field_name="canvas_version.dataset_versions")
+    file_vers = parse_version_int_map(row.file_input_versions, field_name="canvas_version.file_input_versions")
+    recorded = ds_vers is not None and file_vers is not None
     return p2.CanvasVersionItem(
         id=row.id,
         canvas_id=row.canvas_id,
@@ -387,6 +499,9 @@ def _snapshot_to_item(row: AnalysisCanvasVersion, *, current_version: int) -> p2
         is_recipe=row.is_recipe,
         dataset_ids=[UUID(str(d)) for d in (row.dataset_ids or [])],
         rule_versions=parse_rule_versions_map(row.rule_versions, field_name="canvas_version.rule_versions"),
+        dataset_versions=ds_vers,
+        file_input_versions=file_vers,
+        data_versions_recorded=recorded,
         plan_sha256=row.plan_sha256,
         restored_from_version=row.restored_from_version,
         created_by=row.created_by,
@@ -396,6 +511,7 @@ def _snapshot_to_item(row: AnalysisCanvasVersion, *, current_version: int) -> p2
 
 
 def _fallback_current_item(canvas: AnalysisCanvas) -> p2.CanvasVersionItem:
+    # 无历史快照行时严禁以当前在线数据集版本伪造历史快照记录，显式标记为未记录（未知）。
     return p2.CanvasVersionItem(
         id=None,
         canvas_id=canvas.id,
@@ -405,6 +521,9 @@ def _fallback_current_item(canvas: AnalysisCanvas) -> p2.CanvasVersionItem:
         is_recipe=canvas.is_recipe,
         dataset_ids=sorted(extract_dataset_ids_from_definition(canvas.definition) | canvas.dataset_ids),
         rule_versions=extract_rule_versions_from_definition(canvas.definition),
+        dataset_versions=None,
+        file_input_versions=None,
+        data_versions_recorded=False,
         plan_sha256=compute_canonical_plan_sha256(canvas.definition, canvas.parameters),
         restored_from_version=None,
         created_by=canvas.created_by,
@@ -437,14 +556,41 @@ async def list_canvas_versions(
     if not any(item.version == canvas.version for item in items):
         items.insert(0, _fallback_current_item(canvas))
         items.sort(key=lambda item: item.version, reverse=True)
-    return p2.CanvasVersionList(canvas_id=canvas.id, current_version=canvas.version, items=items)
+
+    all_referenced_ds: set[UUID] = set(canvas.dataset_ids) | extract_dataset_ids_from_definition(canvas.definition)
+    for item in items:
+        all_referenced_ds.update(item.dataset_ids)
+        if item.dataset_versions:
+            all_referenced_ds.update(UUID(k) for k in item.dataset_versions)
+        if item.file_input_versions:
+            all_referenced_ds.update(UUID(k) for k in item.file_input_versions)
+    live_ds_vers, live_file_vers, ds_names = await _collect_visible_live_dataset_meta(
+        ctx, db, all_referenced_ds, project_id=canvas.project_id
+    )
+    return p2.CanvasVersionList(
+        canvas_id=canvas.id,
+        current_version=canvas.version,
+        items=items,
+        live_dataset_versions=live_ds_vers,
+        live_file_input_versions=live_file_vers,
+        dataset_names=ds_names,
+    )
 
 
 def _load_version_payload(
     canvas: AnalysisCanvas,
     row: AnalysisCanvasVersion | None,
     requested_version: int,
-) -> tuple[str, bool, Mapping[str, Any], Sequence[Mapping[str, Any]], dict[str, list[int]], str]:
+) -> tuple[
+    str,
+    bool,
+    Mapping[str, Any],
+    Sequence[Mapping[str, Any]],
+    dict[str, list[int]],
+    dict[str, int] | None,
+    dict[str, int] | None,
+    str,
+]:
     if row is not None:
         return (
             row.name,
@@ -452,6 +598,8 @@ def _load_version_payload(
             row.definition,
             row.parameters,
             parse_rule_versions_map(row.rule_versions, field_name="canvas_version.rule_versions"),
+            parse_version_int_map(row.dataset_versions, field_name="canvas_version.dataset_versions"),
+            parse_version_int_map(row.file_input_versions, field_name="canvas_version.file_input_versions"),
             row.plan_sha256,
         )
     if requested_version == canvas.version:
@@ -461,6 +609,8 @@ def _load_version_payload(
             canvas.definition,
             canvas.parameters,
             extract_rule_versions_from_definition(canvas.definition),
+            None,
+            None,
             compute_canonical_plan_sha256(canvas.definition, canvas.parameters),
         )
     raise AppError(ErrorCode.NOT_FOUND, f"画布历史版本 v{requested_version} 不存在")
@@ -518,10 +668,10 @@ async def diff_canvas_versions(
     ).all()
     by_ver = {r.version: r for r in rows}
 
-    from_name, from_recipe, from_def, from_params, from_rules, from_sha = _load_version_payload(
-        canvas, by_ver.get(from_version), from_version
+    from_name, from_recipe, from_def, from_params, from_rules, from_ds_vers, from_file_vers, from_sha = (
+        _load_version_payload(canvas, by_ver.get(from_version), from_version)
     )
-    to_name, to_recipe, to_def, to_params, to_rules, to_sha = _load_version_payload(
+    to_name, to_recipe, to_def, to_params, to_rules, to_ds_vers, to_file_vers, to_sha = _load_version_payload(
         canvas, by_ver.get(to_version), to_version
     )
 
@@ -658,6 +808,57 @@ async def diff_canvas_versions(
                 )
             )
 
+    data_versions_comparable = (
+        from_ds_vers is not None and from_file_vers is not None and to_ds_vers is not None and to_file_vers is not None
+    )
+    dataset_version_changes: list[p2.CanvasDataVersionDiffEntry] = []
+    if data_versions_comparable:
+        assert from_ds_vers is not None
+        assert from_file_vers is not None
+        assert to_ds_vers is not None
+        assert to_file_vers is not None
+        all_ds_keys = sorted(set(from_ds_vers) | set(to_ds_vers) | set(from_file_vers) | set(to_file_vers))
+        _, _, visible_ds_names = await _collect_visible_live_dataset_meta(
+            ctx, db, {UUID(k) for k in all_ds_keys}, project_id=canvas.project_id
+        )
+        for ds_key in all_ds_keys:
+            b_dv = from_ds_vers.get(ds_key)
+            a_dv = to_ds_vers.get(ds_key)
+            b_fv = from_file_vers.get(ds_key)
+            a_fv = to_file_vers.get(ds_key)
+            if b_dv is None and b_fv is None:
+                dataset_version_changes.append(
+                    p2.CanvasDataVersionDiffEntry(
+                        dataset_id=ds_key,
+                        dataset_name=visible_ds_names.get(ds_key),
+                        change_type="added",
+                        to_dataset_version=a_dv,
+                        to_file_input_version=a_fv,
+                    )
+                )
+            elif a_dv is None and a_fv is None:
+                dataset_version_changes.append(
+                    p2.CanvasDataVersionDiffEntry(
+                        dataset_id=ds_key,
+                        dataset_name=visible_ds_names.get(ds_key),
+                        change_type="removed",
+                        from_dataset_version=b_dv,
+                        from_file_input_version=b_fv,
+                    )
+                )
+            elif b_dv != a_dv or b_fv != a_fv:
+                dataset_version_changes.append(
+                    p2.CanvasDataVersionDiffEntry(
+                        dataset_id=ds_key,
+                        dataset_name=visible_ds_names.get(ds_key),
+                        change_type="modified",
+                        from_dataset_version=b_dv,
+                        to_dataset_version=a_dv,
+                        from_file_input_version=b_fv,
+                        to_file_input_version=a_fv,
+                    )
+                )
+
     summary_parts = [
         f"节点：新增 {len(added_nodes)}、删除 {len(removed_nodes)}、修改 {len(modified_nodes)}",
         f"连线：新增 {len(added_edges)}、删除 {len(removed_edges)}、修改 {len(modified_edges)}",
@@ -666,6 +867,10 @@ async def diff_canvas_versions(
         summary_parts.append(f"参数变更 {len(parameter_changes)} 项")
     if rule_version_changes:
         summary_parts.append(f"规则版本变更 {len(rule_version_changes)} 项")
+    if not data_versions_comparable:
+        summary_parts.append("输入数据版本存在历史未记录项")
+    elif dataset_version_changes:
+        summary_parts.append(f"输入数据/文件批次版本变更 {len(dataset_version_changes)} 项")
     if from_name != to_name:
         summary_parts.append("画布名称已变更")
 
@@ -688,6 +893,8 @@ async def diff_canvas_versions(
         modified_edges=modified_edges,
         parameter_changes=parameter_changes,
         rule_version_changes=rule_version_changes,
+        data_versions_comparable=data_versions_comparable,
+        dataset_version_changes=dataset_version_changes,
         summary="；".join(summary_parts),
     )
 
@@ -807,12 +1014,14 @@ async def rollback_canvas_version(
     if current_snap_exists is None:
         insp = sa.inspect(canvas)
         raw_updated = None if "updated_at" in insp.unloaded else canvas.updated_at
+        # 回滚前为老画布补录缺失的历史基线快照时，严禁用当前在线数据版本回填历史基线，保持未知（NULL）。
         await record_canvas_version_snapshot(
             db,
             canvas=canvas,
             actor_employee_id=canvas.created_by,
             note="回滚前自动补录基线快照",
             created_at=raw_updated or now,
+            record_data_versions=False,
         )
 
     new_version = from_version + 1
@@ -885,6 +1094,7 @@ __all__ = [
     "list_canvas_versions",
     "merge_rule_versions_maps",
     "parse_rule_versions_map",
+    "parse_version_int_map",
     "record_canvas_version_snapshot",
     "rollback_canvas_version",
 ]

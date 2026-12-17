@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { CanvasDataVersionDiffEntry } from './canvasDataVersionDiffEntry';
 import type { CanvasEdgeDiffEntry } from './canvasEdgeDiffEntry';
 import type { CanvasNodeDiffEntry } from './canvasNodeDiffEntry';
 import type { CanvasParameterDiffEntry } from './canvasParameterDiffEntry';
@@ -33,5 +34,7 @@ export interface CanvasVersionDiff {
   modified_edges?: CanvasEdgeDiffEntry[];
   parameter_changes?: CanvasParameterDiffEntry[];
   rule_version_changes?: CanvasRuleVersionDiffEntry[];
+  data_versions_comparable?: boolean;
+  dataset_version_changes?: CanvasDataVersionDiffEntry[];
   summary: string;
 }

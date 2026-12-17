@@ -4,6 +4,8 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { CanvasVersionItemDatasetVersions } from './canvasVersionItemDatasetVersions';
+import type { CanvasVersionItemFileInputVersions } from './canvasVersionItemFileInputVersions';
 import type { CanvasVersionItemRuleVersions } from './canvasVersionItemRuleVersions';
 
 /**
@@ -20,6 +22,12 @@ export interface CanvasVersionItem {
   is_recipe?: boolean;
   dataset_ids?: string[];
   rule_versions?: CanvasVersionItemRuleVersions;
+  /** 快照落盘时依赖数据集的版本号映射；历史未记录版本为空（未知） */
+  dataset_versions?: CanvasVersionItemDatasetVersions;
+  /** 快照落盘时依赖文件数据集的输入批次版本号映射；历史未记录版本为空（未知） */
+  file_input_versions?: CanvasVersionItemFileInputVersions;
+  /** 该历史快照是否记录了输入数据集与文件批次版本号（老快照为 False 表示未知） */
+  data_versions_recorded?: boolean;
   plan_sha256: string;
   restored_from_version?: number | null;
   created_by: string;

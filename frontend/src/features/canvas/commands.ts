@@ -8,6 +8,7 @@ export type CanvasCommandId =
   | 'previewNode'
   | 'configureNode'
   | 'duplicateNode'
+  | 'cloneComparisonBranch'
   | 'deleteNode'
   | 'deleteBranch'
   | 'locateNode'

@@ -5,7 +5,7 @@ from functools import reduce
 from typing import TYPE_CHECKING, Annotated, Any, Literal, Self
 from uuid import UUID, uuid5
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from app.engine.analytics.ml_ops import (
     ML_NODE_MODELS,
@@ -406,6 +406,34 @@ class ChartConfig(Strict):
         title="数值度量（饼图/漏斗图只选一项，散点图至少选两项）",
         json_schema_extra={"x-widget": "columns", "x-port": "main", "x-role": "measures"},
     )
+    title: Annotated[str, Field(max_length=80)] | None = Field(
+        default=None,
+        title="图表标题（纯展示）",
+        json_schema_extra={"x-pure-style": True},
+    )
+    show_legend: bool = Field(
+        default=True,
+        title="显示图例",
+        json_schema_extra={"x-pure-style": True},
+    )
+    stacked: bool = Field(
+        default=False,
+        title="堆叠展示",
+        json_schema_extra={"x-pure-style": True, "x-visible-if": {"chart_type": ["bar", "line"]}},
+    )
+    smooth: bool = Field(
+        default=False,
+        title="平滑曲线",
+        json_schema_extra={"x-pure-style": True, "x-visible-if": {"chart_type": "line"}},
+    )
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def _strip_chart_title(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
 
 
 class OutputConfig(Strict):

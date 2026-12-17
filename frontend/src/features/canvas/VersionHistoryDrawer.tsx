@@ -65,6 +65,7 @@ const CHANGE_TYPE_META = {
   added: { label: '新增', color: 'success' as const },
   removed: { label: '删除', color: 'danger' as const },
   modified: { label: '修改', color: 'accent' as const },
+  unknown: { label: '未知', color: 'warning' as const },
 }
 
 function formatJsonBrief(value: unknown): string {
@@ -129,6 +130,9 @@ function VersionHistoryContent({
   onRolledBack,
 }: VersionHistoryDrawerProps) {
   const [versions, setVersions] = useState<CanvasVersionItem[]>([])
+  const [liveDatasetVersions, setLiveDatasetVersions] = useState<Record<string, number>>({})
+  const [liveFileInputVersions, setLiveFileInputVersions] = useState<Record<string, number>>({})
+  const [datasetNames, setDatasetNames] = useState<Record<string, string>>({})
   const [latestVersion, setLatestVersion] = useState(currentVersion)
   const [listTick, setListTick] = useState(0)
   const [loadedListTick, setLoadedListTick] = useState(-1)
@@ -156,6 +160,9 @@ function VersionHistoryContent({
       .then((response) => {
         if (cancelled) return
         setVersions(response.items)
+        setLiveDatasetVersions(response.live_dataset_versions ?? {})
+        setLiveFileInputVersions(response.live_file_input_versions ?? {})
+        setDatasetNames(response.dataset_names ?? {})
         setLatestVersion(response.current_version)
         setErrorMessage(null)
         if (response.items.length >= 2) {
@@ -458,6 +465,44 @@ function VersionHistoryContent({
                             )}
                           </div>
 
+                          {/* 输入数据与文件批次版本快照（老快照未记录明确显示未知，绝不回填当前值） */}
+                          <div
+                            className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted"
+                            data-testid={`version-data-snapshot-v${String(item.version)}`}
+                          >
+                            <span>输入数据快照：</span>
+                            {item.data_versions_recorded === false || item.dataset_versions == null ? (
+                              <Chip size="sm" variant="soft" color="warning">
+                                历史未记录（未知）
+                              </Chip>
+                            ) : Object.keys(item.dataset_versions).length === 0 ? (
+                              <span>无外部数据集依赖</span>
+                            ) : (
+                              Object.entries(item.dataset_versions).map(([dsId, dsVer]) => {
+                                const fileVer = item.file_input_versions?.[dsId]
+                                const liveDsVer = liveDatasetVersions[dsId]
+                                const liveFileVer = liveFileInputVersions[dsId]
+                                const drifted =
+                                  (liveDsVer !== undefined && liveDsVer !== dsVer) ||
+                                  (fileVer !== undefined && liveFileVer !== undefined && liveFileVer !== fileVer)
+                                const label = datasetNames[dsId] ?? `数据集 ${dsId.slice(0, 8)}`
+                                return (
+                                  <Chip
+                                    key={dsId}
+                                    size="sm"
+                                    variant="soft"
+                                    color={drifted ? 'warning' : 'default'}
+                                    className="tabular-nums"
+                                  >
+                                    {label} · 数据 v{formatNumber(dsVer)}
+                                    {fileVer !== undefined ? ` / 批次 #${formatNumber(fileVer)}` : ''}
+                                    {drifted ? '（当前已更新）' : ''}
+                                  </Chip>
+                                )
+                              })
+                            )}
+                          </div>
+
                           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                             <Button
                               size="sm"
@@ -665,6 +710,63 @@ function VersionHistoryContent({
                           </ul>
                         </div>
                       )}
+
+                      {/* 输入数据与文件批次版本差异 */}
+                      {diff.data_versions_comparable === false ? (
+                        <Alert status="warning" data-testid="version-diff-data-unknown">
+                          <Alert.Indicator />
+                          <Alert.Content>
+                            <Alert.Title>输入数据版本不可比（存在历史未记录快照）</Alert.Title>
+                            <Alert.Description>
+                              对比版本中包含升级前保存的历史快照，当时未记录数据集或文件批次版本，系统不会用当前线上版本回填猜测。
+                            </Alert.Description>
+                          </Alert.Content>
+                        </Alert>
+                      ) : (diff.dataset_version_changes?.length ?? 0) > 0 ? (
+                        <div className="grid gap-1.5" data-testid="version-diff-data-changes">
+                          <h4 className="font-medium text-muted">输入数据与文件批次版本变更</h4>
+                          <ul className="grid gap-1">
+                            {(diff.dataset_version_changes ?? []).map((entry) => {
+                              const meta = CHANGE_TYPE_META[entry.change_type]
+                              const dsLabel =
+                                entry.dataset_name ?? datasetNames[entry.dataset_id] ?? entry.dataset_id.slice(0, 8)
+                              return (
+                                <li
+                                  key={`${entry.change_type}-${entry.dataset_id}`}
+                                  className="flex flex-wrap items-center gap-1.5 rounded-md border border-separator px-2 py-1"
+                                >
+                                  <Chip size="sm" variant="soft" color={meta.color}>
+                                    {meta.label}
+                                  </Chip>
+                                  <span className="font-medium text-foreground">{dsLabel}</span>
+                                  <span className="text-muted tabular-nums">
+                                    数据版本：
+                                    {entry.from_dataset_version != null
+                                      ? `v${formatNumber(entry.from_dataset_version)}`
+                                      : EMPTY_DISPLAY}{' '}
+                                    →{' '}
+                                    {entry.to_dataset_version != null
+                                      ? `v${formatNumber(entry.to_dataset_version)}`
+                                      : EMPTY_DISPLAY}
+                                  </span>
+                                  {(entry.from_file_input_version != null || entry.to_file_input_version != null) && (
+                                    <span className="text-muted tabular-nums">
+                                      · 文件批次：
+                                      {entry.from_file_input_version != null
+                                        ? `#${formatNumber(entry.from_file_input_version)}`
+                                        : EMPTY_DISPLAY}{' '}
+                                      →{' '}
+                                      {entry.to_file_input_version != null
+                                        ? `#${formatNumber(entry.to_file_input_version)}`
+                                        : EMPTY_DISPLAY}
+                                    </span>
+                                  )}
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </div>
+                      ) : null}
 
                       {/* 规则版本差异 */}
                       {(diff.rule_version_changes?.length ?? 0) > 0 && (

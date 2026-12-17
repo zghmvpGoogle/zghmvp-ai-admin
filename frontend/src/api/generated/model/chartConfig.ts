@@ -16,4 +16,8 @@ export interface ChartConfig {
      * @items.pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$
      */
   measures: string[];
+  title?: string | null;
+  show_legend?: boolean;
+  stacked?: boolean;
+  smooth?: boolean;
 }

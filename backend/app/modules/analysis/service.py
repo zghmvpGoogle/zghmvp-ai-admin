@@ -2,6 +2,8 @@
 
 import asyncio
 import hashlib
+import hmac
+import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
@@ -65,6 +67,7 @@ from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.nodes import (
     DatasetNode,
     ExcelNode,
+    LookupNode,
     Node,
     PythonNode,
     SqlNode,
@@ -249,6 +252,7 @@ from app.modules.analysis.rules_service import (
     get_rule_set,
     list_rule_sets,
     publish_rule_version,
+    recommend_rule_mappings,
 )
 from app.modules.analysis.schedule_triggers import enqueue_source_update_schedules_in_tx
 from app.modules.analysis.schedules_service import (
@@ -303,6 +307,7 @@ from app.modules.analysis.validation import (
     authorized_canvas_dependencies_batch,
     authorized_dependencies,
     authorized_dependency,
+    authorized_sources,
     canvas_access,
     canvases_access_batch,
     check_constants,
@@ -316,6 +321,7 @@ from app.modules.analysis.validation import (
     draft_base,
     draft_owner,
     evaluate,
+    evaluate_node_diff,
     external_view,
     field_metadata_for_definition,
     has_permission,
@@ -440,6 +446,7 @@ __all__ = [
     "get_schedule_run_draft",
     "get_subflow",
     "heartbeat_canvas_presence",
+    "inspect_node_diff",
     "is_followup_question",
     "iter_autonomous_task_stream",
     "level_allows",
@@ -488,6 +495,7 @@ __all__ = [
     "read_analysis_facts",
     "read_tenant_allowed_model_access_levels",
     "receive_proposal",
+    "recommend_rule_mappings",
     "refresh_derived_dataset",
     "render_dynamic_report",
     "replace_dataset_policies",
@@ -2023,6 +2031,314 @@ async def run_canvas(
     if tracker:
         result.status = tracker.status
     return result
+
+
+# 不注册为 AI 工具：逐行差异核查可返回经授权非涉人明细行，仅面向前端人工核查接口。
+async def inspect_node_diff(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    payload: dto.NodeDiffInspectRequest,
+    box: SecretBox,
+    settings: Settings,
+    clock: UtcClock,
+) -> dto.NodeDiffInspectResponse:
+    """对正式画布或个人草稿的目标节点执行同次受控隔离逐行差异核查并分页返回（涉人零行外泄）。"""
+    require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+    ctx.require_human_account_id("节点逐行差异核查仅供员工使用")
+    target_canvas_id = payload.draft.canvas_id if payload.candidate and payload.draft else payload.canvas_id
+
+    async with runs.RunTracker(
+        ctx,
+        db,
+        payload.run_id,
+        analysis_limits(ctx),
+        target_canvas_id,
+        candidate=payload.candidate,
+        stream=None,
+        platform=platform,
+    ) as tracker:
+        ctx = await _snapshot(ctx, db, platform, tracker)
+        require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
+        require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+        if payload.candidate:
+            assert payload.draft is not None
+            row, plan, validation = await validate_candidate(ctx, db, payload.draft, box, settings)
+            if validation.issues or plan is None:
+                raise invalid_plan(validation.issues)
+            project_id = await resolve_draft_project_id(db, ctx, row, payload.draft, require_run=True)
+            plan = _restore_code(row, plan, payload.draft.parameters)
+            parameters = list(payload.draft.parameters)
+            recipe = bool(parameters)
+            canvas_version = row.version if row else 1
+        else:
+            assert payload.canvas_id is not None
+            assert payload.version is not None
+            row = await load_canvas(ctx, db, payload.canvas_id, payload.version)
+            plan = stored_plan(row)
+            project_id = row.project_id
+            if project_id is not None:
+                proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
+                if not proj.can_run:
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
+            _check_python(row, plan)
+            parameters = [Parameter.model_validate(p) for p in row.parameters]
+            recipe = row.is_recipe
+            canvas_version = row.version
+
+        graph = PlanGraph(plan, payload.node_id)
+        if graph.issues:
+            raise invalid_plan(graph.issues)
+        target_node = next((n for n in graph.order if n.id == payload.node_id), None)
+        if target_node is None or payload.port not in {p.name for p in target_node.info.outputs}:
+            raise invalid_plan([Issue(code="unknown_output", node_id=payload.node_id, port=payload.port)])
+
+        dependencies = await authorized_dependencies(
+            ctx,
+            db,
+            plan.dataset_ids,
+            project_id=project_id,
+            required_operation="run",
+        )
+        if dependencies is None:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不可用")
+        live_dataset_versions = await dataset_versions(db, plan.dataset_ids)
+        live_input_versions = await dataset_input_versions(db, plan.dataset_ids)
+        await verify_standardize_rule_bindings(ctx, db, plan)
+
+        # 涉人前置快速拦截：若目标节点为涉人补全或上游任一来源为涉人数据集，严禁读取行数据，零行外泄且不签发快照令牌。
+        upstream_ds_ids = {n.config.dataset_id for n in graph.order if isinstance(n, DatasetNode)}
+        if isinstance(target_node, LookupNode) or any(dependencies.get(ds_id, False) for ds_id in upstream_ds_ids):
+            await db.rollback()
+            return dto.NodeDiffInspectResponse(
+                run_id=payload.run_id,
+                node_id=target_node.id,
+                node_type=target_node.type,
+                supported=True,
+                protected_blocked=True,
+                protected_reason="涉人或受保护来源禁止查看逐行明细与行级差异，仅允许查看保护汇总与列结构。",
+                page=payload.page,
+                page_size=payload.page_size,
+                snapshot_token=None,
+            )
+
+        diff_rule_ids: set[UUID] = set()
+
+        def _collect_diff_subflow_rules(steps: Sequence[object], depth: int = 0) -> None:
+            if depth > 16:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "子流程嵌套层级超过上限（最多 16 层）",
+                    detail={"reason": "subflow_max_depth_exceeded"},
+                )
+            for sub_node in steps:
+                if not isinstance(sub_node, Mapping):
+                    continue
+                sub_type = sub_node.get("type")
+                sub_cfg = sub_node.get("config")
+                if not isinstance(sub_cfg, Mapping):
+                    continue
+                if sub_type == "standardize" and isinstance(sub_cfg.get("rule_set_id"), str):
+                    raw_rid = sub_cfg["rule_set_id"].strip()
+                    if raw_rid:
+                        diff_rule_ids.add(UUID(raw_rid))
+                elif sub_type == "subflow":
+                    nested = sub_cfg.get("steps")
+                    if isinstance(nested, Sequence) and not isinstance(nested, (str, bytes)):
+                        _collect_diff_subflow_rules(nested, depth + 1)
+
+        for g_node in graph.order:
+            if isinstance(g_node, StandardizeNode) and g_node.config.rule_set_id is not None:
+                diff_rule_ids.add(g_node.config.rule_set_id)
+            elif isinstance(g_node, SubflowNode):
+                _collect_diff_subflow_rules(g_node.config.steps)
+
+        live_rule_versions: dict[str, int] = {}
+        if diff_rule_ids:
+            rule_rows = (
+                await db.execute(
+                    sa.select(AnalysisRuleSet.id, AnalysisRuleSet.latest_version).where(
+                        AnalysisRuleSet.id.in_(diff_rule_ids)
+                    )
+                )
+            ).all()
+            live_rule_versions = {str(rid): int(ver) for rid, ver in sorted(rule_rows, key=lambda pair: str(pair[0]))}
+
+        run_req = dto.Run(
+            run_id=payload.run_id,
+            excel_inputs=payload.excel_inputs,
+            version=canvas_version,
+            node_id=payload.node_id,
+            port=payload.port,
+            parameters=payload.parameters,
+        )
+        views = await authorized_sources(
+            ctx,
+            db,
+            graph,
+            box,
+            settings,
+            request=run_req,
+            clock=clock,
+            project_id=project_id,
+        )
+        # 纵深防御：若任意已加载输入视图含涉人键或补全句柄，立即阻断且不计算/不返回快照摘要。
+        if any(src_view.person_key is not None or src_view.lookup is not None for src_view in views.values()):
+            await db.rollback()
+            return dto.NodeDiffInspectResponse(
+                run_id=payload.run_id,
+                node_id=target_node.id,
+                node_type=target_node.type,
+                supported=True,
+                protected_blocked=True,
+                protected_reason="涉人或受保护来源禁止查看逐行明细与行级差异，仅允许查看保护汇总与列结构。",
+                page=payload.page,
+                page_size=payload.page_size,
+                snapshot_token=None,
+            )
+
+        other_sources = {
+            k: (dependencies[d] if d is not None else False) for k, d in plan.sources.items() if k not in views
+        }
+        limits = analysis_limits(ctx)
+        org_lookups, _ = await load_org_match_lookups(
+            ctx,
+            db,
+            platform,
+            graph,
+            max_rows=limits.source_max_rows,
+            structure_only=False,
+            execution_permissions=(ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+            raise_on_denied=True,
+        )
+        config = get_active_config_store()
+        actor_account_id = ctx.require_human_account_id()
+
+        # 内存内计算服务端主密钥 HMAC-SHA256 分页一致性令牌（零落盘、对受限源不可逆、绑定授权输入顺序/批次/参数/规则）
+        view_digests: list[list[object]] = []
+        for view_key, src_view in sorted(views.items(), key=lambda pair: str(pair[0])):
+            frame_sha = await asyncio.to_thread(compute_frame_sha256, src_view.frame)
+            view_digests.append(
+                [
+                    str(view_key),
+                    list(src_view.frame.columns),
+                    [str(dt) for dt in src_view.frame.dtypes],
+                    int(src_view.frame.height),
+                    frame_sha,
+                ]
+            )
+        org_lookup_digests: list[list[object]] = []
+        for lookup_node_id, lookup_frame in sorted(org_lookups.items()):
+            lookup_sha = await asyncio.to_thread(compute_frame_sha256, lookup_frame)
+            org_lookup_digests.append([str(lookup_node_id), int(lookup_frame.height), lookup_sha])
+
+        tenant_cfg_ver = config.tenant_version(ctx.tenant_id)
+        snapshot_payload = {
+            "tenant_id": str(ctx.tenant_id),
+            "account_id": str(actor_account_id),
+            "employee_id": str(ctx.employee_id),
+            "auth_policy_revision": int(ctx.grants.policy_version),
+            "config_versions": [int(config.platform_version), int(tenant_cfg_ver) if tenant_cfg_ver is not None else 0],
+            "canvas_id": str(target_canvas_id) if target_canvas_id is not None else None,
+            "canvas_version": int(canvas_version),
+            "candidate": bool(payload.candidate),
+            "node_id": target_node.id,
+            "port": payload.port,
+            "plan_digest": compute_plan_digest(plan),
+            "parameters": [[k, type(v).__name__, str(v)] for k, v in sorted(payload.parameters.items())],
+            "dataset_versions": {
+                str(k): int(v) for k, v in sorted(live_dataset_versions.items(), key=lambda p: str(p[0]))
+            },
+            "input_versions": {str(k): int(v) for k, v in sorted(live_input_versions.items(), key=lambda p: str(p[0]))},
+            "rule_versions": live_rule_versions,
+            "views": view_digests,
+            "org_lookups": org_lookup_digests,
+        }
+        snapshot_bytes = json.dumps(
+            snapshot_payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+            sort_keys=True,
+            allow_nan=False,
+        ).encode("utf-8")
+        current_snapshot_token = box.compute_hmac_hex(
+            purpose="analysis_node_diff_snapshot",
+            message=snapshot_bytes,
+        )
+        if payload.expected_snapshot_token is not None and not hmac.compare_digest(
+            current_snapshot_token, payload.expected_snapshot_token
+        ):
+            await db.rollback()
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "上游输入数据、文件批次、行顺序、规则版本或运行参数在翻页期间已变化，请从第 1 页重新核查。",
+                detail={
+                    "conflict_kind": "node_diff_snapshot_changed",
+                    "reason": "node_diff_snapshot_changed",
+                },
+            )
+
+        execution = Execution(
+            tenant=ctx.tenant_id,
+            account=actor_account_id,
+            employee=ctx.employee_id,
+            policy=ctx.grants.policy_version,
+            config=(config.platform_version, config.tenant_version(ctx.tenant_id)),
+            dataset_versions={k: (live_dataset_versions[d] if d is not None else 1) for k, d in plan.sources.items()},
+            other_sources=other_sources,
+            views=views,
+            values=payload.parameters,
+            threshold=limits.threshold,
+            mode="node_diff",
+            org_lookups=org_lookups,
+        )
+        await db.rollback()
+        tracker.prepare(graph, recipe)
+        diff_payload = await evaluate_node_diff(
+            graph,
+            parameters,
+            run_req,
+            views,
+            limits,
+            execution=execution,
+            tracker=tracker,
+            other_sources=other_sources,
+            org_lookups=org_lookups,
+            category=payload.category,
+            page=payload.page,
+            page_size=payload.page_size,
+        )
+        return dto.NodeDiffInspectResponse(
+            run_id=payload.run_id,
+            node_id=diff_payload.node_id,
+            node_type=diff_payload.node_type,
+            supported=diff_payload.supported,
+            protected_blocked=diff_payload.protected_blocked,
+            protected_reason=diff_payload.protected_reason,
+            available_categories=list(diff_payload.available_categories),
+            active_category=diff_payload.active_category,
+            counts=dict(diff_payload.counts),
+            columns=dict(diff_payload.columns),
+            highlight_columns=list(diff_payload.highlight_columns),
+            page=diff_payload.page,
+            page_size=diff_payload.page_size,
+            total=diff_payload.total,
+            snapshot_token=None if diff_payload.protected_blocked else current_snapshot_token,
+            rows=[
+                dto.NodeDiffRowItem(
+                    row_index=r.row_index,
+                    category=r.category,
+                    reason=r.reason,
+                    values=dict(r.values),
+                    changes=[
+                        dto.NodeDiffCellChange(column=c.column, before=c.before, after=c.after) for c in r.changes
+                    ],
+                )
+                for r in diff_payload.rows
+            ],
+        )
 
 
 # 运行状态及取消只面向发起人，禁止注册为 AI 工具。

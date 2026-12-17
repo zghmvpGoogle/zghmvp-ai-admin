@@ -11,7 +11,9 @@ import { AlertTriangle, BookCheck, ChevronDown, ChevronRight, Plus, Trash2, Work
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
 import type {
+  Parameter,
   RuleSetItem,
+  Scalar,
   StandardizationRuleEntry,
   StandardizationRuleItem,
   StandardizationRuleItemOperationsItem,
@@ -27,7 +29,7 @@ import {
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProSelect } from '@/components/common/ProSelect'
 import { formatNumber } from '@/lib/format'
-import type { Structure } from './model'
+import { keyPattern, parameterLabels, type Structure } from './model'
 import type { Catalogue } from './schema'
 
 const RULE_KIND_LABELS: Record<StandardizationRuleItem['kind'], string> = {
@@ -846,6 +848,9 @@ export function SubflowNodeInspectorEditor({
   const [fetchedDetail, setFetchedDetail] = useState<{ id: string; item: SubflowItem | null } | null>(null)
   const [newSrcCol, setNewSrcCol] = useState('')
   const [newDstCol, setNewDstCol] = useState('')
+  const [newParamName, setNewParamName] = useState('')
+  const [newParamVal, setNewParamVal] = useState('')
+  const [paramError, setParamError] = useState<string | null>(null)
 
   const subflowId = typeof config.subflow_id === 'string' ? config.subflow_id : ''
   const detail =
@@ -895,11 +900,74 @@ export function SubflowNodeInspectorEditor({
   const steps = boundConfig.steps
   const edges = boundConfig.edges ?? []
   const inputMap = boundConfig.input_column_map ?? {}
+  const paramValues: Record<string, Scalar> = Object.fromEntries(
+    Object.entries(boundConfig.parameter_values ?? {}).filter(
+      (entry): entry is [string, Scalar] =>
+        typeof entry[1] === 'string' || typeof entry[1] === 'number' || typeof entry[1] === 'boolean',
+    ),
+  )
   const firstStepId = typeof steps[0]?.id === 'string' ? steps[0].id : 'step_1'
   const lastStep = steps[steps.length - 1]
   const lastStepId = typeof lastStep?.id === 'string' ? lastStep.id : 'step_1'
   const inputPorts = detail?.input_ports ?? [{ name: 'main', label: '主输入', node_id: firstStepId }]
   const outputPorts = detail?.output_ports ?? [{ name: 'output', label: '主输出', node_id: lastStepId }]
+
+  // 合并子流程声明参数、步骤引用的 $参数 与当前节点已存 parameter_values 键
+  const declaredParams: Parameter[] = (() => {
+    const byName = new Map<string, Parameter>()
+    for (const p of detail?.parameters ?? []) {
+      byName.set(p.name, p)
+    }
+    for (const rawStep of steps) {
+      const cfg = (rawStep as { config?: unknown }).config
+      if (cfg && typeof cfg === 'object' && 'parameter' in cfg) {
+        const pname = (cfg as { parameter?: unknown }).parameter
+        if (typeof pname === 'string' && pname && !byName.has(pname)) {
+          byName.set(pname, { name: pname, kind: 'dimension' })
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(paramValues)) {
+      if (!byName.has(k)) {
+        byName.set(k, { name: k, kind: typeof v === 'number' ? 'number' : 'dimension' })
+      }
+    }
+    return [...byName.values()]
+  })()
+
+  const handleUpdateParamValue = (param: Parameter, raw: string) => {
+    setParamError(null)
+    const trimmed = raw.trim()
+    if (!trimmed) {
+      const next = Object.fromEntries(Object.entries(paramValues).filter(([k]) => k !== param.name))
+      onChange({ ...boundConfig, parameter_values: next })
+      return
+    }
+    if (param.kind === 'number') {
+      const parsed = Number(trimmed)
+      if (!Number.isFinite(parsed)) {
+        setParamError(`参数「${param.name}」为数值类型，请输入合法数字。`)
+        return
+      }
+      onChange({ ...boundConfig, parameter_values: { ...paramValues, [param.name]: parsed } })
+      return
+    }
+    onChange({ ...boundConfig, parameter_values: { ...paramValues, [param.name]: trimmed } })
+  }
+
+  const handleAddExtraParam = () => {
+    const name = newParamName.trim()
+    const val = newParamVal.trim()
+    if (!name || !val) return
+    if (!keyPattern.test(name)) {
+      setParamError(`参数名「${name}」格式不合法：须以小写字母开头，仅含小写字母、数字和下划线。`)
+      return
+    }
+    setParamError(null)
+    onChange({ ...boundConfig, parameter_values: { ...paramValues, [name]: val } })
+    setNewParamName('')
+    setNewParamVal('')
+  }
 
   const handleAddColumnMap = () => {
     const src = newSrcCol.trim()
@@ -1026,6 +1094,88 @@ export function SubflowNodeInspectorEditor({
                 </ul>
               </div>
             )}
+          </div>
+        )}
+      </div>
+
+      {/* 子流程参数取值编辑器 */}
+      <div
+        className="grid gap-2 rounded-md border border-separator bg-surface-secondary/30 p-2.5"
+        data-testid="subflow-inspector-params"
+      >
+        <span className="font-medium text-foreground">子流程参数取值（parameter_values）</span>
+        {paramError && (
+          <p role="alert" className="text-[11px] text-danger">
+            {paramError}
+          </p>
+        )}
+        {declaredParams.length === 0 ? (
+          <p className="text-[11px] text-muted">该子流程未声明运行参数。</p>
+        ) : (
+          <div className="grid gap-2">
+            {declaredParams.map((param) => {
+              const currentVal = paramValues[param.name]
+              const displayVal = currentVal !== undefined ? String(currentVal) : ''
+              return (
+                <label key={param.name} className="grid gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-medium text-foreground">${param.name}</span>
+                    <div className="flex items-center gap-1">
+                      <Chip size="sm" variant="soft">
+                        {parameterLabels[param.kind]}
+                      </Chip>
+                      {param.default_value != null && (
+                        <span className="text-[11px] text-muted">默认：{String(param.default_value)}</span>
+                      )}
+                    </div>
+                  </div>
+                  <Input
+                    aria-label={`编辑子流程参数 ${param.name}`}
+                    data-testid={`subflow-inspector-param-${param.name}`}
+                    disabled={readOnly}
+                    placeholder={
+                      param.default_value != null
+                        ? `默认 ${String(param.default_value)}`
+                        : param.kind === 'number'
+                          ? '输入数值'
+                          : '输入参数值'
+                    }
+                    value={displayVal}
+                    onChange={(e) => {
+                      handleUpdateParamValue(param, e.target.value)
+                    }}
+                  />
+                </label>
+              )
+            })}
+          </div>
+        )}
+        {!readOnly && declaredParams.length === 0 && (
+          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+            <Input
+              aria-label="新增参数名"
+              placeholder="参数名（如 region）"
+              value={newParamName}
+              onChange={(e) => {
+                setNewParamName(e.target.value)
+              }}
+            />
+            <Input
+              aria-label="新增参数值"
+              placeholder="参数值"
+              value={newParamVal}
+              onChange={(e) => {
+                setNewParamVal(e.target.value)
+              }}
+            />
+            <Button
+              size="sm"
+              variant="outline"
+              isDisabled={!newParamName.trim() || !newParamVal.trim()}
+              onPress={handleAddExtraParam}
+            >
+              添加
+            </Button>
           </div>
         )}
       </div>

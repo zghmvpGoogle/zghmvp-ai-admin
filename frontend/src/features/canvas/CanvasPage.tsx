@@ -20,9 +20,11 @@ import { useStore } from 'zustand'
 import type {
   AnalysisProjectItem,
   CanvasItem,
+  ChartConfig,
   DatasetItem,
   Position,
   RunParameters,
+  Scalar,
   SubflowItem,
 } from '@/api/generated/model'
 import {
@@ -77,6 +79,7 @@ import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
 import {
   address,
   affectedByRemoveBranch,
+  cloneBranchAsComparison,
   codeLineage,
   createWorkspace,
   describeIssue,
@@ -120,7 +123,7 @@ import { ResultDock, Workbench } from './ResultDock'
 import { buildExecuteCanvasBody, DEFAULT_USE_CACHE, useCanvasRun } from './run'
 import { SaveDerivedModal } from './SaveDerivedModal'
 import { allowed, catalogue, incompatibleInputReason, type Spec } from './schema'
-import { buildSubflowConfigFromItem, SubflowModal } from './SubflowModal'
+import { buildSubflowConfigFromItem, SubflowModal, type SubflowInsertOptions } from './SubflowModal'
 import { VersionHistoryDrawer } from './VersionHistoryDrawer'
 
 const AnalysisChatPanel = lazy(() => import('@/features/ai/components/AnalysisChatPanel'))
@@ -423,6 +426,7 @@ export function CanvasPage({
   }, [])
 
   const {
+    revision,
     current,
     comparison,
     branch,
@@ -1283,10 +1287,10 @@ export function CanvasPage({
     return snap
   }
 
-  const handleInsertSubflow = (item: SubflowItem, replaceNodeId?: string) => {
+  const handleInsertSubflow = (item: SubflowItem, replaceNodeId?: string, insertOptions?: SubflowInsertOptions) => {
     if (!editable || busy) return
     const subflowSpec = specs.subflow
-    const config = buildSubflowConfigFromItem(item)
+    const config = buildSubflowConfigFromItem(item, insertOptions)
     if (replaceNodeId) {
       const targetNode = plan.nodes.find((n) => n.id === replaceNodeId && n.type === 'subflow')
       if (targetNode) {
@@ -1315,6 +1319,80 @@ export function CanvasPage({
     showToast(notice)
     announce(notice)
   }
+
+  const handleCloneComparisonBranch = (targetNodeId: string) => {
+    if (!editable || busy || !planSafe) return
+    const res = cloneBranchAsComparison(current, targetNodeId, { specs, datasets, schema: known })
+    if ('error' in res) {
+      showToast(res.error)
+      announce(res.error)
+      return
+    }
+    edit(res.draft)
+    requestReveal({ id: res.clonedTerminalId })
+    const notice = '已复制为对比分支，可调整参数后点击「分支对比」核对差异'
+    showToast(notice)
+    announce(notice)
+  }
+
+  const handleQuickChartChange = (nodeId: string, patch: Partial<ChartConfig>) => {
+    if (!editable || busy || !planSafe) return
+    const latest = store.getState().current
+    const targetNode = latest.plan.nodes.find((n) => n.id === nodeId && n.type === 'chart')
+    if (!targetNode || targetNode.type !== 'chart') return
+    const updatedNode: Step = {
+      ...targetNode,
+      config: { ...targetNode.config, ...patch },
+    }
+    edit(updateNode(latest, updatedNode))
+  }
+
+  const diffParameters = useMemo<Record<string, Scalar> | undefined>(() => {
+    const raw = portRuns[key]?.parameters ?? lastRun?.parameters
+    if (!raw) return undefined
+    const entries: Array<[string, Scalar]> = []
+    for (const [k, v] of Object.entries(raw)) {
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        entries.push([k, v])
+      }
+    }
+    return entries.length > 0 ? Object.fromEntries(entries) : undefined
+  }, [key, lastRun?.parameters, portRuns])
+
+  const diffContextBase = useMemo(() => {
+    if (!execute || !planSafe || comparison || corruptedMessage || conflict || draftError) {
+      return undefined
+    }
+    const isCandidateMode = dirty || !saved
+    return {
+      canvasId: saved?.id ?? null,
+      canvasVersion: saved?.version ?? null,
+      candidate: isCandidateMode,
+      draftPayload: isCandidateMode && versions ? contentOf(current, versions, saved, activeProjectId) : undefined,
+      revisionKey: revision,
+      parameters: diffParameters,
+    }
+  }, [
+    activeProjectId,
+    comparison,
+    conflict,
+    corruptedMessage,
+    current,
+    diffParameters,
+    dirty,
+    draftError,
+    execute,
+    planSafe,
+    revision,
+    saved,
+    versions,
+  ])
+
+  const prepareExcelForNode = useCallback(
+    async (targetNodeId: string) =>
+      excel.prepare(store.getState().current.plan, targetNodeId, datasets, catalog, { reuseCached: true }),
+    [catalog, datasets, excel, store],
+  )
 
   const catalogLoading = !tenant || !canRead || types.isPending
   const catalogFailed = !catalogLoading && (!source || types.isError)
@@ -1422,6 +1500,14 @@ export function CanvasPage({
         edit(res.draft)
         showToast(`已复制「${nodeDisplayName(plan, node.id, specs)}」`)
         announce(`已复制「${nodeDisplayName(plan, node.id, specs)}」`)
+      },
+    },
+    cloneComparisonBranch: {
+      id: 'cloneComparisonBranch',
+      label: '复制为对比分支',
+      enabled: editable && !busy && planSafe && Boolean(node),
+      run: () => {
+        if (node) handleCloneComparisonBranch(node.id)
       },
     },
     deleteNode: {
@@ -2184,6 +2270,9 @@ export function CanvasPage({
                     }
                   : undefined
               }
+              onQuickChartChange={editable && !busy && planSafe && !comparison ? handleQuickChartChange : undefined}
+              diffContextBase={diffContextBase}
+              prepareExcelForNode={prepareExcelForNode}
               progress={progress}
               stale={stale}
               running={execution.running}
@@ -2582,6 +2671,9 @@ export function CanvasPage({
                             issues={problems}
                             drop={add}
                             configure={configure}
+                            onCloneComparisonBranch={
+                              editable && !busy && planSafe ? handleCloneComparisonBranch : undefined
+                            }
                             onDeleteNode={requestDeleteNode}
                             onAutoLayout={runAutoLayout}
                             onUndo={commands.undo.run}
@@ -3216,6 +3308,9 @@ export function CanvasPage({
           }}
           options={branchCompareOptions}
           initialLeftKey={modal.initialLeftKey}
+          plan={plan}
+          specs={specs}
+          datasets={datasets}
         />
       )}
       {modal?.type === 'version_history' && saved && (
@@ -3249,11 +3344,12 @@ export function CanvasPage({
           }}
           projectId={activeProjectId}
           plan={plan}
+          planParameters={parameters}
           specs={specs}
           canInsert={editable && !busy && (Boolean(modal.replaceNodeId) || plan.nodes.length < 64)}
           insertButtonLabel={modal.replaceNodeId ? '绑定到此节点' : '插入画布'}
-          onInsertSubflow={(item) => {
-            handleInsertSubflow(item, modal.replaceNodeId)
+          onInsertSubflow={(item, insertOptions) => {
+            handleInsertSubflow(item, modal.replaceNodeId, insertOptions)
           }}
         />
       )}

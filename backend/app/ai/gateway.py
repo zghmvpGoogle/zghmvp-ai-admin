@@ -55,6 +55,7 @@ from app.ai.quota import (
     reserve_platform_quota,
     settle_platform_quota,
 )
+from app.ai.rule_recommend import RuleRecommendTurn
 from app.auth.tenant_audit import TenantAuditAction, TenantAuditActorType, TenantAuditOutcome, write_tenant_audit
 from app.core.config_registry import (
     AI_AGENT_MODEL_TIMEOUT_CHAT_SECONDS_KEY,
@@ -477,7 +478,9 @@ class GatewayModel(Model):
         conversation_id: UUID | None = None,
         canvas_id: UUID | None = None,
         task_id: UUID | None = None,
-        access_scope: Literal["analysis_chat", "autonomous_explore", "proactive_insight"] | None = None,
+        access_scope: (
+            Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"] | None
+        ) = None,
         source_ids: Sequence[str] = (),
         engine_pool: TenantEnginePool | None = None,
         clock: Callable[[], datetime] | None = None,
@@ -486,7 +489,7 @@ class GatewayModel(Model):
     ) -> None:
         super().__init__()
         self._route = route
-        self.analysis: AnalysisTurn | AutonomousDecisionTurn | None = None
+        self.analysis: AnalysisTurn | AutonomousDecisionTurn | RuleRecommendTurn | None = None
         self._platform_session_factory = platform_session_factory
         self._tenant_id = tenant_id
         self._account_id = account_id
@@ -502,9 +505,13 @@ class GatewayModel(Model):
         self._inner_model_builder = inner_model_builder
         self._inner_transport = inner_transport
 
-    def _resolved_access_scope(self) -> Literal["analysis_chat", "autonomous_explore", "proactive_insight"]:
+    def _resolved_access_scope(
+        self,
+    ) -> Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"]:
         if self._access_scope is not None:
             return self._access_scope
+        if isinstance(self.analysis, RuleRecommendTurn):
+            return "rule_recommend"
         if isinstance(self.analysis, AutonomousDecisionTurn):
             return "proactive_insight" if self.analysis.context.mode == "proactive_insight" else "autonomous_explore"
         return "analysis_chat"
@@ -713,7 +720,7 @@ class GatewayModel(Model):
                     )
                     if self.analysis is not None:
                         ok = outcome is AiModelCallOutcome.OK
-                        if ok and isinstance(self.analysis, AutonomousDecisionTurn):
+                        if ok and isinstance(self.analysis, (AutonomousDecisionTurn, RuleRecommendTurn)):
                             self.analysis.record_call_result(
                                 model_id=target.model_id,
                                 model_name=target.model_name,

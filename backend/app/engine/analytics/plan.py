@@ -79,9 +79,33 @@ class Edge(Strict):
     ordinal: int = Field(ge=0, lt=128, strict=True)
 
 
+def _is_none_value(value: object) -> bool:
+    return value is None
+
+
 class Parameter(Strict):
     name: Key
     kind: Literal["department", "dimension", "number"]
+    default_value: Scalar | None = Field(default=None, exclude_if=_is_none_value)
+
+    @model_validator(mode="after")
+    def _validate_default_value(self) -> Parameter:
+        if self.default_value is None:
+            return self
+        val = self.default_value
+        if self.kind == "number":
+            if isinstance(val, bool) or not isinstance(val, int | float) or not math.isfinite(float(val)):
+                raise ValueError("数值型参数默认值必须为有限数值")
+            if abs(val) >= 1_000_000_000:
+                raise ValueError("数值型参数默认值超出安全范围")
+        else:
+            if not isinstance(val, str) or not 1 <= len(val) <= 128:
+                raise ValueError("文本或部门型参数默认值必须为 1–128 字非空文本")
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in val):
+                raise ValueError("参数默认值不能包含控制字符")
+            if re.search(r"[0-9]{7,}|@", val):
+                raise ValueError("参数默认值不得嵌入个人信息常量")
+        return self
 
 
 class Position(Strict):
