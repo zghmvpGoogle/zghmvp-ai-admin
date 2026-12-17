@@ -2,7 +2,7 @@
 
 不注册为 AI 工具：本模块位于 `app.ai` 底座层，严禁导入 `app.modules.*`；
 严格遵守三项外发与版本红线：
-1. 提示词版本化：仅允许使用已锁定的 `analysis_chat` 提示词版本（`v6`），旧版本 Fail-Fast 拒绝；
+1. 提示词版本化：仅允许使用已锁定的 `analysis_chat` 提示词版本（`v6` 及以上，最新 `v7`），旧版本 Fail-Fast 拒绝；
 2. 代号与脱敏样本外发：数据集与列名严格编码为 `D1`/`F1`，风格采用封闭枚举，
    外发样本仅含经四重脱敏且带 `V` 代号的有界唯一值；
 3. 无泄露重建组包与受控输出：每次主备请求与重试均从严格 `Fragment` 重建消息体，
@@ -36,7 +36,7 @@ type ValueCode = Annotated[str, Field(pattern=r"^V[1-9][0-9]?$", max_length=3)]
 type RuleRecommendStyle = Literal["merge_synonyms", "canonical_short", "official_full"]
 type RuleRecommendConfidence = Literal["high", "medium", "low"]
 
-RULE_RECOMMEND_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v6"})
+RULE_RECOMMEND_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v6", "v7"})
 
 
 class _StrictOutboundFragment(BaseModel):
@@ -113,7 +113,7 @@ def validate_rule_recommend_prompt_version(version: str) -> PromptVersion:
     """校验路由选定的 analysis_chat 提示词版本支持规则映射推荐（不支持即 Fail-Fast）。"""
     prompt = get_prompt_version(AiScene.ANALYSIS_CHAT, version, field_loc=("route", "prompt_version"))
     if prompt.version not in RULE_RECOMMEND_SUPPORTED_PROMPT_VERSIONS:
-        msg = f"分析场景路由所选提示词版本（{prompt.version}）不支持规则映射推荐，请升级至 v6。"
+        msg = f"分析场景路由所选提示词版本（{prompt.version}）不支持规则映射推荐，请升级至 v7（或至少 v6）。"
         raise AppError(
             ErrorCode.VALIDATION_FAILED,
             msg,

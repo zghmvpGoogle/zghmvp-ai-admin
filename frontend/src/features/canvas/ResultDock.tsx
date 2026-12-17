@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { ChartConfig, DatasetItem, NodeStatus } from '@/api/generated/model'
+import { extractAdditiveAggregateColumns, type ChartBranchSelection } from '@/components/charts/chart-interactions'
 import { formatNumber } from '@/lib/format'
 import {
   address,
@@ -292,6 +293,7 @@ interface Props {
   onOpenBranchCompare?: (leftKey?: string) => void
   locateNode?: (nodeId: string) => void
   onQuickChartChange?: (nodeId: string, patch: Partial<ChartConfig>) => void
+  onCreateBranchFromSelection?: (nodeId: string, selection: ChartBranchSelection) => void
   diffContextBase?: Omit<
     NodeDiffPanelContext,
     | 'nodeId'
@@ -331,6 +333,7 @@ export function ResultDock({
   onOpenBranchCompare,
   locateNode,
   onQuickChartChange,
+  onCreateBranchFromSelection,
   diffContextBase,
   prepareExcelForNode,
   inspectDiffApi,
@@ -806,6 +809,14 @@ export function ResultDock({
         onDisplayChange={setDisplay}
         diffContext={nodeDiffContext}
         inspectDiffApi={inspectDiffApi}
+        additiveColumns={extractAdditiveAggregateColumns(plan, source.id)}
+        onCreateBranchFromSelection={
+          onCreateBranchFromSelection
+            ? (selection) => {
+                onCreateBranchFromSelection(source.id, selection)
+              }
+            : undefined
+        }
         node={source}
         label={label}
         input={!!edge}

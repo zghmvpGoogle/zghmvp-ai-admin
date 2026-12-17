@@ -20,4 +20,10 @@ export interface ChartConfig {
   show_legend?: boolean;
   stacked?: boolean;
   smooth?: boolean;
+  /**
+     * 可选配置多个上游分类维度，支持在图表中逐层下钻与面包屑上卷。
+     * @maxItems 6
+     * @items.pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$
+     */
+  drill_hierarchy?: string[];
 }

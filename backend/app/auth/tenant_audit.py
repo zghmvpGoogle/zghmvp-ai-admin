@@ -214,6 +214,8 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_REPORT_PUBLISH = "analysis_report.publish"
     ANALYSIS_REPORT_SNAPSHOT_READ = "analysis_report.snapshot_read"
     ANALYSIS_REPORT_EXPORT = "analysis_report.export"
+    ANALYSIS_REPORT_TEMPLATE_WRITE = "analysis_report_template.write"
+    ANALYSIS_REPORT_BRAND_WRITE = "analysis_report_brand.write"
     ANALYSIS_SCHEDULE_WRITE = "analysis_schedule.write"
     ANALYSIS_SCHEDULE_RUN = "analysis_schedule.run"
     ANALYSIS_SCHEDULE_REVIEW = "analysis_schedule.review"
@@ -2070,6 +2072,29 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "snapshot_sha256": (str, type(None)),
                     "file_size_bytes": (int, type(None)),
                     "reason": (str, type(None)),
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_REPORT_TEMPLATE_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "report_template_id": str,
+                    "version": int,
+                    "operation": str,
+                    "name": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_REPORT_BRAND_WRITE: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "version": int,
+                    "theme_preset": str,
+                    "has_logo": bool,
                 }
             ),
         ),

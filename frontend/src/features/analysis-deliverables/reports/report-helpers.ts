@@ -10,7 +10,10 @@ import {
 } from '@/api/generated/model'
 import type { ProChipColor } from '@/components/common/ProChip'
 import type { ProSelectOption } from '@/components/common/ProSelect'
-import { extractPlainTextFromRichHtml } from '@/features/analysis-deliverables/components/ReportRichText'
+import {
+  extractPlainTextFromRichHtml,
+  hasRichTextInlineImage,
+} from '@/features/analysis-deliverables/components/ReportRichText'
 import {
   isValidFieldName,
   isValidIdentifier,
@@ -34,6 +37,7 @@ export const REPORT_MODE_OPTIONS: readonly ProSelectOption[] = [
 
 export const REPORT_BLOCK_TYPE_LABELS: Readonly<Record<ReportBlockBlockType, string>> = {
   [ReportBlockBlockType.text]: '富文本段落',
+  [ReportBlockBlockType.image]: '受控图片',
   [ReportBlockBlockType.canvas_chart]: '画布图表',
   [ReportBlockBlockType.canvas_table]: '画布数据表',
   [ReportBlockBlockType.canvas_metric]: '画布核心指标',
@@ -263,6 +267,19 @@ export function createEmptyReportBlock(
       chart_config: {},
     }
   }
+  if (blockType === ReportBlockBlockType.image) {
+    return {
+      block_id: blockId,
+      block_type: blockType,
+      title: '分析配图',
+      image_file_id: null,
+      image_alt: '',
+      image_caption: '',
+      port: 'output',
+      parameters: {},
+      chart_config: {},
+    }
+  }
   if (blockType === ReportBlockBlockType.ai_conclusion) {
     return {
       block_id: blockId,
@@ -318,14 +335,34 @@ export function validateAndNormalizeReportBlocks(
 
     if (block.block_type === ReportBlockBlockType.text) {
       const plain = extractPlainTextFromRichHtml(block.content)
-      if (!plain && !cleanTitle) {
-        return { ok: false, error: `${idxLabel}（富文本块）请填写标题或正文内容` }
+      const hasInlineImage = hasRichTextInlineImage(block.content)
+      if (!plain && !cleanTitle && !hasInlineImage) {
+        return { ok: false, error: `${idxLabel}（富文本块）请填写标题、正文内容或插入受控图片` }
       }
       normalized.push({
         block_id: cleanId,
         block_type: block.block_type,
         title: cleanTitle,
         content: block.content ?? '',
+        port: 'output',
+        parameters: {},
+        chart_config: {},
+      })
+      continue
+    }
+
+    if (block.block_type === ReportBlockBlockType.image) {
+      const cleanImageFileId = block.image_file_id?.trim() || null
+      if (!cleanImageFileId) {
+        return { ok: false, error: `${idxLabel}（受控图片块）请先上传受控图片` }
+      }
+      normalized.push({
+        block_id: cleanId,
+        block_type: block.block_type,
+        title: cleanTitle,
+        image_file_id: cleanImageFileId,
+        image_alt: block.image_alt?.trim() || null,
+        image_caption: block.image_caption?.trim() || null,
         port: 'output',
         parameters: {},
         chart_config: {},

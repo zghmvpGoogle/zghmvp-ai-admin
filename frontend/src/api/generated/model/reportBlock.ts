@@ -10,7 +10,7 @@ import type { ReportBlockConclusionCategory } from './reportBlockConclusionCateg
 import type { ReportBlockParameters } from './reportBlockParameters';
 
 /**
- * 分析报告内容块定义（支持文字、画布图表/表格/指标与带口径依据分类的 AI 结论）。
+ * 分析报告内容块定义（支持文字/插图混排、受控图片块、画布图表/表格/指标与带口径依据分类的 AI 结论）。
  */
 export interface ReportBlock {
   /** @pattern ^[a-zA-Z0-9_-]{1,64}$ */
@@ -18,6 +18,9 @@ export interface ReportBlock {
   block_type: ReportBlockBlockType;
   title?: string | null;
   content?: string | null;
+  image_file_id?: string | null;
+  image_alt?: string | null;
+  image_caption?: string | null;
   canvas_id?: string | null;
   node_id?: string | null;
   /** @pattern ^[a-z][a-z0-9_]{0,62}$ */

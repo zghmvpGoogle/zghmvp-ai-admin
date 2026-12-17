@@ -17,19 +17,24 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import hmac
 import json
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 import polars as pl
 import sqlalchemy as sa
+from fastapi import Request
 from fastapi.responses import Response
 from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
@@ -58,8 +63,9 @@ from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_store import get_active_config_store
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
-from app.core.settings import Settings
+from app.core.settings import FileDeliveryMode, Settings
 from app.db.tenant.analysis import (
+    AnalysisAutonomousTask,
     AnalysisCanvas,
     AnalysisCanvasVersion,
     AnalysisDataset,
@@ -71,14 +77,17 @@ from app.db.tenant.analysis import (
     AnalysisShareAssetType,
 )
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.files import FileStatus
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode, Scalar, SortNode, SplitNode
 from app.engine.analytics.plan import Parameter, Plan, State, digest
-from app.modules.analysis import export_formats, export_service, scope_verify
+from app.modules.analysis import export_formats, export_service, report_assets, scope_verify
 from app.modules.analysis import phase2_deliverables_schemas as dto
+from app.modules.analysis import phase3_autonomous_schemas as p3a
 from app.modules.analysis.org_match_service import capture_org_match_scope
 from app.modules.analysis.validation import (
     all_columns_for_definition,
     analysis_limits,
+    authorized_dependencies,
     canvas_access,
     has_permission,
     require_permission,
@@ -89,6 +98,15 @@ from app.modules.analysis.versions_service import (
     parse_rule_versions_map,
 )
 from app.modules.files import service as files_service
+
+
+async def _iter_upload_chunks(upload: StarletteUploadFile, chunk_size: int = 65536) -> AsyncIterator[bytes]:
+    while True:
+        chunk = await upload.read(chunk_size)
+        if not chunk:
+            break
+        yield chunk
+
 
 _DENIED_BLOCK_MESSAGE = "当前账号无权查看该报告块引用的数据或结果未完成涉人保护"
 _ERROR_BLOCK_MESSAGE = "该报告块实时计算未能完成，请检查参数或关联画布配置"
@@ -642,6 +660,212 @@ async def get_report(
     return _to_report_item(row, caps=caps)
 
 
+async def _collect_report_snapshot_protected_image_ids(db: AsyncSession, *, report_id: UUID) -> set[UUID]:
+    """收集指定报告所有不可变历史快照仍在引用的受控图片文件编号，防止草稿修改时误释放历史快照图片。"""
+    rows = (
+        await db.scalars(
+            sa.select(AnalysisReportSnapshot.frozen_blocks_json).where(AnalysisReportSnapshot.report_id == report_id)
+        )
+    ).all()
+    protected: set[UUID] = set()
+    for blocks_json in rows:
+        if isinstance(blocks_json, list):
+            protected.update(report_assets.extract_raw_blocks_image_ids(blocks_json))
+    return protected
+
+
+def _brand_style_from_evidence(evidence: Mapping[str, Any] | None) -> dto.ReportBrandStyle | None:
+    if not isinstance(evidence, Mapping):
+        return None
+    raw = evidence.get("brand_style")
+    if not isinstance(raw, Mapping) or not any(v is not None for v in raw.values()):
+        return None
+    try:
+        return dto.ReportBrandStyle.model_validate(
+            {
+                "header_title": raw.get("header_title"),
+                "header_subtitle": raw.get("header_subtitle"),
+                "footer_text": raw.get("footer_text"),
+                "accent_color": raw.get("accent_color") or "#1D4ED8",
+                "header_bg_color": raw.get("header_bg_color") or "#F8FAFC",
+                "theme_preset": raw.get("theme_preset") or "classic",
+                "logo_file_id": raw.get("logo_file_id"),
+            }
+        )
+    except Exception:
+        return None
+
+
+async def upload_report_image(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    request: Request,
+    storage_root: Path,
+    clock: UtcClock,
+) -> dto.UploadedReportImageResponse:
+    """上传分析报告受控图片（仅限 PNG/JPG/JPEG/WEBP/GIF，流式嗅探并扣减租户存储配额，暂存待绑定）。"""
+    now = read_clock(clock)
+    max_inline_bytes = files_service.get_upload_max_bytes(ctx.tenant_id, purpose="inline_image")
+    try:
+        form = await request.form(max_files=1, max_fields=4, max_part_size=max_inline_bytes)
+    except Exception:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "图片上传表单格式无效或文件体积超过上限") from None
+
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        with contextlib.suppress(Exception):
+            await form.close()
+        raise AppError(ErrorCode.VALIDATION_FAILED, "请上传有效的图片文件（字段名 file）")
+
+    final_path: Path | None = None
+    try:
+        guard = await enter_tenant_write_guard(
+            ctx,
+            platform,
+            db,
+            required_permission=ANALYSIS_CANVAS_MANAGE,
+            clock=lambda: now,
+        )
+        fresh_ctx = guard.ctx
+        owner_account_id, owner_employee_id = _require_report_employee(fresh_ctx)
+        require_permission(fresh_ctx, ANALYSIS_CANVAS_READ)
+        record, final_path = await files_service.stage_upload(
+            db,
+            platform,
+            tenant_id=fresh_ctx.tenant_id,
+            owner_account_id=owner_account_id,
+            owner_employee_id=owner_employee_id,
+            purpose="inline_image",
+            filename=upload.filename or "",
+            declared_content_type=upload.content_type,
+            chunks=_iter_upload_chunks(upload),
+            storage_root=storage_root,
+            clock=lambda: now,
+        )
+        resp = dto.UploadedReportImageResponse(
+            file_id=record.id,
+            original_name=record.original_name,
+            extension=record.extension,
+            mime_type=record.mime_type,
+            size_bytes=record.size_bytes,
+        )
+        await db.commit()
+        await platform.rollback()
+        return resp
+    except BaseException:
+        if db.in_transaction():
+            await db.rollback()
+        if platform.in_transaction():
+            await platform.rollback()
+        if final_path is not None:
+            with contextlib.suppress(OSError):
+                final_path.unlink()
+        raise
+    finally:
+        with contextlib.suppress(Exception):
+            await upload.close()
+        with contextlib.suppress(Exception):
+            await form.close()
+
+
+async def download_staged_report_image(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    file_id: UUID,
+    storage_root: Path,
+    delivery_mode: FileDeliveryMode,
+) -> Response:
+    """预览本人上传的暂存分析报告图片（他人或非图片暂存文件一律返回 404）。"""
+    account_id, employee_id = _require_report_employee(ctx)
+    await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+    ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    sf = await files_service.get_stored_file_by_id(db, file_id)
+    if (
+        sf is None
+        or sf.status != FileStatus.STAGED.value
+        or sf.owner_account_id != account_id
+        or sf.owner_employee_id != employee_id
+        or sf.extension.lower() not in files_service.INLINE_IMAGE_EXTENSIONS
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "暂存报告图片不存在")
+    resp = await files_service.deliver(
+        sf,
+        tenant_id=ctx.tenant_id,
+        storage_root=storage_root,
+        delivery_mode=delivery_mode,
+    )
+    resp.headers["Cache-Control"] = "private, no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
+async def download_report_image(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    report_id: UUID,
+    file_id: UUID,
+    publish_version: int | None,
+    storage_root: Path,
+    delivery_mode: FileDeliveryMode,
+) -> Response:
+    """鉴权读取分析报告或指定静态快照内的受控图片（强制核验报告/快照实时权限与图片归属，杜绝越权或 IDOR）。"""
+    _require_report_employee(ctx)
+    if publish_version is not None:
+        fresh_ctx, snapshot = await _load_and_verify_snapshot_live_access(
+            ctx,
+            db,
+            platform,
+            report_id=report_id,
+            publish_version=publish_version,
+            require_export=False,
+        )
+        referenced_ids = set(report_assets.extract_raw_blocks_image_ids(snapshot.frozen_blocks_json or []))
+        if file_id not in referenced_ids:
+            raise AppError(ErrorCode.NOT_FOUND, "指定静态快照未引用该图片")
+        target_ctx = fresh_ctx
+    else:
+        await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+        target_ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
+        require_permission(target_ctx, ANALYSIS_CANVAS_READ)
+        report = await db.get(AnalysisReport, report_id)
+        if report is None:
+            raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+        caps = await evaluate_report_capabilities(target_ctx, db, report)
+        if not caps.can_view:
+            raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
+        referenced_ids = set(report_assets.extract_raw_blocks_image_ids(report.blocks_json or []))
+        if file_id not in referenced_ids:
+            raise AppError(ErrorCode.NOT_FOUND, "该分析报告未引用指定图片")
+
+    sf = await files_service.get_stored_file_by_id(db, file_id)
+    if (
+        sf is None
+        or sf.status != FileStatus.BOUND.value
+        or sf.bound_object_type != report_assets.REPORT_IMAGE_OBJECT_TYPE
+        or sf.bound_object_id != str(report_id)
+        or sf.extension.lower() not in files_service.INLINE_IMAGE_EXTENSIONS
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "报告图片文件不存在或已失效")
+
+    resp = await files_service.deliver(
+        sf,
+        tenant_id=target_ctx.tenant_id,
+        storage_root=storage_root,
+        delivery_mode=delivery_mode,
+    )
+    resp.headers["Cache-Control"] = "private, no-store"
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    return resp
+
+
 async def create_report(
     ctx: TenantContext,
     db: AsyncSession,
@@ -649,8 +873,9 @@ async def create_report(
     *,
     payload: dto.ReportCreate,
     clock: UtcClock,
+    storage_root: Path | None = None,
 ) -> dto.ReportChange:
-    """创建动态或静态分析报告，提取去重 canvas_ids 并写入审计。"""
+    """创建动态或静态分析报告，绑定受控图片、提取去重 canvas_ids 并写入审计。"""
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
@@ -668,8 +893,9 @@ async def create_report(
 
     now = read_clock(clock)
     clean_desc = payload.description.strip() if payload.description else None
+    report_id = uuid4()
     row = AnalysisReport(
-        id=uuid4(),
+        id=report_id,
         project_id=payload.project_id,
         title=payload.title.strip(),
         description=clean_desc or None,
@@ -684,6 +910,22 @@ async def create_report(
     )
     db.add(row)
     await db.flush()
+
+    desired_images = report_assets.extract_blocks_image_ids(payload.blocks)
+    if desired_images:
+        if storage_root is None:
+            raise RuntimeError("保存含图片的分析报告时必须提供 storage_root")
+        await report_assets.sync_object_image_bindings(
+            db,
+            tenant_id=ctx.tenant_id,
+            owner_account_id=account_id,
+            object_type=report_assets.REPORT_IMAGE_OBJECT_TYPE,
+            object_id=str(row.id),
+            desired_file_ids=desired_images,
+            protected_file_ids=set(),
+            storage_root=storage_root,
+            now=now,
+        )
 
     await write_tenant_audit(
         db,
@@ -714,8 +956,9 @@ async def update_report(
     report_id: UUID,
     payload: dto.ReportUpdate,
     clock: UtcClock,
+    storage_root: Path | None = None,
 ) -> dto.ReportChange:
-    """更新分析报告定义（带乐观锁、项目归档保护与审计；不影响已发布的不可变静态快照）。"""
+    """更新分析报告定义（带乐观锁、项目归档保护、受控图片同步与历史快照留存保护；不影响已发布快照）。"""
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
@@ -733,8 +976,26 @@ async def update_report(
     if row.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析报告已变更，请刷新后重试")
 
+    now = read_clock(clock)
     if payload.blocks is not None:
         await _validate_report_block_references(ctx, db, payload.blocks)
+        desired_images = report_assets.extract_blocks_image_ids(payload.blocks)
+        old_images = report_assets.extract_raw_blocks_image_ids(row.blocks_json or [])
+        if desired_images or old_images:
+            if storage_root is None:
+                raise RuntimeError("更新含图片的分析报告时必须提供 storage_root")
+            protected_images = await _collect_report_snapshot_protected_image_ids(db, report_id=row.id)
+            await report_assets.sync_object_image_bindings(
+                db,
+                tenant_id=ctx.tenant_id,
+                owner_account_id=account_id,
+                object_type=report_assets.REPORT_IMAGE_OBJECT_TYPE,
+                object_id=str(row.id),
+                desired_file_ids=desired_images,
+                protected_file_ids=protected_images,
+                storage_root=storage_root,
+                now=now,
+            )
         row.blocks_json = [block.model_dump(mode="json") for block in payload.blocks]
         row.canvas_ids = _extract_report_canvas_ids(payload.blocks)
     if payload.title is not None:
@@ -745,7 +1006,7 @@ async def update_report(
         row.mode = payload.mode.value
 
     row.version += 1
-    row.updated_at = read_clock(clock)
+    row.updated_at = now
     await db.flush()
 
     await write_tenant_audit(
@@ -778,7 +1039,7 @@ async def delete_report(
     clock: UtcClock,
     version: int | None = None,
 ) -> dto.ReportDeleteResponse:
-    """删除分析报告及其关联快照（带权限与可选乐观锁核验并记录审计）。"""
+    """删除分析报告及其关联快照、内部分享与绑定受控图片（带权限与可选乐观锁核验并记录审计）。"""
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
     ).ctx
@@ -804,7 +1065,15 @@ async def delete_report(
     snap_title = row.title
     snap_version = row.version
     snap_mode = row.mode
+    now = read_clock(clock)
     await delete_asset_shares(db, asset_type=AnalysisShareAssetType.REPORT, asset_id=row.id)
+    await files_service.release_bound_files(
+        db,
+        tenant_id=ctx.tenant_id,
+        object_type=report_assets.REPORT_IMAGE_OBJECT_TYPE,
+        object_id=str(row.id),
+        now=now,
+    )
     await db.delete(row)
     await db.flush()
 
@@ -827,6 +1096,273 @@ async def delete_report(
     )
     await db.commit()
     return dto.ReportDeleteResponse(id=report_id)
+
+
+async def append_finding_to_report(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    payload: dto.AppendFindingToReportRequest,
+    clock: UtcClock,
+) -> dto.AppendFindingToReportResponse:
+    """将主动洞察或自主探索发现一键加入分析报告草稿（BL-009C）。
+
+    安全不变量：
+    1. 服务端权威核验来源任务（owner + canvas_id + base_canvas_version == canvas.version）与 findings_json，
+       杜绝客户端伪造发现文案、分类或运行号；
+    2. 严禁将基于未保存/未采纳工作副本节点或与正式画布子图不一致的发现直接写入报告（422 拦截，
+       提示先应用工作副本并保存正式画布）；
+    3. 严格执行 Q43 依据绑定要求，事实/统计发现及数值断言必须绑定已保存正式画布中的有效计算节点。
+    """
+    ctx = (
+        await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
+    ).ctx
+    account_id, employee_id = _require_report_employee(ctx)
+    require_permission(ctx, ANALYSIS_CANVAS_READ)
+
+    canvas = await db.get(AnalysisCanvas, payload.canvas_id)
+    if canvas is None or not (await canvas_access(ctx, db, canvas)).can_view:
+        raise AppError(ErrorCode.NOT_FOUND, "关联分析画布不存在或无权访问")
+
+    formal_plan = stored_plan(canvas)
+    if await authorized_dependencies(ctx, db, formal_plan.dataset_ids, project_id=canvas.project_id) is None:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "画布依赖的来源数据集权限已变更或撤销，无法将发现加入分析报告",
+            detail={"reason": "finding_source_dependency_revoked"},
+        )
+
+    source_task = await db.get(AnalysisAutonomousTask, payload.source_task_id)
+    if source_task is None or source_task.owner_employee_id != employee_id or source_task.canvas_id != canvas.id:
+        raise AppError(
+            ErrorCode.NOT_FOUND,
+            "来源探索或主动洞察任务不存在或无权引用",
+            detail={"reason": "finding_source_task_not_found"},
+        )
+    if int(source_task.base_canvas_version) != int(canvas.version):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "正式画布版本在发现生成后已变更，原发现依据已过期，请重新运行探索或洞察后再加入报告",
+            detail={
+                "reason": "finding_canvas_version_stale",
+                "task_base_version": int(source_task.base_canvas_version),
+                "current_canvas_version": int(canvas.version),
+            },
+        )
+
+    raw_findings = source_task.findings_json or []
+    if payload.finding_index >= len(raw_findings):
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "来源任务中不存在指定序号的发现条目",
+            detail={"reason": "finding_index_out_of_range", "finding_index": payload.finding_index},
+        )
+    finding = p3a.AutonomousFindingItem.model_validate(raw_findings[payload.finding_index])
+    if finding.category == "limitation":
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "局限性提示条目不支持直接作为 AI 结论块加入分析报告",
+            detail={"reason": "finding_limitation_not_reportable"},
+        )
+
+    working_plan = Plan.model_validate(source_task.working_plan_json)
+    bound_canvas_id: UUID | None = None
+    bound_node_id: str | None = None
+    bound_port = finding.evidence_port or "output"
+    if finding.evidence_node_id is not None:
+        formal_node = next((node for node in formal_plan.nodes if node.id == finding.evidence_node_id), None)
+        if formal_node is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "该发现基于尚未保存至正式画布的工作副本节点，请先将工作副本应用到草稿并保存正式画布后再加入分析报告",
+                detail={
+                    "reason": "finding_working_copy_not_saved",
+                    "canvas_id": str(canvas.id),
+                    "node_id": finding.evidence_node_id,
+                },
+            )
+        if finding.evidence_port is None and formal_node.info.outputs:
+            bound_port = formal_node.info.outputs[0].name
+        if bound_port not in {p.name for p in formal_node.info.outputs}:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "发现关联的证据节点输出端口在当前正式画布中不存在",
+                detail={
+                    "reason": "finding_evidence_port_invalid",
+                    "canvas_id": str(canvas.id),
+                    "node_id": finding.evidence_node_id,
+                    "port": bound_port,
+                },
+            )
+        working_node = next((node for node in working_plan.nodes if node.id == finding.evidence_node_id), None)
+        if working_node is None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "来源任务工作副本中缺少对应证据节点，无法核验证据一致性",
+                detail={"reason": "finding_working_node_missing", "node_id": finding.evidence_node_id},
+            )
+        formal_sub, _ = export_service._extract_target_subplan(formal_plan, finding.evidence_node_id)
+        working_sub, _ = export_service._extract_target_subplan(working_plan, finding.evidence_node_id)
+
+        def _canonical_subplan_sig(sub: Plan) -> str:
+            canonical = {
+                "schema_version": sub.schema_version,
+                "nodes": [
+                    {
+                        "id": node.id,
+                        "type": node.type,
+                        "config_version": node.config_version,
+                        "config": node.config.model_dump(mode="json"),
+                    }
+                    for node in sorted(sub.nodes, key=lambda item: item.id)
+                ],
+                "edges": sorted(
+                    (edge.source, edge.source_port, edge.target, edge.target_port, edge.ordinal) for edge in sub.edges
+                ),
+            }
+            return digest(json.dumps(canonical, sort_keys=True, ensure_ascii=False, separators=(",", ":")))
+
+        if _canonical_subplan_sig(formal_sub) != _canonical_subplan_sig(working_sub):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "工作副本中该证据节点及其上游配置与正式画布不一致，请先保存正式画布后再加入分析报告",
+                detail={"reason": "finding_working_copy_diverged", "node_id": finding.evidence_node_id},
+            )
+        if finding.calculation_evidence is not None and (
+            finding.calculation_evidence.node_id != finding.evidence_node_id
+            or (finding.evidence_run_id is not None and finding.calculation_evidence.run_id != finding.evidence_run_id)
+        ):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "发现携带的计算证据索引与绑定节点或运行号不一致，已拒绝写入报告",
+                detail={"reason": "finding_calculation_evidence_mismatch"},
+            )
+        bound_canvas_id = canvas.id
+        bound_node_id = finding.evidence_node_id
+
+    note_parts: list[str] = [f"来源任务：{source_task.id}（发现 #{payload.finding_index + 1}）"]
+    if finding.evidence_run_id is not None:
+        note_parts.append(f"运行号：{finding.evidence_run_id}")
+    if finding.scope_summary:
+        note_parts.append(f"口径与范围：{finding.scope_summary}")
+    evidence_note = " ｜ ".join(note_parts)[:500]
+
+    new_block = dto.ReportBlock(
+        block_id=f"finding_{uuid4().hex[:10]}",
+        block_type="ai_conclusion",
+        title=finding.title[:120],
+        content=finding.detail[:2000],
+        canvas_id=bound_canvas_id,
+        node_id=bound_node_id,
+        port=bound_port,
+        conclusion_category=finding.category,
+        evidence_note=evidence_note,
+    )
+    if dto.ai_conclusion_requires_binding(new_block) and new_block.canvas_id is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "事实、统计发现或含数值断言的主动洞察必须绑定已保存画布中的有效证据节点后方可加入分析报告（遵循 Q43）",
+            detail={"reason": "ai_conclusion_missing_evidence_binding"},
+        )
+
+    now = read_clock(clock)
+    if payload.target_report_id is not None:
+        report = await db.get(AnalysisReport, payload.target_report_id, with_for_update=True)
+        if report is None:
+            raise AppError(ErrorCode.NOT_FOUND, "目标分析报告不存在")
+        can_read, can_edit = await _evaluate_report_access(ctx, db, report)
+        if not can_read:
+            raise AppError(ErrorCode.NOT_FOUND, "目标分析报告不存在")
+        if not can_edit:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许修改目标分析报告")
+        if payload.expected_version is not None and report.version != payload.expected_version:
+            raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "目标分析报告已变更，请刷新后重试")
+
+        existing_blocks = [dto.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
+        if len(existing_blocks) >= 100:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "目标分析报告内容块数量已达上限（100 块）")
+        next_blocks = [*existing_blocks, new_block]
+        report.blocks_json = [blk.model_dump(mode="json") for blk in next_blocks]
+        report.canvas_ids = _extract_report_canvas_ids(next_blocks)
+        report.version += 1
+        report.updated_at = now
+        await db.flush()
+
+        await write_tenant_audit(
+            db,
+            action=TenantAuditAction.ANALYSIS_REPORT_WRITE,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=account_id,
+            actor_employee_id=employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="analysis_report",
+            target_id=report.id,
+            detail={
+                "report_id": str(report.id),
+                "version": report.version,
+                "mode": report.mode,
+                "operation": "append_finding",
+                "title": report.title,
+            },
+        )
+        await db.commit()
+        return dto.AppendFindingToReportResponse(
+            report_id=report.id,
+            report_title=report.title,
+            report_version=report.version,
+            block_id=new_block.block_id,
+            created_new=False,
+        )
+
+    if canvas.project_id is not None:
+        proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
+        if not proj.can_read or not proj.can_edit_assets:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许新建分析报告草稿")
+
+    report_title = (payload.new_report_title or f"{canvas.name} · 洞察摘录报告")[:120]
+    row = AnalysisReport(
+        id=uuid4(),
+        project_id=canvas.project_id,
+        title=report_title,
+        description=f"基于画布「{canvas.name}」主动洞察发现生成的分析报告草稿"[:255],
+        mode=AnalysisReportMode.DYNAMIC.value,
+        blocks_json=[new_block.model_dump(mode="json")],
+        canvas_ids=_extract_report_canvas_ids([new_block]),
+        latest_published_version=0,
+        version=1,
+        owner_employee_id=employee_id,
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(row)
+    await db.flush()
+
+    await write_tenant_audit(
+        db,
+        action=TenantAuditAction.ANALYSIS_REPORT_WRITE,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=account_id,
+        actor_employee_id=employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="analysis_report",
+        target_id=row.id,
+        detail={
+            "report_id": str(row.id),
+            "version": row.version,
+            "mode": row.mode,
+            "operation": "create_from_finding",
+            "title": row.title,
+        },
+    )
+    await db.commit()
+    return dto.AppendFindingToReportResponse(
+        report_id=row.id,
+        report_title=row.title,
+        report_version=row.version,
+        block_id=new_block.block_id,
+        created_new=True,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -896,6 +1432,7 @@ async def render_dynamic_report(
         )
     can_execute_any = has_permission(ctx, ANALYSIS_CANVAS_EXECUTE) and has_permission(ctx, ANALYSIS_DATASET_READ)
 
+    effective_brand_style = await report_assets.load_effective_brand_style(db)
     immediate_blocks: dict[str, dto.RenderedReportBlock] = {}
     prepared_tasks: dict[str, _PreparedReportBlockTask] = {}
     canvas_params_by_id: dict[UUID, tuple[str, list[Parameter]]] = {}
@@ -910,6 +1447,18 @@ async def render_dynamic_report(
                 status="ok",
                 content=block.content,
                 conclusion_category=block.conclusion_category,
+                evidence_note=block.evidence_note,
+            )
+            continue
+        if block.block_type == "image":
+            immediate_blocks[block.block_id] = dto.RenderedReportBlock(
+                block_id=block.block_id,
+                block_type=block.block_type,
+                title=block.title,
+                status="ok",
+                image_file_id=block.image_file_id,
+                image_alt=block.image_alt,
+                image_caption=block.image_caption,
                 evidence_note=block.evidence_note,
             )
             continue
@@ -1089,6 +1638,7 @@ async def render_dynamic_report(
         title=report_title,
         mode=report_mode,
         rendered_at=rendered_at,
+        brand_style=effective_brand_style,
         blocks=ordered_blocks,
     )
 
@@ -1252,9 +1802,69 @@ async def publish_static_report(
         tuple[UUID, UUID], tuple[UUID | None, scope_verify.EvaluatedSource, tuple[str, ...]]
     ] = {}
     org_match_scopes: list[dict[str, Any]] = []
+    publish_brand_style = await report_assets.load_effective_brand_style(db)
+    publish_image_ids = report_assets.extract_blocks_image_ids(blocks)
+    frozen_images_evidence: list[dict[str, Any]] = []
+    if publish_image_ids:
+        sf_map = await files_service.get_stored_files_by_ids(db, publish_image_ids)
+        for img_id in publish_image_ids:
+            sf = sf_map.get(img_id)
+            if (
+                sf is None
+                or sf.status != FileStatus.BOUND.value
+                or sf.bound_object_type != report_assets.REPORT_IMAGE_OBJECT_TYPE
+                or sf.bound_object_id != str(report_id_val)
+                or sf.extension.lower() not in files_service.INLINE_IMAGE_EXTENSIONS
+            ):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "分析报告引用的受控图片不存在或绑定状态异常，禁止发布静态快照",
+                    detail={"file_id": str(img_id), "reason": "report_image_unavailable"},
+                )
+            await files_service.verify_and_resolve_bound_file_path(
+                db,
+                tenant_id=ctx.tenant_id,
+                file_id=sf.id,
+                object_type=report_assets.REPORT_IMAGE_OBJECT_TYPE,
+                object_id=str(report_id_val),
+                storage_root=settings.file_storage_root,
+            )
+            frozen_images_evidence.append(
+                {
+                    "file_id": str(sf.id),
+                    "original_name": sf.original_name,
+                    "mime_type": sf.mime_type,
+                    "size_bytes": int(sf.size_bytes),
+                    "sha256": sf.sha256,
+                    "retention_policy": "bound_until_report_delete",
+                }
+            )
+    brand_style_evidence: dict[str, Any] | None = None
+    if publish_brand_style is not None:
+        brand_style_evidence = publish_brand_style.model_dump(mode="json")
+        if publish_brand_style.logo_file_id is not None:
+            logo_sf = await files_service.get_stored_file_by_id(db, publish_brand_style.logo_file_id)
+            if (
+                logo_sf is None
+                or logo_sf.status != FileStatus.BOUND.value
+                or logo_sf.bound_object_type != report_assets.REPORT_BRAND_OBJECT_TYPE
+                or logo_sf.bound_object_id != report_assets.REPORT_BRAND_OBJECT_ID
+            ):
+                brand_style_evidence["logo_file_id"] = None
+            else:
+                await files_service.verify_and_resolve_bound_file_path(
+                    db,
+                    tenant_id=ctx.tenant_id,
+                    file_id=logo_sf.id,
+                    object_type=report_assets.REPORT_BRAND_OBJECT_TYPE,
+                    object_id=report_assets.REPORT_BRAND_OBJECT_ID,
+                    storage_root=settings.file_storage_root,
+                )
+                brand_style_evidence["logo_sha256"] = logo_sf.sha256
+                brand_style_evidence["logo_mime_type"] = logo_sf.mime_type
 
     for block in blocks:
-        if block.block_type == "text":
+        if block.block_type in {"text", "image"}:
             continue
         if block.block_type == "ai_conclusion" and block.canvas_id is None:
             if dto.ai_conclusion_requires_binding(block):
@@ -1488,6 +2098,20 @@ async def publish_static_report(
                 )
             )
             continue
+        if block.block_type == "image":
+            frozen_blocks.append(
+                dto.RenderedReportBlock(
+                    block_id=block.block_id,
+                    block_type=block.block_type,
+                    title=block.title,
+                    status="ok",
+                    image_file_id=block.image_file_id,
+                    image_alt=block.image_alt,
+                    image_caption=block.image_caption,
+                    evidence_note=block.evidence_note,
+                )
+            )
+            continue
         if block.block_type == "ai_conclusion" and block.canvas_id is None:
             frozen_blocks.append(_render_unbound_ai_conclusion_block(block))
             continue
@@ -1599,6 +2223,8 @@ async def publish_static_report(
         "block_run_ids": block_run_ids,
         "canvases": canvas_meta,
         "sources": source_evidence_entries,
+        "images": frozen_images_evidence,
+        "brand_style": brand_style_evidence,
         "rule_versions": rule_versions_snapshot,
         "org_match_scopes": org_match_scopes,
         "published_at": published_at.isoformat(),
@@ -1658,6 +2284,7 @@ async def publish_static_report(
         published_by_account_id=snapshot.published_by_account_id,
         published_by_employee_id=snapshot.published_by_employee_id,
         published_at=snapshot.published_at,
+        brand_style=_brand_style_from_evidence(evidence_json),
         frozen_blocks=frozen_blocks,
         evidence=evidence_json,
     )
@@ -2024,6 +2651,7 @@ async def get_report_snapshot(
         published_by_account_id=snapshot.published_by_account_id,
         published_by_employee_id=snapshot.published_by_employee_id,
         published_at=snapshot.published_at,
+        brand_style=_brand_style_from_evidence(snapshot.evidence_json),
         frozen_blocks=frozen_blocks,
         evidence=dict(snapshot.evidence_json or {}),
     )
@@ -2096,8 +2724,9 @@ async def export_report_snapshot(
     publish_version: int,
     export_format: str | dto.ReportExportFormat,
     clock: UtcClock,
+    storage_root: Path | None = None,
 ) -> Response:
-    """导出不可变静态报告快照（HTML/Markdown/JSON）：强制核验 run ∩ export + code/combine，并必写放行与拒绝审计。"""
+    """导出不可变静态报告快照（HTML/Markdown/JSON）：强制核验 run ∩ export + 图片完整性，并必写放行与拒绝审计。"""
     fmt_str = export_format.value if isinstance(export_format, dto.ReportExportFormat) else str(export_format).lower()
     try:
         resolved_fmt = dto.ReportExportFormat(fmt_str)
@@ -2133,6 +2762,55 @@ async def export_report_snapshot(
     snap_version = snapshot.publish_version
     snap_title = snapshot.title
     snap_sha = snapshot.snapshot_sha256
+    snap_evidence = dict(snapshot.evidence_json or {})
+    embedded_images: dict[str, tuple[str, bytes]] = {}
+    if storage_root is not None:
+        raw_images_ev = snap_evidence.get("images")
+        if isinstance(raw_images_ev, list):
+            for img_ev in raw_images_ev:
+                if not isinstance(img_ev, Mapping) or not img_ev.get("file_id"):
+                    continue
+                img_uuid = UUID(str(img_ev["file_id"]))
+                raw_bytes = await files_service.read_bound_file_bytes(
+                    db,
+                    tenant_id=fresh_ctx.tenant_id,
+                    file_id=img_uuid,
+                    object_type=report_assets.REPORT_IMAGE_OBJECT_TYPE,
+                    object_id=str(snap_report_id),
+                    storage_root=storage_root,
+                )
+                expected_sha = img_ev.get("sha256")
+                if (
+                    not isinstance(expected_sha, str)
+                    or len(expected_sha) != 64
+                    or not hmac.compare_digest(hashlib.sha256(raw_bytes).hexdigest(), expected_sha.lower())
+                ):
+                    raise AppError(ErrorCode.INTERNAL_ERROR, "静态报告快照图片完整性校验失败")
+                mime = str(img_ev.get("mime_type") or "image/png")
+                embedded_images[str(img_uuid)] = (mime, raw_bytes)
+        raw_brand = snap_evidence.get("brand_style")
+        if isinstance(raw_brand, Mapping) and raw_brand.get("logo_file_id"):
+            with contextlib.suppress(ValueError, AppError):
+                logo_uuid = UUID(str(raw_brand["logo_file_id"]))
+                logo_bytes = await files_service.read_bound_file_bytes(
+                    db,
+                    tenant_id=fresh_ctx.tenant_id,
+                    file_id=logo_uuid,
+                    object_type=report_assets.REPORT_BRAND_OBJECT_TYPE,
+                    object_id=report_assets.REPORT_BRAND_OBJECT_ID,
+                    storage_root=storage_root,
+                )
+                expected_logo_sha = raw_brand.get("logo_sha256")
+                if (
+                    isinstance(expected_logo_sha, str)
+                    and len(expected_logo_sha) == 64
+                    and hmac.compare_digest(hashlib.sha256(logo_bytes).hexdigest(), expected_logo_sha.lower())
+                ):
+                    embedded_images[f"brand_logo:{logo_uuid}"] = (
+                        str(raw_brand.get("logo_mime_type") or "image/png"),
+                        logo_bytes,
+                    )
+
     normalized_export_blocks = [
         dto.normalize_rendered_ai_conclusion_for_view(dto.RenderedReportBlock.model_validate(b)).model_dump(mode="json")
         for b in (snapshot.frozen_blocks_json or [])
@@ -2147,8 +2825,9 @@ async def export_report_snapshot(
         published_at=snapshot.published_at,
         watermark_text=watermark_text,
         frozen_blocks=normalized_export_blocks,
-        evidence_payload=snapshot.evidence_json or {},
+        evidence_payload=snap_evidence,
         exported_at=now,
+        embedded_images=embedded_images,
     )
 
     # 先退出只读快照并落库访问审计，审计提交成功后再交付文件字节（遵循 05-权限系统.md 导出必审铁律）
@@ -2192,8 +2871,11 @@ async def export_report_snapshot(
 
 
 __all__ = [
+    "append_finding_to_report",
     "create_report",
     "delete_report",
+    "download_report_image",
+    "download_staged_report_image",
     "export_report_snapshot",
     "get_report",
     "get_report_snapshot",
@@ -2202,4 +2884,5 @@ __all__ = [
     "publish_static_report",
     "render_dynamic_report",
     "update_report",
+    "upload_report_image",
 ]

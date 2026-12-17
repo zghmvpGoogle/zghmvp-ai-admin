@@ -1269,6 +1269,9 @@ def _serialize_task(
         model_access_level_ceiling=parse_model_access_level(row.model_access_level_ceiling),
         working_plan_json=working_plan_out,
         base_canvas_version=int(row.base_canvas_version),
+        branch_anchor_node_id=row.branch_anchor_node_id,
+        branch_anchor_port=row.branch_anchor_port,
+        source_task_id=row.source_task_id,
         findings=findings_out,
         applied_to_draft=bool(row.applied_to_draft),
         owner_employee_id=row.owner_employee_id,
@@ -6888,6 +6891,117 @@ async def start_autonomous_task(
         denied_message=canvas_ctx.model_denied_message,
     )
 
+    initial_working_plan = copy.deepcopy(canvas_ctx.canvas.definition)
+    resolved_anchor_node_id = payload.branch_from_node_id
+    resolved_anchor_port = payload.branch_from_port
+    resolved_source_task_id: UUID | None = None
+
+    if payload.source_task_id is not None:
+        source_task = await db.get(AnalysisAutonomousTask, payload.source_task_id)
+        if (
+            source_task is None
+            or source_task.owner_employee_id != employee_id
+            or source_task.canvas_id != canvas_ctx.canvas.id
+        ):
+            raise AppError(
+                ErrorCode.NOT_FOUND,
+                "指定的来源探索/洞察任务不存在或无权复用",
+                detail={"reason": "source_task_not_found"},
+            )
+        _assert_task_canvas_version_current(
+            live_canvas_version=canvas_ctx.canvas_version,
+            base_canvas_version=int(source_task.base_canvas_version),
+        )
+        source_steps = await _load_task_steps(db, source_task.id)
+        source_completed = [s for s in source_steps if s.status == AnalysisAutonomousStepStatus.COMPLETED.value]
+        source_plan = Plan.model_validate(source_task.working_plan_json)
+        if not source_plan.dataset_ids.issubset(canvas_ctx.plan.dataset_ids):
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "来源任务工作副本引用了当前正式画布未包含的数据集，禁止复用",
+                detail={"reason": "source_working_plan_dataset_mismatch"},
+            )
+        declared_param_names = {
+            str(p.get("name")) for p in (canvas_ctx.canvas.parameters or []) if isinstance(p, dict) and p.get("name")
+        }
+        unbound_params = sorted(
+            {
+                node.config.parameter
+                for node in source_plan.nodes
+                if isinstance(node, FilterNode)
+                and node.config.parameter
+                and node.config.parameter not in declared_param_names
+            }
+        )
+        if unbound_params:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "来源任务工作副本包含尚未落盘到正式画布的临时筛选参数，请先将原任务应用并保存画布后再分支探索",
+                detail={"reason": "source_working_plan_unbound_params", "parameters": _jlist(unbound_params)},
+            )
+        _assert_working_plan_columns_still_authorized(source_task.working_plan_json, canvas_ctx)
+        prior_used_levels = _collect_completed_step_model_requirements(source_completed)
+        await _assert_used_models_still_authorized(
+            platform,
+            tenant_id=ctx.tenant_id,
+            used_model_levels=prior_used_levels,
+        )
+        if payload.source_finding_index is not None:
+            raw_findings = source_task.findings_json or []
+            if payload.source_finding_index >= len(raw_findings):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "来源任务中不存在指定序号的发现条目",
+                    detail={"reason": "source_finding_not_found", "finding_index": payload.source_finding_index},
+                )
+            src_finding = p3.AutonomousFindingItem.model_validate(raw_findings[payload.source_finding_index])
+            if src_finding.evidence_node_id is not None:
+                if resolved_anchor_node_id is not None and resolved_anchor_node_id != src_finding.evidence_node_id:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "指定的分支锚点节点与来源发现绑定的证据节点不一致",
+                        detail={
+                            "reason": "branch_anchor_mismatch",
+                            "requested_node_id": resolved_anchor_node_id,
+                            "finding_node_id": src_finding.evidence_node_id,
+                        },
+                    )
+                resolved_anchor_node_id = src_finding.evidence_node_id
+                if resolved_anchor_port is None and src_finding.evidence_port is not None:
+                    resolved_anchor_port = src_finding.evidence_port
+            elif resolved_anchor_node_id is None:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "该来源发现未关联画布节点，无法直接作为分支探索锚点",
+                    detail={"reason": "branch_anchor_missing"},
+                )
+        initial_working_plan = copy.deepcopy(source_task.working_plan_json)
+        resolved_source_task_id = source_task.id
+
+    if resolved_anchor_node_id is not None:
+        base_plan_obj = Plan.model_validate(initial_working_plan)
+        anchor_node = next((n for n in base_plan_obj.nodes if n.id == resolved_anchor_node_id), None)
+        if anchor_node is None or not anchor_node.info.outputs:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"指定的分支探索锚点节点（{resolved_anchor_node_id}）在工作基线中不存在或无输出端口",
+                detail={"reason": "branch_anchor_node_not_found", "node_id": resolved_anchor_node_id},
+            )
+        valid_ports = {p.name for p in anchor_node.info.outputs}
+        if resolved_anchor_port is not None:
+            if resolved_anchor_port not in valid_ports:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"锚点节点「{resolved_anchor_node_id}」不支持输出端口「{resolved_anchor_port}」",
+                    detail={
+                        "reason": "branch_anchor_port_invalid",
+                        "node_id": resolved_anchor_node_id,
+                        "port": resolved_anchor_port,
+                    },
+                )
+        elif len(anchor_node.info.outputs) == 1:
+            resolved_anchor_port = anchor_node.info.outputs[0].name
+
     effective_max_steps = payload.max_steps if payload.max_steps is not None else limits.max_steps_limit
     effective_token_budget = payload.token_budget if payload.token_budget is not None else limits.token_budget_limit
     now = read_clock(clock)
@@ -6905,8 +7019,11 @@ async def start_autonomous_task(
         used_tokens=0,
         estimated_cost_micro_usd=0,
         model_access_level_ceiling=canvas_ctx.model_access_level_ceiling.value,
-        working_plan_json=copy.deepcopy(canvas_ctx.canvas.definition),
+        working_plan_json=initial_working_plan,
         base_canvas_version=int(canvas_ctx.canvas.version),
+        branch_anchor_node_id=resolved_anchor_node_id,
+        branch_anchor_port=resolved_anchor_port,
+        source_task_id=resolved_source_task_id,
         findings_json=[],
         applied_to_draft=False,
         owner_account_id=account_id,
@@ -7115,6 +7232,17 @@ async def step_autonomous_task(
         raise budget_limit_err
 
     plan_snapshot = copy.deepcopy(task.working_plan_json)
+    # 若任务绑定了结构化分支锚点（BL-009C），在尚未产出首个新增节点前强制将首个新节点挂接到锚点节点，
+    # 确保多分支图中不会误挂到其他分支末节点，同时完整保留原分支与正式画布不动。
+    has_added_node_in_task = any(
+        isinstance(s.evidence_json, dict) and bool(s.evidence_json.get("added_node_id")) for s in completed_steps
+    )
+    anchor_active = bool(task.branch_anchor_node_id) and not has_added_node_in_task
+    effective_source_node_id = req.source_node_id or (task.branch_anchor_node_id if anchor_active else None)
+    effective_source_port = req.source_port or (
+        task.branch_anchor_port if (anchor_active and effective_source_node_id == task.branch_anchor_node_id) else None
+    )
+
     # 若调用方显式指定经典动作，先在调用模型前执行严格字段/来源/涉人预校验，避免对非法指令发出无效模型请求。
     if req.action_kind in ("profile_schema", "add_summary", "add_anomaly_check", "add_forecast", "synthesize_findings"):
         _apply_exploration_step(
@@ -7125,8 +7253,8 @@ async def step_autonomous_task(
             instruction=req.instruction,
             canvas_ctx=canvas_ctx,
             effective_ceiling=effective_ceiling,
-            explicit_source_node_id=req.source_node_id,
-            explicit_source_port=req.source_port,
+            explicit_source_node_id=effective_source_node_id,
+            explicit_source_port=effective_source_port,
         )
     elif req.action_kind in ("add_filter", "add_deduplicate") and canvas_ctx.person_related:
         raise AppError(
@@ -7134,7 +7262,7 @@ async def step_autonomous_task(
             "涉人来源禁止由自主探索追加行级筛选或明细去重节点，请使用受保护汇总分支",
             detail={
                 "reason": "person_detail_forbidden",
-                "source_node_id": req.source_node_id or canvas_ctx.source_node_id,
+                "source_node_id": effective_source_node_id or canvas_ctx.source_node_id,
             },
         )
 
@@ -7172,8 +7300,8 @@ async def step_autonomous_task(
         goal=task.goal,
         instruction=req.instruction,
         requested_action=req.action_kind,
-        requested_source_node_id=req.source_node_id,
-        requested_source_port=req.source_port,
+        requested_source_node_id=effective_source_node_id,
+        requested_source_port=effective_source_port,
         working_plan=plan_snapshot,
         canvas_ctx=canvas_ctx,
         effective_ceiling=effective_ceiling,
@@ -7257,8 +7385,8 @@ async def step_autonomous_task(
         goal=task_goal_snapshot,
         instruction=req.instruction,
         requested_action=req.action_kind,
-        explicit_source_node_id=req.source_node_id,
-        explicit_source_port=req.source_port,
+        explicit_source_node_id=effective_source_node_id,
+        explicit_source_port=effective_source_port,
         canvas_ctx=canvas_ctx,
         effective_ceiling=effective_ceiling,
         existing_param_names=existing_param_names,

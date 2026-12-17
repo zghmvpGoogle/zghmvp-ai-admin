@@ -350,11 +350,20 @@ class OrgMatchConfig(Strict):
 
 class ConditionConfig(Strict):
     column: FieldName = Field(title="筛选列", json_schema_extra=column())
-    op: Literal["eq", "ne", "gt", "ge", "lt", "le"] = Field(
+    op: Literal["eq", "ne", "gt", "ge", "lt", "le", "in", "not_in"] = Field(
         "eq",
         title="比较方式",
         json_schema_extra={
-            "x-labels": {"eq": "等于", "ne": "不等于", "gt": "大于", "ge": "大于等于", "lt": "小于", "le": "小于等于"}
+            "x-labels": {
+                "eq": "等于",
+                "ne": "不等于",
+                "gt": "大于",
+                "ge": "大于等于",
+                "lt": "小于",
+                "le": "小于等于",
+                "in": "属于（多选）",
+                "not_in": "不属于（多选）",
+            }
         },
     )
     parameter: Key | None = Field(
@@ -366,11 +375,36 @@ class ConditionConfig(Strict):
             "x-column": "column",
             "x-initial": "condition",
             "x-literal": "value",
+            "x-visible-if": {"op": ["eq", "ne", "gt", "ge", "lt", "le"]},
         },
     )
     value: Scalar | None = Field(
-        None, title="筛选值", json_schema_extra={"x-widget": "number", "x-visible-if": {"parameter": {"empty": True}}}
+        None,
+        title="筛选值",
+        json_schema_extra={
+            "x-widget": "number",
+            "x-visible-if": {"parameter": {"empty": True}, "op": ["eq", "ne", "gt", "ge", "lt", "le"]},
+        },
     )
+    values: list[Scalar] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=200,
+        title="多选筛选值列表",
+        description="当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。",
+        json_schema_extra={"x-visible-if": {"op": ["in", "not_in"]}},
+    )
+
+    @model_validator(mode="after")
+    def _validate_condition_operands(self) -> Self:
+        if self.op in {"in", "not_in"}:
+            if self.parameter is not None or self.value is not None:
+                raise ValueError("多选筛选（in / not_in）仅接受 values 列表，不能同时填写 parameter 或 value")
+            if not self.values:
+                raise ValueError("多选筛选（in / not_in）必须提供至少一个筛选值")
+        elif self.values is not None:
+            raise ValueError("单值比较方式不能填写多选筛选值列表（values）")
+        return self
 
 
 class Measure(Strict):
@@ -567,6 +601,13 @@ class ChartConfig(Strict):
         title="平滑曲线",
         json_schema_extra={"x-pure-style": True, "x-visible-if": {"chart_type": "line"}},
     )
+    drill_hierarchy: list[FieldName] = Field(
+        default_factory=list,
+        max_length=6,
+        title="多层级下钻维度（按层级顺序）",
+        description="可选配置多个上游分类维度，支持在图表中逐层下钻与面包屑上卷。",
+        json_schema_extra={"x-pure-style": True, "x-widget": "columns", "x-port": "main", "x-role": "dimensions"},
+    )
 
     @field_validator("title", mode="before")
     @classmethod
@@ -575,6 +616,12 @@ class ChartConfig(Strict):
             cleaned = value.strip()
             return cleaned or None
         return value
+
+    @model_validator(mode="after")
+    def _validate_drill_hierarchy(self) -> Self:
+        if len(set(self.drill_hierarchy)) != len(self.drill_hierarchy):
+            raise ValueError("多层级下钻维度不能包含重复列")
+        return self
 
 
 class OutputConfig(Strict):

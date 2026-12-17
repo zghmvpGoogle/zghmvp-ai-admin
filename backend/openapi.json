@@ -30078,7 +30078,9 @@
                               "gt",
                               "ge",
                               "lt",
-                              "le"
+                              "le",
+                              "in",
+                              "not_in"
                             ],
                             "title": "比较方式",
                             "type": "string",
@@ -30086,9 +30088,11 @@
                               "eq": "等于",
                               "ge": "大于等于",
                               "gt": "大于",
+                              "in": "属于（多选）",
                               "le": "小于等于",
                               "lt": "小于",
-                              "ne": "不等于"
+                              "ne": "不等于",
+                              "not_in": "不属于（多选）"
                             }
                           },
                           "parameter": {
@@ -30107,6 +30111,16 @@
                             "x-initial": "condition",
                             "x-literal": "value",
                             "x-port": "main",
+                            "x-visible-if": {
+                              "op": [
+                                "eq",
+                                "ne",
+                                "gt",
+                                "ge",
+                                "lt",
+                                "le"
+                              ]
+                            },
                             "x-widget": "param"
                           },
                           "value": {
@@ -30121,11 +30135,43 @@
                             "default": null,
                             "title": "筛选值",
                             "x-visible-if": {
+                              "op": [
+                                "eq",
+                                "ne",
+                                "gt",
+                                "ge",
+                                "lt",
+                                "le"
+                              ],
                               "parameter": {
                                 "empty": true
                               }
                             },
                             "x-widget": "number"
+                          },
+                          "values": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "$ref": "#/$defs/Scalar"
+                                },
+                                "maxItems": 200,
+                                "minItems": 1,
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "description": "当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。",
+                            "title": "多选筛选值列表",
+                            "x-visible-if": {
+                              "op": [
+                                "in",
+                                "not_in"
+                              ]
+                            }
                           }
                         },
                         "required": [
@@ -30214,7 +30260,9 @@
                               "gt",
                               "ge",
                               "lt",
-                              "le"
+                              "le",
+                              "in",
+                              "not_in"
                             ],
                             "title": "比较方式",
                             "type": "string",
@@ -30222,9 +30270,11 @@
                               "eq": "等于",
                               "ge": "大于等于",
                               "gt": "大于",
+                              "in": "属于（多选）",
                               "le": "小于等于",
                               "lt": "小于",
-                              "ne": "不等于"
+                              "ne": "不等于",
+                              "not_in": "不属于（多选）"
                             }
                           },
                           "parameter": {
@@ -30243,6 +30293,16 @@
                             "x-initial": "condition",
                             "x-literal": "value",
                             "x-port": "main",
+                            "x-visible-if": {
+                              "op": [
+                                "eq",
+                                "ne",
+                                "gt",
+                                "ge",
+                                "lt",
+                                "le"
+                              ]
+                            },
                             "x-widget": "param"
                           },
                           "value": {
@@ -30257,11 +30317,43 @@
                             "default": null,
                             "title": "筛选值",
                             "x-visible-if": {
+                              "op": [
+                                "eq",
+                                "ne",
+                                "gt",
+                                "ge",
+                                "lt",
+                                "le"
+                              ],
                               "parameter": {
                                 "empty": true
                               }
                             },
                             "x-widget": "number"
+                          },
+                          "values": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "$ref": "#/$defs/Scalar"
+                                },
+                                "maxItems": 200,
+                                "minItems": 1,
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "description": "当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。",
+                            "title": "多选筛选值列表",
+                            "x-visible-if": {
+                              "op": [
+                                "in",
+                                "not_in"
+                              ]
+                            }
                           }
                         },
                         "required": [
@@ -34144,6 +34236,20 @@
                             "x-visible-if": {
                               "chart_type": "line"
                             }
+                          },
+                          "drill_hierarchy": {
+                            "description": "可选配置多个上游分类维度，支持在图表中逐层下钻与面包屑上卷。",
+                            "items": {
+                              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                              "type": "string"
+                            },
+                            "maxItems": 6,
+                            "title": "多层级下钻维度（按层级顺序）",
+                            "type": "array",
+                            "x-port": "main",
+                            "x-pure-style": true,
+                            "x-role": "dimensions",
+                            "x-widget": "columns"
                           }
                         },
                         "required": [
@@ -37774,6 +37880,69 @@
         "x-permission": "analysis:dataset:read"
       }
     },
+    "/api/v1/tenant/analysis/workspace/overview": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "获取独立租户分析工作台首页概览（严格按实时权限与依赖过滤）",
+        "operationId": "getTenantWorkspaceOverview",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantWorkspaceOverviewResponse"
+                },
+                "example": {
+                  "generated_at": "2026-12-28T09:00:00Z",
+                  "capabilities": {
+                    "can_use_ai": true,
+                    "can_read_canvas": true,
+                    "can_create_canvas": true,
+                    "can_read_datasets": true,
+                    "can_create_dataset": true,
+                    "can_read_reports": true,
+                    "can_read_dashboards": true,
+                    "can_read_tasks": true
+                  },
+                  "summary_counts": {
+                    "canvas_count": 1,
+                    "project_count": 1,
+                    "dataset_count": 1,
+                    "report_count": 1,
+                    "active_task_count": 0
+                  },
+                  "recent_canvases": [],
+                  "projects": [],
+                  "recent_data_updates": [],
+                  "active_tasks": [],
+                  "recent_reports": []
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/analysis/dashboards": {
       "get": {
         "tags": [
@@ -37917,6 +38086,82 @@
         },
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/dashboards/propose": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "由核准 AI 模型基于脱敏代号化画布结构生成多画布仪表盘草案（绝不自动落库，须人工确认保存）",
+        "operationId": "proposeAnalysisDashboard",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DashboardProposeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DashboardProposalResponse"
+                },
+                "example": {
+                  "auto_saved": false,
+                  "suggested_name": "渠道经营全景看板草案",
+                  "suggested_description": "模型基于获准画布节点结构生成的 12 列看板草案，请人工核对后显式保存",
+                  "rationale": "按指标总览在上、趋势与明细在下的顺序排布",
+                  "layout": {
+                    "columns": 12,
+                    "widgets": []
+                  },
+                  "global_filters": [],
+                  "widget_reasons": {},
+                  "sources": [
+                    {
+                      "canvas_id": "00000000-0000-0000-0000-000000000001",
+                      "canvas_name": "华东渠道分析画布",
+                      "canvas_version": 1,
+                      "candidate_node_count": 2
+                    }
+                  ],
+                  "model_name": "deepseek-chat",
+                  "provider_code": "deepseek",
+                  "attempt": "primary",
+                  "effective_model_access_level": "schema",
+                  "input_tokens": 320,
+                  "output_tokens": 180,
+                  "cost_cny": "0.001200",
+                  "latency_ms": 420
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
       }
     },
     "/api/v1/tenant/analysis/dashboards/{dashboard_id}": {
@@ -38252,6 +38497,9 @@
                           "block_type": "text",
                           "title": "执行摘要",
                           "content": "本月渠道增长稳健。",
+                          "image_file_id": null,
+                          "image_alt": null,
+                          "image_caption": null,
                           "canvas_id": null,
                           "node_id": null,
                           "port": "output",
@@ -38345,6 +38593,435 @@
         "x-permission": "analysis:canvas:manage"
       }
     },
+    "/api/v1/tenant/analysis/reports/images": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "上传分析报告、模板或品牌受控图片至暂存区（仅 PNG/JPG/JPEG/WEBP/GIF，禁止 SVG 与外链）",
+        "operationId": "uploadAnalysisReportImage",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "待上传的受控分析报告图片（PNG/JPG/JPEG/WEBP/GIF）"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadedReportImageResponse"
+                },
+                "example": {
+                  "file_id": "00000000-0000-0000-0000-00000000003f",
+                  "original_name": "trend_chart.png",
+                  "extension": "png",
+                  "mime_type": "image/png",
+                  "size_bytes": 24576
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/reports/images/{file_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "预览本人上传的暂存分析报告图片（他人访问返回 404）",
+        "operationId": "downloadAnalysisReportStagedImage",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "File Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "经权限与完整性校验后的受控分析报告/模板/品牌图片字节流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "iVBORw0KGgo="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "静态报告快照不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/reports/append-finding": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "将主动洞察或自主探索发现一键加入分析报告草稿（严格执行 Q43 依据绑定）",
+        "operationId": "appendFindingToAnalysisReport",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AppendFindingToReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppendFindingToReportResponse"
+                },
+                "example": {
+                  "report_id": "00000000-0000-0000-0000-00000000003d",
+                  "report_title": "华东月度渠道分析报告",
+                  "report_version": 2,
+                  "block_id": "finding_a1b2c3d4e5",
+                  "created_new": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/reports/brand-settings": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看租户级分析报告品牌页眉、页脚与主题色配置",
+        "operationId": "getAnalysisReportBrandSettings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportBrandSettingItem"
+                },
+                "example": {
+                  "header_title": "经营分析中心",
+                  "header_subtitle": "月度数据复盘报告",
+                  "footer_text": "内部数据报告 · 仅供授权人员查阅",
+                  "accent_color": "#1D4ED8",
+                  "header_bg_color": "#F8FAFC",
+                  "theme_preset": "classic",
+                  "logo_file_id": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "updated_at": "2026-12-28T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "更新租户级分析报告品牌样式与受控 Logo（带乐观锁与历史快照 Logo 保护）",
+        "operationId": "updateAnalysisReportBrandSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportBrandSettingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportBrandSettingItem"
+                },
+                "example": {
+                  "header_title": "经营分析中心",
+                  "header_subtitle": "月度数据复盘报告",
+                  "footer_text": "内部数据报告 · 仅供授权人员查阅",
+                  "accent_color": "#1D4ED8",
+                  "header_bg_color": "#F8FAFC",
+                  "theme_preset": "classic",
+                  "logo_file_id": null,
+                  "version": 1,
+                  "can_edit": true,
+                  "updated_at": "2026-12-28T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/reports/brand-settings/logo": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "鉴权读取租户分析报告品牌 Logo 图片",
+        "operationId": "downloadAnalysisReportBrandLogo",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "file_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "File Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "经权限与完整性校验后的受控分析报告/模板/品牌图片字节流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "iVBORw0KGgo="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "静态报告快照不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/analysis/reports/{report_id}": {
       "get": {
         "tags": [
@@ -38389,6 +39066,9 @@
                       "block_type": "text",
                       "title": "执行摘要",
                       "content": "本月渠道增长稳健。",
+                      "image_file_id": null,
+                      "image_alt": null,
+                      "image_caption": null,
                       "canvas_id": null,
                       "node_id": null,
                       "port": "output",
@@ -38559,6 +39239,194 @@
         "x-permission": "analysis:canvas:manage"
       }
     },
+    "/api/v1/tenant/analysis/reports/{report_id}/images/{file_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "鉴权读取分析报告或指定静态快照中的受控图片（实时权限与归属校验）",
+        "operationId": "downloadAnalysisReportImage",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "File Id"
+            }
+          },
+          {
+            "name": "publish_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Publish Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "经权限与完整性校验后的受控分析报告/模板/品牌图片字节流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "iVBORw0KGgo="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "静态报告快照不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/reports/{report_id}/save-as-template": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "将现有分析报告章节结构另存为可复用模板（需编辑与再次分享权，自动剥离私有素材与带值结论）",
+        "operationId": "saveAnalysisReportAsTemplate",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "report_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Report Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTemplateFromReportCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000040",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
     "/api/v1/tenant/analysis/reports/{report_id}/render": {
       "post": {
         "tags": [
@@ -38607,6 +39475,7 @@
                   "title": "华东月度渠道分析报告",
                   "mode": "dynamic",
                   "rendered_at": "2026-12-28T09:00:00Z",
+                  "brand_style": null,
                   "blocks": []
                 }
               }
@@ -38679,6 +39548,7 @@
                   "published_by_account_id": "00000000-0000-0000-0000-000000000004",
                   "published_by_employee_id": "00000000-0000-0000-0000-000000000003",
                   "published_at": "2026-12-28T09:00:00Z",
+                  "brand_style": null,
                   "frozen_blocks": [],
                   "evidence": {}
                 }
@@ -38805,6 +39675,7 @@
                   "published_by_account_id": "00000000-0000-0000-0000-000000000004",
                   "published_by_employee_id": "00000000-0000-0000-0000-000000000003",
                   "published_at": "2026-12-28T09:00:00Z",
+                  "brand_style": null,
                   "frozen_blocks": [],
                   "evidence": {}
                 }
@@ -38947,6 +39818,543 @@
         },
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/report-templates": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "列出当前用户有权访问的可复用分析报告模板（一致串联校验画布与上游依赖）",
+        "operationId": "listAnalysisReportTemplates",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "name": "standalone_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Standalone Only"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "00000000-0000-0000-0000-000000000040",
+                      "project_id": null,
+                      "name": "月度渠道复盘标准模板",
+                      "description": "包含执行摘要与渠道汇总图表结构的通用月报模板",
+                      "mode": "static",
+                      "blocks": [
+                        {
+                          "block_id": "intro",
+                          "block_type": "text",
+                          "title": "执行摘要",
+                          "content": "请补充本月关键亮点。",
+                          "image_file_id": null,
+                          "image_alt": null,
+                          "image_caption": null,
+                          "canvas_id": null,
+                          "node_id": null,
+                          "port": "output",
+                          "parameters": {},
+                          "metric_column": null,
+                          "chart_config": {},
+                          "conclusion_category": null,
+                          "evidence_note": null
+                        }
+                      ],
+                      "brand_style": null,
+                      "version": 1,
+                      "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+                      "can_edit": true,
+                      "created_at": "2026-12-28T09:00:00Z",
+                      "updated_at": "2026-12-28T09:00:00Z"
+                    }
+                  ],
+                  "can_create": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "新建可复用分析报告模板",
+        "operationId": "createAnalysisReportTemplate",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTemplateCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000040",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/report-templates/{template_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "查看单个可复用分析报告模板详情",
+        "operationId": "getAnalysisReportTemplate",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateItem"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000040",
+                  "project_id": null,
+                  "name": "月度渠道复盘标准模板",
+                  "description": "包含执行摘要与渠道汇总图表结构的通用月报模板",
+                  "mode": "static",
+                  "blocks": [
+                    {
+                      "block_id": "intro",
+                      "block_type": "text",
+                      "title": "执行摘要",
+                      "content": "请补充本月关键亮点。",
+                      "image_file_id": null,
+                      "image_alt": null,
+                      "image_caption": null,
+                      "canvas_id": null,
+                      "node_id": null,
+                      "port": "output",
+                      "parameters": {},
+                      "metric_column": null,
+                      "chart_config": {},
+                      "conclusion_category": null,
+                      "evidence_note": null
+                    }
+                  ],
+                  "brand_style": null,
+                  "version": 1,
+                  "owner_employee_id": "00000000-0000-0000-0000-000000000003",
+                  "can_edit": true,
+                  "created_at": "2026-12-28T09:00:00Z",
+                  "updated_at": "2026-12-28T09:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      },
+      "put": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "更新可复用分析报告模板（带乐观锁）",
+        "operationId": "updateAnalysisReportTemplate",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTemplateUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000040",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      },
+      "delete": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "删除未被自动化调度绑定的可复用报告模板",
+        "operationId": "deleteAnalysisReportTemplate",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTemplateDeleteResponse"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-000000000040"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/report-templates/{template_id}/images/{file_id}": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "鉴权读取可复用报告模板自有受控图片（实时防撤权复核）",
+        "operationId": "downloadAnalysisReportTemplateImage",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Template Id"
+            }
+          },
+          {
+            "name": "file_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "File Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "经权限与完整性校验后的受控分析报告/模板/品牌图片字节流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                },
+                "example": "iVBORw0KGgo="
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "AUTH_REQUIRED",
+                  "message": "请先登录",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PERMISSION_DENIED",
+                  "message": "依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "NOT_FOUND",
+                  "message": "静态报告快照不存在",
+                  "detail": null
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
+    "/api/v1/tenant/analysis/report-templates/{template_id}/create-report": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "基于可复用报告模板一键创建分析报告草稿",
+        "operationId": "createAnalysisReportFromTemplate",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "template_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Template Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportFromTemplateCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportChange"
+                },
+                "example": {
+                  "id": "00000000-0000-0000-0000-00000000003d",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
       }
     },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/cache": {
@@ -39235,6 +40643,7 @@
                       "canvas_id": "00000000-0000-0000-0000-000000000047",
                       "derived_dataset_id": null,
                       "report_id": null,
+                      "report_template_id": null,
                       "trigger_kind": "cron",
                       "cron_expr": "0 9 * * *",
                       "timezone": "Asia/Shanghai",
@@ -39309,6 +40718,7 @@
                   "canvas_id": "00000000-0000-0000-0000-000000000047",
                   "derived_dataset_id": null,
                   "report_id": null,
+                  "report_template_id": null,
                   "trigger_kind": "cron",
                   "cron_expr": "0 9 * * *",
                   "timezone": "Asia/Shanghai",
@@ -39384,6 +40794,7 @@
                   "canvas_id": "00000000-0000-0000-0000-000000000047",
                   "derived_dataset_id": null,
                   "report_id": null,
+                  "report_template_id": null,
                   "trigger_kind": "cron",
                   "cron_expr": "0 9 * * *",
                   "timezone": "Asia/Shanghai",
@@ -39467,6 +40878,7 @@
                   "canvas_id": "00000000-0000-0000-0000-000000000047",
                   "derived_dataset_id": null,
                   "report_id": null,
+                  "report_template_id": null,
                   "trigger_kind": "cron",
                   "cron_expr": "0 9 * * *",
                   "timezone": "Asia/Shanghai",
@@ -39627,6 +41039,7 @@
                   "canvas_id": "00000000-0000-0000-0000-000000000047",
                   "derived_dataset_id": null,
                   "report_id": null,
+                  "report_template_id": null,
                   "trigger_kind": "cron",
                   "cron_expr": "0 9 * * *",
                   "timezone": "Asia/Shanghai",
@@ -39719,6 +41132,7 @@
                   "canvas_id": "00000000-0000-0000-0000-000000000047",
                   "derived_dataset_id": null,
                   "report_id": null,
+                  "report_template_id": null,
                   "trigger_kind": "cron",
                   "cron_expr": "0 9 * * *",
                   "timezone": "Asia/Shanghai",
@@ -40207,6 +41621,9 @@
                         "edges": []
                       },
                       "base_canvas_version": 1,
+                      "branch_anchor_node_id": null,
+                      "branch_anchor_port": null,
+                      "source_task_id": null,
                       "findings": [],
                       "applied_to_draft": false,
                       "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -40336,6 +41753,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -40466,6 +41886,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -40606,6 +42029,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -40744,6 +42170,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -40875,6 +42304,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -41005,6 +42437,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -41135,6 +42570,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -41265,6 +42703,9 @@
                     "edges": []
                   },
                   "base_canvas_version": 1,
+                  "branch_anchor_node_id": null,
+                  "branch_anchor_port": null,
+                  "source_task_id": null,
                   "findings": [],
                   "applied_to_draft": false,
                   "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -41422,6 +42863,9 @@
                       "edges": []
                     },
                     "base_canvas_version": 1,
+                    "branch_anchor_node_id": null,
+                    "branch_anchor_port": null,
+                    "source_task_id": null,
                     "findings": [],
                     "applied_to_draft": false,
                     "owner_employee_id": "00000000-0000-0000-0000-00000000004b",
@@ -41822,7 +43266,8 @@
                     "analysis_chat",
                     "autonomous_explore",
                     "proactive_insight",
-                    "rule_recommend"
+                    "rule_recommend",
+                    "dashboard_propose"
                   ],
                   "type": "string"
                 },
@@ -43279,6 +44724,8 @@
                     "type": "doc",
                     "content": []
                   },
+                  "brand_style": null,
+                  "inline_images": {},
                   "report_blocks": [],
                   "dashboard_widgets": []
                 }
@@ -52523,6 +53970,113 @@
         ],
         "title": "AnovaTestNode"
       },
+      "AppendFindingToReportRequest": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id",
+            "description": "发现所属已授权正式画布编号"
+          },
+          "source_task_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Source Task Id",
+            "description": "来源自主探索或主动洞察任务编号（服务端权威读取并校验版本与归属）"
+          },
+          "finding_index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Finding Index",
+            "description": "来源任务 findings 列表中的发现序号"
+          },
+          "target_report_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Report Id",
+            "description": "可选：追加到已有可编辑报告草稿编号；为空时自动新建报告草稿"
+          },
+          "expected_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Version",
+            "description": "追加到已有报告时的乐观锁版本号"
+          },
+          "new_report_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Report Title",
+            "description": "新建报告草稿时的标题（留空时自动基于发现标题生成）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "source_task_id",
+          "finding_index"
+        ],
+        "title": "AppendFindingToReportRequest",
+        "description": "将主动洞察或自主探索发现加入分析报告草稿请求（Q44 / Q43 / BL-009C，服务端按来源任务权威核验，严禁伪造）。"
+      },
+      "AppendFindingToReportResponse": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Report Id"
+          },
+          "report_title": {
+            "type": "string",
+            "title": "Report Title"
+          },
+          "report_version": {
+            "type": "integer",
+            "title": "Report Version"
+          },
+          "block_id": {
+            "type": "string",
+            "title": "Block Id"
+          },
+          "created_new": {
+            "type": "boolean",
+            "title": "Created New"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "report_id",
+          "report_title",
+          "report_version",
+          "block_id",
+          "created_new"
+        ],
+        "title": "AppendFindingToReportResponse",
+        "description": "将发现加入分析报告草稿返回结果。"
+      },
       "ApplyAutonomousDraftRequest": {
         "properties": {
           "expected_canvas_version": {
@@ -54116,6 +55670,40 @@
             "type": "integer",
             "minimum": 1.0,
             "title": "Base Canvas Version"
+          },
+          "branch_anchor_node_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Anchor Node Id"
+          },
+          "branch_anchor_port": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch Anchor Port"
+          },
+          "source_task_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Task Id"
           },
           "findings": {
             "items": {
@@ -56364,6 +57952,20 @@
             "x-visible-if": {
               "chart_type": "line"
             }
+          },
+          "drill_hierarchy": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$"
+            },
+            "type": "array",
+            "maxItems": 6,
+            "title": "多层级下钻维度（按层级顺序）",
+            "description": "可选配置多个上游分类维度，支持在图表中逐层下钻与面包屑上卷。",
+            "x-port": "main",
+            "x-pure-style": true,
+            "x-role": "dimensions",
+            "x-widget": "columns"
           }
         },
         "additionalProperties": false,
@@ -56865,7 +58467,9 @@
               "gt",
               "ge",
               "lt",
-              "le"
+              "le",
+              "in",
+              "not_in"
             ],
             "title": "比较方式",
             "default": "eq",
@@ -56873,9 +58477,11 @@
               "eq": "等于",
               "ge": "大于等于",
               "gt": "大于",
+              "in": "属于（多选）",
               "le": "小于等于",
               "lt": "小于",
-              "ne": "不等于"
+              "ne": "不等于",
+              "not_in": "不属于（多选）"
             }
           },
           "parameter": {
@@ -56893,6 +58499,16 @@
             "x-initial": "condition",
             "x-literal": "value",
             "x-port": "main",
+            "x-visible-if": {
+              "op": [
+                "eq",
+                "ne",
+                "gt",
+                "ge",
+                "lt",
+                "le"
+              ]
+            },
             "x-widget": "param"
           },
           "value": {
@@ -56906,11 +58522,42 @@
             ],
             "title": "筛选值",
             "x-visible-if": {
+              "op": [
+                "eq",
+                "ne",
+                "gt",
+                "ge",
+                "lt",
+                "le"
+              ],
               "parameter": {
                 "empty": true
               }
             },
             "x-widget": "number"
+          },
+          "values": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Scalar"
+                },
+                "type": "array",
+                "maxItems": 200,
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "多选筛选值列表",
+            "description": "当比较方式为「属于（多选）」或「不属于（多选）」时填写，支持图表框选一键创建分支。",
+            "x-visible-if": {
+              "op": [
+                "in",
+                "not_in"
+              ]
+            }
           }
         },
         "additionalProperties": false,
@@ -58414,6 +60061,18 @@
             ],
             "title": "Report Id"
           },
+          "report_template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Template Id"
+          },
           "trigger_kind": {
             "$ref": "#/components/schemas/AnalysisScheduleTriggerKind",
             "default": "cron"
@@ -59262,7 +60921,17 @@
           },
           "linkage_filters": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/Scalar"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Scalar"
+                },
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/Scalar"
+                  },
+                  "type": "array"
+                }
+              ]
             },
             "type": "object",
             "maxProperties": 16,
@@ -59291,7 +60960,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "DashboardDataQuery",
-        "description": "实时查询仪表盘数据请求体（支持全局筛选与组件联动）。"
+        "description": "实时查询仪表盘数据请求体（支持全局筛选与单选/框选多选组件联动）。"
       },
       "DashboardDataResponse": {
         "properties": {
@@ -59601,6 +61270,218 @@
         ],
         "title": "DashboardList",
         "description": "当前用户可见的仪表盘清单。"
+      },
+      "DashboardProposalResponse": {
+        "properties": {
+          "auto_saved": {
+            "type": "boolean",
+            "const": false,
+            "title": "Auto Saved",
+            "default": false
+          },
+          "suggested_name": {
+            "type": "string",
+            "title": "Suggested Name"
+          },
+          "suggested_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Suggested Description"
+          },
+          "rationale": {
+            "type": "string",
+            "title": "Rationale"
+          },
+          "layout": {
+            "$ref": "#/components/schemas/DashboardLayout"
+          },
+          "global_filters": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardGlobalFilter"
+            },
+            "type": "array",
+            "title": "Global Filters"
+          },
+          "widget_reasons": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Widget Reasons"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DashboardProposalSourceSummary"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "provider_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Code"
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attempt"
+          },
+          "effective_model_access_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Model Access Level"
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens",
+            "default": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens",
+            "default": 0
+          },
+          "cost_cny": {
+            "type": "string",
+            "title": "Cost Cny",
+            "default": "0.000000"
+          },
+          "latency_ms": {
+            "type": "integer",
+            "title": "Latency Ms",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "suggested_name",
+          "rationale",
+          "layout"
+        ],
+        "title": "DashboardProposalResponse",
+        "description": "核准 AI 模型产出的多画布仪表盘布局与筛选提案（auto_saved 恒为 False，须人工预览确认后保存）。"
+      },
+      "DashboardProposalSourceSummary": {
+        "properties": {
+          "canvas_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Canvas Id"
+          },
+          "canvas_name": {
+            "type": "string",
+            "title": "Canvas Name"
+          },
+          "canvas_version": {
+            "type": "integer",
+            "title": "Canvas Version"
+          },
+          "candidate_node_count": {
+            "type": "integer",
+            "title": "Candidate Node Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_id",
+          "canvas_name",
+          "canvas_version",
+          "candidate_node_count"
+        ],
+        "title": "DashboardProposalSourceSummary",
+        "description": "提案引用的已授权画布摘要。"
+      },
+      "DashboardProposeRequest": {
+        "properties": {
+          "canvas_ids": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "maxItems": 5,
+            "minItems": 1,
+            "title": "Canvas Ids",
+            "description": "参与编排的已授权画布编号列表（1–5 个）"
+          },
+          "focus_style": {
+            "type": "string",
+            "enum": [
+              "executive_overview",
+              "trend_diagnosis",
+              "comparison_matrix",
+              "detail_audit"
+            ],
+            "title": "Focus Style",
+            "description": "看板编排风格：executive_overview / trend_diagnosis / comparison_matrix / detail_audit",
+            "default": "executive_overview"
+          },
+          "max_widgets": {
+            "type": "integer",
+            "maximum": 12.0,
+            "minimum": 1.0,
+            "title": "Max Widgets",
+            "description": "建议生成的最大组件数量（1–12）",
+            "default": 6
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id",
+            "description": "可选所属分析项目编号（仅用于新建权限校验）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_ids"
+        ],
+        "title": "DashboardProposeRequest",
+        "description": "基于授权画布结构代号由核准 AI 模型生成仪表盘提案请求（绝不自动保存）。"
       },
       "DashboardUpdate": {
         "properties": {
@@ -63664,6 +65545,16 @@
             "type": "string",
             "format": "date-time",
             "title": "Rendered At"
+          },
+          "brand_style": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBrandStyle"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "blocks": {
             "items": {
@@ -68834,7 +70725,8 @@
               "analysis_chat",
               "autonomous_explore",
               "proactive_insight",
-              "rule_recommend"
+              "rule_recommend",
+              "dashboard_propose"
             ],
             "title": "Access Scope"
           },
@@ -74980,6 +76872,27 @@
             ],
             "title": "Report Content Json"
           },
+          "brand_style": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand Style"
+          },
+          "inline_images": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PublicShareInlineImage"
+            },
+            "type": "object",
+            "title": "Inline Images"
+          },
           "report_blocks": {
             "items": {
               "$ref": "#/components/schemas/PublicShareReportBlock"
@@ -75132,6 +77045,45 @@
         "title": "PublicShareDashboardWidget",
         "description": "公开只读仪表盘组件（剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息）。"
       },
+      "PublicShareInlineImage": {
+        "properties": {
+          "content_type": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg",
+              "image/webp",
+              "image/gif"
+            ],
+            "title": "Content Type"
+          },
+          "data_base64": {
+            "type": "string",
+            "minLength": 4,
+            "title": "Data Base64"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Sha256"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Size Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "content_type",
+          "data_base64",
+          "sha256",
+          "size_bytes"
+        ],
+        "title": "PublicShareInlineImage",
+        "description": "公开静态报告快照经权限、计次与 SHA-256 核验后的有界内联图片负载（绝不新增未签定公开图片端点）。"
+      },
       "PublicShareReportBlock": {
         "properties": {
           "block_id": {
@@ -75172,6 +77124,40 @@
               }
             ],
             "title": "Content"
+          },
+          "image_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image File Id"
+          },
+          "image_alt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt"
+          },
+          "image_caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Caption"
           },
           "conclusion_category": {
             "anyOf": [
@@ -75640,6 +77626,7 @@
             "type": "string",
             "enum": [
               "text",
+              "image",
               "canvas_chart",
               "canvas_table",
               "canvas_metric",
@@ -75679,6 +77666,40 @@
               }
             ],
             "title": "Content"
+          },
+          "image_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image File Id"
+          },
+          "image_alt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt"
+          },
+          "image_caption": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Caption"
           },
           "conclusion_category": {
             "anyOf": [
@@ -75913,6 +77934,7 @@
             "type": "string",
             "enum": [
               "text",
+              "image",
               "canvas_chart",
               "canvas_table",
               "canvas_metric",
@@ -75936,13 +77958,49 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 10000
+                "maxLength": 20000
               },
               {
                 "type": "null"
               }
             ],
             "title": "Content"
+          },
+          "image_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image File Id"
+          },
+          "image_alt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Alt"
+          },
+          "image_caption": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Caption"
           },
           "canvas_id": {
             "anyOf": [
@@ -76041,7 +78099,266 @@
           "block_type"
         ],
         "title": "ReportBlock",
-        "description": "分析报告内容块定义（支持文字、画布图表/表格/指标与带口径依据分类的 AI 结论）。"
+        "description": "分析报告内容块定义（支持文字/插图混排、受控图片块、画布图表/表格/指标与带口径依据分类的 AI 结论）。"
+      },
+      "ReportBrandSettingItem": {
+        "properties": {
+          "header_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Title"
+          },
+          "header_subtitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Subtitle"
+          },
+          "footer_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 240
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Footer Text"
+          },
+          "accent_color": {
+            "type": "string",
+            "title": "Accent Color",
+            "default": "#1D4ED8"
+          },
+          "header_bg_color": {
+            "type": "string",
+            "title": "Header Bg Color",
+            "default": "#F8FAFC"
+          },
+          "theme_preset": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "executive",
+              "minimal"
+            ],
+            "title": "Theme Preset",
+            "default": "classic"
+          },
+          "logo_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo File Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version",
+            "default": 1
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "default": false
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReportBrandSettingItem",
+        "description": "租户级报告品牌样式配置详情。"
+      },
+      "ReportBrandSettingUpdate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "header_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Title"
+          },
+          "header_subtitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Subtitle"
+          },
+          "footer_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 240
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Footer Text"
+          },
+          "accent_color": {
+            "type": "string",
+            "title": "Accent Color",
+            "default": "#1D4ED8"
+          },
+          "header_bg_color": {
+            "type": "string",
+            "title": "Header Bg Color",
+            "default": "#F8FAFC"
+          },
+          "theme_preset": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "executive",
+              "minimal"
+            ],
+            "title": "Theme Preset",
+            "default": "classic"
+          },
+          "logo_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo File Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "ReportBrandSettingUpdate",
+        "description": "更新租户级报告品牌样式配置请求（带乐观锁版本号）。"
+      },
+      "ReportBrandStyle": {
+        "properties": {
+          "header_title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Title"
+          },
+          "header_subtitle": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Header Subtitle"
+          },
+          "footer_text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 240
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Footer Text"
+          },
+          "accent_color": {
+            "type": "string",
+            "title": "Accent Color",
+            "default": "#1D4ED8"
+          },
+          "header_bg_color": {
+            "type": "string",
+            "title": "Header Bg Color",
+            "default": "#F8FAFC"
+          },
+          "theme_preset": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "executive",
+              "minimal"
+            ],
+            "title": "Theme Preset",
+            "default": "classic"
+          },
+          "logo_file_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo File Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReportBrandStyle",
+        "description": "分析报告品牌页眉、配色主题与受控 Logo 样式配置（Q46 / BL-031）。"
       },
       "ReportChange": {
         "properties": {
@@ -76142,6 +78459,57 @@
         ],
         "title": "ReportExportFormat",
         "description": "静态分析报告快照导出格式枚举（Q45 / Q48）。"
+      },
+      "ReportFromTemplateCreate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisReportMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "ReportFromTemplateCreate",
+        "description": "基于可复用报告模板一键新建分析报告请求。"
       },
       "ReportItem": {
         "properties": {
@@ -76371,6 +78739,16 @@
             "format": "date-time",
             "title": "Published At"
           },
+          "brand_style": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBrandStyle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "frozen_blocks": {
             "items": {
               "$ref": "#/components/schemas/RenderedReportBlock"
@@ -76397,7 +78775,7 @@
           "published_at"
         ],
         "title": "ReportSnapshotDetail",
-        "description": "静态报告发布快照完整详情（含冻结内容块与来源复核依据）。"
+        "description": "静态报告发布快照完整详情（含冻结内容块、品牌样式与来源复核依据）。"
       },
       "ReportSnapshotList": {
         "properties": {
@@ -76489,6 +78867,332 @@
         ],
         "title": "ReportSnapshotSummary",
         "description": "静态报告不可变发布快照摘要。"
+      },
+      "ReportTemplateChange": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "version"
+        ],
+        "title": "ReportTemplateChange",
+        "description": "分析报告模板写操作返回标识与新版本。"
+      },
+      "ReportTemplateCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AnalysisReportMode",
+            "default": "dynamic"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReportBlock"
+            },
+            "type": "array",
+            "maxItems": 100,
+            "title": "Blocks"
+          },
+          "brand_style": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBrandStyle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ReportTemplateCreate",
+        "description": "创建可复用分析报告模板请求（Q46 / BL-031）。"
+      },
+      "ReportTemplateDeleteResponse": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ReportTemplateDeleteResponse",
+        "description": "分析报告模板删除结果。"
+      },
+      "ReportTemplateFromReportCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "include_brand_style": {
+            "type": "boolean",
+            "title": "Include Brand Style",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "ReportTemplateFromReportCreate",
+        "description": "从现有分析报告保存为可复用模板请求。"
+      },
+      "ReportTemplateItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AnalysisReportMode"
+          },
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReportBlock"
+            },
+            "type": "array",
+            "title": "Blocks"
+          },
+          "brand_style": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBrandStyle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Owner Employee Id"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "version",
+          "owner_employee_id",
+          "can_edit",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ReportTemplateItem",
+        "description": "可复用分析报告模板详情。"
+      },
+      "ReportTemplateList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTemplateItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "can_create": {
+            "type": "boolean",
+            "title": "Can Create"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "can_create"
+        ],
+        "title": "ReportTemplateList",
+        "description": "当前用户可见的分析报告模板列表。"
+      },
+      "ReportTemplateUpdate": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisReportMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "blocks": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportBlock"
+                },
+                "type": "array",
+                "maxItems": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocks"
+          },
+          "brand_style": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportBrandStyle"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "ReportTemplateUpdate",
+        "description": "更新可复用分析报告模板请求（带乐观锁版本号）。"
       },
       "ReportUpdate": {
         "properties": {
@@ -78447,6 +81151,18 @@
               }
             ],
             "title": "Report Id"
+          },
+          "report_template_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Template Id"
           },
           "trigger_kind": {
             "$ref": "#/components/schemas/AnalysisScheduleTriggerKind"
@@ -81098,6 +83814,60 @@
             "title": "Mode",
             "description": "运行模式：autonomous 或 proactive_insight",
             "default": "autonomous"
+          },
+          "branch_from_node_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch From Node Id",
+            "description": "可选：基于已有节点或洞察发现继续分支探索的结构化锚点节点标识（工作副本完整保留原分支）"
+          },
+          "branch_from_port": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch From Port",
+            "description": "可选：多端口锚点节点的输出端口名（如 split 节点的 matched / unmatched）"
+          },
+          "source_task_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Task Id",
+            "description": "可选：发起分支探索所依据的同画布历史自主/主动洞察任务编号（复用其未过期且仍获准的工作副本）"
+          },
+          "source_finding_index": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Finding Index",
+            "description": "可选：来源任务 findings 列表中的发现序号（服务端校验发现归属、版本与锚点一致性）"
           },
           "max_steps": {
             "anyOf": [
@@ -84283,6 +87053,65 @@
         ],
         "title": "TenantStorageUsageResponse"
       },
+      "TenantWorkspaceOverviewResponse": {
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Generated At"
+          },
+          "capabilities": {
+            "$ref": "#/components/schemas/WorkspaceOverviewCapabilities"
+          },
+          "summary_counts": {
+            "$ref": "#/components/schemas/WorkspaceOverviewSummaryCounts"
+          },
+          "recent_canvases": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOverviewCanvasItem"
+            },
+            "type": "array",
+            "title": "Recent Canvases"
+          },
+          "projects": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOverviewProjectItem"
+            },
+            "type": "array",
+            "title": "Projects"
+          },
+          "recent_data_updates": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOverviewDataUpdateItem"
+            },
+            "type": "array",
+            "title": "Recent Data Updates"
+          },
+          "active_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOverviewTaskItem"
+            },
+            "type": "array",
+            "title": "Active Tasks"
+          },
+          "recent_reports": {
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceOverviewReportItem"
+            },
+            "type": "array",
+            "title": "Recent Reports"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "generated_at",
+          "capabilities",
+          "summary_counts"
+        ],
+        "title": "TenantWorkspaceOverviewResponse",
+        "description": "按当前登录用户实时权限聚合的独立租户工作台概览数据（绝不越权计数或泄漏无权资产）。"
+      },
       "TestAiConnectionRequest": {
         "properties": {
           "model_id": {
@@ -86394,6 +89223,42 @@
         "title": "UploadedAnnouncementAssetResponse",
         "description": "公告素材暂存上传响应（图片或附件）。"
       },
+      "UploadedReportImageResponse": {
+        "properties": {
+          "file_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "File Id"
+          },
+          "original_name": {
+            "type": "string",
+            "title": "Original Name"
+          },
+          "extension": {
+            "type": "string",
+            "title": "Extension"
+          },
+          "mime_type": {
+            "type": "string",
+            "title": "Mime Type"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "file_id",
+          "original_name",
+          "extension",
+          "mime_type",
+          "size_bytes"
+        ],
+        "title": "UploadedReportImageResponse",
+        "description": "分析报告图片暂存上传响应（仅返回受控文件编号与嗅探元信息，绝不返回未鉴权直链）。"
+      },
       "UserGroupDetail": {
         "properties": {
           "group_id": {
@@ -86963,6 +89828,398 @@
           "config"
         ],
         "title": "WindowStatsNode"
+      },
+      "WorkspaceOverviewCanvasItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "is_recipe": {
+            "type": "boolean",
+            "title": "Is Recipe"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "version",
+          "is_recipe",
+          "can_edit",
+          "updated_at"
+        ],
+        "title": "WorkspaceOverviewCanvasItem"
+      },
+      "WorkspaceOverviewCapabilities": {
+        "properties": {
+          "can_use_ai": {
+            "type": "boolean",
+            "title": "Can Use Ai"
+          },
+          "can_read_canvas": {
+            "type": "boolean",
+            "title": "Can Read Canvas"
+          },
+          "can_create_canvas": {
+            "type": "boolean",
+            "title": "Can Create Canvas"
+          },
+          "can_read_datasets": {
+            "type": "boolean",
+            "title": "Can Read Datasets"
+          },
+          "can_create_dataset": {
+            "type": "boolean",
+            "title": "Can Create Dataset"
+          },
+          "can_read_reports": {
+            "type": "boolean",
+            "title": "Can Read Reports"
+          },
+          "can_read_dashboards": {
+            "type": "boolean",
+            "title": "Can Read Dashboards"
+          },
+          "can_read_tasks": {
+            "type": "boolean",
+            "title": "Can Read Tasks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "can_use_ai",
+          "can_read_canvas",
+          "can_create_canvas",
+          "can_read_datasets",
+          "can_create_dataset",
+          "can_read_reports",
+          "can_read_dashboards",
+          "can_read_tasks"
+        ],
+        "title": "WorkspaceOverviewCapabilities",
+        "description": "当前用户在租户工作台概览页的实时功能可见与操作权限开关（Q51 / BL-032A）。"
+      },
+      "WorkspaceOverviewDataUpdateItem": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "input_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Version"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "name",
+          "kind",
+          "version"
+        ],
+        "title": "WorkspaceOverviewDataUpdateItem"
+      },
+      "WorkspaceOverviewProjectItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "archived": {
+            "type": "boolean",
+            "title": "Archived"
+          },
+          "my_role": {
+            "type": "string",
+            "title": "My Role"
+          },
+          "canvas_count": {
+            "type": "integer",
+            "title": "Canvas Count"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "archived",
+          "my_role",
+          "canvas_count",
+          "updated_at"
+        ],
+        "title": "WorkspaceOverviewProjectItem"
+      },
+      "WorkspaceOverviewReportItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/AnalysisReportMode"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "project_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Name"
+          },
+          "latest_published_version": {
+            "type": "integer",
+            "title": "Latest Published Version"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "mode",
+          "latest_published_version",
+          "can_edit",
+          "updated_at"
+        ],
+        "title": "WorkspaceOverviewReportItem"
+      },
+      "WorkspaceOverviewSummaryCounts": {
+        "properties": {
+          "canvas_count": {
+            "type": "integer",
+            "title": "Canvas Count"
+          },
+          "project_count": {
+            "type": "integer",
+            "title": "Project Count"
+          },
+          "dataset_count": {
+            "type": "integer",
+            "title": "Dataset Count"
+          },
+          "report_count": {
+            "type": "integer",
+            "title": "Report Count"
+          },
+          "active_task_count": {
+            "type": "integer",
+            "title": "Active Task Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "canvas_count",
+          "project_count",
+          "dataset_count",
+          "report_count",
+          "active_task_count"
+        ],
+        "title": "WorkspaceOverviewSummaryCounts"
+      },
+      "WorkspaceOverviewTaskItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "task_type": {
+            "type": "string",
+            "title": "Task Type"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "progress_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Percent"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "task_type",
+          "title",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "WorkspaceOverviewTaskItem"
       },
       "AnnouncementChangeType": {
         "enum": [

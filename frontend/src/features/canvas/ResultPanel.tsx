@@ -1,9 +1,33 @@
 import { Button, Chip, Tabs } from '@heroui/react'
-import { AlertTriangle, ChevronDown, ChevronUp, Crosshair, Gauge, Zap } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Crosshair,
+  Gauge,
+  GitBranch,
+  Layers,
+  X,
+  Zap,
+} from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ChartConfig, NodeResult, NodeResultEvaluation, NodeStatus, Scalar } from '@/api/generated/model'
 import { Chart } from '@/components/charts/Chart'
+import {
+  buildChartBrushConfig,
+  buildEffectiveChartSelection,
+  canEnableChartSelection,
+  computeDrillView,
+  extractBrushedValuesFromEvent,
+  formatSelectionPredicatesSummary,
+  readDrillHierarchy,
+  type ChartBranchSelection,
+  type ChartBrushSelection,
+  type ChartDrillCrumb,
+} from '@/components/charts/chart-interactions'
 import { readChartThemeTokens } from '@/components/charts/chart-theme'
+import type { ECElementEvent } from '@/components/charts/echarts-runtime'
 import { KpiCard } from '@/components/charts/KpiCard'
 import { PivotTable, pivotIssue } from '@/components/charts/PivotTable'
 import { ProTable } from '@/components/common/ProTable'
@@ -79,11 +103,17 @@ function ResponsiveChart({
   ariaLabel,
   minHeight = 200,
   extended = false,
+  onItemClick,
+  onBrushEnd,
+  onBrushSelected,
 }: {
   option: Record<string, unknown>
   ariaLabel: string
   minHeight?: number
   extended?: boolean
+  onItemClick?: (params: ECElementEvent) => void
+  onBrushEnd?: (params: unknown) => void
+  onBrushSelected?: (params: unknown) => void
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(240)
@@ -137,7 +167,14 @@ function ResponsiveChart({
           正在加载图表引擎…
         </p>
       ) : (
-        <Chart height={height} ariaLabel={ariaLabel} option={option} />
+        <Chart
+          height={height}
+          ariaLabel={ariaLabel}
+          option={option}
+          onItemClick={onItemClick}
+          onBrushEnd={onBrushEnd}
+          onBrushSelected={onBrushSelected}
+        />
       )}
     </div>
   )
@@ -178,9 +215,68 @@ export function ResultTable({ result }: { result: PortResult }) {
   )
 }
 
-type PreviewProps = { result: NodeResult; display: Display; personal: boolean; grouped: boolean; chart?: ChartConfig }
-function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
+type PreviewProps = {
+  result: NodeResult
+  display: Display
+  personal: boolean
+  grouped: boolean
+  chart?: ChartConfig
+  additiveColumns?: ReadonlySet<string>
+  onCreateBranchFromSelection?: (selection: ChartBranchSelection) => void
+}
+function Preview({
+  result,
+  display,
+  personal,
+  grouped,
+  chart,
+  additiveColumns,
+  onCreateBranchFromSelection,
+}: PreviewProps) {
+  const [drillPath, setDrillPath] = useState<ChartDrillCrumb[]>([])
+  const [brushSelection, setBrushSelection] = useState<ChartBrushSelection | null>(null)
   const columns = Object.keys(result.columns)
+  const selectionAllowed = canEnableChartSelection({
+    suppressed: result.suppressed,
+    protectedDisplay: Boolean(result.protected_display),
+    schemaOnly: result.schema_only,
+    personal,
+  })
+  const drillHierarchy = useMemo(
+    () => (selectionAllowed ? readDrillHierarchy(chart, result.columns) : []),
+    [chart, result.columns, selectionAllowed],
+  )
+  const drillView = useMemo(
+    () =>
+      computeDrillView({
+        rows: result.rows,
+        columns: result.columns,
+        drillHierarchy,
+        drillPath,
+        isProtected: !selectionAllowed,
+        truncated: result.truncated === true,
+        totalRowCount: result.row_count ?? undefined,
+        additiveColumns,
+        measureFields: chart?.measures,
+      }),
+    [
+      additiveColumns,
+      chart?.measures,
+      drillHierarchy,
+      drillPath,
+      result.columns,
+      result.rows,
+      result.row_count,
+      result.truncated,
+      selectionAllowed,
+    ],
+  )
+  const effectiveRows = drillView.enabled ? drillView.filteredRows : result.rows
+  const effectiveSelection = useMemo(
+    () => (selectionAllowed ? buildEffectiveChartSelection(drillPath, brushSelection) : { predicates: [] }),
+    [brushSelection, drillPath, selectionAllowed],
+  )
+
   if (result.suppressed || result.protected_display)
     return (
       <div role="status" className="m-3 rounded-md bg-warning-soft p-3 text-warning-soft-foreground">
@@ -227,8 +323,13 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
   if (display === 'table' && chart?.chart_type !== 'table') return <ResultTable result={result} />
   const values = chart?.measures ?? columns.filter((c) => !result.dimensions.includes(c))
   if (!values.length) return <p className="p-3">请先添加汇总度量，或切换到表格查看。</p>
-  const axis = chart?.axis
-  const dims = axis ? [axis, ...result.dimensions.filter((d) => d !== axis)] : result.dimensions
+  const axis = drillView.enabled && drillView.activeField ? drillView.activeField : chart?.axis
+  const dims =
+    drillView.enabled && drillView.activeField
+      ? [drillView.activeField]
+      : axis
+        ? [axis, ...result.dimensions.filter((d) => d !== axis)]
+        : result.dimensions
   const type = chart?.chart_type ?? 'bar'
   if (type === 'table') {
     const selected = Object.fromEntries(
@@ -240,7 +341,7 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     )
     return <ResultTable result={{ ...result, columns: selected }} />
   }
-  const labels = result.rows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
+  const labels = effectiveRows.map((r, i) => dims.map((d) => cell(r[d])).join(' · ') || `汇总 ${formatNumber(i + 1)}`)
   const chartTitle = chart?.title?.trim() || undefined
   const showLegend = chart?.show_legend !== false
   const titleOption = chartTitle
@@ -636,24 +737,162 @@ function Preview({ result, display, personal, grouped, chart }: PreviewProps) {
     )
   }
   const cartesianType: 'bar' | 'line' = type === 'line' ? 'line' : 'bar'
+  const primaryDim = dims[0] ?? null
+  const enableCartesianBrush = selectionAllowed && Boolean(primaryDim) && effectiveRows.length > 0
+  const orderedDimValues =
+    drillView.enabled && drillView.rowDrillKeys.length === effectiveRows.length
+      ? drillView.rowDrillKeys
+      : primaryDim
+        ? effectiveRows.map((r) => r[primaryDim])
+        : []
+  const cartesianLabels = drillView.enabled && drillView.rowDisplayLabels ? drillView.rowDisplayLabels : labels
+  const handleCartesianBrush = (params: unknown) => {
+    if (!enableCartesianBrush || !primaryDim) return
+    const selectedVals = extractBrushedValuesFromEvent(params, orderedDimValues)
+    if (selectedVals.length === 0) {
+      setBrushSelection(null)
+      return
+    }
+    setBrushSelection({ field: primaryDim, values: selectedVals })
+  }
+  const handleCartesianClick = (params: ECElementEvent) => {
+    if (!selectionAllowed || !drillView.enabled || !drillView.canDrillDown || !drillView.activeField) return
+    const activeField = drillView.activeField
+    const idx = typeof params.dataIndex === 'number' ? params.dataIndex : -1
+    const clickedVal =
+      (idx >= 0 ? drillView.rowDrillKeys[idx] : undefined) ??
+      (idx >= 0 ? effectiveRows[idx]?.[activeField] : undefined) ??
+      (params.name ? params.name : null)
+    if (clickedVal !== null && clickedVal !== '') {
+      setDrillPath((prev) => [...prev, { field: activeField, value: clickedVal }])
+      setBrushSelection(null)
+    }
+  }
   return (
-    <div className="flex min-h-0 flex-1 p-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+      {drillView.enabled ? (
+        <div
+          aria-label="画布图表多层级下钻导航"
+          data-testid="canvas-chart-drill-breadcrumbs"
+          className="flex shrink-0 flex-wrap items-center gap-1 rounded-md border border-separator bg-surface-secondary px-2 py-1 text-[11px]"
+        >
+          <Layers className="size-3 shrink-0 text-accent" aria-hidden="true" />
+          <span className="text-muted">层级：</span>
+          {drillView.breadcrumbs.map((crumb, idx) => {
+            const isCurrent = idx === drillView.breadcrumbs.length - 1
+            return (
+              <span key={`${crumb.label}-${String(crumb.depth)}`} className="inline-flex items-center gap-1">
+                {idx > 0 ? <ChevronRight className="size-3 text-muted" aria-hidden="true" /> : null}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={isCurrent ? 'secondary' : 'ghost'}
+                  isDisabled={isCurrent}
+                  className="h-5 min-w-0 px-1.5 text-[11px]"
+                  onPress={() => {
+                    setDrillPath((prev) => prev.slice(0, crumb.depth))
+                    setBrushSelection(null)
+                  }}
+                >
+                  {crumb.label}
+                </Button>
+              </span>
+            )
+          })}
+          {drillView.canDrillDown ? (
+            <span className="ms-auto text-[11px] text-muted">
+              点击数据项下钻至「{drillHierarchy[drillView.depth + 1]}」
+            </span>
+          ) : (
+            <span className="ms-auto text-[11px] text-muted">已达最细层级</span>
+          )}
+        </div>
+      ) : null}
+
+      {drillView.enabled && drillView.drillNotice ? (
+        <div
+          role="note"
+          data-testid="canvas-chart-drill-notice"
+          className={`flex shrink-0 items-start gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] leading-snug ${
+            drillView.isPreviewTruncated || drillView.aggregationMode === 'preserved_rows'
+              ? 'border-warning-border bg-warning-soft text-warning-soft-foreground'
+              : 'border-separator bg-surface-secondary text-muted'
+          }`}
+        >
+          {drillView.isPreviewTruncated || drillView.aggregationMode === 'preserved_rows' ? (
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          ) : null}
+          <span>{drillView.drillNotice}</span>
+        </div>
+      ) : null}
+
+      {selectionAllowed && effectiveSelection.predicates.length > 0 ? (
+        <div
+          role="status"
+          data-testid="canvas-chart-brush-bar"
+          className="flex shrink-0 flex-wrap items-center justify-between gap-1.5 rounded-md border border-accent-border bg-accent-soft px-2.5 py-1 text-[11px] text-accent-soft-foreground"
+        >
+          <span>
+            当前选区（含完整父路径）：
+            <strong>{formatSelectionPredicatesSummary(effectiveSelection.predicates)}</strong>
+          </span>
+          <div className="flex items-center gap-1.5">
+            {onCreateBranchFromSelection ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="primary"
+                data-testid="canvas-chart-create-branch-btn"
+                className="h-6 px-2 text-[11px]"
+                onPress={() => {
+                  onCreateBranchFromSelection(effectiveSelection)
+                  setBrushSelection(null)
+                }}
+              >
+                <GitBranch className="size-3" aria-hidden="true" />
+                <span>基于选区创建分析分支</span>
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-6 px-1.5 text-[11px]"
+              onPress={() => {
+                if (brushSelection) {
+                  setBrushSelection(null)
+                } else {
+                  setDrillPath([])
+                }
+              }}
+            >
+              <X className="size-3" aria-hidden="true" />
+              <span>{brushSelection ? '清除框选' : '重置下钻'}</span>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
       <ResponsiveChart
         ariaLabel={ariaLabel}
+        onItemClick={drillView.enabled && drillView.canDrillDown ? handleCartesianClick : undefined}
+        onBrushEnd={enableCartesianBrush ? handleCartesianBrush : undefined}
+        onBrushSelected={enableCartesianBrush ? handleCartesianBrush : undefined}
         option={{
           aria,
           ...(titleOption ? { title: titleOption } : {}),
+          ...buildChartBrushConfig(enableCartesianBrush),
           tooltip: { trigger: 'axis', renderMode: 'richText' },
           legend: { ...legend, data: values },
           grid: { top: gridTop, left: 48, right: 24, bottom: 32 },
-          xAxis: { type: 'category', data: labels, axisLabel: { hideOverlap: true } },
+          xAxis: { type: 'category', data: cartesianLabels, axisLabel: { hideOverlap: true } },
           yAxis: { type: 'value' },
           series: values.map((name) => ({
             type: cartesianType,
             name,
             ...(chart?.stacked ? { stack: 'total' } : {}),
             ...(cartesianType === 'line' && chart?.smooth ? { smooth: true } : {}),
-            data: result.rows.map((r) => {
+            data: effectiveRows.map((r) => {
               const v = r[name]
               return typeof v === 'number' ? v : '-'
             }),
@@ -1065,6 +1304,8 @@ export function ResultPanel({
   onDisplayChange,
   diffContext,
   inspectDiffApi,
+  additiveColumns,
+  onCreateBranchFromSelection,
 }: {
   node?: Step
   label?: string
@@ -1091,6 +1332,8 @@ export function ResultPanel({
   onDisplayChange?: (next: Display) => void
   diffContext?: NodeDiffPanelContext
   inspectDiffApi?: InspectNodeDiffFn
+  additiveColumns?: ReadonlySet<string>
+  onCreateBranchFromSelection?: (selection: ChartBranchSelection) => void
 }) {
   const [internalView, setInternalView] = useState<ResultView>('数据')
   const [internalDisplay, setInternalDisplay] = useState<Display>(() => defaultDisplayForNode(node, input))
@@ -1155,7 +1398,15 @@ export function ResultPanel({
               {message}
             </p>
           ) : result ? (
-            <Preview result={result} display={display} personal={personal} grouped={grouped} chart={chart} />
+            <Preview
+              result={result}
+              display={display}
+              personal={personal}
+              grouped={grouped}
+              chart={chart}
+              additiveColumns={additiveColumns}
+              onCreateBranchFromSelection={onCreateBranchFromSelection}
+            />
           ) : (
             <p className="m-auto px-3 py-5 text-center text-muted">
               {node ? '结构待确定，请检查节点配置和上游连线。' : '选择一个节点查看列结构和运行结果。'}

@@ -359,6 +359,7 @@ class CreateScheduleRequest(Strict):
     canvas_id: UUID | None = None
     derived_dataset_id: UUID | None = None
     report_id: UUID | None = None
+    report_template_id: UUID | None = None
     trigger_kind: AnalysisScheduleTriggerKind = AnalysisScheduleTriggerKind.CRON
     cron_expr: str | None = Field(default=None, max_length=64)
     timezone: str = Field(default="Asia/Shanghai", min_length=1, max_length=64)
@@ -391,15 +392,26 @@ class CreateScheduleRequest(Strict):
     @model_validator(mode="after")
     def _validate_target_and_trigger(self) -> Self:
         if self.target_kind is AnalysisScheduleTargetKind.CANVAS_RUN:
-            if self.canvas_id is None or self.derived_dataset_id is not None or self.report_id is not None:
+            if (
+                self.canvas_id is None
+                or self.derived_dataset_id is not None
+                or self.report_id is not None
+                or self.report_template_id is not None
+            ):
                 raise ValueError("画布运行调度必须且仅能指定 canvas_id")
         elif self.target_kind is AnalysisScheduleTargetKind.DERIVED_REFRESH:
-            if self.derived_dataset_id is None or self.canvas_id is not None or self.report_id is not None:
+            if (
+                self.derived_dataset_id is None
+                or self.canvas_id is not None
+                or self.report_id is not None
+                or self.report_template_id is not None
+            ):
                 raise ValueError("派生数据集刷新调度必须且仅能指定 derived_dataset_id")
-        elif self.target_kind is AnalysisScheduleTargetKind.AUTO_REPORT and (
-            self.report_id is None or self.canvas_id is not None or self.derived_dataset_id is not None
-        ):
-            raise ValueError("自动定期报告调度必须且仅能指定 report_id")
+        elif self.target_kind is AnalysisScheduleTargetKind.AUTO_REPORT:
+            has_report = self.report_id is not None
+            has_template = self.report_template_id is not None
+            if has_report == has_template or self.canvas_id is not None or self.derived_dataset_id is not None:
+                raise ValueError("自动定期报告调度必须且仅能指定 report_id 或 report_template_id 之一")
 
         if self.trigger_kind is AnalysisScheduleTriggerKind.CRON:
             if self.cron_expr is None or not self.cron_expr.strip():
@@ -482,6 +494,7 @@ class ScheduleItem(Strict):
     canvas_id: UUID | None = None
     derived_dataset_id: UUID | None = None
     report_id: UUID | None = None
+    report_template_id: UUID | None = None
     trigger_kind: AnalysisScheduleTriggerKind
     cron_expr: str | None = None
     timezone: str

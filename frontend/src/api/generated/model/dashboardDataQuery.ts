@@ -8,7 +8,7 @@ import type { DashboardDataQueryFilterValues } from './dashboardDataQueryFilterV
 import type { DashboardDataQueryLinkageFilters } from './dashboardDataQueryLinkageFilters';
 
 /**
- * 实时查询仪表盘数据请求体（支持全局筛选与组件联动）。
+ * 实时查询仪表盘数据请求体（支持全局筛选与单选/框选多选组件联动）。
  */
 export interface DashboardDataQuery {
   filter_values?: DashboardDataQueryFilterValues;

@@ -19,6 +19,9 @@ export interface PublicShareReportBlock {
   title?: string | null;
   status: PublicShareReportBlockStatus;
   content?: string | null;
+  image_file_id?: string | null;
+  image_alt?: string | null;
+  image_caption?: string | null;
   conclusion_category?: string | null;
   evidence_note?: string | null;
   columns?: PublicShareReportBlockColumns;

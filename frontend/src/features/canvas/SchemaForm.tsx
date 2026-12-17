@@ -721,6 +721,41 @@ export function SchemaForm(props: Props) {
             }}
           />
         )
+      if (resolved.type === 'array') {
+        const colName = typeof values.column === 'string' ? values.column : ''
+        const numericColumn = Boolean(colName && s.measures.includes(colName))
+        const rawList = Array.isArray(value) ? value : []
+        const joined = rawList.map((item) => String(item)).join(', ')
+        return (
+          <div key={key} className="grid gap-1">
+            <Text
+              label={label}
+              value={joined}
+              maxLength={2000}
+              disabled={readOnly}
+              change={(rawText) => {
+                const parts = rawText
+                  .split(/[,，\n]+/)
+                  .map((p) => p.trim())
+                  .filter(Boolean)
+                if (parts.length === 0) {
+                  set(resolved.nullable ? null : [])
+                  return
+                }
+                const parsed = parts.map((item) => {
+                  if (numericColumn) {
+                    const num = Number(item)
+                    if (Number.isFinite(num)) return num
+                  }
+                  return item
+                })
+                set(parsed)
+              }}
+            />
+            <p className="text-xs text-muted">多个取值请使用逗号或换行分隔（支持图表框选一键填充）。</p>
+          </div>
+        )
+      }
       throw new Error(`不支持的配置控件：${label}`)
     }
     return props.invalidFields?.includes(key) ? (

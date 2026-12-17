@@ -31,6 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.analysis import AnalysisTurn
 from app.ai.autonomous import AutonomousDecisionTurn
+from app.ai.dashboard_propose import DashboardProposeTurn
 from app.ai.egress import filter_for_egress
 from app.ai.metering import (
     calculate_cost_cny,
@@ -479,7 +480,8 @@ class GatewayModel(Model):
         canvas_id: UUID | None = None,
         task_id: UUID | None = None,
         access_scope: (
-            Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"] | None
+            Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend", "dashboard_propose"]
+            | None
         ) = None,
         source_ids: Sequence[str] = (),
         engine_pool: TenantEnginePool | None = None,
@@ -489,7 +491,7 @@ class GatewayModel(Model):
     ) -> None:
         super().__init__()
         self._route = route
-        self.analysis: AnalysisTurn | AutonomousDecisionTurn | RuleRecommendTurn | None = None
+        self.analysis: AnalysisTurn | AutonomousDecisionTurn | RuleRecommendTurn | DashboardProposeTurn | None = None
         self._platform_session_factory = platform_session_factory
         self._tenant_id = tenant_id
         self._account_id = account_id
@@ -507,9 +509,11 @@ class GatewayModel(Model):
 
     def _resolved_access_scope(
         self,
-    ) -> Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"]:
+    ) -> Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend", "dashboard_propose"]:
         if self._access_scope is not None:
             return self._access_scope
+        if isinstance(self.analysis, DashboardProposeTurn):
+            return "dashboard_propose"
         if isinstance(self.analysis, RuleRecommendTurn):
             return "rule_recommend"
         if isinstance(self.analysis, AutonomousDecisionTurn):
@@ -720,7 +724,10 @@ class GatewayModel(Model):
                     )
                     if self.analysis is not None:
                         ok = outcome is AiModelCallOutcome.OK
-                        if ok and isinstance(self.analysis, (AutonomousDecisionTurn, RuleRecommendTurn)):
+                        if ok and isinstance(
+                            self.analysis,
+                            (AutonomousDecisionTurn, RuleRecommendTurn, DashboardProposeTurn),
+                        ):
                             self.analysis.record_call_result(
                                 model_id=target.model_id,
                                 model_name=target.model_name,

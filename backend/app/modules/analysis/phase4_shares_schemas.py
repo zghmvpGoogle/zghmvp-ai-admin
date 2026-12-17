@@ -311,6 +311,9 @@ class PublicShareReportBlock(Strict):
     title: str | None = None
     status: PublicDeliverableBlockStatus
     content: str | None = None
+    image_file_id: UUID | None = None
+    image_alt: str | None = None
+    image_caption: str | None = None
     conclusion_category: str | None = None
     evidence_note: str | None = None
     columns: dict[str, str] = Field(default_factory=dict)
@@ -341,6 +344,15 @@ class PublicShareDashboardWidget(Strict):
     message: str | None = None
 
 
+class PublicShareInlineImage(Strict):
+    """公开静态报告快照经权限、计次与 SHA-256 核验后的有界内联图片负载（绝不新增未签定公开图片端点）。"""
+
+    content_type: Literal["image/png", "image/jpeg", "image/webp", "image/gif"]
+    data_base64: str = Field(min_length=4)
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size_bytes: int = Field(ge=1)
+
+
 class PublicAnalysisShareResponse(Strict):
     """公开只读分析成果响应：仅返回已授权脱敏/保护后的静态报告快照或仪表盘只读视图。"""
 
@@ -356,6 +368,8 @@ class PublicAnalysisShareResponse(Strict):
     generated_at: datetime
     provenance_summary: dict[str, JsonValue] = Field(default_factory=dict)
     report_content_json: dict[str, Any] | None = None
+    brand_style: dict[str, JsonValue] | None = None
+    inline_images: dict[str, PublicShareInlineImage] = Field(default_factory=dict)
     report_blocks: list[PublicShareReportBlock] = Field(default_factory=list)
     dashboard_widgets: list[PublicShareDashboardWidget] = Field(default_factory=list)
 

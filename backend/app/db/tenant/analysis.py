@@ -1002,6 +1002,106 @@ class AnalysisReport(TenantBase):
     )
 
 
+class AnalysisReportTemplate(TenantBase):
+    """可复用分析报告模板（Q46 / BL-031：保存章节结构与可选品牌样式覆写，供新建报告与周期调度草稿复用）。"""
+
+    __tablename__ = "analysis_report_templates"
+    __table_args__ = (
+        CheckConstraint("btrim(name) <> '' AND char_length(name) <= 120", name="name_not_blank"),
+        CheckConstraint("mode IN ('dynamic', 'static')", name="mode"),
+        CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint("jsonb_typeof(blocks_json) = 'array'", name="blocks_json_array"),
+        CheckConstraint("jsonb_typeof(brand_style_json) = 'object'", name="brand_style_json_object"),
+        Index("ix_analysis_report_templates_project_id", "project_id"),
+        Index("ix_analysis_report_templates_owner", "owner_employee_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    mode: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default=AnalysisReportMode.DYNAMIC.value,
+        server_default=text("'dynamic'"),
+    )
+    blocks_json: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
+    brand_style_json: Mapped[dict[str, Any]] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=dict,
+        server_default=text("'{}'::jsonb"),
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    owner_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisReportBrandSetting(TenantBase):
+    """租户级分析报告品牌页眉、配色主题与受控鉴权 Logo 单例配置（Q46 / BL-031）。"""
+
+    __tablename__ = "analysis_report_brand_settings"
+    __table_args__ = (
+        CheckConstraint("id = 1", name="singleton_id"),
+        CheckConstraint("accent_color ~ '^#[0-9A-Fa-f]{6}$'", name="accent_color_hex"),
+        CheckConstraint("header_bg_color ~ '^#[0-9A-Fa-f]{6}$'", name="header_bg_color_hex"),
+        CheckConstraint("theme_preset IN ('classic', 'executive', 'minimal')", name="theme_preset"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    header_title: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    header_subtitle: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    footer_text: Mapped[str | None] = mapped_column(String(240), nullable=True)
+    accent_color: Mapped[str] = mapped_column(
+        String(7),
+        nullable=False,
+        default="#1D4ED8",
+        server_default=text("'#1D4ED8'"),
+    )
+    header_bg_color: Mapped[str] = mapped_column(
+        String(7),
+        nullable=False,
+        default="#F8FAFC",
+        server_default=text("'#F8FAFC'"),
+    )
+    theme_preset: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="classic",
+        server_default=text("'classic'"),
+    )
+    logo_file_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("stored_files.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    updated_by_employee_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
 class AnalysisReportSnapshot(TenantBase):
     """静态报告不可变发布快照：冻结内容、指标口径、输入/规则与画布版本，来源更新不漂移，访问仍核验当前权限（Q48）。"""
 
@@ -1133,11 +1233,12 @@ class AnalysisSchedule(TenantBase):
         CheckConstraint("target_kind IN ('canvas_run', 'derived_refresh', 'auto_report')", name="target_kind"),
         CheckConstraint(
             "(target_kind = 'canvas_run' AND canvas_id IS NOT NULL AND derived_dataset_id IS NULL "
-            "AND report_id IS NULL) OR "
+            "AND report_id IS NULL AND report_template_id IS NULL) OR "
             "(target_kind = 'derived_refresh' AND derived_dataset_id IS NOT NULL AND canvas_id IS NULL "
-            "AND report_id IS NULL) OR "
-            "(target_kind = 'auto_report' AND report_id IS NOT NULL AND canvas_id IS NULL "
-            "AND derived_dataset_id IS NULL)",
+            "AND report_id IS NULL AND report_template_id IS NULL) OR "
+            "(target_kind = 'auto_report' AND canvas_id IS NULL AND derived_dataset_id IS NULL AND "
+            "((report_id IS NOT NULL AND report_template_id IS NULL) OR "
+            "(report_template_id IS NOT NULL AND report_id IS NULL)))",
             name="target_ref_matches_kind",
         ),
         CheckConstraint("trigger_kind IN ('cron', 'on_source_update')", name="trigger_kind"),
@@ -1149,6 +1250,7 @@ class AnalysisSchedule(TenantBase):
         CheckConstraint("version >= 1", name="version_positive"),
         Index("ix_analysis_schedules_project_status", "project_id", "status"),
         Index("ix_analysis_schedules_owner", "owner_employee_id"),
+        Index("ix_analysis_schedules_report_template", "report_template_id"),
     )
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -1173,6 +1275,11 @@ class AnalysisSchedule(TenantBase):
     report_id: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("analysis_reports.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    report_template_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_report_templates.id", ondelete="RESTRICT"),
         nullable=True,
     )
     trigger_kind: Mapped[str] = mapped_column(
@@ -1363,6 +1470,13 @@ class AnalysisAutonomousTask(TenantBase):
         server_default=text("'{}'::jsonb"),
     )
     base_canvas_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    branch_anchor_node_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    branch_anchor_port: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    source_task_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_autonomous_tasks.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     findings_json: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB,
         nullable=False,
@@ -1671,7 +1785,8 @@ class AnalysisModelAccessRecord(TenantBase):
     __tablename__ = "analysis_model_access_records"
     __table_args__ = (
         CheckConstraint(
-            "access_scope IN ('analysis_chat', 'autonomous_explore', 'proactive_insight', 'rule_recommend')",
+            "access_scope IN ('analysis_chat', 'autonomous_explore', 'proactive_insight', "
+            "'rule_recommend', 'dashboard_propose')",
             name="access_scope",
         ),
         CheckConstraint(

@@ -10,6 +10,7 @@ export type ReportBlockBlockType = typeof ReportBlockBlockType[keyof typeof Repo
 
 export const ReportBlockBlockType = {
   text: 'text',
+  image: 'image',
   canvas_chart: 'canvas_chart',
   canvas_table: 'canvas_table',
   canvas_metric: 'canvas_metric',

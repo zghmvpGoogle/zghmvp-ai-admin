@@ -6,4 +6,4 @@
  */
 import type { Scalar } from './scalar';
 
-export type DashboardDataQueryLinkageFilters = {[key: string]: Scalar};
+export type DashboardDataQueryLinkageFilters = {[key: string]: Scalar | Scalar[]};

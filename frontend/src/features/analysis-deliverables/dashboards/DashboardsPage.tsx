@@ -7,9 +7,13 @@ import {
   Columns2,
   ExternalLink,
   Filter,
+  GripVertical,
   LayoutDashboard,
+  LayoutGrid,
   Link2,
   Lock,
+  Maximize2,
+  Minimize2,
   Pencil,
   Plus,
   RefreshCw,
@@ -17,11 +21,22 @@ import {
   Share2,
   ShieldAlert,
   SlidersHorizontal,
+  Sparkles,
   Trash2,
   Users,
   X,
 } from 'lucide-react'
-import { lazy, Suspense, useMemo, useState } from 'react'
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  lazy,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useStore } from 'zustand'
 
 import {
@@ -31,6 +46,7 @@ import {
   type DashboardDataQuery,
   type DashboardGlobalFilter,
   type DashboardItem,
+  type DashboardProposalResponse,
   type DashboardUpdate,
   type DashboardWidget,
   type DashboardWidgetData,
@@ -62,9 +78,23 @@ import {
   getGridColSpanClass,
   resolveVisualTypeFromWidget,
 } from '@/features/analysis-deliverables/dashboards/dashboard-helpers'
+import {
+  autoPackDashboardWidgets,
+  clampWidgetPosition,
+  DASHBOARD_GRID_COLUMNS,
+  moveWidgetToGrid,
+  nudgeWidgetWithKeyboard,
+  resizeWidgetToGrid,
+} from '@/features/analysis-deliverables/dashboards/dashboard-layout'
+import { DashboardAiProposeModal } from '@/features/analysis-deliverables/dashboards/DashboardAiProposeModal'
 import { DashboardFiltersModal } from '@/features/analysis-deliverables/dashboards/DashboardFiltersModal'
 import { DashboardMetaModal } from '@/features/analysis-deliverables/dashboards/DashboardMetaModal'
 import { DashboardWidgetModal } from '@/features/analysis-deliverables/dashboards/DashboardWidgetModal'
+import {
+  buildSessionActorKey,
+  clearPendingCanvasBranchHandoff,
+  stashPendingCanvasBranchHandoff,
+} from '@/features/analysis-deliverables/utils/canvas-branch-handoff'
 import { extractMetricDisplay, resolveChartTypeFromConfig } from '@/features/analysis-deliverables/utils/chart-builder'
 import { formatDeliverableError } from '@/features/analysis-deliverables/utils/errors'
 import {
@@ -88,7 +118,36 @@ export interface DashboardsPageProps {
 interface LinkageState {
   sourceWidgetId: string
   sourceWidgetTitle: string
-  filters: Record<string, Scalar>
+  filters: Record<string, Scalar | Scalar[]>
+}
+
+interface PointerLayoutSession {
+  mode: 'drag' | 'resize'
+  widgetId: string
+  pointerId: number
+  startClientX: number
+  startClientY: number
+  colWidthPx: number
+  rowHeightPx: number
+  originX: number
+  originY: number
+  originW: number
+  originH: number
+  baseWidgets: DashboardWidget[]
+}
+
+function areLinkageValuesEqual(a: Scalar | Scalar[] | undefined, b: Scalar | Scalar[] | undefined): boolean {
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((item, idx) => item === b[idx])
+  }
+  return a === b
+}
+
+function formatLinkageFilterDisplay(key: string, val: Scalar | Scalar[]): string {
+  if (Array.isArray(val)) {
+    return `${key} ∈ [${val.map(String).join(', ')}]`
+  }
+  return `${key} = ${String(val)}`
 }
 
 interface DraftDashboardEdits {
@@ -110,7 +169,13 @@ function buildInitialFilterInputs(filters: readonly DashboardGlobalFilter[]): Re
 
 export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
   const queryClient = useQueryClient()
-  const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
+  const session = useStore(sessionManager.store, (state) => state.session)
+  const tenantId = session?.tenant?.tenant_id ?? null
+  const actorKey = useMemo(() => buildSessionActorKey(session), [session])
+
+  useEffect(() => {
+    clearPendingCanvasBranchHandoff()
+  }, [actorKey, tenantId])
 
   const [scope, setScope] = useState<string>(SCOPE_ALL)
   const [keyword, setKeyword] = useState('')
@@ -125,11 +190,19 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; target: DashboardItem | null } | null>(null)
   const [widgetModal, setWidgetModal] = useState<{ editing: DashboardWidget | null } | null>(null)
   const [filtersModalOpen, setFiltersModalOpen] = useState(false)
+  const [aiProposeModalOpen, setAiProposeModalOpen] = useState(false)
+  const [isPresentationMode, setIsPresentationMode] = useState(false)
+  const [layoutAnnouncement, setLayoutAnnouncement] = useState('')
+  const [activePointerWidgetId, setActivePointerWidgetId] = useState<string | null>(null)
   const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false)
   const [internalShareModalOpen, setInternalShareModalOpen] = useState(false)
   const [shareModalOpen, setShareModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<DashboardItem | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
+
+  const gridRef = useRef<HTMLDivElement>(null)
+  const presentationRootRef = useRef<HTMLDivElement>(null)
+  const pointerSessionRef = useRef<PointerLayoutSession | null>(null)
 
   const scopeParams = useMemo(() => buildScopeQueryParams(scope), [scope])
 
@@ -432,7 +505,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
     }))
   }
 
-  const handleTriggerLinkage = (sourceWidget: DashboardWidget, nextFilters: Record<string, Scalar>) => {
+  const handleTriggerLinkage = (sourceWidget: DashboardWidget, nextFilters: Record<string, Scalar | Scalar[]>) => {
     const entries = Object.entries(nextFilters)
     if (entries.length === 0) {
       return
@@ -441,7 +514,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
     const isSame =
       linkage !== null &&
       linkage.sourceWidgetId === sourceWidget.widget_id &&
-      entries.every(([k, v]) => linkage.filters[k] === v) &&
+      entries.every(([k, v]) => areLinkageValuesEqual(linkage.filters[k], v)) &&
       Object.keys(linkage.filters).length === entries.length
     if (isSame) {
       setLinkage(null)
@@ -452,6 +525,184 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
       sourceWidgetTitle: sourceWidget.title,
       filters: nextFilters,
     })
+  }
+
+  const hasOpenOverlay = Boolean(
+    metaModal ||
+    widgetModal ||
+    filtersModalOpen ||
+    aiProposeModalOpen ||
+    reviewDrawerOpen ||
+    internalShareModalOpen ||
+    shareModalOpen ||
+    deleteTarget,
+  )
+
+  // 全屏演示模式：对壳层背景节点置 inert 防止 Tab 逃逸，并按弹层优先顺序响应 Esc
+  useEffect(() => {
+    if (!isPresentationMode) return
+    const rootEl = presentationRootRef.current
+    const markedInert: HTMLElement[] = []
+    if (rootEl && typeof document !== 'undefined') {
+      let cur: HTMLElement | null = rootEl
+      while (cur.parentElement && cur.parentElement !== document.body) {
+        const parentEl: HTMLElement = cur.parentElement
+        for (const sibling of Array.from(parentEl.children)) {
+          if (sibling !== cur && sibling instanceof HTMLElement && !sibling.inert) {
+            sibling.inert = true
+            markedInert.push(sibling)
+          }
+        }
+        cur = parentEl
+      }
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !hasOpenOverlay) {
+        event.preventDefault()
+        setIsPresentationMode(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      for (const el of markedInert) {
+        el.inert = false
+      }
+    }
+  }, [hasOpenOverlay, isPresentationMode])
+
+  const startPointerLayout = (
+    event: ReactPointerEvent<HTMLElement>,
+    widget: DashboardWidget,
+    mode: 'drag' | 'resize',
+  ) => {
+    if (!activeDashboard?.can_edit || isPresentationMode) return
+    if (event.button !== 0) return
+    event.preventDefault()
+    const gridWidth = gridRef.current?.getBoundingClientRect().width ?? 960
+    const colWidthPx = Math.max(40, gridWidth / DASHBOARD_GRID_COLUMNS)
+    const pos = clampWidgetPosition(widget.position)
+    pointerSessionRef.current = {
+      mode,
+      widgetId: widget.widget_id,
+      pointerId: event.pointerId,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      colWidthPx,
+      rowHeightPx: 76,
+      originX: pos.x ?? 0,
+      originY: pos.y ?? 0,
+      originW: pos.w ?? 6,
+      originH: pos.h ?? 4,
+      baseWidgets: displayedWidgets,
+    }
+    setActivePointerWidgetId(widget.widget_id)
+    if (typeof event.currentTarget.setPointerCapture === 'function') {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId)
+      } catch {
+        // 某些无头测试合成指针事件可能不支持 pointerCapture，忽略即可
+      }
+    }
+  }
+
+  const handlePointerLayoutMove = (event: ReactPointerEvent<HTMLElement>) => {
+    const session = pointerSessionRef.current
+    if (!session || session.pointerId !== event.pointerId) return
+    const deltaCols = Math.round((event.clientX - session.startClientX) / session.colWidthPx)
+    const deltaRows = Math.round((event.clientY - session.startClientY) / session.rowHeightPx)
+    if (session.mode === 'drag') {
+      const nextX = session.originX + deltaCols
+      const nextY = session.originY + deltaRows
+      const nextWidgets = moveWidgetToGrid(session.baseWidgets, session.widgetId, nextX, nextY)
+      updateDraft((prev) => ({ ...prev, widgets: nextWidgets }))
+    } else {
+      const nextW = session.originW + deltaCols
+      const nextH = session.originH + deltaRows
+      const nextWidgets = resizeWidgetToGrid(session.baseWidgets, session.widgetId, nextW, nextH)
+      updateDraft((prev) => ({ ...prev, widgets: nextWidgets }))
+    }
+  }
+
+  const finishPointerLayout = (event: ReactPointerEvent<HTMLElement>) => {
+    const session = pointerSessionRef.current
+    if (!session || session.pointerId !== event.pointerId) return
+    pointerSessionRef.current = null
+    setActivePointerWidgetId(null)
+    if (typeof event.currentTarget.releasePointerCapture === 'function') {
+      try {
+        event.currentTarget.releasePointerCapture(event.pointerId)
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  const handleWidgetKeyboardLayout = (event: ReactKeyboardEvent<HTMLElement>, widget: DashboardWidget) => {
+    if (!activeDashboard?.can_edit || isPresentationMode) return
+    if (
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowUp' &&
+      event.key !== 'ArrowDown'
+    ) {
+      return
+    }
+    event.preventDefault()
+    const result = nudgeWidgetWithKeyboard(displayedWidgets, widget.widget_id, event.key, event.shiftKey)
+    if (!result) return
+    updateDraft((prev) => ({ ...prev, widgets: result.widgets }))
+    setLayoutAnnouncement(result.announcement)
+  }
+
+  const handleAutoPackLayout = () => {
+    updateDraft((prev) => ({
+      ...prev,
+      widgets: autoPackDashboardWidgets(prev.widgets),
+    }))
+    setLayoutAnnouncement('已按 12 列紧凑网格自动整理全部组件布局')
+  }
+
+  const handleConfirmCreateAiDashboard = (proposal: DashboardProposalResponse, projectId: string | null) => {
+    setFeedback(null)
+    createMutation.mutate(
+      {
+        data: {
+          name: proposal.suggested_name,
+          description: proposal.suggested_description ?? null,
+          project_id: projectId,
+          layout: proposal.layout,
+          global_filters: proposal.global_filters ?? [],
+        },
+      },
+      {
+        onSuccess: (res) => {
+          if (res.status === 200) {
+            setAiProposeModalOpen(false)
+            setSelectedDashboardId(res.data.id)
+            setDraftEdits(null)
+            const defaults = buildInitialFilterInputs(proposal.global_filters ?? [])
+            setFilterInputs(defaults)
+            setAppliedFilters(defaults)
+            setLinkage(null)
+            setFeedback({ tone: 'success', message: `已按 AI 建议创建仪表盘「${proposal.suggested_name}」` })
+            void invalidateDashboards(res.data.id)
+          }
+        },
+        onError: (err) => {
+          setFeedback({ tone: 'danger', message: formatDeliverableError(err, '创建 AI 建议仪表盘失败') })
+        },
+      },
+    )
+  }
+
+  const handleApplyAiProposalToDraft = (proposal: DashboardProposalResponse) => {
+    updateDraft(() => ({
+      widgets: proposal.layout.widgets ?? [],
+      globalFilters: proposal.global_filters ?? [],
+    }))
+    setAiProposeModalOpen(false)
+    setFeedback({ tone: 'success', message: '已将 AI 建议布局应用至当前草稿，请核对后点击「保存布局」生效' })
   }
 
   const metaModalError =
@@ -472,8 +723,22 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
             跨多张分析画布编排指标卡、明细表与统计图表，支持全局筛选、组件联动过滤与逐组件实时权限隔离。
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted tabular-nums">
           <span>可见仪表盘 {formatNumber(rawItems.length)} 个</span>
+          {canCreate || activeDashboard?.can_edit ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="open-ai-dashboard-propose-btn"
+              onPress={() => {
+                setAiProposeModalOpen(true)
+              }}
+            >
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              <span>AI 建议看板</span>
+            </Button>
+          ) : null}
         </div>
       </div>
 
@@ -584,8 +849,19 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
           )}
         </Card>
 
-        {/* 右侧仪表盘实时看板与设计器 */}
-        <div className="flex min-w-0 flex-col gap-3">
+        {/* 右侧仪表盘实时看板与设计器（支持全屏演示模式） */}
+        <div
+          ref={presentationRootRef}
+          data-testid={isPresentationMode ? 'dashboard-presentation-fullscreen' : 'dashboard-workspace-panel'}
+          className={
+            isPresentationMode
+              ? 'fixed inset-0 z-40 flex min-w-0 flex-col gap-3 overflow-y-auto bg-background p-4 sm:p-6'
+              : 'flex min-w-0 flex-col gap-3'
+          }
+        >
+          <span role="status" aria-live="polite" className="sr-only">
+            {layoutAnnouncement}
+          </span>
           {!activeDashboard ? (
             <Card className="flex min-h-[260px] flex-col items-center justify-center gap-2 rounded-lg border border-separator bg-surface p-8 text-center">
               <LayoutDashboard className="size-8 text-muted" aria-hidden="true" />
@@ -615,6 +891,23 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                   </div>
 
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={isPresentationMode ? 'primary' : 'outline'}
+                      data-testid="dashboard-fullscreen-btn"
+                      aria-pressed={isPresentationMode}
+                      onPress={() => {
+                        setIsPresentationMode((prev) => !prev)
+                      }}
+                    >
+                      {isPresentationMode ? (
+                        <Minimize2 className="size-3.5" aria-hidden="true" />
+                      ) : (
+                        <Maximize2 className="size-3.5" aria-hidden="true" />
+                      )}
+                      <span>{isPresentationMode ? '退出全屏演示' : '全屏演示'}</span>
+                    </Button>
                     <Button
                       type="button"
                       size="sm"
@@ -667,8 +960,19 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                       <Share2 className="size-3.5" aria-hidden="true" />
                       <span>外部分享</span>
                     </Button>
-                    {activeDashboard.can_edit ? (
+                    {activeDashboard.can_edit && !isPresentationMode ? (
                       <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          data-testid="dashboard-autopack-btn"
+                          isDisabled={displayedWidgets.length === 0}
+                          onPress={handleAutoPackLayout}
+                        >
+                          <LayoutGrid className="size-3.5" aria-hidden="true" />
+                          <span>自动整理排版</span>
+                        </Button>
                         <Button
                           type="button"
                           size="sm"
@@ -829,7 +1133,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                       </span>
                       {Object.entries(linkage.filters).map(([k, v]) => (
                         <ProChip key={k} tone="accent">
-                          {k} = {String(v)}
+                          {formatLinkageFilterDisplay(k, v)}
                         </ProChip>
                       ))}
                     </div>
@@ -883,13 +1187,24 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                   ) : null}
                 </Card>
               ) : (
-                <div className="grid min-w-0 grid-cols-12 gap-3">
+                <div
+                  ref={gridRef}
+                  data-testid="dashboard-freeform-grid"
+                  className="grid min-w-0 grid-cols-12 gap-3 lg:auto-rows-[minmax(68px,auto)]"
+                >
                   {displayedWidgets.map((widget, index) => {
                     const liveWidget = widgetDataById.get(widget.widget_id)
                     const visualType = resolveVisualTypeFromWidget(widget)
-                    const colSpanClass = getGridColSpanClass(widget.position?.w)
+                    const clampedPos = clampWidgetPosition(widget.position)
+                    const colSpanClass = getGridColSpanClass(clampedPos.w)
                     const linkedCanvas = widget.canvas_id ? canvasMap.get(widget.canvas_id) : undefined
                     const effectiveLinkageKeys = liveWidget?.linkage_keys ?? widget.linkage_keys ?? []
+                    const widgetGridStyle = {
+                      '--dash-col-start': String((clampedPos.x ?? 0) + 1),
+                      '--dash-col-span': String(clampedPos.w ?? 6),
+                      '--dash-row-start': String((clampedPos.y ?? 0) + 1),
+                      '--dash-row-span': String(clampedPos.h ?? 4),
+                    } as CSSProperties
 
                     // 提取可供点击联动的维值快捷入口（辅助图表鼠标点击与键盘无障碍操作）
                     const quickLinkageOptions: Array<{ key: string; value: Scalar }> = []
@@ -923,26 +1238,57 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                       <Card
                         key={widget.widget_id}
                         data-testid={`dashboard-widget-${widget.widget_id}`}
-                        className={`flex min-w-0 flex-col gap-2.5 rounded-lg border border-separator bg-surface p-3.5 ${colSpanClass}`}
+                        data-grid-x={clampedPos.x ?? 0}
+                        data-grid-y={clampedPos.y ?? 0}
+                        data-grid-w={clampedPos.w ?? 6}
+                        data-grid-h={clampedPos.h ?? 4}
+                        style={widgetGridStyle}
+                        className={`relative flex min-w-0 flex-col gap-2.5 rounded-lg border bg-surface p-3.5 ${colSpanClass} lg:[grid-column:var(--dash-col-start)/span_var(--dash-col-span)] lg:[grid-row:var(--dash-row-start)/span_var(--dash-row-span)] ${
+                          activePointerWidgetId === widget.widget_id
+                            ? 'border-accent ring-2 ring-accent/40'
+                            : 'border-separator'
+                        }`}
                       >
                         <div className="flex min-w-0 flex-wrap items-start justify-between gap-2 border-b border-separator pb-2">
-                          <div className="flex min-w-0 flex-col gap-0.5">
-                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                              <h3 className="truncate text-sm font-semibold text-foreground" title={widget.title}>
-                                {widget.title}
-                              </h3>
-                              <ProChip tone="default">{DASHBOARD_CARD_VISUAL_LABELS[visualType]}</ProChip>
-                              {effectiveLinkageKeys.length > 0 ? (
-                                <ProChip tone="accent">联动：{effectiveLinkageKeys.join(' / ')}</ProChip>
+                          <div className="flex min-w-0 items-start gap-1.5">
+                            {activeDashboard.can_edit && !isPresentationMode ? (
+                              <button
+                                type="button"
+                                data-testid={`dashboard-drag-handle-${widget.widget_id}`}
+                                aria-label={`拖拽或使用方向键移动组件 ${widget.title}（Shift+方向键缩放尺寸）`}
+                                title="按住拖拽移动；聚焦后方向键移动，Shift+方向键调整宽高"
+                                onPointerDown={(event) => {
+                                  startPointerLayout(event, widget, 'drag')
+                                }}
+                                onPointerMove={handlePointerLayoutMove}
+                                onPointerUp={finishPointerLayout}
+                                onPointerCancel={finishPointerLayout}
+                                onKeyDown={(event) => {
+                                  handleWidgetKeyboardLayout(event, widget)
+                                }}
+                                className="mt-0.5 flex size-6 shrink-0 cursor-grab items-center justify-center rounded-sm text-muted hover:bg-surface-secondary hover:text-foreground focus-visible:outline-2 focus-visible:outline-accent active:cursor-grabbing"
+                              >
+                                <GripVertical className="size-3.5" aria-hidden="true" />
+                              </button>
+                            ) : null}
+                            <div className="flex min-w-0 flex-col gap-0.5">
+                              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                <h3 className="truncate text-sm font-semibold text-foreground" title={widget.title}>
+                                  {widget.title}
+                                </h3>
+                                <ProChip tone="default">{DASHBOARD_CARD_VISUAL_LABELS[visualType]}</ProChip>
+                                {effectiveLinkageKeys.length > 0 ? (
+                                  <ProChip tone="accent">联动：{effectiveLinkageKeys.join(' / ')}</ProChip>
+                                ) : null}
+                              </div>
+                              {widget.canvas_id ? (
+                                <span className="truncate text-[11px] text-muted tabular-nums">
+                                  来源：{linkedCanvas?.name ?? '关联画布'}
+                                  {liveWidget?.canvas_version ? ` v${String(liveWidget.canvas_version)}` : ''}
+                                  {widget.node_id ? ` · ${widget.node_id}` : ''}
+                                </span>
                               ) : null}
                             </div>
-                            {widget.canvas_id ? (
-                              <span className="truncate text-[11px] text-muted tabular-nums">
-                                来源：{linkedCanvas?.name ?? '关联画布'}
-                                {liveWidget?.canvas_version ? ` v${String(liveWidget.canvas_version)}` : ''}
-                                {widget.node_id ? ` · ${widget.node_id}` : ''}
-                              </span>
-                            ) : null}
                           </div>
 
                           <div className="flex shrink-0 flex-wrap items-center gap-1">
@@ -963,7 +1309,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                               </Button>
                             ) : null}
 
-                            {activeDashboard.can_edit ? (
+                            {activeDashboard.can_edit && !isPresentationMode ? (
                               <>
                                 <Button
                                   type="button"
@@ -1168,10 +1514,39 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                 minHeight={230}
                                 loading={dashboardDataQuery.isFetching}
                                 linkageKeys={effectiveLinkageKeys}
+                                enableBrush={canInteractDashboard}
+                                isProtected={false}
+                                truncated={liveWidget.truncated === true}
+                                totalRowCount={liveWidget.row_count}
                                 onTriggerLinkage={
-                                  effectiveLinkageKeys.length > 0
+                                  canInteractDashboard && effectiveLinkageKeys.length > 0
                                     ? (filters) => {
                                         handleTriggerLinkage(widget, filters)
+                                      }
+                                    : undefined
+                                }
+                                onCreateBranchFromSelection={
+                                  widget.canvas_id &&
+                                  widget.node_id &&
+                                  onOpenCanvas &&
+                                  !liveWidget.suppressed &&
+                                  tenantId &&
+                                  actorKey
+                                    ? (selection) => {
+                                        const targetCanvasId = widget.canvas_id
+                                        const targetNodeId = widget.node_id
+                                        if (!targetCanvasId || !targetNodeId) return
+                                        stashPendingCanvasBranchHandoff({
+                                          tenantId,
+                                          actorKey,
+                                          canvasId: targetCanvasId,
+                                          expectedCanvasVersion:
+                                            liveWidget.canvas_version ?? linkedCanvas?.version ?? null,
+                                          sourceNodeId: targetNodeId,
+                                          sourcePort: widget.port || 'output',
+                                          predicates: selection.predicates,
+                                        })
+                                        onOpenCanvas(targetCanvasId)
                                       }
                                     : undefined
                                 }
@@ -1180,9 +1555,13 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                 <div className="flex flex-wrap items-center gap-1 border-t border-separator pt-2">
                                   <span className="text-[11px] text-muted">点击维度联动：</span>
                                   {quickLinkageOptions.map((opt) => {
-                                    const active =
-                                      linkage?.sourceWidgetId === widget.widget_id &&
-                                      linkage.filters[opt.key] === opt.value
+                                    const activeVal =
+                                      linkage?.sourceWidgetId === widget.widget_id
+                                        ? linkage.filters[opt.key]
+                                        : undefined
+                                    const active = Array.isArray(activeVal)
+                                      ? activeVal.includes(opt.value)
+                                      : activeVal === opt.value
                                     return (
                                       <Button
                                         key={`${opt.key}-${String(opt.value)}`}
@@ -1204,6 +1583,23 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                             </div>
                           )}
                         </div>
+                        {activeDashboard.can_edit && !isPresentationMode ? (
+                          <button
+                            type="button"
+                            data-testid={`dashboard-resize-handle-${widget.widget_id}`}
+                            aria-label={`拖拽调整组件 ${widget.title} 尺寸（当前 ${String(clampedPos.w ?? 6)} 列 × ${String(clampedPos.h ?? 4)} 行）`}
+                            title="按住右下角拖拽缩放尺寸"
+                            onPointerDown={(event) => {
+                              startPointerLayout(event, widget, 'resize')
+                            }}
+                            onPointerMove={handlePointerLayoutMove}
+                            onPointerUp={finishPointerLayout}
+                            onPointerCancel={finishPointerLayout}
+                            className="absolute right-1 bottom-1 flex size-4 cursor-nwse-resize items-end justify-end rounded-xs text-muted/70 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+                          >
+                            <span className="block size-2.5 border-r-2 border-b-2 border-current" aria-hidden="true" />
+                          </button>
+                        ) : null}
                       </Card>
                     )
                   })}
@@ -1213,6 +1609,21 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
           )}
         </div>
       </div>
+
+      {/* AI 建议仪表盘弹窗（绝不自动保存，须人工确认） */}
+      <DashboardAiProposeModal
+        isOpen={aiProposeModalOpen}
+        canvases={canvases}
+        projects={projects}
+        canCreateDashboard={canCreate}
+        canApplyToCurrentDraft={Boolean(activeDashboard?.can_edit)}
+        isApplying={createMutation.isPending}
+        onClose={() => {
+          setAiProposeModalOpen(false)
+        }}
+        onConfirmCreate={handleConfirmCreateAiDashboard}
+        onApplyToCurrentDraft={handleApplyAiProposalToDraft}
+      />
 
       {/* 新建 / 编辑仪表盘元数据弹窗 */}
       {metaModal ? (

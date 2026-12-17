@@ -275,14 +275,15 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                 r_prompts = client.get("/api/v1/platform/ai/prompt-versions", headers=_auth(p_token))
                 assert r_prompts.status_code == 200, r_prompts.text
                 versions = r_prompts.json()["items"]
-                assert len(versions) == 11
+                assert len(versions) == 12
                 assert {(item["scene"], item["version"], item["is_default"]) for item in versions} == {
                     *((scene.value, "v1", scene != AiScene.ANALYSIS_CHAT) for scene in AiScene),
                     ("analysis_chat", "v2", False),
                     ("analysis_chat", "v3", False),
                     ("analysis_chat", "v4", False),
                     ("analysis_chat", "v5", False),
-                    ("analysis_chat", "v6", True),
+                    ("analysis_chat", "v6", False),
+                    ("analysis_chat", "v7", True),
                 }
 
                 # 主备相同 -> 422 ai_route_same_model
@@ -468,7 +469,7 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                     ("platform", p_token, {}),
                     ("tenant", ta_token, {"key_source": "platform"}),
                 ):
-                    for version in ("v1", "v2", "v3", "v4", "v5", "v6"):
+                    for version in ("v1", "v2", "v3", "v4", "v5", "v6", "v7"):
                         response = client.put(
                             f"/api/v1/{scope}/ai/scene-routes/analysis_chat",
                             headers=_auth(token),
@@ -480,7 +481,7 @@ def test_a6_platform_and_tenant_16_ai_admin_apis(tmp_path: Path) -> None:
                                 "expected_version": 0,
                             },
                         )
-                        if version == "v6":
+                        if version == "v7":
                             assert response.status_code == 200, response.text
                             assert response.json()["prompt_version"] == version
                         else:

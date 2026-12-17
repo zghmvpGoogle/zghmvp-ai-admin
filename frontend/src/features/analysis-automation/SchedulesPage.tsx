@@ -312,6 +312,9 @@ export function SchedulesPage({
       if (item.target_kind === AnalysisScheduleTargetKind.auto_report && item.report_id) {
         return reportMap.get(item.report_id)?.title ?? `报告 ${item.report_id.slice(0, 8)}`
       }
+      if (item.target_kind === AnalysisScheduleTargetKind.auto_report && item.report_template_id) {
+        return `报告模板 ${item.report_template_id.slice(0, 8)}`
+      }
       return EMPTY_DISPLAY
     },
     [canvasMap, datasetMap, reportMap],

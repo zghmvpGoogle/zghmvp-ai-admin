@@ -31,6 +31,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -72,7 +73,9 @@ from app.db.tenant.analysis import (
     AnalysisDataset,
     AnalysisDerivedSnapshot,
     AnalysisReport,
+    AnalysisReportMode,
     AnalysisReportSnapshot,
+    AnalysisReportTemplate,
     AnalysisSchedule,
     AnalysisScheduleRun,
     AnalysisScheduleRunStatus,
@@ -81,6 +84,7 @@ from app.db.tenant.analysis import (
     AnalysisScheduleTriggerKind,
 )
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.files import FileCategory, FileStatus
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, Scalar, SortNode
 from app.engine.analytics.plan import Parameter, Plan, digest
@@ -88,6 +92,8 @@ from app.modules.analysis import (
     derived_service,
     export_service,
     quotas_service,
+    report_assets,
+    report_templates_service,
     reports_service,
     scope_verify,
 )
@@ -107,6 +113,7 @@ from app.modules.analysis.validation import (
     require_permission,
     stored_plan,
 )
+from app.modules.files import service as files_service
 from app.tasks.dispatch import (
     TaskCenterMeta,
     TaskKindDescriptor,
@@ -196,6 +203,7 @@ def _to_schedule_item(row: AnalysisSchedule, *, can_edit: bool) -> dto.ScheduleI
         canvas_id=row.canvas_id,
         derived_dataset_id=row.derived_dataset_id,
         report_id=row.report_id,
+        report_template_id=row.report_template_id,
         trigger_kind=AnalysisScheduleTriggerKind(row.trigger_kind),
         cron_expr=row.cron_expr,
         timezone=row.timezone,
@@ -232,6 +240,8 @@ def _summarize_draft_report_snapshot(raw: Mapping[str, Any] | None) -> dict[str,
         "schema_version": raw.get("schema_version", 1),
         "report_id": raw.get("report_id"),
         "report_version": raw.get("report_version"),
+        "report_template_id": raw.get("report_template_id"),
+        "template_version": raw.get("template_version"),
         "title": raw.get("title"),
         "publish_note": raw.get("publish_note"),
         "generated_at": raw.get("generated_at"),
@@ -317,8 +327,9 @@ async def _assert_no_temp_excel_for_target(
     canvas_id: UUID | None,
     derived_dataset_id: UUID | None,
     report_id: UUID | None,
+    report_template_id: UUID | None = None,
 ) -> None:
-    """严格拦截含临时 ExcelNode 的画布、派生集源画布或报告引用画布（Fail-Fast 422）。"""
+    """严格拦截含临时 ExcelNode 的画布、派生集源画布、报告或报告模板引用画布（Fail-Fast 422）。"""
     canvas_ids_to_check: list[UUID] = []
 
     if target_kind is AnalysisScheduleTargetKind.CANVAS_RUN and canvas_id is not None:
@@ -357,6 +368,17 @@ async def _assert_no_temp_excel_for_target(
                         cid = UUID(str(raw_block["canvas_id"]))
                         if cid not in seen:
                             seen.add(cid)
+                            canvas_ids_to_check.append(cid)
+    elif target_kind is AnalysisScheduleTargetKind.AUTO_REPORT and report_template_id is not None:
+        template = await db.get(AnalysisReportTemplate, report_template_id)
+        if template is not None:
+            seen_tpl: set[UUID] = set()
+            for raw_block in template.blocks_json or []:
+                if isinstance(raw_block, Mapping) and raw_block.get("canvas_id"):
+                    with contextlib.suppress(ValueError):
+                        cid = UUID(str(raw_block["canvas_id"]))
+                        if cid not in seen_tpl:
+                            seen_tpl.add(cid)
                             canvas_ids_to_check.append(cid)
 
     for cid in canvas_ids_to_check:
@@ -408,6 +430,7 @@ async def _validate_schedule_target_on_write(
     canvas_id: UUID | None,
     derived_dataset_id: UUID | None,
     report_id: UUID | None,
+    report_template_id: UUID | None = None,
     delivery_config: Mapping[str, Any] | None = None,
 ) -> UUID | None:
     """校验调度目标存在、归属项目一致且调用者具有相应非归档项目写权与无临时 Excel 红线。"""
@@ -468,20 +491,43 @@ async def _validate_schedule_target_on_write(
             )
         target_project_id = ds.project_id
     else:
-        assert report_id is not None
-        report = await db.get(AnalysisReport, report_id)
-        if report is None:
-            raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
-        rep_caps = await reports_service.evaluate_report_capabilities(ctx, db, report)
-        if not rep_caps.can_view:
-            raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
-        if not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "当前角色、分享权限或项目归档状态不允许为该报告创建自动定期发布调度",
-                detail={"reason": "report_schedule_denied"},
-            )
-        target_project_id = report.project_id
+        if report_id is not None:
+            report = await db.get(AnalysisReport, report_id)
+            if report is None:
+                raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
+            rep_caps = await reports_service.evaluate_report_capabilities(ctx, db, report)
+            if not rep_caps.can_view:
+                raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
+            if not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前角色、分享权限或项目归档状态不允许为该报告创建自动定期发布调度",
+                    detail={"reason": "report_schedule_denied"},
+                )
+            target_project_id = report.project_id
+        else:
+            assert report_template_id is not None
+            template = await db.get(AnalysisReportTemplate, report_template_id)
+            if template is None:
+                raise AppError(ErrorCode.NOT_FOUND, "调度目标报告模板不存在")
+            can_read_tpl, _ = await report_templates_service.evaluate_template_access(ctx, db, template)
+            if not can_read_tpl:
+                raise AppError(ErrorCode.NOT_FOUND, "调度目标报告模板不存在")
+            tpl_blocks = [p2d.ReportBlock.model_validate(item) for item in (template.blocks_json or [])]
+            for blk in tpl_blocks:
+                if blk.block_type in {"text", "image"} or (blk.block_type == "ai_conclusion" and blk.canvas_id is None):
+                    continue
+                if blk.canvas_id is None or blk.node_id is None:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "报告模板存在缺少画布或节点绑定的数据块")
+                cv = await db.get(AnalysisCanvas, blk.canvas_id)
+                cv_access = await canvas_access(ctx, db, cv) if cv is not None else None
+                if cv is None or cv_access is None or not cv_access.can_run or not cv_access.can_export:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "当前账号缺少报告模板关联画布的运行或导出权限，无法创建自动定期报告调度",
+                        detail={"reason": "template_canvas_schedule_denied"},
+                    )
+            target_project_id = template.project_id
 
     if requested_project_id is not None and target_project_id != requested_project_id:
         raise AppError(ErrorCode.VALIDATION_FAILED, "调度目标资产与指定的分析项目归属不一致")
@@ -500,6 +546,7 @@ async def _validate_schedule_target_on_write(
         canvas_id=canvas_id,
         derived_dataset_id=derived_dataset_id,
         report_id=report_id,
+        report_template_id=report_template_id,
     )
     return resolved_project_id
 
@@ -665,6 +712,21 @@ async def _verify_viewer_live_access_for_draft(
                     "您无权访问该自动报告的待复核草稿",
                     detail={"reason": "report_access_revoked"},
                 )
+    elif schedule.report_template_id is not None:
+        template = await db.get(AnalysisReportTemplate, schedule.report_template_id)
+        if template is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "自动报告关联的模板已删除，禁止查看待复核草稿",
+                detail={"reason": "report_template_missing"},
+            )
+        can_read_tpl, _ = await report_templates_service.evaluate_template_access(ctx, db, template)
+        if not can_read_tpl:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "您无权访问该报告模板的待复核草稿",
+                detail={"reason": "report_template_access_revoked"},
+            )
 
     ev = draft.get("evidence")
     if not isinstance(ev, Mapping):
@@ -859,7 +921,7 @@ async def get_schedule_run_draft(
         if not isinstance(draft, Mapping):
             raise AppError(ErrorCode.NOT_FOUND, "该调度运行记录不包含待复核报告草稿")
 
-        report_id_str = str(draft.get("report_id") or schedule.report_id or "")
+        report_id_str = str(draft.get("report_id") or schedule.report_id or schedule.report_template_id or "")
         await _verify_viewer_live_access_for_draft(ctx, db, schedule=schedule, draft=draft)
 
         draft_sha = str(draft.get("draft_sha256")) if draft.get("draft_sha256") is not None else None
@@ -940,6 +1002,7 @@ async def create_schedule(
         canvas_id=payload.canvas_id,
         derived_dataset_id=payload.derived_dataset_id,
         report_id=payload.report_id,
+        report_template_id=payload.report_template_id,
         delivery_config=payload.delivery_config,
     )
 
@@ -961,6 +1024,7 @@ async def create_schedule(
         canvas_id=payload.canvas_id,
         derived_dataset_id=payload.derived_dataset_id,
         report_id=payload.report_id,
+        report_template_id=payload.report_template_id,
         trigger_kind=payload.trigger_kind.value,
         cron_expr=payload.cron_expr,
         timezone=payload.timezone,
@@ -1036,6 +1100,7 @@ async def update_schedule(
         canvas_id=row.canvas_id,
         derived_dataset_id=row.derived_dataset_id,
         report_id=row.report_id,
+        report_template_id=row.report_template_id,
     )
 
     now = read_clock(clock)
@@ -1199,6 +1264,7 @@ async def resume_schedule(
         canvas_id=row.canvas_id,
         derived_dataset_id=row.derived_dataset_id,
         report_id=row.report_id,
+        report_template_id=row.report_template_id,
     )
 
     now = read_clock(clock)
@@ -1576,21 +1642,58 @@ async def _verify_schedule_owner_live_access(
             return None, src_reason, src_msg
         return owner_ctx, None, None
 
-    # auto_report: 强制校验报告写权与全部引用画布上游来源的 run ∩ export + code/combine 实时权限
+    # auto_report: 强制校验报告/模板写权与全部引用画布上游来源的 run ∩ export + code/combine 实时权限
     if not has_permission(owner_ctx, ANALYSIS_CANVAS_MANAGE):
         return None, "canvas_manage_permission_revoked", "调度负责人已失去报告管理权限，调度已阻断"
-    if schedule.report_id is None:
-        return None, "target_missing", "调度目标分析报告不存在，调度已阻断"
-    report = await db.get(AnalysisReport, schedule.report_id)
-    if report is None:
-        return None, "report_missing", "调度目标分析报告已删除，调度已阻断"
-    rep_caps = await reports_service.evaluate_report_capabilities(owner_ctx, db, report)
-    if not rep_caps.can_view or not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
-        return None, "report_access_revoked", "调度负责人已失去自动定期报告的访问、运行、编辑或导出权限，调度已阻断"
 
-    blocks = [p2d.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
+    if schedule.report_id is not None:
+        report = await db.get(AnalysisReport, schedule.report_id)
+        if report is None:
+            return None, "report_missing", "调度目标分析报告已删除，调度已阻断"
+        rep_caps = await reports_service.evaluate_report_capabilities(owner_ctx, db, report)
+        if not rep_caps.can_view or not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
+            return None, "report_access_revoked", "调度负责人已失去自动定期报告的访问、运行、编辑或导出权限，调度已阻断"
+        raw_blocks_src = report.blocks_json or []
+        img_obj_type = report_assets.REPORT_IMAGE_OBJECT_TYPE
+        img_obj_id = str(report.id)
+    elif schedule.report_template_id is not None:
+        template = await db.get(AnalysisReportTemplate, schedule.report_template_id)
+        if template is None:
+            return None, "report_template_missing", "调度目标报告模板已删除，调度已阻断"
+        can_read_tpl, _ = await report_templates_service.evaluate_template_access(owner_ctx, db, template)
+        if not can_read_tpl:
+            return (
+                None,
+                "report_template_access_revoked",
+                "调度负责人已失去自动定期报告模板或所引画布/数据源的实时权限，调度已阻断",
+            )
+        if template.project_id is not None:
+            tpl_proj = await evaluate_project_access(db, ctx=owner_ctx, project_id=template.project_id)
+            if not tpl_proj.can_read or tpl_proj.archived or not tpl_proj.can_edit_assets:
+                return None, "project_membership_revoked", "调度负责人已失去报告模板所属项目的编辑权限，调度已阻断"
+        raw_blocks_src = template.blocks_json or []
+        img_obj_type = report_assets.REPORT_TEMPLATE_OBJECT_TYPE
+        img_obj_id = str(template.id)
+    else:
+        return None, "target_missing", "调度目标分析报告或模板不存在，调度已阻断"
+
+    blocks = [p2d.ReportBlock.model_validate(item) for item in raw_blocks_src]
+    img_ids = report_assets.extract_blocks_image_ids(blocks)
+    if img_ids:
+        sf_map = await files_service.get_stored_files_by_ids(db, img_ids)
+        for fid in img_ids:
+            sf = sf_map.get(fid)
+            if (
+                sf is None
+                or sf.status != FileStatus.BOUND.value
+                or sf.bound_object_type != img_obj_type
+                or sf.bound_object_id != img_obj_id
+                or sf.extension.lower() not in files_service.INLINE_IMAGE_EXTENSIONS
+            ):
+                return None, "report_image_unavailable", "自动报告引用的受控图片归属校验失败或已失效，调度已阻断"
+
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type in {"text", "image"} or (block.block_type == "ai_conclusion" and block.canvas_id is None):
             continue
         if block.canvas_id is None or block.node_id is None:
             return None, "invalid_report_block", "自动报告块缺少关联画布或目标节点，调度已阻断"
@@ -1988,26 +2091,117 @@ async def _run_auto_report_draft_target(
     *,
     schedule_id: UUID,
     run_id: UUID,
-    report_id: UUID,
+    report_id: UUID | None,
+    report_template_id: UUID | None = None,
     parameters: dict[str, Scalar],
     delivery_config: Mapping[str, Any],
     box: SecretBox,
     settings: Settings,
     clock: UtcClock,
 ) -> _TargetExecutionOutcome:
-    """生成自动定期报告待复核草稿（Q46：严禁写入 analysis_report_snapshots，严禁自动对外发布）。"""
+    """生成自动定期报告待复核草稿（支持绑定已有报告或可复用报告模板；Q46 严禁自动对外发布）。"""
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     owner_ctx = await align_read_grants_to_snapshot(owner_ctx, db, platform_session=platform)
 
-    report = await db.get(AnalysisReport, report_id)
-    if report is None:
-        raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
+    report_id_val: UUID | None = None
+    report_version_val: int | None = None
+    template_id_val: UUID | None = None
+    template_version_val: int | None = None
+    report_project_id: UUID | None = None
+    report_title: str
+    brand_override_json: Mapping[str, Any] | None = None
+    img_object_type: str
+    img_object_id: str
 
-    report_id_val = report.id
-    report_project_id = report.project_id
-    report_title = report.title
-    report_version_val = report.version
-    blocks = [p2d.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
+    if report_id is not None:
+        report = await db.get(AnalysisReport, report_id)
+        if report is None:
+            raise AppError(ErrorCode.NOT_FOUND, "调度目标分析报告不存在")
+        report_id_val = report.id
+        report_project_id = report.project_id
+        report_title = report.title
+        report_version_val = report.version
+        raw_blocks_list = report.blocks_json or []
+        img_object_type = report_assets.REPORT_IMAGE_OBJECT_TYPE
+        img_object_id = str(report.id)
+    elif report_template_id is not None:
+        template = await db.get(AnalysisReportTemplate, report_template_id)
+        if template is None:
+            raise AppError(ErrorCode.NOT_FOUND, "调度目标报告模板不存在")
+        template_id_val = template.id
+        template_version_val = template.version
+        report_project_id = template.project_id
+        report_title = template.name
+        raw_blocks_list = template.blocks_json or []
+        brand_override_json = template.brand_style_json if isinstance(template.brand_style_json, Mapping) else None
+        img_object_type = report_assets.REPORT_TEMPLATE_OBJECT_TYPE
+        img_object_id = str(template.id)
+    else:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "自动定期报告调度缺少关联报告或模板")
+
+    blocks = [p2d.ReportBlock.model_validate(item) for item in raw_blocks_list]
+
+    draft_brand_style = await report_assets.load_effective_brand_style(db, override_json=brand_override_json)
+    brand_style_evidence: dict[str, Any] | None = None
+    if draft_brand_style is not None:
+        brand_style_evidence = draft_brand_style.model_dump(mode="json")
+        if draft_brand_style.logo_file_id is not None:
+            logo_sf = await files_service.get_stored_file_by_id(db, draft_brand_style.logo_file_id)
+            if (
+                logo_sf is None
+                or logo_sf.status != FileStatus.BOUND.value
+                or logo_sf.bound_object_type != report_assets.REPORT_BRAND_OBJECT_TYPE
+                or logo_sf.bound_object_id != report_assets.REPORT_BRAND_OBJECT_ID
+            ):
+                brand_style_evidence["logo_file_id"] = None
+            else:
+                await files_service.verify_and_resolve_bound_file_path(
+                    db,
+                    tenant_id=owner_ctx.tenant_id,
+                    file_id=logo_sf.id,
+                    object_type=report_assets.REPORT_BRAND_OBJECT_TYPE,
+                    object_id=report_assets.REPORT_BRAND_OBJECT_ID,
+                    storage_root=settings.file_storage_root,
+                )
+                brand_style_evidence["logo_sha256"] = logo_sf.sha256
+                brand_style_evidence["logo_mime_type"] = logo_sf.mime_type
+
+    draft_image_ids = report_assets.extract_blocks_image_ids(blocks)
+    frozen_images_evidence: list[dict[str, Any]] = []
+    if draft_image_ids:
+        sf_map = await files_service.get_stored_files_by_ids(db, draft_image_ids)
+        for img_id in draft_image_ids:
+            sf = sf_map.get(img_id)
+            if (
+                sf is None
+                or sf.status != FileStatus.BOUND.value
+                or sf.bound_object_type != img_object_type
+                or sf.bound_object_id != img_object_id
+                or sf.extension.lower() not in files_service.INLINE_IMAGE_EXTENSIONS
+            ):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "自动报告引用的受控图片不存在或绑定状态异常，无法生成待复核草稿",
+                    detail={"file_id": str(img_id), "reason": "report_image_unavailable"},
+                )
+            await files_service.verify_and_resolve_bound_file_path(
+                db,
+                tenant_id=owner_ctx.tenant_id,
+                file_id=sf.id,
+                object_type=img_object_type,
+                object_id=img_object_id,
+                storage_root=settings.file_storage_root,
+            )
+            frozen_images_evidence.append(
+                {
+                    "file_id": str(sf.id),
+                    "original_name": sf.original_name,
+                    "mime_type": sf.mime_type,
+                    "size_bytes": int(sf.size_bytes),
+                    "sha256": sf.sha256,
+                    "retention_policy": "bound_until_report_delete",
+                }
+            )
 
     prepared_tasks: dict[str, reports_service._PreparedReportBlockTask] = {}
     canvas_params_by_id: dict[UUID, tuple[str, list[Parameter]]] = {}
@@ -2019,7 +2213,7 @@ async def _run_auto_report_draft_target(
     org_match_scopes: list[dict[str, Any]] = []
 
     for block in blocks:
-        if block.block_type == "text":
+        if block.block_type in {"text", "image"}:
             continue
         if block.block_type == "ai_conclusion" and block.canvas_id is None:
             if p2d.ai_conclusion_requires_binding(block):
@@ -2230,6 +2424,29 @@ async def _run_auto_report_draft_target(
                 }
             )
             continue
+        if block.block_type == "image":
+            rendered = p2d.RenderedReportBlock(
+                block_id=block.block_id,
+                block_type=block.block_type,
+                title=block.title,
+                status="ok",
+                image_file_id=block.image_file_id,
+                image_alt=block.image_alt,
+                image_caption=block.image_caption,
+                evidence_note=block.evidence_note,
+            )
+            frozen_blocks.append(rendered)
+            block_summaries.append(
+                {
+                    "block_id": block.block_id,
+                    "block_type": block.block_type,
+                    "title": block.title,
+                    "status": "ok",
+                    "row_count": 0,
+                    "suppressed": False,
+                }
+            )
+            continue
         if block.block_type == "ai_conclusion" and block.canvas_id is None:
             rendered = reports_service._render_unbound_ai_conclusion_block(block)
             frozen_blocks.append(rendered)
@@ -2300,14 +2517,18 @@ async def _run_auto_report_draft_target(
     publish_note = _sanitize_text(str(raw_publish_note), max_len=255) if raw_publish_note else None
     evidence_payload: dict[str, Any] = {
         "schema_version": 1,
-        "report_id": str(report_id_val),
+        "report_id": str(report_id_val) if report_id_val is not None else None,
         "report_version": report_version_val,
+        "report_template_id": str(template_id_val) if template_id_val is not None else None,
+        "template_version": template_version_val,
         "project_id": str(report_project_id) if report_project_id else None,
         "parameter_values": dict(parameters),
         "block_parameters": block_parameters,
         "block_run_ids": block_run_ids,
         "canvases": canvas_meta,
         "sources": source_evidence_entries,
+        "images": frozen_images_evidence,
+        "brand_style": brand_style_evidence,
         "rule_versions": rule_versions_snapshot,
         "org_match_scopes": org_match_scopes,
         "schedule_id": str(schedule_id),
@@ -2315,8 +2536,10 @@ async def _run_auto_report_draft_target(
         "generated_at": generated_at.isoformat(),
     }
     draft_digest_payload = {
-        "report_id": str(report_id_val),
+        "report_id": str(report_id_val) if report_id_val is not None else None,
         "report_version": report_version_val,
+        "report_template_id": str(template_id_val) if template_id_val is not None else None,
+        "template_version": template_version_val,
         "title": report_title,
         "block_summaries": block_summaries,
         "evidence": evidence_payload,
@@ -2327,10 +2550,13 @@ async def _run_auto_report_draft_target(
 
     draft_snapshot: dict[str, Any] = {
         "schema_version": 1,
-        "report_id": str(report_id_val),
+        "report_id": str(report_id_val) if report_id_val is not None else None,
         "report_version": report_version_val,
+        "report_template_id": str(template_id_val) if template_id_val is not None else None,
+        "template_version": template_version_val,
         "title": report_title,
         "publish_note": publish_note,
+        "brand_style": brand_style_evidence,
         "generated_at": generated_at.isoformat(),
         "generated_by_employee_id": str(owner_ctx.employee_id),
         "draft_sha256": draft_sha256,
@@ -2352,8 +2578,10 @@ async def _run_auto_report_draft_target(
     return _TargetExecutionOutcome(
         result_summary={
             "target_kind": AnalysisScheduleTargetKind.AUTO_REPORT.value,
-            "report_id": str(report_id_val),
+            "report_id": str(report_id_val) if report_id_val is not None else None,
             "report_version": report_version_val,
+            "report_template_id": str(template_id_val) if template_id_val is not None else None,
+            "template_version": template_version_val,
             "block_count": len(block_summaries),
             "draft_sha256": draft_sha256,
             "pending_review": True,
@@ -2813,6 +3041,7 @@ async def execute_schedule_run(
             canvas_id=schedule.canvas_id,
             derived_dataset_id=schedule.derived_dataset_id,
             report_id=schedule.report_id,
+            report_template_id=schedule.report_template_id,
         )
     except AppError:
         await db.rollback()
@@ -2956,6 +3185,7 @@ async def execute_schedule_run(
     target_canvas_id = schedule.canvas_id
     target_derived_id = schedule.derived_dataset_id
     target_report_id = schedule.report_id
+    target_report_template_id = schedule.report_template_id
     merged_params: dict[str, Scalar] = {
         **dict(schedule.parameters_json or {}),
         **dict(parameter_overrides or {}),
@@ -3029,6 +3259,7 @@ async def execute_schedule_run(
                     canvas_id=live_schedule_tx.canvas_id,
                     derived_dataset_id=live_schedule_tx.derived_dataset_id,
                     report_id=live_schedule_tx.report_id,
+                    report_template_id=live_schedule_tx.report_template_id,
                 )
                 rechecked_ctx_tx, re_reason_tx, re_msg_tx = await _verify_schedule_owner_live_access(
                     tx_db,
@@ -3115,7 +3346,6 @@ async def execute_schedule_run(
                 on_deliver=on_deliver,
             )
         else:
-            assert target_report_id is not None
             outcome = await _run_auto_report_draft_target(
                 owner_ctx,
                 db,
@@ -3123,6 +3353,7 @@ async def execute_schedule_run(
                 schedule_id=schedule_id,
                 run_id=run_id,
                 report_id=target_report_id,
+                report_template_id=target_report_template_id,
                 parameters=merged_params,
                 delivery_config=delivery_cfg,
                 box=box,
@@ -3155,6 +3386,7 @@ async def execute_schedule_run(
             canvas_id=live_schedule.canvas_id,
             derived_dataset_id=live_schedule.derived_dataset_id,
             report_id=live_schedule.report_id,
+            report_template_id=live_schedule.report_template_id,
         )
         rechecked_ctx, re_reason, re_msg = await _verify_schedule_owner_live_access(
             db,
@@ -3464,14 +3696,14 @@ async def _verify_reviewer_live_sources_for_publish(
     ctx: TenantContext,
     db: AsyncSession,
     *,
-    report: AnalysisReport,
+    raw_blocks: list[dict[str, Any]],
     draft: Mapping[str, Any],
 ) -> None:
-    """写前防并发换源撤权复核：核验审核人对草稿全部来源与报告当前全部画布来源具备实时 run ∩ export 与未收窄范围。"""
-    # 1. 复核报告当前引用的所有画布均不含临时 Excel 且审核人对当前全部来源具备 run ∩ export + code/combine
-    blocks = [p2d.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
+    """写前防并发换源撤权复核：核验审核人对草稿全部来源与报告/模板当前画布来源具备实时 run ∩ export。"""
+    # 1. 复核报告/模板当前引用的所有画布均不含临时 Excel 且审核人对当前全部来源具备 run ∩ export + code/combine
+    blocks = [p2d.ReportBlock.model_validate(item) for item in raw_blocks]
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type in {"text", "image"} or (block.block_type == "ai_conclusion" and block.canvas_id is None):
             continue
         if block.canvas_id is None or block.node_id is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "报告当前数据块定义不完整，无法批准发布")
@@ -3643,9 +3875,10 @@ async def review_auto_report_run(
     schedule_id: UUID,
     run_id: UUID,
     payload: dto.ReviewScheduleRunRequest,
+    storage_root: Path | None = None,
     clock: UtcClock = utc_now,
 ) -> dto.ScheduleRunItem:
-    """自动定期报告人工复核门禁（Q46）：仅人类账号可审批 pending_review 运行记录。"""
+    """自动定期报告人工复核门禁（Q46）：仅人类账号可审批 pending_review 运行记录（兼容报告与可复用模板）。"""
     _require_schedule_employee(ctx)
     ctx = (
         await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_MANAGE, clock=clock)
@@ -3673,7 +3906,9 @@ async def review_auto_report_run(
     if run_row is None or run_row.schedule_id != schedule.id:
         raise AppError(ErrorCode.NOT_FOUND, "调度运行记录不存在")
 
-    if schedule.target_kind != AnalysisScheduleTargetKind.AUTO_REPORT.value or schedule.report_id is None:
+    if schedule.target_kind != AnalysisScheduleTargetKind.AUTO_REPORT.value or (
+        schedule.report_id is None and schedule.report_template_id is None
+    ):
         raise AppError(ErrorCode.VALIDATION_FAILED, "仅自动定期报告调度（auto_report）支持人工复核门禁")
     if run_row.status != AnalysisScheduleRunStatus.PENDING_REVIEW.value:
         raise AppError(
@@ -3682,14 +3917,31 @@ async def review_auto_report_run(
             detail={"current_status": run_row.status},
         )
 
-    live_report = await db.get(AnalysisReport, schedule.report_id, with_for_update=True)
-    if live_report is None:
-        raise AppError(ErrorCode.NOT_FOUND, "关联分析报告不存在")
-    can_read_rep, can_edit_rep = await reports_service._evaluate_report_access(ctx, db, live_report)
-    if not can_read_rep:
-        raise AppError(ErrorCode.NOT_FOUND, "关联分析报告不存在")
-    if not can_edit_rep:
-        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许复核并发布该分析报告")
+    live_report: AnalysisReport | None = None
+    live_template: AnalysisReportTemplate | None = None
+    if schedule.report_id is not None:
+        live_report = await db.get(AnalysisReport, schedule.report_id, with_for_update=True)
+        if live_report is None:
+            raise AppError(ErrorCode.NOT_FOUND, "关联分析报告不存在")
+        rep_caps = await reports_service.evaluate_report_capabilities(ctx, db, live_report)
+        if not rep_caps.can_view:
+            raise AppError(ErrorCode.NOT_FOUND, "关联分析报告不存在")
+        if not rep_caps.can_edit or not rep_caps.can_run or not rep_caps.can_export:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色、分享权限或项目归档状态不允许复核并发布该分析报告")
+    else:
+        assert schedule.report_template_id is not None
+        live_template = await db.get(AnalysisReportTemplate, schedule.report_template_id, with_for_update=True)
+        if live_template is None:
+            raise AppError(ErrorCode.NOT_FOUND, "关联分析报告模板不存在")
+        can_read_tpl, _ = await report_templates_service.evaluate_template_access(ctx, db, live_template)
+        if not can_read_tpl:
+            raise AppError(ErrorCode.NOT_FOUND, "关联分析报告模板不存在")
+        if live_template.project_id is not None:
+            tpl_proj = await evaluate_project_access(db, ctx=ctx, project_id=live_template.project_id)
+            if not tpl_proj.can_read:
+                raise AppError(ErrorCode.NOT_FOUND, "关联分析报告模板不存在")
+            if tpl_proj.archived or not tpl_proj.can_edit_assets:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许复核并发布该模板报告")
 
     reviewed_at = read_clock(clock)
     sanitized_note = _sanitize_text(payload.review_note, max_len=255)
@@ -3740,30 +3992,56 @@ async def review_auto_report_run(
         await platform.rollback()
         return item
 
-    # action == "approve": 强校验草稿完整与报告版本一致，再执行写前防并发换源撤权复核（run ∩ export + 无临时 Excel）
+    # action == "approve": 强校验草稿完整与目标版本一致，再执行写前防并发换源撤权复核（run ∩ export + 无临时 Excel）
     draft = run_row.draft_report_snapshot_json
     if not isinstance(draft, Mapping):
         raise AppError(ErrorCode.VALIDATION_FAILED, "运行记录缺少待复核报告草稿，无法批准发布")
 
-    draft_report_version = draft.get("report_version")
-    if isinstance(draft_report_version, bool) or not isinstance(draft_report_version, int) or draft_report_version < 1:
-        raise AppError(
-            ErrorCode.VALIDATION_FAILED,
-            "待复核报告草稿缺少有效的基线版本号，禁止批准发布",
-            detail={"reason": "draft_report_version_invalid"},
-        )
-    if draft_report_version != live_report.version:
-        raise AppError(
-            ErrorCode.OBJECT_VERSION_CONFLICT,
-            "关联分析报告在草稿生成后已发生变更，请重新生成草稿后再复核发布",
-            detail={
-                "reason": "report_version_changed",
-                "draft_report_version": draft_report_version,
-                "current_report_version": live_report.version,
-            },
-        )
+    if live_report is not None:
+        draft_report_version = draft.get("report_version")
+        if (
+            isinstance(draft_report_version, bool)
+            or not isinstance(draft_report_version, int)
+            or draft_report_version < 1
+        ):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "待复核报告草稿缺少有效的基线版本号，禁止批准发布",
+                detail={"reason": "draft_report_version_invalid"},
+            )
+        if draft_report_version != live_report.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "关联分析报告在草稿生成后已发生变更，请重新生成草稿后再复核发布",
+                detail={
+                    "reason": "report_version_changed",
+                    "draft_report_version": draft_report_version,
+                    "current_report_version": live_report.version,
+                },
+            )
+        raw_target_blocks = list(live_report.blocks_json or [])
+    else:
+        assert live_template is not None
+        draft_tpl_version = draft.get("template_version")
+        if isinstance(draft_tpl_version, bool) or not isinstance(draft_tpl_version, int) or draft_tpl_version < 1:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "待复核模板报告草稿缺少有效的基线版本号，禁止批准发布",
+                detail={"reason": "draft_template_version_invalid"},
+            )
+        if draft_tpl_version != live_template.version:
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "关联报告模板在草稿生成后已发生变更，请重新生成草稿后再复核发布",
+                detail={
+                    "reason": "template_version_changed",
+                    "draft_template_version": draft_tpl_version,
+                    "current_template_version": live_template.version,
+                },
+            )
+        raw_target_blocks = list(live_template.blocks_json or [])
 
-    await _verify_reviewer_live_sources_for_publish(ctx, db, report=live_report, draft=draft)
+    await _verify_reviewer_live_sources_for_publish(ctx, db, raw_blocks=raw_target_blocks, draft=draft)
 
     raw_frozen_blocks = draft.get("frozen_blocks")
     if not isinstance(raw_frozen_blocks, list):
@@ -3786,111 +4064,223 @@ async def review_auto_report_run(
                 detail={"block_id": parsed_blk.block_id, "reason": "ai_conclusion_missing_evidence_binding"},
             )
         validated_blocks.append(p2d.normalize_rendered_ai_conclusion_for_view(parsed_blk))
-    frozen_blocks_json = [blk.model_dump(mode="json") for blk in validated_blocks]
 
-    publish_version = live_report.latest_published_version + 1
-    draft_title = str(draft.get("title") or live_report.title).strip() or live_report.title
-    publish_note = sanitized_note or (
-        _sanitize_text(str(draft.get("publish_note")), max_len=255)
-        if draft.get("publish_note")
-        else f"定时调度「{schedule.name}」人工复核发布"[:255]
-    )
+    created_paths: list[Path] = []
+    created_report_id: UUID | None = None
+    try:
+        draft_evidence = dict(draft.get("evidence") or {})
+        if live_report is not None:
+            target_report = live_report
+            publish_version = target_report.latest_published_version + 1
+            draft_title = str(draft.get("title") or target_report.title).strip() or target_report.title
+        else:
+            assert live_template is not None
+            new_report_id = uuid4()
+            created_report_id = new_report_id
+            tpl_blocks = [p2d.ReportBlock.model_validate(item) for item in (live_template.blocks_json or [])]
+            tpl_image_ids = report_assets.extract_blocks_image_ids(tpl_blocks)
+            if tpl_image_ids:
+                if storage_root is None:
+                    raise RuntimeError("审批含图片的模板自动报告必须提供 storage_root")
+                await report_assets.verify_template_owned_images_before_clone(
+                    db,
+                    tenant_id=ctx.tenant_id,
+                    template_id=live_template.id,
+                    file_ids=tpl_image_ids,
+                    storage_root=storage_root,
+                )
+                duplicated, created_paths = await files_service.duplicate_files(
+                    db,
+                    platform,
+                    tenant_id=ctx.tenant_id,
+                    file_ids=tpl_image_ids,
+                    owner_account_id=reviewer_account_id,
+                    owner_employee_id=reviewer_employee_id,
+                    object_type=report_assets.REPORT_IMAGE_OBJECT_TYPE,
+                    object_id=str(new_report_id),
+                    category=FileCategory.BUSINESS_ATTACHMENT,
+                    storage_root=storage_root,
+                    now=reviewed_at,
+                )
+                id_map = {old: sf.id for old, sf in duplicated.items()}
+                str_map = {str(old): str(new) for old, new in id_map.items()}
+                tpl_blocks = report_assets.rewrite_blocks_image_ids(tpl_blocks, id_map)
+                rewritten_validated: list[p2d.RenderedReportBlock] = []
+                for rblk in validated_blocks:
+                    if rblk.block_type == "image" and rblk.image_file_id is not None and rblk.image_file_id in id_map:
+                        rewritten_validated.append(
+                            rblk.model_copy(update={"image_file_id": id_map[rblk.image_file_id]})
+                        )
+                    elif rblk.block_type == "text" and rblk.content:
+                        updated_html = rblk.content
+                        for old_s, new_s in str_map.items():
+                            updated_html = re.sub(re.escape(old_s), new_s, updated_html, flags=re.IGNORECASE)
+                        rewritten_validated.append(rblk.model_copy(update={"content": updated_html}))
+                    else:
+                        rewritten_validated.append(rblk)
+                validated_blocks = rewritten_validated
+                raw_ev_images = draft_evidence.get("images")
+                if isinstance(raw_ev_images, list):
+                    rewritten_ev_images: list[dict[str, Any]] = []
+                    for entry in raw_ev_images:
+                        if isinstance(entry, Mapping):
+                            new_entry = dict(entry)
+                            old_fid_s = str(entry.get("file_id") or "")
+                            if old_fid_s in str_map:
+                                new_entry["file_id"] = str_map[old_fid_s]
+                            rewritten_ev_images.append(new_entry)
+                    draft_evidence["images"] = rewritten_ev_images
 
-    draft_evidence = dict(draft.get("evidence") or {})
-    evidence_json: dict[str, Any] = {
-        **draft_evidence,
-        "schema_version": 1,
-        "report_id": str(live_report.id),
-        "publish_version": publish_version,
-        "project_id": str(live_report.project_id) if live_report.project_id else None,
-        "schedule_id": str(schedule.id),
-        "schedule_run_id": str(run_row.id),
-        "reviewed_by_employee_id": str(reviewer_employee_id),
-        "published_at": reviewed_at.isoformat(),
-    }
-    snapshot_sha256 = reports_service._compute_snapshot_sha256(
-        report_id=live_report.id,
-        publish_version=publish_version,
-        title=draft_title,
-        publish_note=publish_note,
-        frozen_blocks_json=frozen_blocks_json,
-        evidence_json=evidence_json,
-    )
+            date_label = reviewed_at.astimezone(UTC).strftime("%Y-%m-%d")
+            base_title = str(draft.get("title") or live_template.name).strip() or live_template.name
+            draft_title = f"{base_title} ({date_label})"[:120]
+            target_report = AnalysisReport(
+                id=new_report_id,
+                project_id=live_template.project_id,
+                title=draft_title,
+                description=live_template.description or f"由模板「{live_template.name}」自动调度复核生成"[:255],
+                mode=AnalysisReportMode.STATIC.value,
+                blocks_json=[b.model_dump(mode="json") for b in tpl_blocks],
+                canvas_ids=reports_service._extract_report_canvas_ids(tpl_blocks),
+                latest_published_version=0,
+                version=1,
+                owner_employee_id=reviewer_employee_id,
+                created_at=reviewed_at,
+                updated_at=reviewed_at,
+            )
+            db.add(target_report)
+            await db.flush()
+            await write_tenant_audit(
+                db,
+                action=TenantAuditAction.ANALYSIS_REPORT_WRITE,
+                actor_type=TenantAuditActorType.ACCOUNT,
+                actor_account_id=reviewer_account_id,
+                actor_employee_id=reviewer_employee_id,
+                outcome=TenantAuditOutcome.ALLOWED,
+                target_type="analysis_report",
+                target_id=target_report.id,
+                detail={
+                    "report_id": str(target_report.id),
+                    "version": target_report.version,
+                    "mode": target_report.mode,
+                    "operation": "create_from_template_schedule",
+                    "title": target_report.title,
+                },
+            )
+            publish_version = 1
 
-    snapshot = AnalysisReportSnapshot(
-        id=uuid4(),
-        report_id=live_report.id,
-        publish_version=publish_version,
-        publish_note=publish_note,
-        title=draft_title,
-        frozen_blocks_json=frozen_blocks_json,
-        evidence_json=evidence_json,
-        snapshot_sha256=snapshot_sha256,
-        published_by_account_id=reviewer_account_id,
-        published_by_employee_id=reviewer_employee_id,
-        published_at=reviewed_at,
-    )
-    db.add(snapshot)
-    live_report.latest_published_version = publish_version
-    live_report.updated_at = reviewed_at
+        frozen_blocks_json = [blk.model_dump(mode="json") for blk in validated_blocks]
+        publish_note = sanitized_note or (
+            _sanitize_text(str(draft.get("publish_note")), max_len=255)
+            if draft.get("publish_note")
+            else f"定时调度「{schedule.name}」人工复核发布"[:255]
+        )
 
-    run_row.reviewed_by_employee_id = reviewer_employee_id
-    run_row.reviewed_at = reviewed_at
-    run_row.published_snapshot_version = publish_version
-    run_row.delivered_at = reviewed_at
-    run_row.status = AnalysisScheduleRunStatus.PUBLISHED.value
-    run_row.finished_at = reviewed_at
-    run_row.result_summary_json = {
-        **(run_row.result_summary_json or {}),
-        "pending_review": False,
-        "review_decision": "approve",
-        "published_snapshot_id": str(snapshot.id),
-        "published_snapshot_version": publish_version,
-        "snapshot_sha256": snapshot_sha256,
-        "delivery_count": 1,
-    }
-    schedule.last_run_status = AnalysisScheduleRunStatus.PUBLISHED.value
-    schedule.updated_at = reviewed_at
-    await db.flush()
-
-    await write_tenant_audit(
-        db,
-        action=TenantAuditAction.ANALYSIS_REPORT_PUBLISH,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=reviewer_account_id,
-        actor_employee_id=reviewer_employee_id,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="analysis_report_snapshot",
-        target_id=snapshot.id,
-        detail={
-            "report_id": str(live_report.id),
+        evidence_json: dict[str, Any] = {
+            **draft_evidence,
+            "schema_version": 1,
+            "report_id": str(target_report.id),
             "publish_version": publish_version,
-            "snapshot_sha256": snapshot_sha256,
-            "title": draft_title,
-        },
-    )
-    await write_tenant_audit(
-        db,
-        action=TenantAuditAction.ANALYSIS_SCHEDULE_REVIEW,
-        actor_type=TenantAuditActorType.ACCOUNT,
-        actor_account_id=reviewer_account_id,
-        actor_employee_id=reviewer_employee_id,
-        outcome=TenantAuditOutcome.ALLOWED,
-        target_type="analysis_schedule_run",
-        target_id=run_row.id,
-        detail={
+            "project_id": str(target_report.project_id) if target_report.project_id else None,
             "schedule_id": str(schedule.id),
-            "run_id": str(run_row.id),
-            "decision": "approve",
-            "publish_version": publish_version,
-            "reason": sanitized_note,
-        },
-    )
-    await db.refresh(run_row)
-    item = _to_run_item(run_row, deduplicated=False)
-    await db.commit()
-    await platform.rollback()
-    return item
+            "schedule_run_id": str(run_row.id),
+            "reviewed_by_employee_id": str(reviewer_employee_id),
+            "published_at": reviewed_at.isoformat(),
+        }
+        snapshot_sha256 = reports_service._compute_snapshot_sha256(
+            report_id=target_report.id,
+            publish_version=publish_version,
+            title=draft_title,
+            publish_note=publish_note,
+            frozen_blocks_json=frozen_blocks_json,
+            evidence_json=evidence_json,
+        )
+
+        snapshot = AnalysisReportSnapshot(
+            id=uuid4(),
+            report_id=target_report.id,
+            publish_version=publish_version,
+            publish_note=publish_note,
+            title=draft_title,
+            frozen_blocks_json=frozen_blocks_json,
+            evidence_json=evidence_json,
+            snapshot_sha256=snapshot_sha256,
+            published_by_account_id=reviewer_account_id,
+            published_by_employee_id=reviewer_employee_id,
+            published_at=reviewed_at,
+        )
+        db.add(snapshot)
+        target_report.latest_published_version = publish_version
+        target_report.updated_at = reviewed_at
+
+        run_row.reviewed_by_employee_id = reviewer_employee_id
+        run_row.reviewed_at = reviewed_at
+        run_row.published_snapshot_version = publish_version
+        run_row.delivered_at = reviewed_at
+        run_row.status = AnalysisScheduleRunStatus.PUBLISHED.value
+        run_row.finished_at = reviewed_at
+        summary_update: dict[str, Any] = {
+            **(run_row.result_summary_json or {}),
+            "pending_review": False,
+            "review_decision": "approve",
+            "report_id": str(target_report.id),
+            "published_snapshot_id": str(snapshot.id),
+            "published_snapshot_version": publish_version,
+            "snapshot_sha256": snapshot_sha256,
+            "delivery_count": 1,
+        }
+        if created_report_id is not None:
+            summary_update["created_report_id"] = str(created_report_id)
+        run_row.result_summary_json = summary_update
+        schedule.last_run_status = AnalysisScheduleRunStatus.PUBLISHED.value
+        schedule.updated_at = reviewed_at
+        await db.flush()
+
+        await write_tenant_audit(
+            db,
+            action=TenantAuditAction.ANALYSIS_REPORT_PUBLISH,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=reviewer_account_id,
+            actor_employee_id=reviewer_employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="analysis_report_snapshot",
+            target_id=snapshot.id,
+            detail={
+                "report_id": str(target_report.id),
+                "publish_version": publish_version,
+                "snapshot_sha256": snapshot_sha256,
+                "title": draft_title,
+            },
+        )
+        await write_tenant_audit(
+            db,
+            action=TenantAuditAction.ANALYSIS_SCHEDULE_REVIEW,
+            actor_type=TenantAuditActorType.ACCOUNT,
+            actor_account_id=reviewer_account_id,
+            actor_employee_id=reviewer_employee_id,
+            outcome=TenantAuditOutcome.ALLOWED,
+            target_type="analysis_schedule_run",
+            target_id=run_row.id,
+            detail={
+                "schedule_id": str(schedule.id),
+                "run_id": str(run_row.id),
+                "decision": "approve",
+                "publish_version": publish_version,
+                "reason": sanitized_note,
+            },
+        )
+        await db.refresh(run_row)
+        item = _to_run_item(run_row, deduplicated=False)
+        await db.commit()
+        await platform.rollback()
+        return item
+    except BaseException:
+        if db.in_transaction():
+            await db.rollback()
+        if platform.in_transaction():
+            await platform.rollback()
+        report_assets.cleanup_created_paths(created_paths)
+        raise
 
 
 # ---------------------------------------------------------------------------

@@ -12,7 +12,7 @@ export interface DeliverableDataTableProps {
   rowCount?: number
   truncated?: boolean
   linkageKeys?: readonly string[]
-  activeLinkageFilters?: Readonly<Record<string, Scalar>>
+  activeLinkageFilters?: Readonly<Record<string, Scalar | Scalar[]>>
   onTriggerLinkage?: (filters: Record<string, Scalar>) => void
   pageSize?: number
 }
@@ -86,7 +86,8 @@ export function DeliverableDataTable({
             const rawVal = item.data[colName]
             const formatted = formatCellValue(rawVal)
             if (isLinkageCol && rawVal !== null && rawVal !== undefined && rawVal !== '') {
-              const isSelected = activeLinkageFilters?.[colName] === rawVal
+              const activeVal = activeLinkageFilters?.[colName]
+              const isSelected = Array.isArray(activeVal) ? activeVal.includes(rawVal) : activeVal === rawVal
               return (
                 <Button
                   type="button"

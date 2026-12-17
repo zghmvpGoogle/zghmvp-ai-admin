@@ -24,6 +24,7 @@ export interface CreateScheduleRequest {
   canvas_id?: string | null;
   derived_dataset_id?: string | null;
   report_id?: string | null;
+  report_template_id?: string | null;
   trigger_kind?: AnalysisScheduleTriggerKind;
   cron_expr?: string | null;
   /**

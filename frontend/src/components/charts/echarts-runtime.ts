@@ -11,12 +11,16 @@ import {
 } from 'echarts/charts'
 import {
   AriaComponent,
+  BrushComponent,
   GridComponent,
   LegendComponent,
+  ToolboxComponent,
   TooltipComponent,
   type AriaComponentOption,
+  type BrushComponentOption,
   type GridComponentOption,
   type LegendComponentOption,
+  type ToolboxComponentOption,
   type TooltipComponentOption,
 } from 'echarts/components'
 import {
@@ -32,7 +36,7 @@ import { CanvasRenderer, SVGRenderer } from 'echarts/renderers'
 
 export type ChartRenderer = 'canvas' | 'svg'
 
-// 只注册分析画布使用的柱状图、折线图、饼图与坐标轴、提示框、图例、无障碍组件；新图表类型随用随加
+// 只注册分析画布使用的柱状图、折线图、饼图与坐标轴、提示框、图例、框选、工具箱、无障碍组件；新图表类型随用随加
 export type AppChartOption = ComposeOption<
   | BarSeriesOption
   | LineSeriesOption
@@ -40,6 +44,8 @@ export type AppChartOption = ComposeOption<
   | TooltipComponentOption
   | GridComponentOption
   | LegendComponentOption
+  | BrushComponentOption
+  | ToolboxComponentOption
   | AriaComponentOption
 >
 
@@ -52,6 +58,8 @@ registerEChartsModules([
   GridComponent,
   TooltipComponent,
   LegendComponent,
+  BrushComponent,
+  ToolboxComponent,
   AriaComponent,
   CanvasRenderer,
   SVGRenderer,

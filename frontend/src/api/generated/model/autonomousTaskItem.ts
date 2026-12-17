@@ -48,6 +48,9 @@ export interface AutonomousTaskItem {
   working_plan_json: AutonomousTaskItemWorkingPlanJson;
   /** @minimum 1 */
   base_canvas_version: number;
+  branch_anchor_node_id?: string | null;
+  branch_anchor_port?: string | null;
+  source_task_id?: string | null;
   findings?: AutonomousFindingItem[];
   applied_to_draft?: boolean;
   owner_employee_id: string;

@@ -5,6 +5,8 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AnalysisShareTargetKind } from './analysisShareTargetKind';
+import type { PublicAnalysisShareResponseBrandStyle } from './publicAnalysisShareResponseBrandStyle';
+import type { PublicAnalysisShareResponseInlineImages } from './publicAnalysisShareResponseInlineImages';
 import type { PublicAnalysisShareResponseProvenanceSummary } from './publicAnalysisShareResponseProvenanceSummary';
 import type { PublicAnalysisShareResponseReportContentJson } from './publicAnalysisShareResponseReportContentJson';
 import type { PublicShareDashboardWidget } from './publicShareDashboardWidget';
@@ -28,6 +30,8 @@ export interface PublicAnalysisShareResponse {
   generated_at: string;
   provenance_summary?: PublicAnalysisShareResponseProvenanceSummary;
   report_content_json?: PublicAnalysisShareResponseReportContentJson;
+  brand_style?: PublicAnalysisShareResponseBrandStyle;
+  inline_images?: PublicAnalysisShareResponseInlineImages;
   report_blocks?: PublicShareReportBlock[];
   dashboard_widgets?: PublicShareDashboardWidget[];
 }

@@ -10,6 +10,7 @@ export type RenderedReportBlockBlockType = typeof RenderedReportBlockBlockType[k
 
 export const RenderedReportBlockBlockType = {
   text: 'text',
+  image: 'image',
   canvas_chart: 'canvas_chart',
   canvas_table: 'canvas_table',
   canvas_metric: 'canvas_metric',

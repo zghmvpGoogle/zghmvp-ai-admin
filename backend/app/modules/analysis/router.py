@@ -1799,6 +1799,148 @@ _REPORT_EXPORT_RESPONSES: dict[int | str, dict[str, object]] = {
 }
 
 
+_REPORT_IMAGE_UPLOAD_REQUEST_BODY: dict[str, object] = {
+    "required": True,
+    "content": {
+        "multipart/form-data": {
+            "schema": {
+                "type": "object",
+                "required": ["file"],
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "待上传的受控分析报告图片（PNG/JPG/JPEG/WEBP/GIF）",
+                    },
+                },
+            }
+        }
+    },
+}
+_REPORT_IMAGE_DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
+    200: {
+        "description": "经权限与完整性校验后的受控分析报告/模板/品牌图片字节流",
+        "content": {
+            "application/octet-stream": {
+                "schema": {"type": "string", "format": "binary"},
+                "example": "iVBORw0KGgo=",
+            }
+        },
+    },
+    401: _EXPORT_DOWNLOAD_RESPONSES[401],
+    403: _EXPORT_DOWNLOAD_RESPONSES[403],
+    404: _REPORT_EXPORT_RESPONSES[404],
+}
+_SAMPLE_UPLOADED_REPORT_IMAGE = p2d.UploadedReportImageResponse(
+    file_id=UUID(int=63),
+    original_name="trend_chart.png",
+    extension="png",
+    mime_type="image/png",
+    size_bytes=24576,
+)
+_SAMPLE_BRAND_SETTINGS = p2d.ReportBrandSettingItem(
+    header_title="经营分析中心",
+    header_subtitle="月度数据复盘报告",
+    footer_text="内部数据报告 · 仅供授权人员查阅",
+    accent_color="#1D4ED8",
+    header_bg_color="#F8FAFC",
+    theme_preset="classic",
+    logo_file_id=None,
+    version=1,
+    can_edit=True,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_REPORT_TEMPLATE = p2d.ReportTemplateItem(
+    id=UUID(int=64),
+    project_id=None,
+    name="月度渠道复盘标准模板",
+    description="包含执行摘要与渠道汇总图表结构的通用月报模板",
+    mode=AnalysisReportMode.STATIC,
+    blocks=[p2d.ReportBlock(block_id="intro", block_type="text", title="执行摘要", content="请补充本月关键亮点。")],
+    brand_style=None,
+    version=1,
+    owner_employee_id=UUID(int=3),
+    can_edit=True,
+    created_at=_SAMPLE_TS,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_REPORT_TEMPLATE_CHANGE = p2d.ReportTemplateChange(id=UUID(int=64), version=1)
+_SAMPLE_REPORT_TEMPLATE_DELETE = p2d.ReportTemplateDeleteResponse(id=UUID(int=64))
+_SAMPLE_APPEND_FINDING = p2d.AppendFindingToReportResponse(
+    report_id=UUID(int=61),
+    report_title="华东月度渠道分析报告",
+    report_version=2,
+    block_id="finding_a1b2c3d4e5",
+    created_new=False,
+)
+_SAMPLE_DASHBOARD_PROPOSE = p2d.DashboardProposalResponse(
+    auto_saved=False,
+    suggested_name="渠道经营全景看板草案",
+    suggested_description="模型基于获准画布节点结构生成的 12 列看板草案，请人工核对后显式保存",
+    rationale="按指标总览在上、趋势与明细在下的顺序排布",
+    layout=p2d.DashboardLayout(columns=12, widgets=[]),
+    global_filters=[],
+    widget_reasons={},
+    sources=[
+        p2d.DashboardProposalSourceSummary(
+            canvas_id=UUID(int=1),
+            canvas_name="华东渠道分析画布",
+            canvas_version=1,
+            candidate_node_count=2,
+        )
+    ],
+    model_name="deepseek-chat",
+    provider_code="deepseek",
+    attempt="primary",
+    effective_model_access_level="schema",
+    input_tokens=320,
+    output_tokens=180,
+    cost_cny="0.001200",
+    latency_ms=420,
+)
+_SAMPLE_WORKSPACE_OVERVIEW = p2d.TenantWorkspaceOverviewResponse(
+    generated_at=_SAMPLE_TS,
+    capabilities=p2d.WorkspaceOverviewCapabilities(
+        can_use_ai=True,
+        can_read_canvas=True,
+        can_create_canvas=True,
+        can_read_datasets=True,
+        can_create_dataset=True,
+        can_read_reports=True,
+        can_read_dashboards=True,
+        can_read_tasks=True,
+    ),
+    summary_counts=p2d.WorkspaceOverviewSummaryCounts(
+        canvas_count=1,
+        project_count=1,
+        dataset_count=1,
+        report_count=1,
+        active_task_count=0,
+    ),
+    recent_canvases=[],
+    projects=[],
+    recent_data_updates=[],
+    active_tasks=[],
+    recent_reports=[],
+)
+
+
+@router.get(
+    "/workspace/overview",
+    operation_id="getTenantWorkspaceOverview",
+    summary="获取独立租户分析工作台首页概览（严格按实时权限与依赖过滤）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_WORKSPACE_OVERVIEW),
+)
+async def get_tenant_workspace_overview(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2d.TenantWorkspaceOverviewResponse:
+    return await service.get_tenant_workspace_overview(ctx, db, platform, clock=clock)
+
+
 @router.get(
     "/dashboards",
     operation_id="listAnalysisDashboards",
@@ -1831,6 +1973,37 @@ async def create_dashboard(
     clock: ClockDep,
 ) -> p2d.DashboardChange:
     return await service.create_dashboard(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.post(
+    "/dashboards/propose",
+    operation_id="proposeAnalysisDashboard",
+    summary="由核准 AI 模型基于脱敏代号化画布结构生成多画布仪表盘草案（绝不自动落库，须人工确认保存）",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(_SAMPLE_DASHBOARD_PROPOSE),
+)
+async def propose_dashboard(
+    payload: p2d.DashboardProposeRequest,
+    request: Request,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.DashboardProposalResponse:
+    return await service.propose_dashboard(
+        ctx,
+        db,
+        platform,
+        payload=payload,
+        box=box,
+        settings=settings,
+        clock=clock,
+        platform_session_factory=request.app.state.platform_session_factory,
+        engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
+        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+    )
 
 
 @router.get(
@@ -1946,9 +2119,137 @@ async def create_report(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> p2d.ReportChange:
-    return await service.create_report(ctx, db, platform, payload=payload, clock=clock)
+    return await service.create_report(
+        ctx, db, platform, payload=payload, clock=clock, storage_root=settings.file_storage_root
+    )
+
+
+@router.post(
+    "/reports/images",
+    operation_id="uploadAnalysisReportImage",
+    summary="上传分析报告、模板或品牌受控图片至暂存区（仅 PNG/JPG/JPEG/WEBP/GIF，禁止 SVG 与外链）",
+    openapi_extra={
+        **route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+        "requestBody": _REPORT_IMAGE_UPLOAD_REQUEST_BODY,
+    },
+    responses=contract_examples(_SAMPLE_UPLOADED_REPORT_IMAGE),
+)
+async def upload_report_image(
+    request: Request,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p2d.UploadedReportImageResponse:
+    return await service.upload_report_image(
+        ctx, db, platform, request=request, storage_root=settings.file_storage_root, clock=clock
+    )
+
+
+@router.get(
+    "/reports/images/{file_id}",
+    operation_id="downloadAnalysisReportStagedImage",
+    summary="预览本人上传的暂存分析报告图片（他人访问返回 404）",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=_REPORT_IMAGE_DOWNLOAD_RESPONSES,
+)
+async def download_staged_report_image(
+    file_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+) -> Response:
+    return await service.download_staged_report_image(
+        ctx,
+        db,
+        platform,
+        file_id=file_id,
+        storage_root=settings.file_storage_root,
+        delivery_mode=settings.file_delivery_mode,
+    )
+
+
+@router.post(
+    "/reports/append-finding",
+    operation_id="appendFindingToAnalysisReport",
+    summary="将主动洞察或自主探索发现一键加入分析报告草稿（严格执行 Q43 依据绑定）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_APPEND_FINDING),
+)
+async def append_finding_to_report(
+    payload: p2d.AppendFindingToReportRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p2d.AppendFindingToReportResponse:
+    return await service.append_finding_to_report(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.get(
+    "/reports/brand-settings",
+    operation_id="getAnalysisReportBrandSettings",
+    summary="查看租户级分析报告品牌页眉、页脚与主题色配置",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_BRAND_SETTINGS),
+)
+async def get_report_brand_settings(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.ReportBrandSettingItem:
+    return await service.get_report_brand_settings(ctx, db, platform)
+
+
+@router.put(
+    "/reports/brand-settings",
+    operation_id="updateAnalysisReportBrandSettings",
+    summary="更新租户级分析报告品牌样式与受控 Logo（带乐观锁与历史快照 Logo 保护）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_BRAND_SETTINGS),
+)
+async def update_report_brand_settings(
+    payload: p2d.ReportBrandSettingUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p2d.ReportBrandSettingItem:
+    return await service.update_report_brand_settings(
+        ctx, db, platform, payload=payload, storage_root=settings.file_storage_root, clock=clock
+    )
+
+
+@router.get(
+    "/reports/brand-settings/logo",
+    operation_id="downloadAnalysisReportBrandLogo",
+    summary="鉴权读取租户分析报告品牌 Logo 图片",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=_REPORT_IMAGE_DOWNLOAD_RESPONSES,
+)
+async def download_report_brand_logo(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    file_id: Annotated[UUID | None, Query()] = None,
+) -> Response:
+    return await service.download_report_brand_logo(
+        ctx,
+        db,
+        platform,
+        file_id=file_id,
+        storage_root=settings.file_storage_root,
+        delivery_mode=settings.file_delivery_mode,
+    )
 
 
 @router.get(
@@ -1980,9 +2281,68 @@ async def update_report(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    settings: SettingsDep,
     clock: ClockDep,
 ) -> p2d.ReportChange:
-    return await service.update_report(ctx, db, platform, report_id=report_id, payload=payload, clock=clock)
+    return await service.update_report(
+        ctx, db, platform, report_id=report_id, payload=payload, clock=clock, storage_root=settings.file_storage_root
+    )
+
+
+@router.get(
+    "/reports/{report_id}/images/{file_id}",
+    operation_id="downloadAnalysisReportImage",
+    summary="鉴权读取分析报告或指定静态快照中的受控图片（实时权限与归属校验）",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=_REPORT_IMAGE_DOWNLOAD_RESPONSES,
+)
+async def download_report_image(
+    report_id: UUID,
+    file_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    publish_version: Annotated[int | None, Query(ge=1)] = None,
+) -> Response:
+    return await service.download_report_image(
+        ctx,
+        db,
+        platform,
+        report_id=report_id,
+        file_id=file_id,
+        publish_version=publish_version,
+        storage_root=settings.file_storage_root,
+        delivery_mode=settings.file_delivery_mode,
+    )
+
+
+@router.post(
+    "/reports/{report_id}/save-as-template",
+    operation_id="saveAnalysisReportAsTemplate",
+    summary="将现有分析报告章节结构另存为可复用模板（需编辑与再次分享权，自动剥离私有素材与带值结论）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_TEMPLATE_CHANGE),
+)
+async def save_report_as_template(
+    report_id: UUID,
+    payload: p2d.ReportTemplateFromReportCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p2d.ReportTemplateChange:
+    return await service.save_report_as_template(
+        ctx,
+        db,
+        platform,
+        report_id=report_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )
 
 
 @router.delete(
@@ -2101,6 +2461,7 @@ async def export_report_snapshot(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    settings: SettingsDep,
     clock: ClockDep,
     export_format: Annotated[p2d.ReportExportFormat, Query()] = p2d.ReportExportFormat.HTML,
 ) -> Response:
@@ -2111,6 +2472,163 @@ async def export_report_snapshot(
         report_id=report_id,
         publish_version=publish_version,
         export_format=export_format,
+        clock=clock,
+        storage_root=settings.file_storage_root,
+    )
+
+
+@router.get(
+    "/report-templates",
+    operation_id="listAnalysisReportTemplates",
+    summary="列出当前用户有权访问的可复用分析报告模板（一致串联校验画布与上游依赖）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(p2d.ReportTemplateList(items=[_SAMPLE_REPORT_TEMPLATE], can_create=True)),
+)
+async def list_report_templates(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    project_id: UUID | None = None,
+    standalone_only: bool = False,
+) -> p2d.ReportTemplateList:
+    return await service.list_report_templates(
+        ctx, db, platform, project_id=project_id, standalone_only=standalone_only
+    )
+
+
+@router.post(
+    "/report-templates",
+    operation_id="createAnalysisReportTemplate",
+    summary="新建可复用分析报告模板",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_TEMPLATE_CHANGE),
+)
+async def create_report_template(
+    payload: p2d.ReportTemplateCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p2d.ReportTemplateChange:
+    return await service.create_report_template(
+        ctx, db, platform, payload=payload, storage_root=settings.file_storage_root, clock=clock
+    )
+
+
+@router.get(
+    "/report-templates/{template_id}",
+    operation_id="getAnalysisReportTemplate",
+    summary="查看单个可复用分析报告模板详情",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_REPORT_TEMPLATE),
+)
+async def get_report_template(
+    template_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2d.ReportTemplateItem:
+    return await service.get_report_template(ctx, db, platform, template_id=template_id)
+
+
+@router.put(
+    "/report-templates/{template_id}",
+    operation_id="updateAnalysisReportTemplate",
+    summary="更新可复用分析报告模板（带乐观锁）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_TEMPLATE_CHANGE),
+)
+async def update_report_template(
+    template_id: UUID,
+    payload: p2d.ReportTemplateUpdate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p2d.ReportTemplateChange:
+    return await service.update_report_template(
+        ctx,
+        db,
+        platform,
+        template_id=template_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
+    )
+
+
+@router.delete(
+    "/report-templates/{template_id}",
+    operation_id="deleteAnalysisReportTemplate",
+    summary="删除未被自动化调度绑定的可复用报告模板",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_TEMPLATE_DELETE),
+)
+async def delete_report_template(
+    template_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    version: int | None = Query(default=None, ge=1),
+) -> p2d.ReportTemplateDeleteResponse:
+    return await service.delete_report_template(
+        ctx, db, platform, template_id=template_id, clock=clock, version=version
+    )
+
+
+@router.get(
+    "/report-templates/{template_id}/images/{file_id}",
+    operation_id="downloadAnalysisReportTemplateImage",
+    summary="鉴权读取可复用报告模板自有受控图片（实时防撤权复核）",
+    response_class=Response,
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=_REPORT_IMAGE_DOWNLOAD_RESPONSES,
+)
+async def download_report_template_image(
+    template_id: UUID,
+    file_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+) -> Response:
+    return await service.download_report_template_image(
+        ctx,
+        db,
+        platform,
+        template_id=template_id,
+        file_id=file_id,
+        storage_root=settings.file_storage_root,
+        delivery_mode=settings.file_delivery_mode,
+    )
+
+
+@router.post(
+    "/report-templates/{template_id}/create-report",
+    operation_id="createAnalysisReportFromTemplate",
+    summary="基于可复用报告模板一键创建分析报告草稿",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(_SAMPLE_REPORT_CHANGE),
+)
+async def create_report_from_template(
+    template_id: UUID,
+    payload: p2d.ReportFromTemplateCreate,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+) -> p2d.ReportChange:
+    return await service.create_report_from_template(
+        ctx,
+        db,
+        platform,
+        template_id=template_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
         clock=clock,
     )
 
@@ -2570,13 +3088,21 @@ async def review_schedule_run(
     schedule_id: UUID,
     run_id: UUID,
     payload: p3s.ReviewScheduleRunRequest,
+    settings: SettingsDep,
     clock: ClockDep,
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
 ) -> p3s.ScheduleRunItem:
     return await service.review_auto_report_run(
-        ctx, db, platform, schedule_id=schedule_id, run_id=run_id, payload=payload, clock=clock
+        ctx,
+        db,
+        platform,
+        schedule_id=schedule_id,
+        run_id=run_id,
+        payload=payload,
+        storage_root=settings.file_storage_root,
+        clock=clock,
     )
 
 

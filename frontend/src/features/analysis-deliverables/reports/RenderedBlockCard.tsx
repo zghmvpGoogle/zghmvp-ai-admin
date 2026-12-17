@@ -4,6 +4,8 @@ import { AlertTriangle, ExternalLink, Lock, ShieldAlert, Sparkles } from 'lucide
 import { RenderedReportBlockStatus, ReportBlockBlockType, type RenderedReportBlock } from '@/api/generated/model'
 import { KpiCard } from '@/components/charts/KpiCard'
 import { ProChip } from '@/components/common/ProChip'
+import type { RichTextAssetFetcher } from '@/components/common/rich-text/types'
+import { AuthenticatedImageFigure } from '@/features/analysis-deliverables/components/AuthenticatedImageFigure'
 import { DeliverableChart } from '@/features/analysis-deliverables/components/DeliverableChart'
 import { DeliverableDataTable } from '@/features/analysis-deliverables/components/DeliverableDataTable'
 import { ReportRichTextView } from '@/features/analysis-deliverables/components/ReportRichText'
@@ -18,6 +20,7 @@ import { extractMetricDisplay, resolveChartTypeFromConfig } from '@/features/ana
 export interface RenderedBlockCardProps {
   block: RenderedReportBlock
   onOpenCanvas?: (canvasId: string) => void
+  fetchAsset?: RichTextAssetFetcher
 }
 
 function readMetricSummary(metricDefinition: Record<string, unknown> | undefined) {
@@ -33,7 +36,7 @@ function readMetricColumn(metricDefinition: Record<string, unknown> | undefined)
   return typeof raw === 'string' && raw.trim() ? raw.trim() : null
 }
 
-export function RenderedBlockCard({ block, onOpenCanvas }: RenderedBlockCardProps) {
+export function RenderedBlockCard({ block, onOpenCanvas, fetchAsset }: RenderedBlockCardProps) {
   const title = block.title || REPORT_BLOCK_TYPE_LABELS[block.block_type]
   const conclusionEvidence =
     block.block_type === ReportBlockBlockType.ai_conclusion ? readConclusionEvidence(block.metric_definition) : null
@@ -132,7 +135,15 @@ export function RenderedBlockCard({ block, onOpenCanvas }: RenderedBlockCardProp
           该报告块计算异常，请检查关联画布、节点 ID 与端口配置后重试。
         </div>
       ) : block.block_type === ReportBlockBlockType.text ? (
-        <ReportRichTextView content={block.content} testId={`rich-view-${block.block_id}`} />
+        <ReportRichTextView content={block.content} fetchAsset={fetchAsset} testId={`rich-view-${block.block_id}`} />
+      ) : block.block_type === ReportBlockBlockType.image ? (
+        <AuthenticatedImageFigure
+          fileId={block.image_file_id}
+          alt={block.image_alt || title}
+          caption={block.image_caption}
+          fetchAsset={fetchAsset}
+          testId={`rendered-image-${block.block_id}`}
+        />
       ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
         <div className="flex flex-col gap-2.5">
           {isUnverified ? (
