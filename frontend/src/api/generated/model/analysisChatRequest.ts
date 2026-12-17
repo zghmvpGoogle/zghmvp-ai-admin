@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { AnalysisChatRequestWorkMode } from './analysisChatRequestWorkMode';
 import type { ProposalBase } from './proposalBase';
 
 export interface AnalysisChatRequest {
@@ -12,6 +13,8 @@ export interface AnalysisChatRequest {
      * @maxLength 500
      */
   question: string;
+  /** 分析工作模式：manual（手动仅建议，严格仅输出分析建议与节点定位，绝不生成改图提案或自动执行） / collaborative（协作提案，需人工预览确认后应用） */
+  work_mode?: AnalysisChatRequestWorkMode;
   proposal?: ProposalBase | null;
   evidence?: string | null;
   /** 已确认的复杂分析方案编号；提供后服务端按已绑定方案与基线复核后生成可执行画布提案 */

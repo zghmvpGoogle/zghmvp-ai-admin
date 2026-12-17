@@ -1480,8 +1480,9 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
 
     // 1024px 中等宽屏下，即使左右侧栏都展开且调宽，中央画布仍留出 >= 360px 可操作空间
     await page.setViewportSize({ width: 1024, height: 820 })
-    const centerBox1024 = await page.locator('section[aria-label="分析计划"]').boundingBox()
-    expect(Math.round(centerBox1024?.width ?? 0)).toBeGreaterThanOrEqual(356)
+    await expect
+      .poll(async () => Math.round((await page.locator('section[aria-label="分析计划"]').boundingBox())?.width ?? 0))
+      .toBeGreaterThanOrEqual(356)
     await page.setViewportSize({ width: 1440, height: 900 })
 
     // 缩放自动密度：缩小进入简洁，放大进入详细；手动点选简洁后继续放大仍保持简洁

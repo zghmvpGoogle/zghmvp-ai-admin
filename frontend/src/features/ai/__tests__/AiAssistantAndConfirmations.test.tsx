@@ -206,7 +206,10 @@ it('分析问答只提交本轮问题和选中汇总的凭据，换画布清空�
     fireEvent.click(screen.getByRole('button', { name: '解读本次汇总结果' }))
     fireEvent.keyDown(screen.getByTestId('ai-sender-input'), { key: 'Enter' })
     expect(await screen.findByText('节点汇总受保护')).toBeInTheDocument()
-    expect(requests).toEqual([{ canvas_id: canvasId }, { question: '解读本次汇总结果', evidence: 'evidence-token' }])
+    expect(requests).toEqual([
+      { canvas_id: canvasId },
+      { question: '解读本次汇总结果', work_mode: 'collaborative', evidence: 'evidence-token' },
+    ])
     act(() => {
       analysisBinding.setState({ evidence: 'new-token' })
     })

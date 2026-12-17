@@ -467,9 +467,19 @@ class AnalysisConversationRequest(BaseModel):
     canvas_id: UUID | None = None
 
 
+AnalysisWorkMode = Literal["manual", "collaborative"]
+
+
 class AnalysisChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     question: str = Field(min_length=1, max_length=500)
+    work_mode: AnalysisWorkMode = Field(
+        default="collaborative",
+        description=(
+            "分析工作模式：manual（手动仅建议，严格仅输出分析建议与节点定位，绝不生成改图提案或自动执行）"
+            " / collaborative（协作提案，需人工预览确认后应用）"
+        ),
+    )
     proposal: ProposalBase | None = None
     evidence: str | None = Field(default=None, min_length=1, max_length=8192)
     confirmed_plan_id: UUID | None = Field(
@@ -679,6 +689,10 @@ __all__ = [
     "AiWritingAssistMode",
     "AiWritingAssistRequest",
     "AiWritingAssistResponse",
+    "AnalysisChatRequest",
+    "AnalysisConversationRequest",
+    "AnalysisWorkMode",
+    "CancelAnalysisPlanResponse",
     "ConnectionTestResultKind",
     "CreateAiConversationResponse",
     "CreatePlatformAiModelRequest",

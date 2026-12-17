@@ -46,7 +46,7 @@ from app.core.secret_box import SecretBox, SecretBoxDecryptError
 from app.core.settings import Settings
 from app.db.platform.ai import AiModel, AiProvider
 from app.db.tenant.ai import AnalysisConversationContext, AnalysisPlanConfirmation, AnalysisProposal
-from app.db.tenant.analysis import DatasetModelAccessLevel
+from app.db.tenant.analysis import AnalysisCanvas, DatasetModelAccessLevel
 from app.engine.analytics.facts import compare_groups, format_percentage, format_value
 from app.modules.ai.schemas import AnalysisChatRequest
 from app.modules.analysis import service as analysis_service
@@ -514,6 +514,84 @@ def _candidate_bindings_from_vocabulary(
 
 
 @dataclass(frozen=True, slots=True)
+class ManualAdviceReply:
+    """手动（仅建议）模式下的纯建议与节点定位回复（绝不生成改图提案、绝不自动执行）。"""
+
+    text: str
+    node_id: str | None = None
+
+
+def _build_manual_mode_advice(
+    *,
+    question: str,
+    parsed_intent: Intent | None,
+    catalog: Catalog,
+    anchor_node_id: str | None,
+    has_explicit_anchor: bool = False,
+) -> ManualAdviceReply:
+    """针对手动模式下的分析/改图诉求生成可执行手工操作建议与定位，绝不创建提案或自动修改画布。"""
+    q = question.strip()
+    steps: list[str] = []
+    if parsed_intent in {"sql_count", "sql_avg"} or re.search(r"(?i)\bsql\b", q):
+        steps.append("从左侧节点面板拖入「SQL 查询」节点并连接至数据源输出端口。")
+        steps.append("在节点编辑器中手动编写 SQL 聚合语句并点击预览核验口径与行数。")
+    elif parsed_intent in {"python_double", "python_mean"} or re.search(r"(?i)\bpython\b", q):
+        steps.append("从左侧节点面板拖入「Python 脚本」节点并连接上游输出。")
+        steps.append("在代码编辑器中手工编写转换逻辑并确认安全检查后运行预览。")
+    elif parsed_intent in {"formula_double", "formula_null", "formula_length", "formula_year"} or "公式" in q:
+        steps.append("从左侧节点面板拖入「公式计算」节点并连接上游输出。")
+        steps.append("配置目标列名与计算公式，运行后核验新列值与空值处理结果。")
+    elif parsed_intent in {"join", "union", "lookup"} or any(k in q for k in ("关联", "合并", "追加", "查维", "匹配")):
+        steps.append("确保两侧输入节点均已挂接并核对连接键字段类型一致。")
+        steps.append("从左侧面板拖入「关联 / 追加合并 / 查维」节点，分别连入左右端口并显式指定匹配键与连接方式。")
+    else:
+        if any(k in q for k in ("去重", "唯一", "重复")):
+            steps.append("拖入「去重」节点，显式指定去重键及保留顺序（如按采集时间降序保留最新）。")
+        if any(k in q for k in ("筛选", "过滤", "只看", "大于", "小于", "等于", "区间")):
+            steps.append("拖入「筛选」或「条件分流」节点，按目标字段与条件拆分或过滤记录。")
+        if parsed_intent in {"summary", "bar", "field_summary", "field_bar"} or any(
+            k in q for k in ("汇总", "统计", "平均", "均价", "求和", "总额", "占比", "分组", "对比")
+        ):
+            steps.append("拖入「分组汇总」节点，选择分组维度列与度量聚合方式（如 count / sum / avg）。")
+        if parsed_intent == "sort" or any(k in q for k in ("排序", "降序", "升序", "前几", "排名")):
+            steps.append("拖入「排序」节点，明确指定排序目标列与升降序方向。")
+        if parsed_intent in {"bar", "field_bar", "line"} or any(
+            k in q for k in ("图表", "柱状图", "折线图", "饼图", "画")
+        ):
+            steps.append("在汇总节点后拖入「图表」节点，配置图表类型及横纵轴绑定字段。")
+        if any(k in q for k in ("异常", "离群", "预测", "趋势", "分群", "聚类")):
+            steps.append("在已清洗或汇总节点后拖入对应的「异常检测 / 时序预测 / 聚类」节点并显式指定度量与时间列。")
+        if parsed_intent == "remove" or "删除" in q:
+            steps.append("在画布中选中目标节点后使用键盘 Delete / Backspace 或节点操作菜单手动删除。")
+        if parsed_intent in {"branch", "output"} or "输出" in q:
+            steps.append("拖入「输出」节点连接至当前分支末尾，运行后查看或导出结果。")
+
+    if not steps:
+        steps.append("按「数据源 → 清洗/筛选/去重 → 分组汇总 → 图表/输出」顺序在左侧面板拖入所需节点并连线。")
+        steps.append("点击节点运行预览核验口径与样本数；如需 AI 生成差异预览提案，请切换至「协作（提案确认）」模式。")
+
+    location_hint = (
+        f"参考节点：{anchor_node_id}（可在画布中围绕该节点继续手工连线配置）。"
+        if has_explicit_anchor and anchor_node_id
+        else (
+            "定位提示：可优先围绕提问时选中的画布节点继续手工连线；若未选中具体节点，可点击下方按钮定位建议起点。"
+            if anchor_node_id
+            else (
+                f"当前画布包含 {len(catalog.nodes)} 个已保存节点，可先在画布中选中上游节点再手工连线。"
+                if catalog.nodes
+                else "当前画布尚无节点，请先从左侧面板拖入已授权的数据集或表格输入节点。"
+            )
+        )
+    )
+    lines = [
+        "【手动模式（仅建议）】当前处于手动模式，仅提供分析步骤建议与节点定位，不会生成画布改图提案，也不会自动执行或修改画布：",
+        *[f"{idx}. {step}" for idx, step in enumerate(steps, 1)],
+        location_hint,
+    ]
+    return ManualAdviceReply(text="\n".join(lines), node_id=anchor_node_id)
+
+
+@dataclass(frozen=True, slots=True)
 class AnalysisChat:
     """分析标签只供本地渲染，既不进入模型上下文，也不进入历史汇总。"""
 
@@ -524,6 +602,7 @@ class AnalysisChat:
     groups: tuple[str, ...] | None
     clarification: AnalysisClarification | None = None
     pending_plan: PendingAnalysisPlan | None = None
+    manual_advice: ManualAdviceReply | None = None
     confirmed_plan_id: UUID | None = None
     source_access_inputs: tuple[analysis_service.SourceAccessInput, ...] = ()
     purpose: analysis_service.ModelAccessPurpose = "structure_proposal"
@@ -536,11 +615,35 @@ class AnalysisChat:
 
     @property
     def question(self) -> str:
+        if self.manual_advice is not None:
+            return "手动模式分析建议"
         if self.clarification is not None:
             return "请补充分析口径"
         if self.pending_plan is not None:
             return f"待确认分析方案：{QUESTIONS[self.turn.intent]}"
         return QUESTIONS[self.turn.intent]
+
+    def manual_advice_reply(self, run_id: UUID) -> tuple[AnalysisAnswer, list[ModelMessage]]:
+        assert self.manual_advice is not None
+        text = self.manual_advice.text
+        safe_history_text = "【手动模式（仅建议）】已提供手工分析步骤建议与节点定位（未生成改图提案）。"
+        answer = AnalysisAnswer(
+            run_id=run_id,
+            text=text,
+            node_code=None,
+            node_id=self.manual_advice.node_id,
+            suppressed=False,
+            status="answered",
+            clarification_questions=[],
+            effective_model_access_level=DatasetModelAccessLevel.NONE,
+            used_model_id=None,
+            data_scope_kind="schema_only",
+            fact_citations=[],
+        )
+        return answer, [
+            ModelRequest(parts=[UserPromptPart(self.question)]),
+            ModelResponse(parts=[TextPart(safe_history_text)]),
+        ]
 
     def clarification_reply(self, run_id: UUID) -> tuple[AnalysisAnswer, list[ModelMessage]]:
         assert self.clarification is not None
@@ -591,6 +694,8 @@ class AnalysisChat:
         ]
 
     async def reply(self, run_id: UUID, output: object) -> tuple[AnalysisAnswer, list[ModelMessage]]:
+        if self.manual_advice is not None:
+            return self.manual_advice_reply(run_id)
         if self.clarification is not None:
             return self.clarification_reply(run_id)
         if self.pending_plan is not None:
@@ -889,7 +994,198 @@ async def prepare_analysis_chat(
                     prior_context = None
                     invalidated_context_reason = "context_corrupted"
 
-    if request.confirmed_plan_id is not None:
+    if request.work_mode == "manual":
+        # Q19 / BL-010 手动（仅建议）模式：严格禁止确认/生成改图提案或自动执行，仅允许只读问答与手工步骤建议+定位。
+        if request.confirmed_plan_id is not None:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "当前处于手动（仅建议）模式，不支持确认并生成画布改图提案，请切换至协作模式后再确认。",
+                detail={"reason": "manual_mode_proposal_forbidden"},
+            )
+        if inject_msg := detect_injection_or_unauthorized_code(request.question):
+            raise AppError(ErrorCode.VALIDATION_FAILED, inject_msg)
+
+        parsed_manual_intent: Intent | None = None
+        parsed_manual_cmp: Comparison | None = None
+        try:
+            parsed_manual_intent, parsed_manual_cmp = parse_question(request.question)
+        except AppError as exc:
+            err_reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
+            if exc.code is ErrorCode.VALIDATION_FAILED and err_reason in {
+                "analysis_question_unsupported",
+                "analysis_question_filter_clause",
+            }:
+                parsed_manual_intent = None
+                parsed_manual_cmp = None
+            else:
+                raise
+
+        readonly_manual_ready = parsed_manual_intent in {"graph", "fields", "nodes"} or (
+            parsed_manual_intent in {"facts", "sample_inspect", "detail_inspect"} and request.evidence is not None
+        )
+        if not readonly_manual_ready:
+            catalog, _, source_access_inputs = await analysis_service.analysis_snapshot_with_access(
+                fresh,
+                tenant,
+                canvas_id,
+                token=None,
+                box=secret_box,
+                clock=deps.clock,
+            )
+            anchor_node_id: str | None = None
+            has_explicit_anchor = False
+            if request.proposal is not None:
+                draft_node_ids = [n.id for n in request.proposal.draft.definition.nodes]
+                if request.proposal.anchor and request.proposal.anchor in draft_node_ids:
+                    anchor_node_id = request.proposal.anchor
+                    has_explicit_anchor = True
+                elif draft_node_ids:
+                    anchor_node_id = draft_node_ids[-1]
+            if anchor_node_id is None and canvas_id is not None:
+                saved_canvas = await tenant.get(AnalysisCanvas, canvas_id)
+                if saved_canvas is not None and isinstance(saved_canvas.definition, dict):
+                    raw_nodes = saved_canvas.definition.get("nodes")
+                    if isinstance(raw_nodes, list) and raw_nodes:
+                        last_node = raw_nodes[-1]
+                        if isinstance(last_node, dict) and isinstance(last_node.get("id"), str):
+                            anchor_node_id = last_node["id"]
+            advice = _build_manual_mode_advice(
+                question=request.question,
+                parsed_intent=parsed_manual_intent,
+                catalog=catalog,
+                anchor_node_id=anchor_node_id,
+                has_explicit_anchor=has_explicit_anchor,
+            )
+
+            async def _noop_manual_check() -> None:
+                return None
+
+            placeholder_turn = AnalysisTurn(
+                "graph",
+                catalog,
+                None,
+                _noop_manual_check,
+                retry_limit=retry_limit,
+            )
+            return AnalysisChat(
+                turn=placeholder_turn,
+                base=None,
+                comparison=None,
+                aliases=(),
+                groups=(),
+                clarification=None,
+                pending_plan=None,
+                manual_advice=advice,
+                confirmed_plan_id=None,
+                source_access_inputs=source_access_inputs,
+                purpose="structure_proposal",
+                prior_turn_count=prior_turn_count,
+                inherited_context=False,
+                invalidated_context_reason=invalidated_context_reason,
+                prior_context=prior_context,
+            )
+
+        assert parsed_manual_intent is not None
+        intent = parsed_manual_intent
+        comparison = parsed_manual_cmp
+        token = request.evidence if intent in ("facts", "sample_inspect", "detail_inspect") else None
+        base = None
+        catalog, receipt, source_access_inputs = await analysis_service.analysis_snapshot_with_access(
+            fresh, tenant, canvas_id, token=token, box=secret_box, clock=deps.clock
+        )
+        if intent == "facts":
+            if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
+            if receipt is None or receipt.facts is None:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请先运行并选中分组汇总节点")
+            purpose = "structure_proposal" if receipt.facts.suppressed else "summary_qa"
+        elif intent in ("sample_inspect", "detail_inspect"):
+            if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
+                raise AppError(ErrorCode.PERMISSION_DENIED, "抽样诊断与明细分片核对需要画布执行权限")
+            purpose = "sample_inspect" if intent == "sample_inspect" else "detail_analysis"
+            required_lvl = analysis_service.required_level_for_purpose(purpose)
+            src_cap = analysis_service.source_purpose_ceiling(source_access_inputs, purpose=purpose)
+            if not analysis_service.level_allows(src_cap, required_lvl):
+                await _reject_preflight_model_access(
+                    tenant,
+                    deps=deps,
+                    canvas_id=canvas_id,
+                    source_access_inputs=source_access_inputs,
+                    now=now,
+                    error=AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        (
+                            f"当前数据来源与安全保护规则上限为「{analysis_service.model_access_label_zh(src_cap)}」，"
+                            f"不支持按「{analysis_service.model_access_label_zh(required_lvl)}」级别发送给模型"
+                        ),
+                        detail={
+                            "reason": "model_access_denied",
+                            "denied_reason": "source_purpose_cap_exceeded",
+                            "required_level": required_lvl.value,
+                            "ceiling_level": src_cap.value,
+                        },
+                    ),
+                )
+            tenant_allowed = analysis_service.read_tenant_allowed_model_access_levels(ctx.tenant_id)
+            if required_lvl not in tenant_allowed:
+                await _reject_preflight_model_access(
+                    tenant,
+                    deps=deps,
+                    canvas_id=canvas_id,
+                    source_access_inputs=source_access_inputs,
+                    now=now,
+                    error=AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        f"当前租户未开放「{analysis_service.model_access_label_zh(required_lvl)}」模型数据访问档位，已停止发送",
+                        detail={
+                            "reason": "model_access_denied",
+                            "denied_reason": "tenant_tier_not_allowed",
+                            "required_level": required_lvl.value,
+                        },
+                    ),
+                )
+            policy_levels = [
+                src.policy_model_access_level
+                for src in source_access_inputs
+                if src.source_kind != "excel" and not src.uses_legacy_object_grants
+            ]
+            if not source_access_inputs or any(
+                not src.has_explicit_policy and src.source_kind != "excel" for src in source_access_inputs
+            ):
+                policy_cap = DatasetModelAccessLevel.NONE
+            elif policy_levels:
+                policy_cap = analysis_service.min_model_access_level(*policy_levels)
+            else:
+                policy_cap = DatasetModelAccessLevel.SCHEMA
+            if not analysis_service.level_allows(policy_cap, required_lvl):
+                await _reject_preflight_model_access(
+                    tenant,
+                    deps=deps,
+                    canvas_id=canvas_id,
+                    source_access_inputs=source_access_inputs,
+                    now=now,
+                    error=AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        (
+                            f"当前运行者的数据集策略仅允许「{analysis_service.model_access_label_zh(policy_cap)}」模型访问，"
+                            f"不足以承载本次所需的「{analysis_service.model_access_label_zh(required_lvl)}」级别，已停止发送"
+                        ),
+                        detail={
+                            "reason": "model_access_denied",
+                            "denied_reason": "policy_tier_insufficient",
+                            "required_level": required_lvl.value,
+                            "ceiling_level": policy_cap.value,
+                        },
+                    ),
+                )
+            if receipt is None or receipt.row_slice is None:
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "请先运行并选中非汇总明细输出节点后发起抽样诊断或明细分片核对",
+                )
+        else:
+            purpose = "structure_proposal"
+    elif request.confirmed_plan_id is not None:
         # 已确认复杂方案续跑：严格校验归属/会话/状态/过期/策略版本/基线摘要/上游版本与可见字段，
         # 且执行规格仅来自服务端认证解密后的持久化方案，绝不采信确认轮次的 question 文本。
         base = request.proposal

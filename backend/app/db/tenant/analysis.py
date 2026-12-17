@@ -1287,7 +1287,12 @@ class AnalysisAutonomousTask(TenantBase):
         CheckConstraint("used_steps >= 0", name="used_steps_non_negative"),
         CheckConstraint("token_budget >= 1000", name="token_budget_min"),
         CheckConstraint("used_tokens >= 0", name="used_tokens_non_negative"),
+        CheckConstraint("actual_cost_cny >= 0", name="actual_cost_cny_non_negative"),
         CheckConstraint("estimated_cost_micro_usd >= 0", name="cost_non_negative"),
+        CheckConstraint(
+            "(active_stream_id IS NULL) = (active_stream_lease_until IS NULL)",
+            name="active_stream_pair",
+        ),
         CheckConstraint(
             "model_access_level_ceiling IN ('none', 'schema', 'summary', 'sample', 'detail')",
             name="model_level_ceiling",
@@ -1326,7 +1331,15 @@ class AnalysisAutonomousTask(TenantBase):
     used_steps: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     token_budget: Mapped[int] = mapped_column(Integer, nullable=False, default=20000, server_default=text("20000"))
     used_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    actual_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+    )
     estimated_cost_micro_usd: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
+    active_stream_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    active_stream_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     model_access_level_ceiling: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
@@ -1752,4 +1765,46 @@ class AnalysisModelAccessRecord(TenantBase):
     outcome: Mapped[str] = mapped_column(String(32), nullable=False)
     recheck_result: Mapped[str] = mapped_column(String(32), nullable=False)
     denied_reason: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisAutonomousUsageEntry(TenantBase):
+    """自主探索与主动洞察按真实模型调用即时幂等落账明细（#411 / BL-007）。
+
+    在网关独立短事务内随 record_model_call_and_daily_usage 同步提交，不受后续暂停/终止/断连或 Phase 3 回滚影响；
+    idempotency_key 唯一约束防止任何重试或重复结算造成双计。
+    """
+
+    __tablename__ = "analysis_autonomous_usage_entries"
+    __table_args__ = (
+        UniqueConstraint("idempotency_key", name="uq_analysis_autonomous_usage_idempotency"),
+        CheckConstraint("btrim(idempotency_key) <> ''", name="idempotency_key_not_blank"),
+        CheckConstraint("access_scope IN ('autonomous_explore', 'proactive_insight')", name="access_scope"),
+        CheckConstraint("input_tokens >= 0", name="input_tokens_non_negative"),
+        CheckConstraint("output_tokens >= 0", name="output_tokens_non_negative"),
+        CheckConstraint("total_tokens >= 0", name="total_tokens_non_negative"),
+        CheckConstraint("cost_cny >= 0", name="cost_cny_non_negative"),
+        Index("ix_analysis_autonomous_usage_task_run", "task_id", "run_id"),
+        Index("ix_analysis_autonomous_usage_unapplied_canvas", "applied_to_task", "canvas_id"),
+        Index("ix_analysis_autonomous_usage_created", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    task_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    run_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    canvas_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    access_scope: Mapped[str] = mapped_column(String(32), nullable=False)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    output_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    total_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+    )
+    applied_to_task: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

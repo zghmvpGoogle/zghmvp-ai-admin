@@ -696,6 +696,7 @@ def test_q2_04_counterexample3_unauthorized_and_revoked_controls_rejected(platfo
                     secret_box: SecretBox,
                     engine_pool: TenantEnginePool | None = None,
                     inner_model_builder: InnerModelBuilder | None = None,
+                    active_stream_id: UUID | None = None,
                 ) -> p3_auto.AutonomousTaskItem:
                     nonlocal revoked_in_stream
                     res = await orig_step_fn(
@@ -710,6 +711,7 @@ def test_q2_04_counterexample3_unauthorized_and_revoked_controls_rejected(platfo
                         secret_box=secret_box,
                         engine_pool=engine_pool,
                         inner_model_builder=inner_model_builder,
+                        active_stream_id=active_stream_id,
                     )
                     if not revoked_in_stream:
                         revoked_in_stream = True

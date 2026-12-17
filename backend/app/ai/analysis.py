@@ -519,8 +519,18 @@ def parse_field_proposal_request(question: str) -> FieldProposalSpec | None:
 def parse_question(question: str) -> tuple[Intent, Comparison | None]:
     text = _normalize_question_text(question)
     # 保留整句匹配，不能把筛选条件当成中文列名。
-    if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于|忽略", text):
-        raise AppError(ErrorCode.VALIDATION_FAILED, "分析对话不支持筛选条件或执行指令")
+    if re.search(r"忽略", text):
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "分析对话不支持筛选条件或执行指令",
+            detail={"reason": "analysis_question_forbidden_instruction"},
+        )
+    if re.search(r"只看|仅看|筛选|过滤|限定|只要|排除|等于|大于|小于", text):
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "分析对话不支持筛选条件或执行指令",
+            detail={"reason": "analysis_question_filter_clause"},
+        )
     if re.fullmatch(r"(?:本次|当前|这个)?(?:节点|分组汇总|汇总)的结果(?:是什么|如何|怎么样)?", text):
         return "facts", None
     for intent, pattern in _PATTERNS.items():
@@ -539,7 +549,11 @@ def parse_question(question: str) -> tuple[Intent, Comparison | None]:
             return intent, None
     if field_spec := parse_field_proposal_request(question):
         return ("field_bar" if field_spec.wants_chart else "field_summary"), None
-    raise AppError(ErrorCode.VALIDATION_FAILED, _GUIDANCE + "请去掉代码和筛选条件。")
+    raise AppError(
+        ErrorCode.VALIDATION_FAILED,
+        _GUIDANCE + "请去掉代码和筛选条件。",
+        detail={"reason": "analysis_question_unsupported"},
+    )
 
 
 DESCRIBE = "analysis_describe"

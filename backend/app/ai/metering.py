@@ -10,6 +10,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,7 +25,11 @@ from app.db.ai_enums import (
 )
 from app.db.platform.ai import AiUsageDaily
 from app.db.tenant.ai import AiModelCall
-from app.db.tenant.analysis import AnalysisModelAccessRecord
+from app.db.tenant.analysis import (
+    AnalysisAutonomousTask,
+    AnalysisAutonomousUsageEntry,
+    AnalysisModelAccessRecord,
+)
 
 _ONE_MILLION: Final[Decimal] = Decimal("1000000")
 _COST_QUANT: Final[Decimal] = Decimal("0.000001")
@@ -346,10 +351,90 @@ async def record_model_call_and_daily_usage(
         await tenant_session.flush()
 
 
+async def record_autonomous_task_usage_in_tx(
+    tenant_session: AsyncSession,
+    *,
+    idempotency_key: str,
+    task_id: UUID,
+    run_id: UUID,
+    canvas_id: UUID | None,
+    account_id: UUID,
+    employee_id: UUID,
+    access_scope: str,
+    input_tokens: int,
+    output_tokens: int,
+    cost_cny: Decimal,
+    now: datetime | None = None,
+) -> tuple[bool, bool]:
+    """在网关独立短事务内按真实调用幂等记账自主探索/主动洞察 Token 与人民币费用（#411 / BL-007）。
+
+    核心不变量：
+    1. 以 idempotency_key 唯一约束防重计；重复调用直接 noop；
+    2. 仅原子累加 analysis_autonomous_tasks.used_tokens 与 actual_cost_cny，绝不递增 task.version，
+       也绝不改写 status / working_plan_json / findings_json（避免 Phase 3 自冲突及暂停/终止/撤权后污染内容）；
+    3. 主动洞察可能在建任务前调用模型：此时任务行尚不存在，明细以 applied_to_task=False 落盘，
+       待建任务同事务认领置 True，或任务放弃时仍由成本汇总完整计入。
+    """
+    cleaned_key = idempotency_key.strip()[:128]
+    if not cleaned_key or access_scope not in {"autonomous_explore", "proactive_insight"}:
+        return False, False
+    safe_in = max(0, int(input_tokens))
+    safe_out = max(0, int(output_tokens))
+    total_tokens = safe_in + safe_out
+    safe_cost = max(Decimal("0"), cost_cny).quantize(_COST_QUANT, rounding=ROUND_HALF_UP)
+    if total_tokens <= 0 and safe_cost <= Decimal("0"):
+        return False, False
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+
+    insert_stmt = (
+        pg_insert(AnalysisAutonomousUsageEntry)
+        .values(
+            idempotency_key=cleaned_key,
+            task_id=task_id,
+            run_id=run_id,
+            canvas_id=canvas_id,
+            account_id=account_id,
+            employee_id=employee_id,
+            access_scope=access_scope,
+            input_tokens=safe_in,
+            output_tokens=safe_out,
+            total_tokens=total_tokens,
+            cost_cny=safe_cost,
+            applied_to_task=False,
+            created_at=effective_now,
+        )
+        .on_conflict_do_nothing(index_elements=["idempotency_key"])
+        .returning(AnalysisAutonomousUsageEntry.id)
+    )
+    entry_id = await tenant_session.scalar(insert_stmt)
+    if entry_id is None:
+        return False, False
+
+    updated_task_id = await tenant_session.scalar(
+        sa.update(AnalysisAutonomousTask)
+        .where(AnalysisAutonomousTask.id == task_id)
+        .values(
+            used_tokens=AnalysisAutonomousTask.used_tokens + total_tokens,
+            actual_cost_cny=AnalysisAutonomousTask.actual_cost_cny + safe_cost,
+        )
+        .returning(AnalysisAutonomousTask.id)
+    )
+    applied = updated_task_id is not None
+    if applied:
+        await tenant_session.execute(
+            sa.update(AnalysisAutonomousUsageEntry)
+            .where(AnalysisAutonomousUsageEntry.id == entry_id)
+            .values(applied_to_task=True)
+        )
+    await tenant_session.flush()
+    return True, applied
+
+
 __all__ = [
     "calculate_cost_cny",
     "classify_analysis_app_error",
     "record_analysis_model_access",
+    "record_autonomous_task_usage_in_tx",
     "record_model_call_and_daily_usage",
     "sanitize_denied_reason",
     "sanitize_source_ids",

@@ -796,7 +796,7 @@ export function NodeInspector({
       aria-label="节点属性面板"
       hidden={hidden}
       style={panelWidth != null ? ({ '--canvas-right-width': `${String(panelWidth)}px` } as CSSProperties) : undefined}
-      className={`${hidden ? 'hidden' : 'flex'} max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[1024px]:max-h-none @min-[1024px]:w-(--canvas-right-width,340px) @min-[1024px]:border-s @min-[1024px]:border-t-0`}
+      className={`${hidden ? 'hidden' : 'flex'} max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[640px]:max-h-none @min-[640px]:w-(--canvas-right-width,340px) @min-[640px]:border-s @min-[640px]:border-t-0`}
     >
       <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-separator px-2.5">
         <Tabs
