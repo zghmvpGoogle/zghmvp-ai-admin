@@ -11,4 +11,5 @@ export type PublicShareDashboardWidgetStatus = typeof PublicShareDashboardWidget
 export const PublicShareDashboardWidgetStatus = {
   ok: 'ok',
   suppressed: 'suppressed',
+  unverified: 'unverified',
 } as const;

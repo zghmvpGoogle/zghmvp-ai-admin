@@ -22,6 +22,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
@@ -29,13 +30,13 @@ import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
@@ -368,6 +369,36 @@ async def _assert_no_temp_excel_for_target(
             )
 
 
+def _validate_canvas_delivery_config(
+    plan: Plan,
+    delivery_config: Mapping[str, Any] | None,
+) -> None:
+    """写前校验画布调度的目标节点与输出端口配置（允许空配置表示执行全部终端分支）。"""
+    if not delivery_config:
+        return
+    raw_node = delivery_config.get("node_id")
+    raw_port = delivery_config.get("port")
+    node_id = raw_node.strip() if isinstance(raw_node, str) and raw_node.strip() else None
+    port = raw_port.strip() if isinstance(raw_port, str) and raw_port.strip() else None
+    if port is not None and node_id is None:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "指定调度输出端口时必须同时指定目标节点")
+    if node_id is None:
+        return
+    target_node = next((n for n in plan.nodes if n.id == node_id), None)
+    if target_node is None or not target_node.info.outputs:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"调度目标节点「{node_id}」不存在于画布中或没有可执行输出端口",
+            detail={"node_id": node_id},
+        )
+    if port is not None and port not in {p.name for p in target_node.info.outputs}:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"调度目标节点「{node_id}」不存在输出端口「{port}」",
+            detail={"node_id": node_id, "port": port},
+        )
+
+
 async def _validate_schedule_target_on_write(
     ctx: TenantContext,
     db: AsyncSession,
@@ -377,6 +408,7 @@ async def _validate_schedule_target_on_write(
     canvas_id: UUID | None,
     derived_dataset_id: UUID | None,
     report_id: UUID | None,
+    delivery_config: Mapping[str, Any] | None = None,
 ) -> UUID | None:
     """校验调度目标存在、归属项目一致且调用者具有相应非归档项目写权与无临时 Excel 红线。"""
     if requested_project_id is not None:
@@ -393,6 +425,7 @@ async def _validate_schedule_target_on_write(
         canvas = await db.get(AnalysisCanvas, canvas_id)
         if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
             raise AppError(ErrorCode.NOT_FOUND, "调度目标画布不存在")
+        _validate_canvas_delivery_config(stored_plan(canvas), delivery_config)
         target_project_id = canvas.project_id
     elif target_kind is AnalysisScheduleTargetKind.DERIVED_REFRESH:
         assert derived_dataset_id is not None
@@ -809,11 +842,20 @@ async def get_schedule_run_draft(
         await _verify_viewer_live_access_for_draft(ctx, db, schedule=schedule, draft=draft)
 
         draft_sha = str(draft.get("draft_sha256")) if draft.get("draft_sha256") is not None else None
+        view_draft = dict(draft)
+        raw_view_blocks = view_draft.get("frozen_blocks")
+        if isinstance(raw_view_blocks, list):
+            view_draft["frozen_blocks"] = [
+                p2d.normalize_rendered_ai_conclusion_for_view(p2d.RenderedReportBlock.model_validate(blk)).model_dump(
+                    mode="json"
+                )
+                for blk in raw_view_blocks
+            ]
         result = dto.ScheduleRunDraftResponse(
             schedule_id=schedule.id,
             run_id=run_row.id,
             status=AnalysisScheduleRunStatus(run_row.status),
-            draft_report_snapshot=dict(draft),
+            draft_report_snapshot=view_draft,
         )
     except AppError as exc:
         if exc.code is ErrorCode.PERMISSION_DENIED:
@@ -877,6 +919,7 @@ async def create_schedule(
         canvas_id=payload.canvas_id,
         derived_dataset_id=payload.derived_dataset_id,
         report_id=payload.report_id,
+        delivery_config=payload.delivery_config,
     )
 
     now = read_clock(clock)
@@ -984,6 +1027,10 @@ async def update_schedule(
     if payload.parameters is not None:
         row.parameters_json = dict(payload.parameters)
     if payload.delivery_config is not None:
+        if row.target_kind == AnalysisScheduleTargetKind.CANVAS_RUN.value and row.canvas_id is not None:
+            target_canvas = await db.get(AnalysisCanvas, row.canvas_id)
+            if target_canvas is not None:
+                _validate_canvas_delivery_config(stored_plan(target_canvas), payload.delivery_config)
         row.delivery_config_json = dict(payload.delivery_config)
 
     new_trigger = (
@@ -1565,19 +1612,93 @@ class _ScheduleAlreadyDeliveredInTxError(Exception):
         self.item = item
 
 
+def _run_last_activity_at(run_row: AnalysisScheduleRun) -> datetime:
+    """返回运行台账的最近活跃时间（优先采纳最近续约心跳，防误杀仍在运行的合法长任务）。"""
+    ref_time = run_row.started_at or run_row.created_at
+    raw_summary = run_row.result_summary_json
+    if isinstance(raw_summary, Mapping):
+        raw_hb = raw_summary.get("heartbeat_at")
+        if isinstance(raw_hb, str) and raw_hb.strip():
+            with contextlib.suppress(ValueError):
+                parsed_hb = datetime.fromisoformat(raw_hb.strip())
+                if parsed_hb.tzinfo is None:
+                    parsed_hb = parsed_hb.replace(tzinfo=UTC)
+                if parsed_hb > ref_time:
+                    return parsed_hb
+    return ref_time
+
+
 def _is_stale_running_run(
     run_row: AnalysisScheduleRun,
     *,
     now: datetime,
     stale_running_timeout_seconds: int,
 ) -> bool:
-    """判定处于 running 状态但长期未完成（疑似进程崩溃中断）的运行是否可接管恢复。"""
+    """判定处于 running 状态且心跳停滞超时的运行（疑似进程崩溃中断）是否可回收或接管恢复。"""
     if run_row.status != AnalysisScheduleRunStatus.RUNNING.value or run_row.delivered_at is not None:
         return False
     if stale_running_timeout_seconds <= 0:
         return True
-    ref_time = run_row.started_at or run_row.created_at
-    return (now - ref_time).total_seconds() >= stale_running_timeout_seconds
+    last_activity = _run_last_activity_at(run_row)
+    return (now - last_activity).total_seconds() >= stale_running_timeout_seconds
+
+
+def _is_same_attempt_finalized(live_run: AnalysisScheduleRun, *, claimed_attempt: int) -> bool:
+    """判断运行台账是否由本次执行尝试完成落账（含 pending_review 与 blocked_revoked），防误标 deduplicated。"""
+    return int(live_run.attempt_count) == claimed_attempt and (
+        live_run.delivered_at is not None or live_run.status in _TERMINAL_OR_HOLDING_STATUSES
+    )
+
+
+def _extract_async_engine_from_session(db: AsyncSession) -> AsyncEngine | None:
+    bind = getattr(db, "bind", None)
+    if isinstance(bind, AsyncEngine):
+        return bind
+    nested_engine = getattr(bind, "engine", None)
+    if isinstance(nested_engine, AsyncEngine):
+        return nested_engine
+    return None
+
+
+async def _heartbeat_schedule_run_loop(
+    engine: AsyncEngine,
+    *,
+    run_id: UUID,
+    claimed_attempt: int,
+    interval_seconds: float,
+    stop_event: asyncio.Event,
+    clock: UtcClock,
+) -> None:
+    """后台独立短事务续约运行心跳（带 running + attempt_count 防重入令牌过滤，绝不干扰主事务）。"""
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=interval_seconds)
+            break
+        except TimeoutError:
+            pass
+        hb_iso = read_clock(clock).isoformat()
+        try:
+            async with engine.begin() as conn:
+                res = await conn.execute(
+                    sa.text(
+                        "UPDATE analysis_schedule_runs "
+                        "SET result_summary_json = jsonb_set("
+                        "    COALESCE(result_summary_json, '{}'::jsonb), "
+                        "    '{heartbeat_at}', "
+                        "    to_jsonb(CAST(:hb AS text)), "
+                        "    true"
+                        ") "
+                        "WHERE id = :run_id AND status = 'running' AND attempt_count = :claimed_attempt"
+                    ),
+                    {"hb": hb_iso, "run_id": run_id, "claimed_attempt": claimed_attempt},
+                )
+                if res.rowcount == 0:
+                    break
+        except Exception as hb_exc:
+            logger.warning(
+                "分析调度运行心跳续约失败",
+                extra={"run_id": str(run_id), "error_type": type(hb_exc).__name__},
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -1621,27 +1742,47 @@ async def _run_canvas_target(
         raise AppError(ErrorCode.VALIDATION_FAILED, "目标画布计划校验失败")
 
     configured_node = delivery_config.get("node_id")
+    configured_port = delivery_config.get("port")
+    target_specs: list[tuple[str, str, Plan, PlanGraph, Any]] = []
+
     if isinstance(configured_node, str) and configured_node.strip():
         target_node_id = configured_node.strip()
         sub_plan, graph = export_service._extract_target_subplan(plan, target_node_id)
         target_node = next((n for n in graph.order if n.id == target_node_id), None)
+        if target_node is None or not target_node.info.outputs:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "目标画布缺少可执行输出节点")
+        if isinstance(configured_port, str) and configured_port.strip():
+            target_port = configured_port.strip()
+        else:
+            target_port = target_node.info.outputs[0].name
+        if target_port not in {p.name for p in target_node.info.outputs}:
+            raise AppError(ErrorCode.VALIDATION_FAILED, "目标画布输出端口不存在")
+        target_specs.append((target_node_id, target_port, sub_plan, graph, target_node))
     else:
-        target_node = full_graph.order[-1]
-        target_node_id = target_node.id
-        sub_plan, graph = export_service._extract_target_subplan(plan, target_node_id)
+        nodes_with_outgoing = {edge.source for edge in plan.edges}
+        terminal_nodes = [
+            node for node in full_graph.order if node.id not in nodes_with_outgoing and bool(node.info.outputs)
+        ]
+        if not terminal_nodes:
+            fallback_node = full_graph.order[-1]
+            if not fallback_node.info.outputs:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "目标画布缺少可执行输出节点")
+            terminal_nodes = [fallback_node]
+        for term_node in terminal_nodes:
+            sub_plan, graph = export_service._extract_target_subplan(plan, term_node.id)
+            target_specs.extend(
+                (term_node.id, out_port.name, sub_plan, graph, term_node) for out_port in term_node.info.outputs
+            )
 
-    if target_node is None or not target_node.info.outputs:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "目标画布缺少可执行输出节点")
-
-    configured_port = delivery_config.get("port")
-    if isinstance(configured_port, str) and configured_port.strip():
-        target_port = configured_port.strip()
-    else:
-        target_port = target_node.info.outputs[0].name
-    if target_port not in {p.name for p in target_node.info.outputs}:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "目标画布输出端口不存在")
-
-    dep_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
+    executed_node_ids = sorted({node.id for _nid, _port, _sp, g, _tn in target_specs for node in g.order})
+    dep_ids = sorted(
+        {
+            node.config.dataset_id
+            for _nid, _port, _sp, g, _tn in target_specs
+            for node in g.order
+            if isinstance(node, DatasetNode)
+        }
+    )
     policy_overrides: dict[UUID, EffectiveDatasetAccess] = {}
     source_versions: list[dict[str, Any]] = []
     for ds_id in dep_ids:
@@ -1677,51 +1818,81 @@ async def _run_canvas_target(
         )
 
     parameters_declared = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+    reports_service._validate_block_parameter_types(
+        parameters_declared,
+        parameters,
+        canvas_name=canvas.name,
+        block_id="canvas_schedule",
+    )
     canvas_id_val = canvas.id
     canvas_version_val = canvas.version
     canvas_project_id = canvas.project_id
     canvas_is_recipe = canvas.is_recipe
-    node_count = len(plan.nodes)
-    order_sensitive = isinstance(target_node, SortNode)
+    node_count = len(executed_node_ids)
 
-    target_state, visible_frame = await export_service._execute_target_node_full(
-        owner_ctx,
-        db,
-        platform,
-        plan=sub_plan,
-        parameters=parameters_declared,
-        parameter_values=dict(parameters),
-        node_id=target_node_id,
-        port=target_port,
-        run_id=uuid4(),
-        canvas_id=canvas_id_val,
-        canvas_version=canvas_version_val,
-        project_id=canvas_project_id,
-        recipe=canvas_is_recipe,
-        box=box,
-        settings=settings,
-        clock=clock,
-        policy_overrides=policy_overrides,
-    )
+    executed_targets: list[dict[str, Any]] = []
+    for target_node_id, target_port, sub_plan, _graph, target_node in target_specs:
+        order_sensitive = isinstance(target_node, SortNode)
+        target_state, visible_frame = await export_service._execute_target_node_full(
+            owner_ctx,
+            db,
+            platform,
+            plan=sub_plan,
+            parameters=parameters_declared,
+            parameter_values=dict(parameters),
+            node_id=target_node_id,
+            port=target_port,
+            run_id=uuid4(),
+            canvas_id=canvas_id_val,
+            canvas_version=canvas_version_val,
+            project_id=canvas_project_id,
+            recipe=canvas_is_recipe,
+            box=box,
+            settings=settings,
+            clock=clock,
+            policy_overrides=policy_overrides,
+        )
+        branch_suppressed = target_state.hidden
+        branch_sha256, _metric_summary = export_service.compute_canonical_result_digest(
+            visible_frame,
+            suppressed=branch_suppressed,
+            order_sensitive=order_sensitive,
+        )
+        executed_targets.append(
+            {
+                "node_id": target_node_id,
+                "port": target_port,
+                "row_count": 0 if branch_suppressed else visible_frame.height,
+                "column_count": len(visible_frame.columns),
+                "suppressed": branch_suppressed,
+                "result_sha256": branch_sha256,
+            }
+        )
 
-    suppressed = target_state.hidden
-    result_sha256, _metric_summary = export_service.compute_canonical_result_digest(
-        visible_frame,
-        suppressed=suppressed,
-        order_sensitive=order_sensitive,
-    )
+    primary_target = executed_targets[-1]
+    any_suppressed = any(bool(item["suppressed"]) for item in executed_targets)
+    total_row_count = sum(int(item["row_count"]) for item in executed_targets)
+    if len(executed_targets) == 1:
+        combined_sha256 = str(primary_target["result_sha256"])
+    else:
+        combined_sha256 = digest(
+            json.dumps(executed_targets, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        )
+
     return _TargetExecutionOutcome(
         result_summary={
             "target_kind": AnalysisScheduleTargetKind.CANVAS_RUN.value,
             "canvas_id": str(canvas_id_val),
             "canvas_version": canvas_version_val,
-            "node_id": target_node_id,
-            "port": target_port,
+            "node_id": primary_target["node_id"],
+            "port": primary_target["port"],
             "node_count": node_count,
-            "row_count": 0 if suppressed else visible_frame.height,
-            "column_count": len(visible_frame.columns),
-            "suppressed": suppressed,
-            "result_sha256": result_sha256,
+            "executed_node_ids": executed_node_ids,
+            "executed_targets": executed_targets,
+            "row_count": total_row_count,
+            "column_count": primary_target["column_count"],
+            "suppressed": any_suppressed,
+            "result_sha256": combined_sha256,
             "source_versions": source_versions,
             "delivery_count": 1,
         },
@@ -1815,6 +1986,7 @@ async def _run_auto_report_draft_target(
     blocks = [p2d.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
 
     prepared_tasks: dict[str, reports_service._PreparedReportBlockTask] = {}
+    canvas_params_by_id: dict[UUID, tuple[str, list[Parameter]]] = {}
     canvas_meta: dict[str, dict[str, Any]] = {}
     canvas_versions_map: dict[UUID, int] = {}
     all_sub_plans: list[Plan] = []
@@ -1823,7 +1995,16 @@ async def _run_auto_report_draft_target(
     org_match_scopes: list[dict[str, Any]] = []
 
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type == "text":
+            continue
+        if block.block_type == "ai_conclusion" and block.canvas_id is None:
+            if p2d.ai_conclusion_requires_binding(block):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "自动定期报告包含未绑定画布节点的事实/统计发现或数值断言 AI 结论块，"
+                    "禁止生成草稿；请先绑定计算节点或改用文本块",
+                    detail={"block_id": block.block_id, "reason": "ai_conclusion_missing_evidence_binding"},
+                )
             continue
         if block.canvas_id is None or block.node_id is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "自动定期报告数据块缺少画布或节点引用")
@@ -1951,6 +2132,7 @@ async def _run_auto_report_draft_target(
         }
         all_sub_plans.append(sub_plan)
         parameters_declared = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+        canvas_params_by_id[canvas.id] = (canvas.name, parameters_declared)
         merged_params = reports_service._select_block_parameters(
             sub_plan, parameters_declared, block.parameters, parameters
         )
@@ -1973,6 +2155,16 @@ async def _run_auto_report_draft_target(
             org_match_scope=org_scope,
         )
 
+    param_conflicts = reports_service._detect_parameter_kind_conflicts(canvas_params_by_id)
+    reports_service._assert_no_conflicting_runtime_parameters(runtime_values=parameters, conflicts=param_conflicts)
+    for task in prepared_tasks.values():
+        reports_service._validate_block_parameter_types(
+            task.parameters_declared,
+            task.parameter_values,
+            canvas_name=task.canvas_name,
+            block_id=task.block.block_id,
+        )
+
     config = get_active_config_store()
     business_rules = await reports_service._collect_business_rule_versions(
         db,
@@ -1989,8 +2181,10 @@ async def _run_auto_report_draft_target(
 
     frozen_blocks: list[p2d.RenderedReportBlock] = []
     block_summaries: list[dict[str, Any]] = []
+    block_run_ids: dict[str, str] = {}
+    block_parameters: dict[str, dict[str, Scalar]] = {}
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type == "text":
             rendered = p2d.RenderedReportBlock(
                 block_id=block.block_id,
                 block_type=block.block_type,
@@ -2012,9 +2206,24 @@ async def _run_auto_report_draft_target(
                 }
             )
             continue
+        if block.block_type == "ai_conclusion" and block.canvas_id is None:
+            rendered = reports_service._render_unbound_ai_conclusion_block(block)
+            frozen_blocks.append(rendered)
+            block_summaries.append(
+                {
+                    "block_id": block.block_id,
+                    "block_type": block.block_type,
+                    "title": block.title,
+                    "status": rendered.status,
+                    "row_count": 0,
+                    "suppressed": False,
+                }
+            )
+            continue
 
         task = prepared_tasks[block.block_id]
         assert block.node_id is not None
+        block_run_id = uuid4()
         target_state, visible_frame = await export_service._execute_target_node_full(
             owner_ctx,
             db,
@@ -2024,7 +2233,7 @@ async def _run_auto_report_draft_target(
             parameter_values=task.parameter_values,
             node_id=block.node_id,
             port=block.port,
-            run_id=uuid4(),
+            run_id=block_run_id,
             canvas_id=task.canvas_id,
             canvas_version=task.canvas_version,
             project_id=task.canvas_project_id,
@@ -2034,43 +2243,14 @@ async def _run_auto_report_draft_target(
             clock=clock,
             policy_overrides=task.policy_overrides,
         )
-        suppressed = target_state.hidden
-        columns_map = {col: str(dtype) for col, dtype in visible_frame.schema.items()}
-        result_sha256, metric_summary = export_service.compute_canonical_result_digest(
-            visible_frame,
-            suppressed=suppressed,
-            order_sensitive=task.order_sensitive,
-        )
-        metric_definition: dict[str, Any] = {
-            "columns": columns_map,
-            "dimensions": list(target_state.view.dimensions),
-            "measures": sorted(target_state.view.measures),
-            "suppressed": suppressed,
-            "metric_column": block.metric_column,
-            "metric_summary": {} if suppressed else metric_summary,
-        }
-        rendered = p2d.RenderedReportBlock(
-            block_id=block.block_id,
-            block_type=block.block_type,
-            title=block.title,
-            status="suppressed" if suppressed else "ok",
-            content=block.content,
-            conclusion_category=block.conclusion_category,
-            evidence_note=block.evidence_note,
-            canvas_id=task.canvas_id,
-            canvas_version=task.canvas_version,
-            node_id=block.node_id,
-            port=block.port,
-            trace_link=reports_service._trace_link(task.canvas_id, block.node_id, block.port),
-            columns=columns_map,
-            rows=[] if suppressed else reports_service._frame_to_rows(visible_frame),
-            row_count=0 if suppressed else visible_frame.height,
-            suppressed=suppressed,
-            result_sha256=result_sha256,
-            metric_definition=metric_definition,
-            source_versions=task.source_versions,
-            chart_config=dict(block.chart_config),
-            message="触发小样本保护，结果已按规范隐藏" if suppressed else None,
+        block_run_ids[block.block_id] = str(block_run_id)
+        block_parameters[block.block_id] = dict(task.parameter_values)
+        rendered = reports_service._build_executed_report_block(
+            block=block,
+            task=task,
+            run_id=block_run_id,
+            target_state=target_state,
+            visible_frame=visible_frame,
         )
         frozen_blocks.append(rendered)
         block_summaries.append(
@@ -2084,8 +2264,8 @@ async def _run_auto_report_draft_target(
                 "node_id": block.node_id,
                 "port": block.port,
                 "row_count": rendered.row_count,
-                "suppressed": suppressed,
-                "result_sha256": result_sha256,
+                "suppressed": rendered.suppressed,
+                "result_sha256": rendered.result_sha256,
                 "source_versions": task.source_versions,
             }
         )
@@ -2100,6 +2280,8 @@ async def _run_auto_report_draft_target(
         "report_version": report_version_val,
         "project_id": str(report_project_id) if report_project_id else None,
         "parameter_values": dict(parameters),
+        "block_parameters": block_parameters,
+        "block_run_ids": block_run_ids,
         "canvases": canvas_meta,
         "sources": source_evidence_entries,
         "rule_versions": rule_versions_snapshot,
@@ -2254,10 +2436,17 @@ async def _acquire_or_replay_run_row(
         existing.status = target_initial_status.value
         if target_initial_status is AnalysisScheduleRunStatus.RUNNING:
             existing.started_at = now
+            existing.result_summary_json = {
+                **(existing.result_summary_json or {}),
+                "heartbeat_at": now.isoformat(),
+            }
         await db.flush()
         return existing, False
 
     new_run_id = uuid4()
+    initial_summary: dict[str, Any] = (
+        {"heartbeat_at": now.isoformat()} if target_initial_status is AnalysisScheduleRunStatus.RUNNING else {}
+    )
     insert_stmt = (
         pg_insert(AnalysisScheduleRun)
         .values(
@@ -2267,7 +2456,7 @@ async def _acquire_or_replay_run_row(
             trigger_source=trigger_source,
             status=target_initial_status.value,
             attempt_count=1,
-            result_summary_json={},
+            result_summary_json=initial_summary,
             started_at=now if target_initial_status is AnalysisScheduleRunStatus.RUNNING else None,
             created_at=now,
         )
@@ -2320,6 +2509,10 @@ async def _acquire_or_replay_run_row(
     existing.status = target_initial_status.value
     if target_initial_status is AnalysisScheduleRunStatus.RUNNING:
         existing.started_at = now
+        existing.result_summary_json = {
+            **(existing.result_summary_json or {}),
+            "heartbeat_at": now.isoformat(),
+        }
     await db.flush()
     return existing, False
 
@@ -2402,6 +2595,99 @@ def _is_fenced_out_or_finalized(live_run: AnalysisScheduleRun, *, claimed_attemp
     if live_run.status != AnalysisScheduleRunStatus.RUNNING.value:
         return True
     return int(live_run.attempt_count) != claimed_attempt
+
+
+async def _invoke_post_commit_delivery_hook(
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    schedule_id: UUID,
+    run_id: UUID,
+    actor_ctx: TenantContext | None,
+    committed_item: dto.ScheduleRunItem,
+    on_deliver: DeliveryHook | None,
+) -> dto.ScheduleRunItem:
+    """在数据库业务提交彻底成功后执行外部交付钩子。
+
+    钩子异常时严禁将已提交业务回滚式标为 failed 或清空 delivered_at（防止派生刷新或画布计算被重算重发），
+    仅记录结构化告警、写入 delivery_hook_failed 标记与独立审计。
+    """
+    if on_deliver is None:
+        return committed_item
+
+    sched_snap = await db.scalar(
+        sa.select(AnalysisSchedule).where(AnalysisSchedule.id == schedule_id).execution_options(populate_existing=True)
+    )
+    run_snap = await db.scalar(
+        sa.select(AnalysisScheduleRun).where(AnalysisScheduleRun.id == run_id).execution_options(populate_existing=True)
+    )
+    # 结束只读查询事务（rollback）前必须先将已完整加载的快照脱离 session，
+    # 否则 rollback 会过期全部绑定属性，导致回调读取 sched/run 字段时触发隐式 I/O 与 MissingGreenlet。
+    if sched_snap is not None:
+        db.expunge(sched_snap)
+    if run_snap is not None:
+        db.expunge(run_snap)
+    if db.in_transaction():
+        await db.rollback()
+    if platform.in_transaction():
+        await platform.rollback()
+    if sched_snap is None or run_snap is None:
+        return committed_item
+
+    try:
+        await on_deliver(sched_snap, run_snap)
+    except Exception as deliver_exc:
+        err_type = type(deliver_exc).__name__
+        logger.warning(
+            "分析调度业务已提交但提交后交付钩子执行失败，已保留成功终态避免重算重发",
+            extra={
+                "schedule_id": str(schedule_id),
+                "run_id": str(run_id),
+                "error_type": err_type,
+            },
+        )
+        try:
+            if db.in_transaction():
+                await db.rollback()
+            live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
+            if live_schedule is not None and live_run is not None:
+                live_run.result_summary_json = {
+                    **(live_run.result_summary_json or {}),
+                    "delivery_hook_failed": True,
+                    "delivery_error_type": err_type,
+                }
+                await db.flush()
+                await _write_schedule_run_audit(
+                    db,
+                    actor_ctx=actor_ctx,
+                    schedule_id=live_schedule.id,
+                    run_id=live_run.id,
+                    idempotency_key=live_run.idempotency_key,
+                    status=live_run.status,
+                    outcome=TenantAuditOutcome.DENIED,
+                    reason="post_commit_delivery_hook_failed",
+                    denied_reason=f"业务已提交但交付钩子异常（错误类型：{err_type}）",
+                )
+                await db.refresh(live_run)
+                updated_item = _to_run_item(live_run, deduplicated=False)
+                await db.commit()
+                await platform.rollback()
+                return updated_item
+            if db.in_transaction():
+                await db.rollback()
+        except Exception as mark_exc:
+            logger.warning(
+                "记录提交后交付钩子失败状态时发生异常",
+                extra={"schedule_id": str(schedule_id), "run_id": str(run_id), "error_type": type(mark_exc).__name__},
+            )
+            with contextlib.suppress(Exception):
+                if db.in_transaction():
+                    await db.rollback()
+        if platform.in_transaction():
+            await platform.rollback()
+        return committed_item
+
+    return committed_item
 
 
 async def execute_schedule_run(
@@ -2655,7 +2941,32 @@ async def execute_schedule_run(
     await db.commit()
     await platform.rollback()
 
-    # 3. 按三类目标执行实际计算，并捕获瞬时运行或交付失败进入可重试 failed 态（delivered_at 必为 None）
+    # 启动独立短事务心跳续约（仅在可取到 AsyncEngine 且超时阈值 > 0 时启用），防止合法长任务被僵死巡检误杀
+    heartbeat_stop = asyncio.Event()
+    heartbeat_task: asyncio.Task[None] | None = None
+    hb_engine = _extract_async_engine_from_session(db)
+    if hb_engine is not None and stale_running_timeout_seconds > 0:
+        hb_interval = max(1.0, min(30.0, stale_running_timeout_seconds / 3.0))
+        heartbeat_task = asyncio.create_task(
+            _heartbeat_schedule_run_loop(
+                hb_engine,
+                run_id=run_id,
+                claimed_attempt=claimed_attempt,
+                interval_seconds=hb_interval,
+                stop_event=heartbeat_stop,
+                clock=clock,
+            ),
+            name=f"schedule-run-heartbeat-{run_id}",
+        )
+
+    async def _stop_heartbeat() -> None:
+        if heartbeat_task is None:
+            return
+        heartbeat_stop.set()
+        with contextlib.suppress(asyncio.CancelledError):
+            await heartbeat_task
+
+    # 3. 按三类目标执行实际计算，并捕获瞬时运行或提交失败进入可重试 failed 态（delivered_at 必为 None）
     try:
         if target_kind is AnalysisScheduleTargetKind.CANVAS_RUN:
             assert target_canvas_id is not None
@@ -2707,9 +3018,6 @@ async def execute_schedule_run(
                         re_reason_tx or "permission_revoked",
                         re_msg_tx or "调度负责人在交付前权限已撤销，本次派生刷新已整体回滚并阻断",
                     )
-
-                if on_deliver is not None:
-                    await on_deliver(live_schedule_tx, live_run_tx)
 
                 live_run_tx.result_summary_json = {
                     "target_kind": AnalysisScheduleTargetKind.DERIVED_REFRESH.value,
@@ -2771,7 +3079,17 @@ async def execute_schedule_run(
             )
             assert committed_derived_item is not None
             await platform.rollback()
-            return committed_derived_item
+            await _stop_heartbeat()
+            # 交付钩子严格在事务提交成功后触发；即使钩子失败也绝不回滚已提交的派生快照与成功终态
+            return await _invoke_post_commit_delivery_hook(
+                db,
+                platform,
+                schedule_id=schedule_id,
+                run_id=run_id,
+                actor_ctx=actor_ctx,
+                committed_item=committed_derived_item,
+                on_deliver=on_deliver,
+            )
         else:
             assert target_report_id is not None
             outcome = await _run_auto_report_draft_target(
@@ -2798,7 +3116,10 @@ async def execute_schedule_run(
         if live_schedule is None or live_run is None:
             raise AppError(ErrorCode.NOT_FOUND, "调度或运行台账在执行期间已删除")
         if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
-            item = _to_run_item(live_run, deduplicated=True)
+            item = _to_run_item(
+                live_run,
+                deduplicated=not _is_same_attempt_finalized(live_run, claimed_attempt=claimed_attempt),
+            )
             await db.rollback()
             await platform.rollback()
             return item
@@ -2841,8 +3162,6 @@ async def execute_schedule_run(
             live_run.finished_at = finished_at
             final_status = AnalysisScheduleRunStatus.PENDING_REVIEW.value
         else:
-            if on_deliver is not None:
-                await on_deliver(live_schedule, live_run)
             live_run.result_summary_json = outcome.result_summary
             live_run.status = AnalysisScheduleRunStatus.SUCCEEDED.value
             live_run.delivered_at = finished_at
@@ -2877,6 +3196,17 @@ async def execute_schedule_run(
         item = _to_run_item(live_run, deduplicated=False)
         await db.commit()
         await platform.rollback()
+        await _stop_heartbeat()
+        if not outcome.requires_human_review:
+            return await _invoke_post_commit_delivery_hook(
+                db,
+                platform,
+                schedule_id=schedule_id,
+                run_id=run_id,
+                actor_ctx=actor_ctx,
+                committed_item=item,
+                on_deliver=on_deliver,
+            )
         return item
     except _ScheduleAlreadyDeliveredInTxError as already_exc:
         if db.in_transaction():
@@ -2893,10 +3223,10 @@ async def execute_schedule_run(
         live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is not None and live_run is not None:
             if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
-                same_attempt_delivered = (
-                    int(live_run.attempt_count) == claimed_attempt and live_run.delivered_at is not None
+                item = _to_run_item(
+                    live_run,
+                    deduplicated=not _is_same_attempt_finalized(live_run, claimed_attempt=claimed_attempt),
                 )
-                item = _to_run_item(live_run, deduplicated=not same_attempt_delivered)
                 await db.rollback()
                 await platform.rollback()
                 return item
@@ -2931,10 +3261,10 @@ async def execute_schedule_run(
         live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is not None and live_run is not None:
             if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
-                same_attempt_delivered = (
-                    int(live_run.attempt_count) == claimed_attempt and live_run.delivered_at is not None
+                item = _to_run_item(
+                    live_run,
+                    deduplicated=not _is_same_attempt_finalized(live_run, claimed_attempt=claimed_attempt),
                 )
-                item = _to_run_item(live_run, deduplicated=not same_attempt_delivered)
                 await db.rollback()
                 await platform.rollback()
                 return item
@@ -2978,14 +3308,19 @@ async def execute_schedule_run(
         live_schedule, live_run = await _lock_schedule_and_run_fresh(db, schedule_id=schedule_id, run_id=run_id)
         if live_schedule is not None and live_run is not None:
             if _is_fenced_out_or_finalized(live_run, claimed_attempt=claimed_attempt):
-                same_attempt_delivered = (
-                    int(live_run.attempt_count) == claimed_attempt and live_run.delivered_at is not None
+                item = _to_run_item(
+                    live_run,
+                    deduplicated=not _is_same_attempt_finalized(live_run, claimed_attempt=claimed_attempt),
                 )
-                item = _to_run_item(live_run, deduplicated=not same_attempt_delivered)
                 await db.rollback()
                 await platform.rollback()
                 return item
-            clean_err = _sanitize_text(f"调度执行或交付异常：{exc}") or "调度执行或交付异常"
+            err_type = type(exc).__name__
+            logger.exception(
+                "分析调度执行发生未预期异常",
+                extra={"schedule_id": str(schedule_id), "run_id": str(run_id), "error_type": err_type},
+            )
+            clean_err = f"调度执行异常（错误类型：{err_type}），请稍后重试或联系管理员"
             live_run.status = AnalysisScheduleRunStatus.FAILED.value
             live_run.delivered_at = None
             live_run.error_code = "execution_failed"
@@ -3016,6 +3351,8 @@ async def execute_schedule_run(
             await platform.rollback()
             return item
         raise
+    finally:
+        await _stop_heartbeat()
 
 
 async def trigger_schedule_run(
@@ -3406,7 +3743,24 @@ async def review_auto_report_run(
     raw_frozen_blocks = draft.get("frozen_blocks")
     if not isinstance(raw_frozen_blocks, list):
         raise AppError(ErrorCode.VALIDATION_FAILED, "待复核报告草稿缺少冻结内容块，无法批准发布")
-    validated_blocks = [p2d.RenderedReportBlock.model_validate(item) for item in raw_frozen_blocks]
+    validated_blocks: list[p2d.RenderedReportBlock] = []
+    for item in raw_frozen_blocks:
+        parsed_blk = p2d.RenderedReportBlock.model_validate(item)
+        if (
+            parsed_blk.block_type == "ai_conclusion"
+            and parsed_blk.canvas_id is None
+            and (
+                parsed_blk.conclusion_category in (None, "fact", "statistical_finding")
+                or p2d.ai_conclusion_contains_numeric_claim(parsed_blk.title)
+                or p2d.ai_conclusion_contains_numeric_claim(parsed_blk.content)
+            )
+        ):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "待复核草稿包含未绑定画布节点的事实/统计发现或数值断言 AI 结论块，禁止批准封版发布",
+                detail={"block_id": parsed_blk.block_id, "reason": "ai_conclusion_missing_evidence_binding"},
+            )
+        validated_blocks.append(p2d.normalize_rendered_ai_conclusion_for_view(parsed_blk))
     frozen_blocks_json = [blk.model_dump(mode="json") for blk in validated_blocks]
 
     publish_version = live_report.latest_published_version + 1
@@ -3652,14 +4006,140 @@ async def execute_queued_schedule_run(
         )
 
 
+async def recover_stale_running_schedule_runs_in_tx(
+    db: AsyncSession,
+    *,
+    now: datetime,
+    stale_running_timeout_seconds: int = _STALE_RUNNING_TIMEOUT_SECONDS,
+    limit: int = 100,
+) -> int:
+    """在单租户事务内巡检回收心跳停滞超时的僵死 running 运行记录。
+
+    关键并发与顺序保障：
+    1. 先在 SQL 层无锁按过期截止时间筛选候选，避免大量仍在续约心跳的合法长任务占满 limit 挡住后续僵死记录；
+    2. 严格沿用 `_lock_schedule_and_run_fresh` 的全局锁序：先锁父调度（SKIP LOCKED），再锁运行行（SKIP LOCKED），
+       跳过正在被活跃执行者持锁的记录，彻底消除 AB-BA 死锁风险；
+    3. 持锁后以 `populate_existing=True` 重读最新状态与心跳再次核验；
+    4. 仅当被回收运行仍为该调度最新一条运行记录时才更新 `last_run_status`/`last_run_at`，绝不覆盖更新的运行状态。
+    """
+    eff_limit = max(1, min(int(limit), 500))
+    if stale_running_timeout_seconds > 0:
+        cutoff = now - timedelta(seconds=stale_running_timeout_seconds)
+        candidate_rows = (
+            await db.execute(
+                sa.text(
+                    "SELECT id, schedule_id "
+                    "FROM analysis_schedule_runs "
+                    "WHERE status = :running_status "
+                    "  AND delivered_at IS NULL "
+                    "  AND COALESCE(started_at, created_at) <= :cutoff "
+                    "  AND ("
+                    "    (result_summary_json->>'heartbeat_at') IS NULL "
+                    "    OR NOT ((result_summary_json->>'heartbeat_at') ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T') "
+                    "    OR CAST(result_summary_json->>'heartbeat_at' AS timestamptz) <= :cutoff"
+                    "  ) "
+                    "ORDER BY created_at ASC, id ASC "
+                    "LIMIT :eff_limit"
+                ),
+                {
+                    "running_status": AnalysisScheduleRunStatus.RUNNING.value,
+                    "cutoff": cutoff,
+                    "eff_limit": eff_limit,
+                },
+            )
+        ).all()
+    else:
+        candidate_rows = (
+            await db.execute(
+                sa.select(AnalysisScheduleRun.id, AnalysisScheduleRun.schedule_id)
+                .where(
+                    AnalysisScheduleRun.status == AnalysisScheduleRunStatus.RUNNING.value,
+                    AnalysisScheduleRun.delivered_at.is_(None),
+                )
+                .order_by(AnalysisScheduleRun.created_at.asc(), AnalysisScheduleRun.id.asc())
+                .limit(eff_limit)
+            )
+        ).all()
+
+    recovered = 0
+    for candidate_run_id, candidate_schedule_id in candidate_rows:
+        # 严格保持先锁父调度、再锁运行行的全局一致锁序，且双向 SKIP LOCKED 不阻塞活跃执行者
+        parent_schedule = await db.scalar(
+            sa.select(AnalysisSchedule)
+            .where(AnalysisSchedule.id == candidate_schedule_id)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        if parent_schedule is None:
+            continue
+
+        run_row = await db.scalar(
+            sa.select(AnalysisScheduleRun)
+            .where(
+                AnalysisScheduleRun.id == candidate_run_id,
+                AnalysisScheduleRun.schedule_id == parent_schedule.id,
+            )
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        )
+        if run_row is None:
+            continue
+        if not _is_stale_running_run(
+            run_row,
+            now=now,
+            stale_running_timeout_seconds=stale_running_timeout_seconds,
+        ):
+            continue
+
+        clean_err = "调度运行超时未完成，已由巡检自动回收"
+        run_row.status = AnalysisScheduleRunStatus.FAILED.value
+        run_row.delivered_at = None
+        run_row.error_code = "stale_running_timeout"
+        run_row.error_message = clean_err
+        run_row.finished_at = now
+        run_row.result_summary_json = {
+            **(run_row.result_summary_json or {}),
+            "delivery_count": 0,
+            "stale_recovered": True,
+            "stale_recovered_at": now.isoformat(),
+        }
+
+        latest_run_id = await db.scalar(
+            sa.select(AnalysisScheduleRun.id)
+            .where(AnalysisScheduleRun.schedule_id == parent_schedule.id)
+            .order_by(AnalysisScheduleRun.created_at.desc(), AnalysisScheduleRun.id.desc())
+            .limit(1)
+        )
+        if latest_run_id == run_row.id:
+            parent_schedule.last_run_status = AnalysisScheduleRunStatus.FAILED.value
+            parent_schedule.last_run_at = now
+            parent_schedule.updated_at = now
+
+        await db.flush()
+        await _write_schedule_run_audit(
+            db,
+            actor_ctx=None,
+            schedule_id=run_row.schedule_id,
+            run_id=run_row.id,
+            idempotency_key=run_row.idempotency_key,
+            status=AnalysisScheduleRunStatus.FAILED.value,
+            outcome=TenantAuditOutcome.DENIED,
+            reason="stale_running_timeout",
+            denied_reason=clean_err,
+        )
+        recovered += 1
+    return recovered
+
+
 async def dispatch_due_analysis_schedules(
     platform_session_factory: async_sessionmaker[AsyncSession],
     *,
     engine_pool: TenantEnginePool | None = None,
     clock: UtcClock = utc_now,
     limit_per_tenant: int = 100,
+    stale_running_timeout_seconds: int = _STALE_RUNNING_TIMEOUT_SECONDS,
 ) -> int:
-    """平台周期巡检入口：遍历全部就绪租户，幂等投递到期 Cron 调度至租户发件箱并推进 next_run_at。"""
+    """平台周期巡检入口：遍历全部就绪租户，先回收超时僵死 running，再幂等投递到期 Cron 调度至发件箱。"""
     now = read_clock(clock)
     async with platform_session_factory() as platform_session:
         tenant_rows = list(
@@ -3690,17 +4170,25 @@ async def dispatch_due_analysis_schedules(
                 platform_session_factory() as p_session,
                 open_tenant_session(tid, platform_session=p_session, engine_pool=engine_pool) as t_session,
             ):
+                recovered = await recover_stale_running_schedule_runs_in_tx(
+                    t_session,
+                    now=now,
+                    stale_running_timeout_seconds=stale_running_timeout_seconds,
+                    limit=limit_per_tenant,
+                )
+                if recovered > 0:
+                    logger.warning(
+                        "分析调度巡检已回收超时僵死运行记录",
+                        extra={"tenant_id": str(tid), "recovered_count": recovered},
+                    )
                 count = await dispatch_due_cron_schedules_in_tx(
                     t_session,
                     tenant_id=tid,
                     clock=clock,
                     limit=limit_per_tenant,
                 )
-                if count > 0:
-                    await t_session.commit()
-                else:
-                    # 即使全部命中幂等去重，也提交已推进的 next_run_at 防止重复扫描旧槽位
-                    await t_session.commit()
+                # 提交已回收的僵死台账、新入队台账及已推进的 next_run_at
+                await t_session.commit()
                 await p_session.rollback()
                 total_enqueued += count
         except Exception as exc:
@@ -3725,6 +4213,7 @@ __all__ = [
     "list_schedule_runs",
     "list_schedules",
     "pause_schedule",
+    "recover_stale_running_schedule_runs_in_tx",
     "resume_schedule",
     "review_auto_report_run",
     "trigger_on_source_update_schedules",

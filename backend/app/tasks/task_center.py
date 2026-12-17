@@ -362,6 +362,9 @@ async def mark_running_by_job_id(
     )
     if dispatch is None:
         return None
+    # 终态单调不可逆：已成功或已失败的记录不得被迟到的 running 钩子回退为执行中
+    if dispatch.status in (TaskStatus.SUCCEEDED.value, TaskStatus.FAILED.value):
+        return dispatch
     now = clock()
     dispatch.status = TaskStatus.RUNNING.value
     if dispatch.started_at is None:

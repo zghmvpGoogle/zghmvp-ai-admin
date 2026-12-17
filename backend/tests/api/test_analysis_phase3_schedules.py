@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 
 from app.auth.authorization import SupportGrantSpec, TenantContext, load_tenant_grants
 from app.auth.field_policy import FieldPolicyLevel
+from app.auth.guard import UtcClock
 from app.auth.permissions import (
     ANALYSIS_CANVAS_EXECUTE,
     ANALYSIS_CANVAS_MANAGE,
@@ -34,7 +35,7 @@ from app.auth.permissions import (
 from app.auth.tenant_audit import TenantAuditAction
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
-from app.core.settings import AppEnv
+from app.core.settings import AppEnv, Settings
 from app.db.platform.plans import Plan as PlatformPlan
 from app.db.platform.tenants import Tenant
 from app.db.tenant.analysis import (
@@ -74,6 +75,44 @@ from tests.fixtures.permission_matrix_sample import build_golden_sample, cleanup
 
 def _b64(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode("ascii")
+
+
+def _make_arming_refresh(
+    orig_refresh: Callable[..., Awaitable[p2a.DerivedDatasetChange]],
+    on_armed: Callable[[], None],
+) -> Callable[..., Awaitable[p2a.DerivedDatasetChange]]:
+    """包装 refresh_derived_dataset，在 before_commit_in_tx 完成后触发装弹，精准拦截派生落账 commit。"""
+
+    async def _refresh_arming(
+        ctx: TenantContext,
+        db: AsyncSession,
+        platform: AsyncSession,
+        *,
+        dataset_id: UUID,
+        payload: p2a.DerivedDatasetRefresh,
+        box: SecretBox,
+        settings: Settings,
+        clock: UtcClock,
+        before_commit_in_tx: Callable[[AsyncSession, p2a.DerivedDatasetChange], Awaitable[None]] | None = None,
+    ) -> p2a.DerivedDatasetChange:
+        async def _wrapped_cb(tx_db: AsyncSession, refreshed: p2a.DerivedDatasetChange) -> None:
+            if before_commit_in_tx is not None:
+                await before_commit_in_tx(tx_db, refreshed)
+            on_armed()
+
+        return await orig_refresh(
+            ctx,
+            db,
+            platform,
+            dataset_id=dataset_id,
+            payload=payload,
+            box=box,
+            settings=settings,
+            clock=clock,
+            before_commit_in_tx=_wrapped_cb,
+        )
+
+    return _refresh_arming
 
 
 def _fixed_clock(moment: datetime) -> Callable[[], datetime]:
@@ -841,39 +880,45 @@ def test_phase3_schedules_end_to_end_lifecycle_security_idempotency_and_review_g
                 # =====================================================================
                 delivery_calls = 0
 
-                async def _flaky_deliver_fail(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
-                    raise RuntimeError("下游通知网关瞬时超时")
-
                 async def _deliver_once(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
                     nonlocal delivery_calls
                     delivery_calls += 1
 
-                # 第 1 次尝试：瞬时故障 -> failed, attempt_count=1, delivered_at=None, delivery_calls=0
-                first_fail = asyncio.run(
-                    _run_service_as(
-                        url,
-                        tenant_a_db_url,
-                        tenant_id=tenant_a.tenant_id,
-                        tenant_code=tenant_a.code,
-                        tenant_name=tenant_a.name,
-                        account_id=owner_acc.account_id,
-                        employee_id=owner_emp,
-                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
-                            ctx,
-                            db,
-                            p,
-                            schedule_id=created.id,
-                            payload=dto.TriggerScheduleRequest(idempotency_key="idem-proof-001"),
-                            box=box,
-                            settings=settings,
-                            clock=clock,
-                            on_deliver=_flaky_deliver_fail,
-                        ),
+                # 第 1 次尝试：计算阶段瞬时故障 -> failed, attempt_count=1, delivered_at=None, delivery_calls=0
+                # 且对外 error_message 不得拼接原始异常明文，提交前失败绝不触发提交后 on_deliver
+                with patch.object(
+                    schedules_service,
+                    "_run_canvas_target",
+                    side_effect=RuntimeError("INTERNAL_SQL_SECRET_TIMEOUT_9981"),
+                ):
+                    first_fail = asyncio.run(
+                        _run_service_as(
+                            url,
+                            tenant_a_db_url,
+                            tenant_id=tenant_a.tenant_id,
+                            tenant_code=tenant_a.code,
+                            tenant_name=tenant_a.name,
+                            account_id=owner_acc.account_id,
+                            employee_id=owner_emp,
+                            fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=created.id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="idem-proof-001"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                                on_deliver=_deliver_once,
+                            ),
+                        )
                     )
-                )
                 assert first_fail.status is AnalysisScheduleRunStatus.FAILED
                 assert first_fail.attempt_count == 1
                 assert first_fail.delivered_at is None
+                assert first_fail.error_message is not None
+                assert "INTERNAL_SQL_SECRET_TIMEOUT_9981" not in first_fail.error_message
+                assert "RuntimeError" in first_fail.error_message
                 assert first_fail.result_summary.get("delivery_count") == 0
                 assert delivery_calls == 0
 
@@ -2603,12 +2648,52 @@ def test_p3_astra_r1_derived_tx_atomicity_stale_recovery_procrastinate_retry_and
                     )
                 )
 
-                # --- Blocker 1a: 提交边界故障必须整体回滚派生快照与物理文件，重试只产出 v2（绝不产出 v3）---
-                async def _boom_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
-                    raise RuntimeError("模拟提交边界交付钩子瞬时异常")
+                # --- Blocker 1a: 提交边界故障必须回滚派生快照与文件且绝不触发 on_deliver，重试仅产出 v2 ---
+                deliver_called_on_rollback = 0
 
-                fail_derived = asyncio.run(
-                    _run_service_as(
+                async def _count_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
+                    nonlocal deliver_called_on_rollback
+                    deliver_called_on_rollback += 1
+
+                async def _run_derived_commit_boundary_failure() -> dto.ScheduleRunItem:
+                    async def _wrapped(ctx: TenantContext, db: AsyncSession, p: AsyncSession) -> dto.ScheduleRunItem:
+                        orig_commit = db.commit
+                        orig_refresh = derived_service.refresh_derived_dataset
+                        armed = False
+                        fired = False
+
+                        def _arm() -> None:
+                            nonlocal armed
+                            armed = True
+
+                        _refresh_arming = _make_arming_refresh(orig_refresh, _arm)
+
+                        async def _fail_on_armed_commit() -> None:
+                            nonlocal fired
+                            if armed and not fired:
+                                fired = True
+                                raise RuntimeError("模拟提交边界数据库瞬时异常")
+                            await orig_commit()
+
+                        with (
+                            patch.object(derived_service, "refresh_derived_dataset", side_effect=_refresh_arming),
+                            patch.object(db, "commit", side_effect=_fail_on_armed_commit),
+                        ):
+                            res = await schedules_service.trigger_schedule_run(
+                                ctx,
+                                db,
+                                p,
+                                schedule_id=derived_sched.id,
+                                payload=dto.TriggerScheduleRequest(idempotency_key="derived-atomic-001"),
+                                box=box,
+                                settings=settings,
+                                clock=clock,
+                                on_deliver=_count_on_deliver,
+                            )
+                        assert fired is True
+                        return res
+
+                    return await _run_service_as(
                         url,
                         tenant_a_db_url,
                         tenant_id=tenant_a.tenant_id,
@@ -2616,22 +2701,14 @@ def test_p3_astra_r1_derived_tx_atomicity_stale_recovery_procrastinate_retry_and
                         tenant_name=tenant_a.name,
                         account_id=owner_acc.account_id,
                         employee_id=owner_emp,
-                        fn=lambda ctx, db, p: schedules_service.trigger_schedule_run(
-                            ctx,
-                            db,
-                            p,
-                            schedule_id=derived_sched.id,
-                            payload=dto.TriggerScheduleRequest(idempotency_key="derived-atomic-001"),
-                            box=box,
-                            settings=settings,
-                            clock=clock,
-                            on_deliver=_boom_on_deliver,
-                        ),
+                        fn=_wrapped,
                     )
-                )
+
+                fail_derived = asyncio.run(_run_derived_commit_boundary_failure())
                 assert fail_derived.status is AnalysisScheduleRunStatus.FAILED
                 assert fail_derived.delivered_at is None
                 assert fail_derived.attempt_count == 1
+                assert deliver_called_on_rollback == 0
 
                 # 核验派生快照仍严格停留在 v1（未提交幻影 v2 快照）
                 eng = create_engine(tenant_a_db_url, poolclass=NullPool)
@@ -3656,12 +3733,15 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                 async def _run_uncertain_commit() -> dto.ScheduleRunItem:
                     async def _wrapped(ctx: TenantContext, db: AsyncSession, p: AsyncSession) -> dto.ScheduleRunItem:
                         orig_commit = db.commit
+                        orig_refresh = derived_service.refresh_derived_dataset
                         armed = False
                         fired = False
 
-                        async def _arm_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
+                        def _arm() -> None:
                             nonlocal armed
                             armed = True
+
+                        _refresh_arming = _make_arming_refresh(orig_refresh, _arm)
 
                         async def _commit_then_drop() -> None:
                             nonlocal fired
@@ -3670,7 +3750,10 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                                 fired = True
                                 raise RuntimeError("模拟 db.commit() 已持久化后发生连接中断")
 
-                        with patch.object(db, "commit", side_effect=_commit_then_drop):
+                        with (
+                            patch.object(derived_service, "refresh_derived_dataset", side_effect=_refresh_arming),
+                            patch.object(db, "commit", side_effect=_commit_then_drop),
+                        ):
                             res = await schedules_service.trigger_schedule_run(
                                 ctx,
                                 db,
@@ -3680,7 +3763,6 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                                 box=box,
                                 settings=settings,
                                 clock=clock,
-                                on_deliver=_arm_on_deliver,
                             )
                         assert fired is True
                         return res
@@ -3742,12 +3824,15 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                 async def _run_inflight_commit_disconnect() -> dto.ScheduleRunItem:
                     async def _wrapped(ctx: TenantContext, db: AsyncSession, p: AsyncSession) -> dto.ScheduleRunItem:
                         orig_commit = db.commit
+                        orig_refresh = derived_service.refresh_derived_dataset
                         armed = False
                         fired = False
 
-                        async def _arm_on_deliver(_sched: AnalysisSchedule, _run: AnalysisScheduleRun) -> None:
+                        def _arm() -> None:
                             nonlocal armed
                             armed = True
+
+                        _refresh_arming = _make_arming_refresh(orig_refresh, _arm)
 
                         async def _send_commit_then_disconnect() -> None:
                             nonlocal fired
@@ -3768,7 +3853,10 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                                 raise RuntimeError("模拟在途 COMMIT 尚未完成时客户端连接中断")
                             await orig_commit()
 
-                        with patch.object(db, "commit", side_effect=_send_commit_then_disconnect):
+                        with (
+                            patch.object(derived_service, "refresh_derived_dataset", side_effect=_refresh_arming),
+                            patch.object(db, "commit", side_effect=_send_commit_then_disconnect),
+                        ):
                             res = await schedules_service.trigger_schedule_run(
                                 ctx,
                                 db,
@@ -3778,7 +3866,6 @@ def test_p3_astra_r2_post_commit_error_stale_attempt_fencing_and_uncertain_commi
                                 box=box,
                                 settings=settings,
                                 clock=clock,
-                                on_deliver=_arm_on_deliver,
                             )
                         assert fired is True
                         return res

@@ -71719,7 +71719,8 @@
             "type": "string",
             "enum": [
               "ok",
-              "suppressed"
+              "suppressed",
+              "unverified"
             ],
             "title": "Status"
           },
@@ -71846,7 +71847,8 @@
             "type": "string",
             "enum": [
               "ok",
-              "suppressed"
+              "suppressed",
+              "unverified"
             ],
             "title": "Status"
           },
@@ -72352,7 +72354,8 @@
               "ok",
               "denied",
               "suppressed",
-              "error"
+              "error",
+              "unverified"
             ],
             "title": "Status"
           },

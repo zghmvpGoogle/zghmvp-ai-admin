@@ -93,6 +93,8 @@ const dynamicReport: ReportItem = {
       content: '华东区同比增长显著高于全盘均值。',
       conclusion_category: ReportBlockConclusionCategory.statistical_finding,
       evidence_note: '口径基于季度营收复盘画布 v4 汇总节点',
+      canvas_id: canvasId,
+      node_id: 'agg_q4',
       port: 'output',
     },
   ],

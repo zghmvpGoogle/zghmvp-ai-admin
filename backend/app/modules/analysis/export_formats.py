@@ -774,6 +774,35 @@ def render_report_snapshot_export(
                 if cat:
                     cat_label = _CONCLUSION_CATEGORY_LABELS.get(str(cat), str(cat))
                     parts.append(f'<div><span class="badge">{_escape_html(cat_label)}</span></div>')
+                if b_status == "unverified":
+                    unverified_msg = str(block.get("message") or "人工手填未绑定计算依据")
+                    parts.append(f'<div class="notice"><strong>隔离提示：</strong>{_escape_html(unverified_msg)}</div>')
+                else:
+                    raw_ev = (block.get("metric_definition") or {}).get("conclusion_evidence")
+                    manual_notice = (
+                        str(raw_ev.get("notice"))
+                        if isinstance(raw_ev, Mapping) and raw_ev.get("notice")
+                        else str(
+                            block.get("message")
+                            or "以下结论正文为人工编辑文本，所附画布节点计算结果为参考依据，请独立核对。"
+                        )
+                    )
+                    parts.append(
+                        f'<div class="notice"><strong>人工手填说明：</strong>{_escape_html(manual_notice)}</div>'
+                    )
+                    if isinstance(raw_ev, Mapping):
+                        ev_bits: list[str] = []
+                        if raw_ev.get("run_id"):
+                            ev_bits.append(f"运行号：{raw_ev['run_id']}")
+                        if raw_ev.get("port"):
+                            ev_bits.append(f"端口：{raw_ev['port']}")
+                        if isinstance(raw_ev.get("parameter_values"), Mapping) and raw_ev["parameter_values"]:
+                            params_str = json.dumps(
+                                _json_safe(raw_ev["parameter_values"]), ensure_ascii=False, sort_keys=True
+                            )
+                            ev_bits.append(f"生效参数：{params_str}")
+                        if ev_bits:
+                            parts.append(f'<p class="note">同次运行依据：{_escape_html(" · ".join(ev_bits))}</p>')
             if block.get("content"):
                 parts.append(f"<p>{_escape_html(block.get('content'))}</p>")
             if block.get("evidence_note"):
@@ -868,10 +897,40 @@ def render_report_snapshot_export(
         b_title = str(block.get("title") or f"内容块 {idx}")
         md_lines.append(f"## {_escape_md_inline(b_title)}")
         md_lines.append("")
-        if block.get("block_type") == "ai_conclusion" and block.get("conclusion_category"):
-            cat = str(block["conclusion_category"])
-            md_lines.append(f"**结论分类**：{_escape_md_inline(_CONCLUSION_CATEGORY_LABELS.get(cat, cat))}")
-            md_lines.append("")
+        if block.get("block_type") == "ai_conclusion":
+            if block.get("conclusion_category"):
+                cat = str(block["conclusion_category"])
+                md_lines.append(f"**结论分类**：{_escape_md_inline(_CONCLUSION_CATEGORY_LABELS.get(cat, cat))}")
+                md_lines.append("")
+            if str(block.get("status", "ok")) == "unverified":
+                unverified_msg = str(block.get("message") or "人工手填未绑定计算依据")
+                md_lines.append(f"> **隔离提示**：{_escape_md_inline(unverified_msg)}")
+                md_lines.append("")
+            else:
+                raw_ev = (block.get("metric_definition") or {}).get("conclusion_evidence")
+                manual_notice = (
+                    str(raw_ev.get("notice"))
+                    if isinstance(raw_ev, Mapping) and raw_ev.get("notice")
+                    else str(
+                        block.get("message")
+                        or "以下结论正文为人工编辑文本，所附画布节点计算结果为参考依据，请独立核对。"
+                    )
+                )
+                md_lines.append(f"> **人工手填说明**：{_escape_md_inline(manual_notice)}")
+                if isinstance(raw_ev, Mapping):
+                    ev_bits_md: list[str] = []
+                    if raw_ev.get("run_id"):
+                        ev_bits_md.append(f"运行号 `{raw_ev['run_id']}`")
+                    if raw_ev.get("port"):
+                        ev_bits_md.append(f"端口 `{raw_ev['port']}`")
+                    if isinstance(raw_ev.get("parameter_values"), Mapping) and raw_ev["parameter_values"]:
+                        params_str = json.dumps(
+                            _json_safe(raw_ev["parameter_values"]), ensure_ascii=False, sort_keys=True
+                        )
+                        ev_bits_md.append(f"生效参数 `{params_str}`")
+                    if ev_bits_md:
+                        md_lines.append(f"> 同次运行依据：{' · '.join(_escape_md_inline(b) for b in ev_bits_md)}")
+                md_lines.append("")
         if block.get("content"):
             md_lines.append(_escape_md_inline(block["content"]))
             md_lines.append("")

@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Any, Literal, Self
@@ -278,8 +279,47 @@ class DashboardDataResponse(Strict):
 # ---------------------------------------------------------------------------
 
 ReportBlockType = Literal["text", "canvas_chart", "canvas_table", "canvas_metric", "ai_conclusion"]
-ReportBlockStatus = Literal["ok", "denied", "suppressed", "error"]
+ReportBlockStatus = Literal["ok", "denied", "suppressed", "error", "unverified"]
 AiConclusionCategory = Literal["fact", "statistical_finding", "hypothesis", "recommendation", "limitation"]
+
+_AI_CONCLUSION_BOUND_CATEGORIES = frozenset({"fact", "statistical_finding"})
+_AI_CONCLUSION_NUMERIC_RE = re.compile(
+    r"(?:\d|[%‰]|百分之[零〇一二两三四五六七八九十百千万亿点]+|"
+    r"[一二两三四五六七八九十百千万亿]+(?:个?百分点|成|倍|元|万元|亿元|千元|百元|家|户|条|行|人|次|笔|台|件|套|单|天|周|月|年))"
+)
+UNBOUND_AI_CONCLUSION_MESSAGE = "人工手填未绑定计算依据：该结论为人工定性判断，未关联任何画布节点计算结果"
+UNBOUND_LEGACY_NEEDS_BINDING_MESSAGE = (
+    "人工手填未绑定计算依据（存量历史结论未关联画布节点，封版发布前须补充绑定有效计算节点或改用文本块）"
+)
+BOUND_AI_CONCLUSION_MANUAL_NOTICE = (
+    "以下结论正文为人工编辑文本，所附画布节点计算结果为同次运行参考依据，请独立核对正文表述与计算数据是否一致。"
+)
+
+
+def ai_conclusion_contains_numeric_claim(content: str | None) -> bool:
+    """判定人工填写的 AI 结论正文是否包含阿拉伯数字、百分比或中文数值量纲断言。"""
+    if not content:
+        return False
+    return _AI_CONCLUSION_NUMERIC_RE.search(content) is not None
+
+
+def ai_conclusion_requires_binding(block: ReportBlock) -> bool:
+    """事实/统计发现类、未分类或标题/正文含数值断言的 AI 结论块必须绑定有效画布节点作为同次运行依据。"""
+    if block.block_type != "ai_conclusion":
+        return False
+    if block.conclusion_category is None or block.conclusion_category in _AI_CONCLUSION_BOUND_CATEGORIES:
+        return True
+    return ai_conclusion_contains_numeric_claim(block.title) or ai_conclusion_contains_numeric_claim(block.content)
+
+
+def _assert_write_blocks_ai_conclusion_binding(blocks: list[ReportBlock]) -> None:
+    """写入（创建/更新）分析报告时强制校验 AI 结论块依据绑定；存量库表回读仍由 ReportBlock 容错隔离。"""
+    for block in blocks:
+        if ai_conclusion_requires_binding(block) and block.canvas_id is None:
+            raise ValueError(
+                "事实/统计发现类、未分类或标题/正文含数值断言的 AI 结论块必须绑定有效画布与节点运行依据；"
+                "纯文字评注请改用文本块"
+            )
 
 
 class ReportBlock(Strict):
@@ -346,6 +386,7 @@ class ReportCreate(Strict):
             if block.block_id in seen:
                 raise ValueError(f"报告块标识重复：{block.block_id}")
             seen.add(block.block_id)
+        _assert_write_blocks_ai_conclusion_binding(self.blocks)
         return self
 
 
@@ -376,6 +417,7 @@ class ReportUpdate(Strict):
                 if block.block_id in seen:
                     raise ValueError(f"报告块标识重复：{block.block_id}")
                 seen.add(block.block_id)
+            _assert_write_blocks_ai_conclusion_binding(self.blocks)
         return self
 
 
@@ -504,7 +546,62 @@ class ReportSnapshotDetail(ReportSnapshotSummary):
     evidence: dict[str, Any] = Field(default_factory=dict)
 
 
+def normalize_rendered_ai_conclusion_for_view(block: RenderedReportBlock) -> RenderedReportBlock:
+    """只读视图投影：绝不篡改库内冻结快照原文与哈希，确保历史未绑定或无手填声明的 AI 结论不再冒充经验证。"""
+    if block.block_type != "ai_conclusion" or block.status in {"denied", "suppressed", "error"}:
+        return block
+
+    metric_def = dict(block.metric_definition or {})
+    existing_ev = metric_def.get("conclusion_evidence")
+    if block.canvas_id is None:
+        notice = (
+            UNBOUND_LEGACY_NEEDS_BINDING_MESSAGE
+            if (
+                block.conclusion_category in (None, "fact", "statistical_finding")
+                or ai_conclusion_contains_numeric_claim(block.title)
+                or ai_conclusion_contains_numeric_claim(block.content)
+            )
+            else UNBOUND_AI_CONCLUSION_MESSAGE
+        )
+        ev = dict(existing_ev) if isinstance(existing_ev, dict) else {}
+        ev.setdefault("authoring_mode", "manual_unbound")
+        ev["verified_by_engine"] = False
+        ev.setdefault("notice", notice)
+        metric_def["conclusion_evidence"] = ev
+        return block.model_copy(
+            update={
+                "status": "unverified",
+                "message": block.message or notice,
+                "metric_definition": metric_def,
+            }
+        )
+
+    ev = dict(existing_ev) if isinstance(existing_ev, dict) else {}
+    ev.setdefault("authoring_mode", "manual_with_bound_node")
+    ev["verified_by_engine"] = False
+    ev.setdefault("notice", BOUND_AI_CONCLUSION_MANUAL_NOTICE)
+    ev.setdefault("canvas_id", str(block.canvas_id))
+    if block.canvas_version is not None:
+        ev.setdefault("canvas_version", block.canvas_version)
+    if block.node_id is not None:
+        ev.setdefault("node_id", block.node_id)
+    if block.port is not None:
+        ev.setdefault("port", block.port)
+    if block.result_sha256 is not None:
+        ev.setdefault("result_sha256", block.result_sha256)
+    metric_def["conclusion_evidence"] = ev
+    return block.model_copy(
+        update={
+            "message": block.message or BOUND_AI_CONCLUSION_MANUAL_NOTICE,
+            "metric_definition": metric_def,
+        }
+    )
+
+
 __all__ = [
+    "BOUND_AI_CONCLUSION_MANUAL_NOTICE",
+    "UNBOUND_AI_CONCLUSION_MESSAGE",
+    "UNBOUND_LEGACY_NEEDS_BINDING_MESSAGE",
     "AiConclusionCategory",
     "DashboardChange",
     "DashboardCreate",
@@ -544,4 +641,7 @@ __all__ = [
     "ReportTitle",
     "ReportUpdate",
     "WidgetId",
+    "ai_conclusion_contains_numeric_claim",
+    "ai_conclusion_requires_binding",
+    "normalize_rendered_ai_conclusion_for_view",
 ]

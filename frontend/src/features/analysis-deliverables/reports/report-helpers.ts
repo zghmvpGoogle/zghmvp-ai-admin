@@ -1,8 +1,11 @@
 import {
   AnalysisReportMode,
+  ParameterKind,
   ReportBlockBlockType,
   ReportBlockConclusionCategory,
   ReportExportFormat,
+  type CanvasItem,
+  type Parameter,
   type ReportBlock,
 } from '@/api/generated/model'
 import type { ProChipColor } from '@/components/common/ProChip'
@@ -77,6 +80,172 @@ export const EXPORT_FORMAT_META: ReadonlyArray<{
   { format: ReportExportFormat.json, label: '导出 JSON', extension: 'json' },
 ]
 
+export const PARAMETER_KIND_LABELS: Readonly<Record<ParameterKind, string>> = {
+  [ParameterKind.department]: '部门',
+  [ParameterKind.dimension]: '维度文本',
+  [ParameterKind.number]: '数字',
+}
+
+const AI_CONCLUSION_BOUND_CATEGORIES: ReadonlySet<ReportBlockConclusionCategory> = new Set([
+  ReportBlockConclusionCategory.fact,
+  ReportBlockConclusionCategory.statistical_finding,
+])
+
+const AI_CONCLUSION_NUMERIC_RE =
+  /(?:\d|[%‰]|百分之[零〇一二两三四五六七八九十百千万亿点]+|[一二两三四五六七八九十百千万亿]+(?:个?百分点|成|倍|元|万元|亿元|千元|百元|家|户|条|行|人|次|笔|台|件|套|单|天|周|月|年))/u
+
+export function aiConclusionContainsNumericClaim(text: string | null | undefined): boolean {
+  if (!text) return false
+  return AI_CONCLUSION_NUMERIC_RE.test(text)
+}
+
+export function aiConclusionRequiresBinding(block: ReportBlock): boolean {
+  if (block.block_type !== ReportBlockBlockType.ai_conclusion) {
+    return false
+  }
+  if (!block.conclusion_category || AI_CONCLUSION_BOUND_CATEGORIES.has(block.conclusion_category)) {
+    return true
+  }
+  return aiConclusionContainsNumericClaim(block.title) || aiConclusionContainsNumericClaim(block.content)
+}
+
+export type ParameterScalarValue = string | number
+
+export function parseParameterScalarValue(
+  raw: string,
+  kind: ParameterKind,
+): { ok: true; value: ParameterScalarValue } | { ok: false; error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return { ok: false, error: '参数取值不能为空' }
+  }
+  if (kind === ParameterKind.number) {
+    const parsed = Number(trimmed)
+    if (!Number.isFinite(parsed)) {
+      return { ok: false, error: '请输入合法数字' }
+    }
+    return { ok: true, value: parsed }
+  }
+  return { ok: true, value: trimmed }
+}
+
+export function formatParameterScalarInput(val: unknown): string {
+  if (typeof val === 'number' && Number.isFinite(val)) return String(val)
+  if (typeof val === 'string') return val
+  if (typeof val === 'boolean') return String(val)
+  return ''
+}
+
+export interface SharedReportParameter {
+  name: string
+  kind: ParameterKind
+  canvasNames: string[]
+  allBlocksHaveDefault: boolean
+}
+
+export interface ConflictingReportParameter {
+  name: string
+  declarations: Array<{ canvasId: string; canvasName: string; kind: ParameterKind }>
+}
+
+export interface CollectedReportParameters {
+  sharedParams: SharedReportParameter[]
+  conflictingParams: ConflictingReportParameter[]
+  conflictingNames: Set<string>
+}
+
+export function collectReportParameters(
+  blocks: readonly ReportBlock[],
+  canvases: readonly CanvasItem[],
+): CollectedReportParameters {
+  const canvasById = new Map(canvases.map((c) => [c.id, c]))
+  const declsByName = new Map<string, Array<{ canvasId: string; canvasName: string; kind: ParameterKind }>>()
+  const blocksByParam = new Map<string, ReportBlock[]>()
+
+  for (const block of blocks) {
+    if (!block.canvas_id) continue
+    const canvas = canvasById.get(block.canvas_id)
+    if (!canvas) continue
+    const params: readonly Parameter[] = canvas.parameters ?? []
+    for (const p of params) {
+      const existing = declsByName.get(p.name) ?? []
+      if (!existing.some((item) => item.canvasId === canvas.id)) {
+        existing.push({ canvasId: canvas.id, canvasName: canvas.name, kind: p.kind })
+        declsByName.set(p.name, existing)
+      }
+      const list = blocksByParam.get(p.name) ?? []
+      list.push(block)
+      blocksByParam.set(p.name, list)
+    }
+  }
+
+  const sharedParams: SharedReportParameter[] = []
+  const conflictingParams: ConflictingReportParameter[] = []
+  const conflictingNames = new Set<string>()
+
+  for (const [name, declarations] of declsByName.entries()) {
+    const distinctKinds = new Set(declarations.map((d) => d.kind))
+    if (distinctKinds.size > 1) {
+      conflictingNames.add(name)
+      conflictingParams.push({ name, declarations })
+      continue
+    }
+    const kind = declarations[0]?.kind ?? ParameterKind.dimension
+    const referencingBlocks = blocksByParam.get(name) ?? []
+    const allBlocksHaveDefault =
+      referencingBlocks.length > 0 &&
+      referencingBlocks.every((blk) => formatParameterScalarInput(blk.parameters?.[name]).trim() !== '')
+    sharedParams.push({
+      name,
+      kind,
+      canvasNames: declarations.map((d) => d.canvasName),
+      allBlocksHaveDefault,
+    })
+  }
+
+  return { sharedParams, conflictingParams, conflictingNames }
+}
+
+export interface ParsedConclusionEvidence {
+  authoringMode: string | null
+  notice: string | null
+  runId: string | null
+  canvasVersion: number | null
+  nodeId: string | null
+  port: string | null
+  parameterValues: Record<string, string | number | boolean>
+  resultSha256: string | null
+}
+
+export function readConclusionEvidence(
+  metricDefinition: Record<string, unknown> | undefined,
+): ParsedConclusionEvidence | null {
+  const raw = metricDefinition?.conclusion_evidence
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null
+  }
+  const rec = raw as Record<string, unknown>
+  const rawParams = rec.parameter_values
+  const parameterValues: Record<string, string | number | boolean> = {}
+  if (typeof rawParams === 'object' && rawParams !== null && !Array.isArray(rawParams)) {
+    for (const [k, v] of Object.entries(rawParams as Record<string, unknown>)) {
+      if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') {
+        parameterValues[k] = v
+      }
+    }
+  }
+  return {
+    authoringMode: typeof rec.authoring_mode === 'string' ? rec.authoring_mode : null,
+    notice: typeof rec.notice === 'string' ? rec.notice : null,
+    runId: typeof rec.run_id === 'string' ? rec.run_id : null,
+    canvasVersion: typeof rec.canvas_version === 'number' ? rec.canvas_version : null,
+    nodeId: typeof rec.node_id === 'string' ? rec.node_id : null,
+    port: typeof rec.port === 'string' ? rec.port : null,
+    parameterValues,
+    resultSha256: typeof rec.result_sha256 === 'string' ? rec.result_sha256 : null,
+  }
+}
+
 export function createEmptyReportBlock(
   blockType: ReportBlockBlockType,
   existingCount: number,
@@ -102,8 +271,8 @@ export function createEmptyReportBlock(
       content: '',
       conclusion_category: ReportBlockConclusionCategory.fact,
       evidence_note: '',
-      canvas_id: null,
-      node_id: null,
+      canvas_id: defaultCanvas?.id ?? null,
+      node_id: defaultCanvas?.nodeId || null,
       port: 'output',
       parameters: {},
       chart_config: {},
@@ -180,7 +349,7 @@ export function validateAndNormalizeReportBlocks(
       if (cleanNode && !isValidIdentifier(cleanNode)) {
         return { ok: false, error: `${idxLabel}的依据节点 ID 格式无效` }
       }
-      normalized.push({
+      const candidateBlock: ReportBlock = {
         block_id: cleanId,
         block_type: block.block_type,
         title: cleanTitle,
@@ -192,7 +361,14 @@ export function validateAndNormalizeReportBlocks(
         port: cleanPort,
         parameters: block.parameters ?? {},
         chart_config: {},
-      })
+      }
+      if (aiConclusionRequiresBinding(candidateBlock) && !candidateBlock.canvas_id) {
+        return {
+          ok: false,
+          error: `${idxLabel}（AI 结论块）属于事实/统计发现或标题/正文含数值断言，必须绑定有效画布与节点运行依据；纯文字评注请改用富文本块`,
+        }
+      }
+      normalized.push(candidateBlock)
       continue
     }
 

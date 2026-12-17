@@ -20,7 +20,7 @@ from app.db.tenant.analysis import AnalysisShareAccessOutcome, AnalysisShareTarg
 from app.engine.analytics.registry import Strict
 
 ShareLinkStatus = Literal["active", "expired", "revoked", "exhausted"]
-PublicDeliverableBlockStatus = Literal["ok", "suppressed"]
+PublicDeliverableBlockStatus = Literal["ok", "suppressed", "unverified"]
 
 _DNS_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _DNS_TLD_RE = re.compile(r"^(?:[a-z]{2,63}|xn--[a-z0-9-]{1,59}[a-z0-9])$")
