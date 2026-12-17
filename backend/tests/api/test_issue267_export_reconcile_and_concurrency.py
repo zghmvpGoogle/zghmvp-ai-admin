@@ -29,6 +29,7 @@ from app.modules.announcements.schemas import ANNOUNCEMENT_PUBLISH_TASK_NAME
 from app.modules.exports import service as exports_service
 from app.modules.exports.schemas import EXPORT_GENERATE_TASK_NAME
 from app.modules.ops.schemas import OPS_HEALTH_SWEEP_TASK_NAME
+from app.tasks import scheduler as scheduler_mod
 from app.tasks.app import create_procrastinate_app, import_task_modules
 from app.tasks.dispatch import defer_platform_task
 from app.tasks.exports import reconcile_interrupted_exports
@@ -629,11 +630,7 @@ def test_fetch_job_handles_procrastinate_lock_unique_violation_and_fails_fast_on
                         **arguments: object,
                     ) -> list[dict[str, Any]]:
                         nonlocal lim_injected
-                        if (
-                            not lim_injected
-                            and "AND j.args->>'tenant_id' = %(tenant_id)s" in query
-                            and "UPDATE procrastinate_jobs" in query
-                        ):
+                        if not lim_injected and query == scheduler_mod._CLAIM_LIMITED_BY_ID:
                             lim_injected = True
                             return await orig_exec(
                                 self,

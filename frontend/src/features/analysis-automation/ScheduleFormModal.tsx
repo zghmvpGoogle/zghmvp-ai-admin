@@ -6,10 +6,12 @@ import {
   AnalysisScheduleTargetKind,
   AnalysisScheduleTriggerKind,
   DatasetItemKind,
+  ParameterKind,
   type AnalysisProjectItem,
   type CanvasItem,
   type CreateScheduleRequest,
   type DatasetItem,
+  type JsonValue,
   type ReportItem,
   type ScheduleItem,
   type UpdateScheduleRequest,
@@ -29,6 +31,14 @@ import {
   SCHEDULE_TRIGGER_KIND_RADIO_OPTIONS,
   validateCronSyntaxBasic,
 } from '@/features/analysis-automation/constants'
+import {
+  collectReportParameters,
+  formatParameterScalarInput,
+  PARAMETER_KIND_LABELS,
+  parseParameterScalarValue,
+  type ParameterScalarValue,
+} from '@/features/analysis-deliverables/reports/report-helpers'
+import { COMMON_PORT_OPTIONS, getCanvasNodeOptions } from '@/features/analysis-deliverables/utils/canvas-helpers'
 import {
   buildProjectAssignmentOptions,
   resolveScopeLabel,
@@ -55,11 +65,55 @@ interface FieldErrors {
   timezone?: string
   description?: string
   publishNote?: string
+  parameters?: Record<string, string>
+}
+
+const ALL_TERMINAL_BRANCHES_VALUE = '__all_terminal_branches__'
+
+function toJsonValueRecord(raw: Record<string, unknown> | null | undefined): Record<string, JsonValue> {
+  const result: Record<string, JsonValue> = {}
+  if (!raw) return result
+  for (const [key, val] of Object.entries(raw)) {
+    if (
+      val === null ||
+      typeof val === 'string' ||
+      typeof val === 'number' ||
+      typeof val === 'boolean' ||
+      Array.isArray(val) ||
+      typeof val === 'object'
+    ) {
+      result[key] = val as JsonValue
+    }
+  }
+  return result
 }
 
 function readPublishNote(target: ScheduleItem | null): string {
   const raw = target?.delivery_config?.publish_note
   return typeof raw === 'string' ? raw : ''
+}
+
+function readDeliveryNodeId(target: ScheduleItem | null): string {
+  const raw = target?.delivery_config?.node_id
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : ALL_TERMINAL_BRANCHES_VALUE
+}
+
+function readDeliveryPort(target: ScheduleItem | null): string {
+  const raw = target?.delivery_config?.port
+  return typeof raw === 'string' && raw.trim() ? raw.trim() : 'output'
+}
+
+function readInitialParamInputs(target: ScheduleItem | null): Record<string, string> {
+  const raw = target?.parameters
+  if (!raw) return {}
+  const entries: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    const formatted = formatParameterScalarInput(v)
+    if (formatted !== '') {
+      entries[k] = formatted
+    }
+  }
+  return entries
 }
 
 function ScheduleFormModalContent({
@@ -103,6 +157,13 @@ function ScheduleFormModalContent({
     mode === 'edit' && target ? target.timezone : DEFAULT_SCHEDULE_TIMEZONE,
   )
   const [publishNote, setPublishNote] = useState(() => (mode === 'edit' ? readPublishNote(target) : ''))
+  const [targetNodeId, setTargetNodeId] = useState(() =>
+    mode === 'edit' ? readDeliveryNodeId(target) : ALL_TERMINAL_BRANCHES_VALUE,
+  )
+  const [targetPort, setTargetPort] = useState(() => (mode === 'edit' ? readDeliveryPort(target) : 'output'))
+  const [paramInputs, setParamInputs] = useState<Record<string, string>>(() =>
+    mode === 'edit' ? readInitialParamInputs(target) : {},
+  )
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
 
@@ -177,9 +238,93 @@ function ScheduleFormModalContent({
         ? '暂无可选派生数据集（仅 kind=derived 支持后台刷新）'
         : '暂无可选分析报告'
 
+  const selectedCanvas = useMemo(() => canvases.find((c) => c.id === selectedCanvasId), [canvases, selectedCanvasId])
+  const selectedReport = useMemo(() => reports.find((r) => r.id === selectedReportId), [reports, selectedReportId])
+
+  const canvasTargetNodeOptions = useMemo<ProSelectOption[]>(() => {
+    const base: ProSelectOption[] = [
+      {
+        value: ALL_TERMINAL_BRANCHES_VALUE,
+        label: '全部终端输出分支（默认执行画布全部输出）',
+      },
+    ]
+    if (!selectedCanvas) {
+      if (targetNodeId !== ALL_TERMINAL_BRANCHES_VALUE) {
+        return [...base, { value: targetNodeId, label: `${targetNodeId}（既有配置）` }]
+      }
+      return base
+    }
+    const nodes = getCanvasNodeOptions(selectedCanvas)
+    if (targetNodeId !== ALL_TERMINAL_BRANCHES_VALUE && !nodes.some((n) => n.value === targetNodeId)) {
+      return [...base, { value: targetNodeId, label: `${targetNodeId}（既有配置）` }, ...nodes]
+    }
+    return [...base, ...nodes]
+  }, [selectedCanvas, targetNodeId])
+
+  const scheduleParamInfo = useMemo(() => {
+    const declared: Array<{ name: string; kind: ParameterKind; required: boolean }> = []
+    let conflicts: Array<{ name: string; detail: string }> = []
+
+    if (targetKind === AnalysisScheduleTargetKind.canvas_run && selectedCanvas?.parameters?.length) {
+      for (const p of selectedCanvas.parameters) {
+        declared.push({ name: p.name, kind: p.kind, required: true })
+      }
+    } else if (targetKind === AnalysisScheduleTargetKind.auto_report && selectedReport) {
+      const collected = collectReportParameters(selectedReport.blocks ?? [], canvases)
+      for (const sp of collected.sharedParams) {
+        declared.push({ name: sp.name, kind: sp.kind, required: !sp.allBlocksHaveDefault })
+      }
+      conflicts = collected.conflictingParams.map((c) => ({
+        name: c.name,
+        detail: c.declarations.map((d) => `${d.canvasName}:${PARAMETER_KIND_LABELS[d.kind]}`).join(' / '),
+      }))
+    }
+
+    // 编辑模式下若既有 parameters 包含未在列表中声明的参数键，完整保留展示，绝不静默丢弃
+    if (mode === 'edit' && target?.parameters) {
+      const existingNames = new Set(declared.map((d) => d.name))
+      for (const [k, v] of Object.entries(target.parameters)) {
+        if (!existingNames.has(k)) {
+          declared.push({
+            name: k,
+            kind: typeof v === 'number' ? ParameterKind.number : ParameterKind.dimension,
+            required: false,
+          })
+        }
+      }
+    }
+
+    return { declared, conflicts }
+  }, [canvases, mode, selectedCanvas, selectedReport, target, targetKind])
+
   const isSubmitting = createMutation.isPending || updateMutation.isPending
 
-  const validate = (): boolean => {
+  const validateAndBuildParameters = (): {
+    ok: boolean
+    errors: Record<string, string>
+    values: Record<string, ParameterScalarValue>
+  } => {
+    const paramErrors: Record<string, string> = {}
+    const resolved: Record<string, ParameterScalarValue> = {}
+    for (const p of scheduleParamInfo.declared) {
+      const raw = paramInputs[p.name] ?? ''
+      if (!raw.trim()) {
+        if (p.required) {
+          paramErrors[p.name] = `请填写参数「${p.name}」（${PARAMETER_KIND_LABELS[p.kind]}）`
+        }
+        continue
+      }
+      const parsed = parseParameterScalarValue(raw, p.kind)
+      if (!parsed.ok) {
+        paramErrors[p.name] = parsed.error
+        continue
+      }
+      resolved[p.name] = parsed.value
+    }
+    return { ok: Object.keys(paramErrors).length === 0, errors: paramErrors, values: resolved }
+  }
+
+  const validate = (): { ok: boolean; parameters: Record<string, ParameterScalarValue> } => {
     const errors: FieldErrors = {}
     const cleanName = name.trim()
     const cleanDesc = description.trim()
@@ -213,13 +358,19 @@ function ScheduleFormModalContent({
       errors.publishNote = '默认发布说明长度不能超过 255 个字符'
     }
 
+    const paramCheck = validateAndBuildParameters()
+    if (!paramCheck.ok) {
+      errors.parameters = paramCheck.errors
+    }
+
     setFieldErrors(errors)
-    return Object.keys(errors).length === 0
+    return { ok: Object.keys(errors).length === 0, parameters: paramCheck.values }
   }
 
   const handleSubmit = async () => {
     setSubmitError(null)
-    if (!validate()) {
+    const validation = validate()
+    if (!validation.ok) {
       return
     }
 
@@ -227,10 +378,25 @@ function ScheduleFormModalContent({
     const cleanDesc = description.trim() || null
     const cleanCron = triggerKind === AnalysisScheduleTriggerKind.cron ? cronExpr.trim().replace(/\s+/g, ' ') : null
     const cleanTimezone = timezone.trim() || DEFAULT_SCHEDULE_TIMEZONE
-    const deliveryConfig: Record<string, string> =
-      targetKind === AnalysisScheduleTargetKind.auto_report && publishNote.trim()
-        ? { publish_note: publishNote.trim() }
-        : {}
+
+    // 编辑时以既有 delivery_config 为基座，完整保留既有键与扩展配置，绝不静默抹除
+    const deliveryConfig: Record<string, JsonValue> = mode === 'edit' ? toJsonValueRecord(target?.delivery_config) : {}
+
+    if (targetKind === AnalysisScheduleTargetKind.auto_report) {
+      if (publishNote.trim()) {
+        deliveryConfig.publish_note = publishNote.trim()
+      } else {
+        delete deliveryConfig.publish_note
+      }
+    } else if (targetKind === AnalysisScheduleTargetKind.canvas_run) {
+      if (targetNodeId && targetNodeId !== ALL_TERMINAL_BRANCHES_VALUE) {
+        deliveryConfig.node_id = targetNodeId
+        deliveryConfig.port = targetPort.trim() || 'output'
+      } else {
+        delete deliveryConfig.node_id
+        delete deliveryConfig.port
+      }
+    }
 
     try {
       if (mode === 'create') {
@@ -246,7 +412,7 @@ function ScheduleFormModalContent({
           trigger_kind: triggerKind,
           cron_expr: cleanCron,
           timezone: cleanTimezone,
-          parameters: {},
+          parameters: validation.parameters,
           delivery_config: deliveryConfig,
         }
         const res = await createMutation.mutateAsync({ data: payload })
@@ -261,6 +427,7 @@ function ScheduleFormModalContent({
           trigger_kind: triggerKind,
           cron_expr: cleanCron,
           timezone: cleanTimezone,
+          parameters: validation.parameters,
           delivery_config: deliveryConfig,
         }
         const res = await updateMutation.mutateAsync({
@@ -392,16 +559,120 @@ function ScheduleFormModalContent({
               onChange={(next) => {
                 if (targetKind === AnalysisScheduleTargetKind.canvas_run) {
                   setSelectedCanvasId(next)
+                  setTargetNodeId(ALL_TERMINAL_BRANCHES_VALUE)
+                  setTargetPort('output')
+                  setParamInputs({})
                 } else if (targetKind === AnalysisScheduleTargetKind.derived_refresh) {
                   setSelectedDerivedDatasetId(next)
+                  setParamInputs({})
                 } else {
                   setSelectedReportId(next)
+                  setParamInputs({})
                 }
-                setFieldErrors((prev) => ({ ...prev, targetAsset: undefined }))
+                setFieldErrors((prev) => ({ ...prev, targetAsset: undefined, parameters: undefined }))
               }}
             />
           </FormField>
         </div>
+
+        {targetKind === AnalysisScheduleTargetKind.canvas_run && selectedCanvasId ? (
+          <div className="grid grid-cols-1 gap-3 rounded-lg border border-separator bg-surface-secondary p-3 sm:grid-cols-2">
+            <FormField
+              htmlFor="schedule-target-node-select"
+              label="运行目标节点"
+              description="留默认时执行画布全部终端输出分支；指定节点时仅运行该目标子图"
+            >
+              <ProSelect
+                id="schedule-target-node-select"
+                aria-label="运行目标节点"
+                value={targetNodeId}
+                options={canvasTargetNodeOptions}
+                disabled={isSubmitting}
+                onChange={(next) => {
+                  setTargetNodeId(next || ALL_TERMINAL_BRANCHES_VALUE)
+                }}
+              />
+            </FormField>
+
+            {targetNodeId !== ALL_TERMINAL_BRANCHES_VALUE ? (
+              <FormField
+                htmlFor="schedule-target-port-select"
+                label="目标输出端口（port）"
+                description="仅当指定单一运行目标节点时生效"
+              >
+                <ProSelect
+                  id="schedule-target-port-select"
+                  aria-label="目标输出端口"
+                  value={targetPort}
+                  options={COMMON_PORT_OPTIONS}
+                  disabled={isSubmitting}
+                  onChange={(next) => {
+                    setTargetPort(next || 'output')
+                  }}
+                />
+              </FormField>
+            ) : null}
+          </div>
+        ) : null}
+
+        {scheduleParamInfo.declared.length > 0 || scheduleParamInfo.conflicts.length > 0 ? (
+          <div className="flex flex-col gap-3 rounded-lg border border-separator bg-surface-secondary p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-foreground">配方运行参数（parameters）</span>
+              <span className="text-[11px] text-muted">调度触发时自动传入目标画布/报告执行</span>
+            </div>
+
+            {scheduleParamInfo.conflicts.length > 0 ? (
+              <Alert status="warning">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>报告含跨画布同名异型参数</Alert.Title>
+                  <Alert.Description>
+                    {scheduleParamInfo.conflicts.map((c) => `「${c.name}」（${c.detail}）`).join('；')}
+                    请先在报告编辑器中按各内容块分别配置块级参数，调度层不会下发冲突共享参数。
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+            ) : null}
+
+            {scheduleParamInfo.declared.length > 0 ? (
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {scheduleParamInfo.declared.map((param: { name: string; kind: ParameterKind; required: boolean }) => (
+                  <FormField
+                    key={param.name}
+                    htmlFor={`schedule-param-${param.name}`}
+                    label={`${param.name}（${PARAMETER_KIND_LABELS[param.kind]}）`}
+                    required={param.required}
+                    error={fieldErrors.parameters?.[param.name]}
+                  >
+                    <Input
+                      id={`schedule-param-${param.name}`}
+                      inputMode={param.kind === ParameterKind.number ? 'decimal' : undefined}
+                      value={paramInputs[param.name] ?? ''}
+                      disabled={isSubmitting}
+                      placeholder={
+                        param.kind === ParameterKind.number
+                          ? '请输入数字，例如 100'
+                          : `请输入${PARAMETER_KIND_LABELS[param.kind]}取值`
+                      }
+                      onChange={(event) => {
+                        const nextVal = event.target.value
+                        setParamInputs((prev) => ({ ...prev, [param.name]: nextVal }))
+                        setFieldErrors((prev) => {
+                          if (!prev.parameters) return prev
+                          const rest = Object.fromEntries(
+                            Object.entries(prev.parameters).filter(([k]) => k !== param.name),
+                          )
+                          return { ...prev, parameters: Object.keys(rest).length > 0 ? rest : undefined }
+                        })
+                      }}
+                    />
+                  </FormField>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {targetKind === AnalysisScheduleTargetKind.auto_report ? (
           <div className="flex flex-col gap-3 rounded-lg border border-accent-border bg-accent-soft p-3">

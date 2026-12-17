@@ -1,7 +1,7 @@
 import { Button, Card } from '@heroui/react'
-import { ExternalLink, Lock, ShieldAlert, Sparkles } from 'lucide-react'
+import { AlertTriangle, ExternalLink, Lock, ShieldAlert, Sparkles } from 'lucide-react'
 
-import { ReportBlockBlockType, type RenderedReportBlock } from '@/api/generated/model'
+import { RenderedReportBlockStatus, ReportBlockBlockType, type RenderedReportBlock } from '@/api/generated/model'
 import { KpiCard } from '@/components/charts/KpiCard'
 import { ProChip } from '@/components/common/ProChip'
 import { DeliverableChart } from '@/features/analysis-deliverables/components/DeliverableChart'
@@ -10,6 +10,7 @@ import { ReportRichTextView } from '@/features/analysis-deliverables/components/
 import {
   CONCLUSION_CATEGORY_LABELS,
   CONCLUSION_CATEGORY_TONES,
+  readConclusionEvidence,
   REPORT_BLOCK_TYPE_LABELS,
 } from '@/features/analysis-deliverables/reports/report-helpers'
 import { extractMetricDisplay, resolveChartTypeFromConfig } from '@/features/analysis-deliverables/utils/chart-builder'
@@ -34,6 +35,9 @@ function readMetricColumn(metricDefinition: Record<string, unknown> | undefined)
 
 export function RenderedBlockCard({ block, onOpenCanvas }: RenderedBlockCardProps) {
   const title = block.title || REPORT_BLOCK_TYPE_LABELS[block.block_type]
+  const conclusionEvidence =
+    block.block_type === ReportBlockBlockType.ai_conclusion ? readConclusionEvidence(block.metric_definition) : null
+  const isUnverified = block.status === RenderedReportBlockStatus.unverified
 
   return (
     <Card
@@ -49,6 +53,14 @@ export function RenderedBlockCard({ block, onOpenCanvas }: RenderedBlockCardProp
               <Sparkles className="me-1 inline size-3" aria-hidden="true" />
               {CONCLUSION_CATEGORY_LABELS[block.conclusion_category]}
             </ProChip>
+          ) : null}
+          {isUnverified ? (
+            <ProChip tone="warning">
+              <AlertTriangle className="me-1 inline size-3" aria-hidden="true" />
+              人工手填未绑定计算依据
+            </ProChip>
+          ) : block.block_type === ReportBlockBlockType.ai_conclusion && block.canvas_id ? (
+            <ProChip tone="default">人工编辑结论（附节点依据）</ProChip>
           ) : null}
           {block.canvas_version ? (
             <span className="font-mono text-[11px] text-muted tabular-nums">画布 v{block.canvas_version}</span>
@@ -123,9 +135,65 @@ export function RenderedBlockCard({ block, onOpenCanvas }: RenderedBlockCardProp
         <ReportRichTextView content={block.content} testId={`rich-view-${block.block_id}`} />
       ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
         <div className="flex flex-col gap-2.5">
-          <div className="rounded-md bg-surface-secondary p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
+          {isUnverified ? (
+            <div
+              role="status"
+              data-testid={`block-unverified-${block.block_id}`}
+              className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-xs text-warning-soft-foreground"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+              <span>{block.message || '人工手填未绑定计算依据：该结论未关联任何画布节点计算结果。'}</span>
+            </div>
+          ) : (
+            <div
+              data-testid={`block-manual-notice-${block.block_id}`}
+              className="flex items-start gap-2 rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs text-muted"
+            >
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
+              <span>
+                {conclusionEvidence?.notice ||
+                  block.message ||
+                  '以下结论正文为人工编辑文本，所附画布节点计算结果为同次运行参考依据，请独立核对。'}
+              </span>
+            </div>
+          )}
+
+          <div
+            className={
+              isUnverified
+                ? 'rounded-md border border-dashed border-warning-border bg-surface-secondary p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground'
+                : 'rounded-md bg-surface-secondary p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground'
+            }
+          >
             {block.content}
           </div>
+
+          {!isUnverified && (conclusionEvidence?.runId || block.node_id) ? (
+            <div
+              data-testid={`block-conclusion-evidence-${block.block_id}`}
+              className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-separator bg-surface px-3 py-2 font-mono text-[11px] text-muted"
+            >
+              <span className="font-sans font-semibold text-foreground">同次运行参考依据</span>
+              {conclusionEvidence?.runId ? (
+                <span title={conclusionEvidence.runId}>运行号：{conclusionEvidence.runId.slice(0, 8)}</span>
+              ) : null}
+              {block.canvas_version ? <span>画布：v{block.canvas_version}</span> : null}
+              {block.node_id ? (
+                <span>
+                  节点端口：{block.node_id}:{block.port || conclusionEvidence?.port || 'output'}
+                </span>
+              ) : null}
+              {conclusionEvidence && Object.keys(conclusionEvidence.parameterValues).length > 0 ? (
+                <span>
+                  生效参数：
+                  {Object.entries(conclusionEvidence.parameterValues)
+                    .map(([k, v]) => `${k}=${String(v)}`)
+                    .join(', ')}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+
           {block.evidence_note ? (
             <div className="rounded-md border border-accent-border bg-accent-soft px-3 py-2 text-xs text-accent-soft-foreground">
               <span className="font-semibold">口径与依据说明：</span>

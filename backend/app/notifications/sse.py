@@ -576,7 +576,32 @@ class SseConnection:
     queue: asyncio.Queue[_QueuedItem | None] = field(default_factory=lambda: asyncio.Queue(maxsize=SSE_QUEUE_MAXSIZE))
     closed: bool = False
     overflowed: bool = False
-    capabilities_stale: bool = False
+    _capabilities_dirty_epoch: int = 0
+    _capabilities_synced_epoch: int = 0
+
+    @property
+    def capabilities_stale(self) -> bool:
+        return self._capabilities_dirty_epoch > self._capabilities_synced_epoch
+
+    @capabilities_stale.setter
+    def capabilities_stale(self, value: bool) -> None:
+        if value:
+            self._capabilities_dirty_epoch += 1
+        else:
+            self._capabilities_synced_epoch = self._capabilities_dirty_epoch
+
+    def mark_capabilities_dirty(self) -> int:
+        self._capabilities_dirty_epoch += 1
+        return self._capabilities_dirty_epoch
+
+    def commit_capabilities_for_epoch(self, target_epoch: int, new_caps: set[str]) -> bool:
+        """仅当异步重算期间无更新的失效信号到达时提交新能力，否则 fail-closed 并保留 stale。"""
+        if self._capabilities_dirty_epoch != target_epoch:
+            self.capabilities = set()
+            return False
+        self.capabilities = new_caps
+        self._capabilities_synced_epoch = target_epoch
+        return True
 
 
 class SseHub:
@@ -1066,8 +1091,13 @@ class SseHub:
             return
         tenant_id, raw_ver = parsed
 
-        if not self._by_tenant.get(tenant_id):
+        tenant_cids = list(self._by_tenant.get(tenant_id, ()))
+        if not tenant_cids:
             return
+        for cid in tenant_cids:
+            conn = self._connections.get(cid)
+            if conn is not None and not conn.closed and conn.employee_id is not None:
+                conn.mark_capabilities_dirty()
         task = asyncio.create_task(
             self._refresh_tenant_capabilities_and_notify(tenant_id, raw_ver),
             name=f"sse-policy-refresh-{tenant_id}",
@@ -1106,6 +1136,7 @@ class SseHub:
                     conn = self._connections.get(cid)
                     if conn is None or conn.closed or conn.employee_id is None:
                         continue
+                    target_epoch = conn._capabilities_dirty_epoch
                     try:
                         grants = await load_tenant_grants(
                             t_sess,
@@ -1118,12 +1149,11 @@ class SseHub:
                         new_caps: set[str] = set()
                         if grants.has_permission_anywhere(TASK_ITEM_READ):
                             new_caps.add(TASK_ITEM_READ)
-                        conn.capabilities = new_caps
-                        conn.capabilities_stale = False
+                        conn.commit_capabilities_for_epoch(target_epoch, new_caps)
                     except Exception as exc:
                         # 重算失败时立即清空能力集合，防止保留旧能力继续投递受限事件；连接与变更通知照常保留
                         conn.capabilities = set()
-                        conn.capabilities_stale = True
+                        conn.mark_capabilities_dirty()
                         if getattr(t_sess, "in_transaction", None) and t_sess.in_transaction():
                             with contextlib.suppress(Exception):
                                 await t_sess.rollback()
@@ -1152,7 +1182,7 @@ class SseHub:
                 if conn is None or conn.closed or conn.employee_id is None:
                     continue
                 conn.capabilities = set()
-                conn.capabilities_stale = True
+                conn.mark_capabilities_dirty()
                 event = SsePermissionsChangedEvent(
                     tenant_id=tenant_id,
                     session_version=conn.session_version,
@@ -1329,6 +1359,7 @@ class SseHub:
                         conn = self._connections.get(cid)
                         if conn is None or conn.closed or conn.employee_id is None or not conn.capabilities_stale:
                             continue
+                        target_epoch = conn._capabilities_dirty_epoch
                         try:
                             grants = await load_tenant_grants(
                                 t_sess,
@@ -1341,11 +1372,10 @@ class SseHub:
                             new_caps: set[str] = set()
                             if grants.has_permission_anywhere(TASK_ITEM_READ):
                                 new_caps.add(TASK_ITEM_READ)
-                            conn.capabilities = new_caps
-                            conn.capabilities_stale = False
+                            conn.commit_capabilities_for_epoch(target_epoch, new_caps)
                         except Exception as exc:
                             conn.capabilities = set()
-                            conn.capabilities_stale = True
+                            conn.mark_capabilities_dirty()
                             if getattr(t_sess, "in_transaction", None) and t_sess.in_transaction():
                                 with contextlib.suppress(Exception):
                                     await t_sess.rollback()
@@ -1362,7 +1392,7 @@ class SseHub:
                     conn = self._connections.get(cid)
                     if conn is not None and not conn.closed and conn.employee_id is not None:
                         conn.capabilities = set()
-                        conn.capabilities_stale = True
+                        conn.mark_capabilities_dirty()
 
 
 async def compute_platform_sse_capabilities(

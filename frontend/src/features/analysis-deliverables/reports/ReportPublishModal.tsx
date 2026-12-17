@@ -6,6 +6,7 @@ import type { ReportItem } from '@/api/generated/model'
 export interface ReportPublishModalProps {
   isOpen: boolean
   report: ReportItem
+  parameterSummary?: ReadonlyArray<{ name: string; value: string | number }>
   isSubmitting: boolean
   submitError: string | null
   onClose: () => void
@@ -15,6 +16,7 @@ export interface ReportPublishModalProps {
 export function ReportPublishModal({
   isOpen,
   report,
+  parameterSummary,
   isSubmitting,
   submitError,
   onClose,
@@ -55,6 +57,19 @@ export function ReportPublishModal({
                 发布后生成只读快照，源画布或底层数据后续变更均不会导致该版本数值漂移；访问与导出仍会实时复核查看者数据权限。
               </p>
             </div>
+
+            {parameterSummary && parameterSummary.length > 0 ? (
+              <div className="rounded-md border border-separator bg-surface-secondary p-3 text-xs text-foreground">
+                <p className="font-medium">本次冻结的运行参数（将固化至快照复核依据）</p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5 font-mono text-[11px] text-muted">
+                  {parameterSummary.map((entry) => (
+                    <span key={entry.name} className="rounded border border-separator bg-surface px-2 py-0.5">
+                      {entry.name}={String(entry.value)}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
 
             <TextField value={publishNote} onChange={setPublishNote}>
               <Label>发布说明（publish_note，可选）</Label>

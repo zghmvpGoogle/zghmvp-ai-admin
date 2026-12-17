@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import io
 import logging
@@ -408,6 +407,31 @@ async def _recheck_live_sources_before_commit(
             )
 
 
+def _cleanup_uncommitted_snapshot_file(
+    final_path: Path,
+    *,
+    dataset_id: UUID,
+    snapshot_id: UUID,
+    storage_key: str,
+) -> None:
+    """回滚清理未提交的派生快照物理文件；删除失败时记录 warning 告警，交由留存任务扫盘回收孤儿文件。"""
+    try:
+        final_path.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        logger.warning(
+            "派生快照回滚后清理未提交物理文件失败，已登记孤儿文件待留存扫盘回收",
+            extra={
+                "dataset_id": str(dataset_id),
+                "snapshot_id": str(snapshot_id),
+                "storage_key": storage_key,
+                "orphan_file_pending_sweep": True,
+                "error_type": type(exc).__name__,
+            },
+        )
+
+
 async def create_derived_dataset(
     ctx: TenantContext,
     db: AsyncSession,
@@ -523,6 +547,7 @@ async def create_derived_dataset(
     derived_definition = p2.DerivedDatasetDefinition(derived=derived_binding)
 
     final_path: Path | None = None
+    stored_storage_key = ""
     commit_attempted = False
     try:
         stored_file, final_path = await files_service.store_generated(
@@ -540,6 +565,7 @@ async def create_derived_dataset(
             bound_object_id=str(dataset_id),
             now=write_now,
         )
+        stored_storage_key = stored_file.storage_key
 
         dataset = AnalysisDataset(
             id=dataset_id,
@@ -618,12 +644,21 @@ async def create_derived_dataset(
         await db.commit()
     except BaseException:
         if not commit_attempted and final_path is not None:
-            with contextlib.suppress(OSError):
-                final_path.unlink()
+            _cleanup_uncommitted_snapshot_file(
+                final_path,
+                dataset_id=dataset_id,
+                snapshot_id=snapshot_id,
+                storage_key=stored_storage_key,
+            )
         elif commit_attempted and final_path is not None:
             logger.warning(
                 "创建派生数据集提交结果不确定，已保守保留物理快照文件以防在途提交后悬空引用",
-                extra={"dataset_id": str(dataset_id), "snapshot_id": str(snapshot_id)},
+                extra={
+                    "dataset_id": str(dataset_id),
+                    "snapshot_id": str(snapshot_id),
+                    "storage_key": stored_storage_key,
+                    "orphan_file_pending_sweep": True,
+                },
             )
         raise
 
@@ -791,6 +826,7 @@ async def refresh_derived_dataset(
     updated_definition = p2.DerivedDatasetDefinition(derived=updated_binding)
 
     final_path: Path | None = None
+    stored_storage_key = ""
     commit_attempted = False
     try:
         stored_file, final_path = await files_service.store_generated(
@@ -808,6 +844,7 @@ async def refresh_derived_dataset(
             bound_object_id=str(dataset_id),
             now=write_now,
         )
+        stored_storage_key = stored_file.storage_key
 
         snapshot = AnalysisDerivedSnapshot(
             id=snapshot_id,
@@ -906,18 +943,33 @@ async def refresh_derived_dataset(
                     )
                     should_unlink = persisted_snapshot_id is None
                 await db.rollback()
-            except Exception:
+            except Exception as verify_exc:
                 logger.warning(
-                    "派生快照提交结果不确定，核实原事务终态失败，已保守保留物理快照文件",
-                    extra={"dataset_id": str(dataset_id), "snapshot_id": str(snapshot_id)},
+                    "派生快照提交结果不确定，核实原事务终态失败，已保守保留物理快照文件待孤儿扫盘复查",
+                    extra={
+                        "dataset_id": str(dataset_id),
+                        "snapshot_id": str(snapshot_id),
+                        "storage_key": stored_storage_key,
+                        "orphan_file_pending_sweep": True,
+                        "error_type": type(verify_exc).__name__,
+                    },
                 )
-                with contextlib.suppress(Exception):
+                try:
                     if db.in_transaction():
                         await db.rollback()
+                except Exception as rb_exc:
+                    logger.warning(
+                        "派生快照终态核实失败后回滚清理会话失败",
+                        extra={"dataset_id": str(dataset_id), "error_type": type(rb_exc).__name__},
+                    )
                 should_unlink = False
         if should_unlink and final_path is not None:
-            with contextlib.suppress(OSError):
-                final_path.unlink()
+            _cleanup_uncommitted_snapshot_file(
+                final_path,
+                dataset_id=dataset_id,
+                snapshot_id=snapshot_id,
+                storage_key=stored_storage_key,
+            )
         raise
 
     return change_result

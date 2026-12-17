@@ -501,7 +501,7 @@ async def _verify_report_snapshot_live_access_in_tx(
         if raw_blk.get("canvas_id") is not None:
             has_canvas_blocks = True
         blk_status = str(raw_blk.get("status", ""))
-        if blk_status not in {"ok", "suppressed"}:
+        if blk_status not in {"ok", "suppressed", "unverified"}:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
                 "静态报告快照包含未授权或计算失败的内容块，禁止对外分享",
@@ -715,14 +715,15 @@ def _sanitize_report_snapshot_for_public(
     """构造剥离全部内部账号/画布/数据集编号、SQL、代码与连接信息的公开只读报告载荷。"""
     sanitized_blocks: list[dto.PublicShareReportBlock] = []
     for raw_blk in snapshot.frozen_blocks_json or []:
-        blk = p2d.RenderedReportBlock.model_validate(raw_blk)
-        if blk.status not in {"ok", "suppressed"}:
+        blk = p2d.normalize_rendered_ai_conclusion_for_view(p2d.RenderedReportBlock.model_validate(raw_blk))
+        if blk.status not in {"ok", "suppressed", "unverified"}:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
                 "静态报告快照包含未授权或失败内容块",
                 detail={"reason": "snapshot_contains_denied_block"},
             )
         is_suppressed = blk.suppressed or blk.status == "suppressed"
+        is_unverified = blk.status == "unverified"
         raw_metric_def = blk.metric_definition or {}
         safe_metric_def: dict[str, JsonValue] = {
             "columns": _sanitize_json_scalar(raw_metric_def.get("columns") or blk.columns),
@@ -734,15 +735,27 @@ def _sanitize_report_snapshot_for_public(
                 {} if is_suppressed else _sanitize_json_scalar(raw_metric_def.get("metric_summary") or {})
             ),
         }
+        raw_conclusion_ev = raw_metric_def.get("conclusion_evidence")
+        if isinstance(raw_conclusion_ev, Mapping):
+            # 对外公开只读快照剥离内部 canvas_id / run_id，但保留人工手填标注与隔离声明
+            safe_metric_def["conclusion_evidence"] = {
+                "authoring_mode": _sanitize_json_scalar(raw_conclusion_ev.get("authoring_mode")),
+                "verified_by_engine": False,
+                "notice": _sanitize_json_scalar(raw_conclusion_ev.get("notice")),
+                "suppressed": is_suppressed,
+            }
         safe_rows: list[dict[str, JsonValue]] = (
             [] if is_suppressed else [{str(k): _sanitize_json_scalar(v) for k, v in row.items()} for row in blk.rows]
+        )
+        public_status: dto.PublicDeliverableBlockStatus = (
+            "suppressed" if is_suppressed else ("unverified" if is_unverified else "ok")
         )
         sanitized_blocks.append(
             dto.PublicShareReportBlock(
                 block_id=blk.block_id,
                 block_type=blk.block_type,
                 title=blk.title,
-                status="suppressed" if is_suppressed else "ok",
+                status=public_status,
                 content=blk.content,
                 conclusion_category=blk.conclusion_category,
                 evidence_note=blk.evidence_note,

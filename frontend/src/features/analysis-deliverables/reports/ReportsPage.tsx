@@ -64,14 +64,19 @@ import {
   CONCLUSION_CATEGORY_LABELS,
   CONCLUSION_CATEGORY_OPTIONS,
   CONCLUSION_CATEGORY_TONES,
+  collectReportParameters,
   createEmptyReportBlock,
   EXPORT_FORMAT_META,
+  formatParameterScalarInput,
+  PARAMETER_KIND_LABELS,
+  parseParameterScalarValue,
   parseSnapshotEvidence,
   REPORT_BLOCK_TYPE_LABELS,
   REPORT_CHART_TYPE_OPTIONS,
   REPORT_MODE_LABELS,
   REPORT_MODE_OPTIONS,
   validateAndNormalizeReportBlocks,
+  type ParameterScalarValue,
 } from '@/features/analysis-deliverables/reports/report-helpers'
 import { ReportMetaModal } from '@/features/analysis-deliverables/reports/ReportMetaModal'
 import { ReportPublishModal } from '@/features/analysis-deliverables/reports/ReportPublishModal'
@@ -120,6 +125,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
   const [draftEdits, setDraftEdits] = useState<DraftReportEdits | null>(null)
   const [liveRenderResult, setLiveRenderResult] = useState<DynamicReportRenderResponse | null>(null)
   const [selectedSnapshotVersion, setSelectedSnapshotVersion] = useState<number | null>(null)
+  const [paramInputsByReport, setParamInputsByReport] = useState<Record<string, Record<string, string>>>({})
 
   const [metaModal, setMetaModal] = useState<{ mode: 'create' | 'edit'; target: ReportItem | null } | null>(null)
   const [publishModalOpen, setPublishModalOpen] = useState(false)
@@ -207,6 +213,64 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
     }
     return activeReport?.blocks ?? []
   }, [activeReport?.blocks, draftEdits, hasUnsavedDraft])
+
+  const reportParamSchema = useMemo(
+    () => collectReportParameters(displayedBlocks, canvases),
+    [canvases, displayedBlocks],
+  )
+  const currentParamInputs = useMemo<Record<string, string>>(
+    () => (activeReport ? (paramInputsByReport[activeReport.id] ?? {}) : {}),
+    [activeReport, paramInputsByReport],
+  )
+
+  const handleUpdateRuntimeParamInput = (paramName: string, nextValue: string) => {
+    if (!activeReport) return
+    setParamInputsByReport((prev) => ({
+      ...prev,
+      [activeReport.id]: {
+        ...(prev[activeReport.id] ?? {}),
+        [paramName]: nextValue,
+      },
+    }))
+  }
+
+  const resolveRuntimeParameters = ():
+    { ok: true; values: Record<string, ParameterScalarValue> } | { ok: false; error: string } => {
+    const resolved: Record<string, ParameterScalarValue> = {}
+    for (const conflict of reportParamSchema.conflictingParams) {
+      const missingBlock = displayedBlocks.find((blk) => {
+        if (!blk.canvas_id) return false
+        const canvas = canvases.find((c) => c.id === blk.canvas_id)
+        if (!canvas?.parameters?.some((p) => p.name === conflict.name)) return false
+        const val = blk.parameters?.[conflict.name]
+        return formatParameterScalarInput(val).trim() === ''
+      })
+      if (missingBlock) {
+        return {
+          ok: false,
+          error: `参数「${conflict.name}」在多张画布中类型冲突，请先在内容块「${missingBlock.title || missingBlock.block_id}」中单独配置块级参数并保存`,
+        }
+      }
+    }
+    for (const param of reportParamSchema.sharedParams) {
+      const raw = currentParamInputs[param.name] ?? ''
+      if (!raw.trim()) {
+        if (!param.allBlocksHaveDefault) {
+          return {
+            ok: false,
+            error: `请填写报告运行参数「${param.name}」（${PARAMETER_KIND_LABELS[param.kind]}）`,
+          }
+        }
+        continue
+      }
+      const parsed = parseParameterScalarValue(raw, param.kind)
+      if (!parsed.ok) {
+        return { ok: false, error: `报告运行参数「${param.name}」${parsed.error}` }
+      }
+      resolved[param.name] = parsed.value
+    }
+    return { ok: true, values: resolved }
+  }
 
   const snapshotsQuery = useListAnalysisReportSnapshots(activeReport?.id ?? '', {
     query: {
@@ -378,9 +442,14 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
       setFeedback({ tone: 'danger', message: '请先点击「保存草稿」，再执行动态实时刷新' })
       return
     }
+    const resolved = resolveRuntimeParameters()
+    if (!resolved.ok) {
+      setFeedback({ tone: 'danger', message: resolved.error })
+      return
+    }
     setFeedback(null)
     renderDynamicMutation.mutate(
-      { reportId: activeReport.id, data: { parameter_values: {} } },
+      { reportId: activeReport.id, data: { parameter_values: resolved.values } },
       {
         onSuccess: (res) => {
           if (res.status === 200) {
@@ -396,8 +465,25 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
     )
   }
 
+  const handleOpenPublishModal = () => {
+    const resolved = resolveRuntimeParameters()
+    if (!resolved.ok) {
+      setFeedback({ tone: 'danger', message: resolved.error })
+      return
+    }
+    setFeedback(null)
+    publishStaticMutation.reset()
+    setPublishModalOpen(true)
+  }
+
   const handleConfirmPublishStatic = (publishNote: string | null) => {
     if (!activeReport) {
+      return
+    }
+    const resolved = resolveRuntimeParameters()
+    if (!resolved.ok) {
+      setFeedback({ tone: 'danger', message: resolved.error })
+      setPublishModalOpen(false)
       return
     }
     setFeedback(null)
@@ -407,7 +493,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
         data: {
           version: activeReport.version,
           publish_note: publishNote,
-          parameter_values: {},
+          parameter_values: resolved.values,
         },
       },
       {
@@ -695,10 +781,7 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                       size="sm"
                       variant="primary"
                       isDisabled={!activeReport.can_edit || hasUnsavedDraft}
-                      onPress={() => {
-                        publishStaticMutation.reset()
-                        setPublishModalOpen(true)
-                      }}
+                      onPress={handleOpenPublishModal}
                     >
                       <ShieldCheck className="size-3.5" aria-hidden="true" />
                       <span>封版发布</span>
@@ -777,6 +860,70 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                   ) : null}
                 </div>
               </div>
+
+              {reportParamSchema.sharedParams.length > 0 || reportParamSchema.conflictingParams.length > 0 ? (
+                <div
+                  data-testid="report-runtime-parameters"
+                  className="flex flex-col gap-2.5 rounded-md border border-separator bg-surface-secondary p-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      报告运行参数（动态实时刷新与静态封版发布共用）
+                    </span>
+                    <span className="text-[11px] text-muted">
+                      参数值将真实透传至各引用配方画布并固化进静态发布快照依据
+                    </span>
+                  </div>
+
+                  {reportParamSchema.conflictingParams.length > 0 ? (
+                    <Alert status="warning" data-testid="report-parameter-conflict-alert">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Title>检测到跨画布同名参数类型冲突</Alert.Title>
+                        <Alert.Description>
+                          {reportParamSchema.conflictingParams
+                            .map(
+                              (c) =>
+                                `参数「${c.name}」在多张画布声明了不同类型（${c.declarations
+                                  .map((d) => `${d.canvasName}:${PARAMETER_KIND_LABELS[d.kind]}`)
+                                  .join(' / ')}）`,
+                            )
+                            .join('；')}
+                          。请勿通过报告级共享参数传值，请在下方对应内容块的「块级参数配置」中按各自画布类型分别填值并保存。
+                        </Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  ) : null}
+
+                  {reportParamSchema.sharedParams.length > 0 ? (
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                      {reportParamSchema.sharedParams.map((param) => (
+                        <TextField
+                          key={param.name}
+                          isRequired={!param.allBlocksHaveDefault}
+                          value={currentParamInputs[param.name] ?? ''}
+                          onChange={(val) => {
+                            handleUpdateRuntimeParamInput(param.name, val)
+                          }}
+                        >
+                          <Label>
+                            {param.name}（{PARAMETER_KIND_LABELS[param.kind]}
+                            {param.allBlocksHaveDefault ? '·可留空沿用块默认' : '·必填'}）
+                          </Label>
+                          <Input
+                            inputMode={param.kind === 'number' ? 'decimal' : undefined}
+                            placeholder={
+                              param.kind === 'number'
+                                ? `输入数字，如 100（${param.canvasNames.join('、')}）`
+                                : `输入${PARAMETER_KIND_LABELS[param.kind]}取值（${param.canvasNames.join('、')}）`
+                            }
+                          />
+                        </TextField>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
 
               <Tabs
                 selectedKey={activeTab}
@@ -986,6 +1133,9 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                               </div>
                             ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
                               <div className="flex flex-col gap-3">
+                                <div className="rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs text-muted">
+                                  事实、统计发现或标题/正文含数值断言的结论必须绑定画布节点作为同次运行参考依据；不含数值的纯定性假设/建议/局限性可不绑定，但展示与封版时将隔离标明「人工手填未绑定计算依据」。
+                                </div>
                                 <ProSelect
                                   label="结论分类徽章（必选）"
                                   required
@@ -998,6 +1148,79 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                                     })
                                   }}
                                 />
+                                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                  <ProSelect
+                                    label="绑定参考依据画布"
+                                    disabled={!activeReport.can_edit}
+                                    value={block.canvas_id ?? ''}
+                                    options={canvasOptions}
+                                    placeholder="选择参考依据画布（纯定性可留空）"
+                                    emptyText="暂无可见画布"
+                                    onChange={(nextCid) => {
+                                      const nextCanvas = canvases.find((c) => c.id === nextCid)
+                                      handleUpdateBlock(block.block_id, {
+                                        canvas_id: nextCid || null,
+                                        node_id: nextCid ? getDefaultCanvasNodeId(nextCanvas) || null : null,
+                                        parameters: {},
+                                      })
+                                    }}
+                                  />
+                                  {block.canvas_id ? (
+                                    nodeOptions.length > 0 ? (
+                                      <ProSelect
+                                        label="参考依据节点"
+                                        required
+                                        disabled={!activeReport.can_edit}
+                                        value={block.node_id ?? ''}
+                                        options={nodeOptions}
+                                        onChange={(nextNode) => {
+                                          handleUpdateBlock(block.block_id, { node_id: nextNode || null })
+                                        }}
+                                      />
+                                    ) : (
+                                      <TextField
+                                        isRequired
+                                        isDisabled={!activeReport.can_edit}
+                                        value={block.node_id ?? ''}
+                                        onChange={(nextNode) => {
+                                          handleUpdateBlock(block.block_id, { node_id: nextNode || null })
+                                        }}
+                                      >
+                                        <Label>参考依据节点 ID</Label>
+                                        <Input placeholder="如 agg_region" className="font-mono" />
+                                      </TextField>
+                                    )
+                                  ) : null}
+                                  {block.canvas_id ? (
+                                    <ProSelect
+                                      label="依据输出端口（port）"
+                                      disabled={!activeReport.can_edit}
+                                      value={block.port ?? 'output'}
+                                      options={COMMON_PORT_OPTIONS}
+                                      onChange={(nextPort) => {
+                                        handleUpdateBlock(block.block_id, { port: nextPort || 'output' })
+                                      }}
+                                    />
+                                  ) : null}
+                                  {block.canvas_id && activeReport.can_edit ? (
+                                    <div className="flex items-end">
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        onPress={() => {
+                                          handleUpdateBlock(block.block_id, {
+                                            canvas_id: null,
+                                            node_id: null,
+                                            parameters: {},
+                                          })
+                                        }}
+                                      >
+                                        清除画布绑定
+                                      </Button>
+                                    </div>
+                                  ) : null}
+                                </div>
                                 <TextField
                                   isRequired
                                   isDisabled={!activeReport.can_edit}
@@ -1109,6 +1332,58 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
                                 ) : null}
                               </div>
                             )}
+
+                            {selectedCanvas?.parameters && selectedCanvas.parameters.length > 0 ? (
+                              <div className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary p-2.5">
+                                <span className="text-[11px] font-semibold text-foreground">
+                                  块级参数配置（{selectedCanvas.name}）
+                                </span>
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  {selectedCanvas.parameters.map((param) => {
+                                    const isConflicting = reportParamSchema.conflictingNames.has(param.name)
+                                    const rawVal = formatParameterScalarInput(block.parameters?.[param.name])
+                                    return (
+                                      <TextField
+                                        key={param.name}
+                                        isRequired={isConflicting}
+                                        isDisabled={!activeReport.can_edit}
+                                        value={rawVal}
+                                        onChange={(val) => {
+                                          if (!val.trim()) {
+                                            const rest = Object.fromEntries(
+                                              Object.entries(block.parameters ?? {}).filter(([k]) => k !== param.name),
+                                            )
+                                            handleUpdateBlock(block.block_id, { parameters: rest })
+                                            return
+                                          }
+                                          const nextParams = { ...(block.parameters ?? {}) }
+                                          if (param.kind === 'number') {
+                                            const num = Number(val)
+                                            nextParams[param.name] = Number.isFinite(num) ? num : val
+                                          } else {
+                                            nextParams[param.name] = val
+                                          }
+                                          handleUpdateBlock(block.block_id, { parameters: nextParams })
+                                        }}
+                                      >
+                                        <Label>
+                                          {param.name}（{PARAMETER_KIND_LABELS[param.kind]}
+                                          {isConflicting ? '·跨画布冲突·须单独填写' : '·可选默认'}）
+                                        </Label>
+                                        <Input
+                                          inputMode={param.kind === 'number' ? 'decimal' : undefined}
+                                          placeholder={
+                                            isConflicting
+                                              ? `必填：按${PARAMETER_KIND_LABELS[param.kind]}填写`
+                                              : '留空使用报告顶部运行参数'
+                                          }
+                                        />
+                                      </TextField>
+                                    )
+                                  })}
+                                </div>
+                              </div>
+                            ) : null}
                           </div>
                         )
                       })}
@@ -1371,6 +1646,10 @@ export function ReportsPage({ onOpenCanvas }: ReportsPageProps) {
           key={`publish-${activeReport.id}-${String(activeReport.version)}`}
           isOpen
           report={activeReport}
+          parameterSummary={(() => {
+            const resolved = resolveRuntimeParameters()
+            return resolved.ok ? Object.entries(resolved.values).map(([name, value]) => ({ name, value })) : undefined
+          })()}
           isSubmitting={publishStaticMutation.isPending}
           submitError={
             publishStaticMutation.error

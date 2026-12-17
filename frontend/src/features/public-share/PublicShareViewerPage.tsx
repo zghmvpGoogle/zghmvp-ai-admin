@@ -252,6 +252,7 @@ function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
   const title = block.title?.trim() || resolveBlockTypeLabel(block.block_type)
   const runtimeStatus: string = block.status
   const isSuppressed = block.suppressed === true || block.status === PublicShareReportBlockStatus.suppressed
+  const isUnverified = block.status === PublicShareReportBlockStatus.unverified
   const normalizedRows = normalizeRows(block.rows)
   const columns = block.columns ?? {}
 
@@ -271,6 +272,11 @@ function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
               {CONCLUSION_CATEGORY_LABELS[block.conclusion_category]}
             </ProChip>
           ) : null}
+          {isUnverified ? (
+            <ProChip tone="warning">人工手填未绑定计算依据</ProChip>
+          ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
+            <ProChip tone="default">人工编辑结论</ProChip>
+          ) : null}
         </div>
       </div>
 
@@ -284,6 +290,19 @@ function PublicReportBlockCard({ block }: { block: PublicShareReportBlock }) {
         <ReportRichTextView content={block.content} testId={`public-report-text-${block.block_id}`} />
       ) : block.block_type === ReportBlockBlockType.ai_conclusion ? (
         <div className="flex flex-col gap-2.5">
+          {isUnverified ? (
+            <div
+              role="status"
+              data-testid={`public-report-block-unverified-${block.block_id}`}
+              className="rounded-md border border-warning-border bg-warning-soft px-3 py-2 text-xs text-warning-soft-foreground"
+            >
+              {block.message || '人工手填未绑定计算依据：该结论为人工定性判断，未关联画布节点计算结果。'}
+            </div>
+          ) : block.message ? (
+            <div className="rounded-md border border-separator bg-surface-secondary px-3 py-2 text-xs text-muted">
+              {block.message}
+            </div>
+          ) : null}
           <div className="rounded-md bg-surface-secondary p-3 text-sm leading-relaxed whitespace-pre-wrap text-foreground">
             {block.content || EMPTY_DISPLAY}
           </div>

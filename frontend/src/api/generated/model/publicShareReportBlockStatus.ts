@@ -11,4 +11,5 @@ export type PublicShareReportBlockStatus = typeof PublicShareReportBlockStatus[k
 export const PublicShareReportBlockStatus = {
   ok: 'ok',
   suppressed: 'suppressed',
+  unverified: 'unverified',
 } as const;

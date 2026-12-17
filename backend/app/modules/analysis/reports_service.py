@@ -28,6 +28,7 @@ from uuid import UUID, uuid4
 import polars as pl
 import sqlalchemy as sa
 from fastapi.responses import Response
+from pydantic import JsonValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
@@ -62,7 +63,7 @@ from app.db.tenant.analysis import (
 )
 from app.db.tenant.employees import Employee, EmployeeType
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode, Scalar, SortNode, SplitNode
-from app.engine.analytics.plan import Parameter, Plan, digest
+from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.modules.analysis import export_formats, export_service
 from app.modules.analysis import phase2_deliverables_schemas as dto
 from app.modules.analysis.org_match_service import capture_org_match_scope
@@ -199,6 +200,65 @@ async def _validate_report_block_references(
                 )
 
 
+def _detect_parameter_kind_conflicts(
+    canvas_params_by_id: Mapping[UUID, tuple[str, list[Parameter]]],
+) -> dict[str, list[dict[str, str]]]:
+    """检测多画布报告中同名参数声明了不同 ParameterKind 的类型冲突。"""
+    entries_by_name: dict[str, list[dict[str, str]]] = {}
+    kinds_by_name: dict[str, set[str]] = {}
+    for cid, (cname, params) in canvas_params_by_id.items():
+        for param in params:
+            kinds_by_name.setdefault(param.name, set()).add(param.kind)
+            entries_by_name.setdefault(param.name, []).append(
+                {"canvas_id": str(cid), "canvas_name": cname, "kind": param.kind}
+            )
+    return {name: entries_by_name[name] for name, kinds in kinds_by_name.items() if len(kinds) > 1}
+
+
+def _assert_no_conflicting_runtime_parameters(
+    *,
+    runtime_values: Mapping[str, Scalar],
+    conflicts: Mapping[str, list[dict[str, str]]],
+) -> None:
+    """当多画布对同一参数名声明不同类型时，禁止通过顶层共享 parameter_values 传值，防止静默类型错配。"""
+    for name in sorted(runtime_values):
+        if name in conflicts:
+            conflict_payload: list[JsonValue] = [{str(k): str(v) for k, v in item.items()} for item in conflicts[name]]
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"报告引用的多张画布对参数「{name}」声明了不同类型，请勿通过报告级共享参数传值，请改为在各内容块内分别设置块级参数",
+                detail={"parameter": name, "conflicts": conflict_payload},
+            )
+
+
+def _validate_block_parameter_types(
+    parameters_declared: list[Parameter],
+    merged_values: Mapping[str, Scalar],
+    *,
+    canvas_name: str,
+    block_id: str,
+) -> None:
+    """按画布声明的 ParameterKind 强校验该块最终生效的参数类型。"""
+    kind_by_name = {p.name: p.kind for p in parameters_declared}
+    for name, value in merged_values.items():
+        kind = kind_by_name.get(name)
+        if kind is None:
+            continue
+        if kind == "number":
+            if isinstance(value, bool) or not isinstance(value, int | float):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    f"内容块「{block_id}」（画布「{canvas_name}」）的参数「{name}」需要数字类型",
+                    detail={"block_id": block_id, "parameter": name, "expected_kind": kind},
+                )
+        elif not isinstance(value, str):
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                f"内容块「{block_id}」（画布「{canvas_name}」）的参数「{name}」需要文本类型",
+                detail={"block_id": block_id, "parameter": name, "expected_kind": kind},
+            )
+
+
 def _select_block_parameters(
     sub_plan: Plan,
     parameters_declared: list[Parameter],
@@ -221,6 +281,101 @@ def _select_block_parameters(
         elif name in block_defaults:
             merged[name] = block_defaults[name]
     return merged
+
+
+def _render_unbound_ai_conclusion_block(block: dto.ReportBlock) -> dto.RenderedReportBlock:
+    """将未绑定画布节点的 AI 结论块隔离为 unverified，绝不伪装成已验证 status='ok'。"""
+    notice = (
+        dto.UNBOUND_LEGACY_NEEDS_BINDING_MESSAGE
+        if dto.ai_conclusion_requires_binding(block)
+        else dto.UNBOUND_AI_CONCLUSION_MESSAGE
+    )
+    return dto.RenderedReportBlock(
+        block_id=block.block_id,
+        block_type=block.block_type,
+        title=block.title,
+        status="unverified",
+        content=block.content,
+        conclusion_category=block.conclusion_category,
+        evidence_note=block.evidence_note,
+        metric_definition={
+            "conclusion_evidence": {
+                "authoring_mode": "manual_unbound",
+                "verified_by_engine": False,
+                "notice": notice,
+            }
+        },
+        message=notice,
+    )
+
+
+def _build_executed_report_block(
+    *,
+    block: dto.ReportBlock,
+    task: _PreparedReportBlockTask,
+    run_id: UUID,
+    target_state: State,
+    visible_frame: pl.DataFrame,
+) -> dto.RenderedReportBlock:
+    """统一构造画布数据块与已绑定 AI 结论块的渲染/冻结结果（动态、静态与自动报告共用）。"""
+    assert block.node_id is not None
+    suppressed = bool(target_state.hidden)
+    columns_map = {col: str(dtype) for col, dtype in visible_frame.schema.items()}
+    result_sha256, metric_summary = export_service.compute_canonical_result_digest(
+        visible_frame,
+        suppressed=suppressed,
+        order_sensitive=task.order_sensitive,
+    )
+    metric_definition: dict[str, Any] = {
+        "columns": columns_map,
+        "dimensions": list(target_state.view.dimensions),
+        "measures": sorted(target_state.view.measures),
+        "suppressed": suppressed,
+        "metric_column": block.metric_column,
+        "metric_summary": {} if suppressed else metric_summary,
+    }
+    message: str | None = "触发小样本保护，结果已按规范隐藏" if suppressed else None
+    if block.block_type == "ai_conclusion":
+        metric_definition["conclusion_evidence"] = {
+            "authoring_mode": "manual_with_bound_node",
+            "verified_by_engine": False,
+            "notice": dto.BOUND_AI_CONCLUSION_MANUAL_NOTICE,
+            "run_id": str(run_id),
+            "canvas_id": str(task.canvas_id),
+            "canvas_version": task.canvas_version,
+            "node_id": block.node_id,
+            "port": block.port,
+            "parameter_values": dict(task.parameter_values),
+            "result_sha256": result_sha256,
+            "row_count": 0 if suppressed else visible_frame.height,
+            "suppressed": suppressed,
+        }
+        if not suppressed:
+            message = dto.BOUND_AI_CONCLUSION_MANUAL_NOTICE
+
+    return dto.RenderedReportBlock(
+        block_id=block.block_id,
+        block_type=block.block_type,
+        title=block.title,
+        status="suppressed" if suppressed else "ok",
+        content=block.content,
+        conclusion_category=block.conclusion_category,
+        evidence_note=block.evidence_note,
+        canvas_id=task.canvas_id,
+        canvas_version=task.canvas_version,
+        node_id=block.node_id,
+        port=block.port,
+        trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
+        columns=columns_map,
+        rows=[] if suppressed else _frame_to_rows(visible_frame),
+        row_count=0 if suppressed else visible_frame.height,
+        suppressed=suppressed,
+        result_sha256=result_sha256,
+        metric_definition=metric_definition,
+        source_versions=task.source_versions,
+        chart_config=dict(block.chart_config),
+        message=message,
+    )
 
 
 def _safe_scalar(value: object) -> Scalar | None:
@@ -601,10 +756,11 @@ async def render_dynamic_report(
 
     immediate_blocks: dict[str, dto.RenderedReportBlock] = {}
     prepared_tasks: dict[str, _PreparedReportBlockTask] = {}
+    canvas_params_by_id: dict[UUID, tuple[str, list[Parameter]]] = {}
 
     # 1. 只读快照预检每个数据块权限与依赖来源元数据
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type == "text":
             immediate_blocks[block.block_id] = dto.RenderedReportBlock(
                 block_id=block.block_id,
                 block_type=block.block_type,
@@ -614,6 +770,9 @@ async def render_dynamic_report(
                 conclusion_category=block.conclusion_category,
                 evidence_note=block.evidence_note,
             )
+            continue
+        if block.block_type == "ai_conclusion" and block.canvas_id is None:
+            immediate_blocks[block.block_id] = _render_unbound_ai_conclusion_block(block)
             continue
 
         if not can_execute_any or block.canvas_id is None or block.node_id is None:
@@ -701,6 +860,7 @@ async def render_dynamic_report(
             continue
 
         parameters_declared = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+        canvas_params_by_id[canvas.id] = (canvas.name, parameters_declared)
         merged_params = _select_block_parameters(sub_plan, parameters_declared, block.parameters, runtime_params)
         prepared_tasks[block.block_id] = _PreparedReportBlockTask(
             block=block,
@@ -721,11 +881,22 @@ async def render_dynamic_report(
             org_match_scope={},
         )
 
+    param_conflicts = _detect_parameter_kind_conflicts(canvas_params_by_id)
+    _assert_no_conflicting_runtime_parameters(runtime_values=runtime_params, conflicts=param_conflicts)
+    for task in prepared_tasks.values():
+        _validate_block_parameter_types(
+            task.parameters_declared,
+            task.parameter_values,
+            canvas_name=task.canvas_name,
+            block_id=task.block.block_id,
+        )
+
     # 2. 逐块执行实时计算
     executed_blocks: dict[str, dto.RenderedReportBlock] = {}
     for block_id, task in prepared_tasks.items():
         block = task.block
         assert block.node_id is not None
+        block_run_id = uuid4()
         try:
             target_state, visible_frame = await export_service._execute_target_node_full(
                 ctx,
@@ -736,7 +907,7 @@ async def render_dynamic_report(
                 parameter_values=task.parameter_values,
                 node_id=block.node_id,
                 port=block.port,
-                run_id=uuid4(),
+                run_id=block_run_id,
                 canvas_id=task.canvas_id,
                 canvas_version=task.canvas_version,
                 project_id=task.canvas_project_id,
@@ -752,68 +923,12 @@ async def render_dynamic_report(
             )
             continue
 
-        suppressed = target_state.hidden
-        columns_map = {col: str(dtype) for col, dtype in visible_frame.schema.items()}
-        result_sha256, metric_summary = export_service.compute_canonical_result_digest(
-            visible_frame,
-            suppressed=suppressed,
-            order_sensitive=task.order_sensitive,
-        )
-        metric_definition: dict[str, Any] = {
-            "columns": columns_map,
-            "dimensions": list(target_state.view.dimensions),
-            "measures": sorted(target_state.view.measures),
-            "suppressed": suppressed,
-            "metric_column": block.metric_column,
-            "metric_summary": {} if suppressed else metric_summary,
-        }
-        if suppressed:
-            executed_blocks[block_id] = dto.RenderedReportBlock(
-                block_id=block.block_id,
-                block_type=block.block_type,
-                title=block.title,
-                status="suppressed",
-                content=block.content,
-                conclusion_category=block.conclusion_category,
-                evidence_note=block.evidence_note,
-                canvas_id=task.canvas_id,
-                canvas_version=task.canvas_version,
-                node_id=block.node_id,
-                port=block.port,
-                trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
-                columns=columns_map,
-                rows=[],
-                row_count=0,
-                suppressed=True,
-                result_sha256=result_sha256,
-                metric_definition=metric_definition,
-                source_versions=task.source_versions,
-                chart_config=dict(block.chart_config),
-                message="触发小样本保护，结果已按规范隐藏",
-            )
-            continue
-
-        executed_blocks[block_id] = dto.RenderedReportBlock(
-            block_id=block.block_id,
-            block_type=block.block_type,
-            title=block.title,
-            status="ok",
-            content=block.content,
-            conclusion_category=block.conclusion_category,
-            evidence_note=block.evidence_note,
-            canvas_id=task.canvas_id,
-            canvas_version=task.canvas_version,
-            node_id=block.node_id,
-            port=block.port,
-            trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
-            columns=columns_map,
-            rows=_frame_to_rows(visible_frame),
-            row_count=visible_frame.height,
-            suppressed=False,
-            result_sha256=result_sha256,
-            metric_definition=metric_definition,
-            source_versions=task.source_versions,
-            chart_config=dict(block.chart_config),
+        executed_blocks[block_id] = _build_executed_report_block(
+            block=block,
+            task=task,
+            run_id=block_run_id,
+            target_state=target_state,
+            visible_frame=visible_frame,
         )
 
     if db.in_transaction():
@@ -977,6 +1092,7 @@ async def publish_static_report(
     blocks = [dto.ReportBlock.model_validate(item) for item in (report.blocks_json or [])]
 
     prepared_tasks: dict[str, _PreparedReportBlockTask] = {}
+    canvas_params_by_id: dict[UUID, tuple[str, list[Parameter]]] = {}
     canvas_meta: dict[str, dict[str, Any]] = {}
     canvas_versions_map: dict[UUID, int] = {}
     all_sub_plans: list[Plan] = []
@@ -988,7 +1104,16 @@ async def publish_static_report(
     org_match_scopes: list[dict[str, Any]] = []
 
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type == "text":
+            continue
+        if block.block_type == "ai_conclusion" and block.canvas_id is None:
+            if dto.ai_conclusion_requires_binding(block):
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    "事实/统计发现类、未分类或标题/正文含数值断言的 AI 结论块必须绑定有效画布与节点运行依据，"
+                    "禁止封版发布；纯文字评注请改用文本块",
+                    detail={"block_id": block.block_id, "reason": "ai_conclusion_missing_evidence_binding"},
+                )
             continue
         if block.canvas_id is None or block.node_id is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "数据报告块缺少关联画布或目标节点")
@@ -1147,6 +1272,7 @@ async def publish_static_report(
         all_sub_plans.append(sub_plan)
 
         parameters_declared = [Parameter.model_validate(p) for p in (canvas.parameters or [])]
+        canvas_params_by_id[canvas.id] = (canvas.name, parameters_declared)
         merged_params = _select_block_parameters(
             sub_plan, parameters_declared, block.parameters, payload.parameter_values
         )
@@ -1169,6 +1295,16 @@ async def publish_static_report(
             org_match_scope=org_scope,
         )
 
+    param_conflicts = _detect_parameter_kind_conflicts(canvas_params_by_id)
+    _assert_no_conflicting_runtime_parameters(runtime_values=payload.parameter_values, conflicts=param_conflicts)
+    for task in prepared_tasks.values():
+        _validate_block_parameter_types(
+            task.parameters_declared,
+            task.parameter_values,
+            canvas_name=task.canvas_name,
+            block_id=task.block.block_id,
+        )
+
     config = get_active_config_store()
     business_rules = await _collect_business_rule_versions(
         db,
@@ -1185,8 +1321,10 @@ async def publish_static_report(
 
     # 2. 按 run ∩ export 精确交集执行所有数据块计算（未保护涉人明细会在此处抛 403 阻断发布）
     frozen_blocks: list[dto.RenderedReportBlock] = []
+    block_run_ids: dict[str, str] = {}
+    block_parameters: dict[str, dict[str, Scalar]] = {}
     for block in blocks:
-        if block.block_type == "text" or (block.block_type == "ai_conclusion" and block.canvas_id is None):
+        if block.block_type == "text":
             frozen_blocks.append(
                 dto.RenderedReportBlock(
                     block_id=block.block_id,
@@ -1199,9 +1337,13 @@ async def publish_static_report(
                 )
             )
             continue
+        if block.block_type == "ai_conclusion" and block.canvas_id is None:
+            frozen_blocks.append(_render_unbound_ai_conclusion_block(block))
+            continue
 
         task = prepared_tasks[block.block_id]
         assert block.node_id is not None
+        block_run_id = uuid4()
         target_state, visible_frame = await export_service._execute_target_node_full(
             ctx,
             db,
@@ -1211,7 +1353,7 @@ async def publish_static_report(
             parameter_values=task.parameter_values,
             node_id=block.node_id,
             port=block.port,
-            run_id=uuid4(),
+            run_id=block_run_id,
             canvas_id=task.canvas_id,
             canvas_version=task.canvas_version,
             project_id=task.canvas_project_id,
@@ -1221,45 +1363,15 @@ async def publish_static_report(
             clock=clock,
             policy_overrides=task.policy_overrides,
         )
-
-        suppressed = target_state.hidden
-        columns_map = {col: str(dtype) for col, dtype in visible_frame.schema.items()}
-        result_sha256, metric_summary = export_service.compute_canonical_result_digest(
-            visible_frame,
-            suppressed=suppressed,
-            order_sensitive=task.order_sensitive,
-        )
-        metric_definition: dict[str, Any] = {
-            "columns": columns_map,
-            "dimensions": list(target_state.view.dimensions),
-            "measures": sorted(target_state.view.measures),
-            "suppressed": suppressed,
-            "metric_column": block.metric_column,
-            "metric_summary": {} if suppressed else metric_summary,
-        }
+        block_run_ids[block.block_id] = str(block_run_id)
+        block_parameters[block.block_id] = dict(task.parameter_values)
         frozen_blocks.append(
-            dto.RenderedReportBlock(
-                block_id=block.block_id,
-                block_type=block.block_type,
-                title=block.title,
-                status="suppressed" if suppressed else "ok",
-                content=block.content,
-                conclusion_category=block.conclusion_category,
-                evidence_note=block.evidence_note,
-                canvas_id=task.canvas_id,
-                canvas_version=task.canvas_version,
-                node_id=block.node_id,
-                port=block.port,
-                trace_link=_trace_link(task.canvas_id, block.node_id, block.port),
-                columns=columns_map,
-                rows=[] if suppressed else _frame_to_rows(visible_frame),
-                row_count=0 if suppressed else visible_frame.height,
-                suppressed=suppressed,
-                result_sha256=result_sha256,
-                metric_definition=metric_definition,
-                source_versions=task.source_versions,
-                chart_config=dict(block.chart_config),
-                message="触发小样本保护，结果已按规范隐藏" if suppressed else None,
+            _build_executed_report_block(
+                block=block,
+                task=task,
+                run_id=block_run_id,
+                target_state=target_state,
+                visible_frame=visible_frame,
             )
         )
 
@@ -1327,6 +1439,8 @@ async def publish_static_report(
         "publish_version": publish_version,
         "project_id": str(report_project_id) if report_project_id else None,
         "parameter_values": dict(payload.parameter_values),
+        "block_parameters": block_parameters,
+        "block_run_ids": block_run_ids,
         "canvases": canvas_meta,
         "sources": source_evidence_entries,
         "rule_versions": rule_versions_snapshot,
@@ -1708,7 +1822,10 @@ async def get_report_snapshot(
             )
         raise
 
-    frozen_blocks = [dto.RenderedReportBlock.model_validate(b) for b in (snapshot.frozen_blocks_json or [])]
+    frozen_blocks = [
+        dto.normalize_rendered_ai_conclusion_for_view(dto.RenderedReportBlock.model_validate(b))
+        for b in (snapshot.frozen_blocks_json or [])
+    ]
     detail = dto.ReportSnapshotDetail(
         id=snapshot.id,
         report_id=snapshot.report_id,
@@ -1828,6 +1945,10 @@ async def export_report_snapshot(
     snap_version = snapshot.publish_version
     snap_title = snapshot.title
     snap_sha = snapshot.snapshot_sha256
+    normalized_export_blocks = [
+        dto.normalize_rendered_ai_conclusion_for_view(dto.RenderedReportBlock.model_validate(b)).model_dump(mode="json")
+        for b in (snapshot.frozen_blocks_json or [])
+    ]
     content_bytes, media_type = export_formats.render_report_snapshot_export(
         resolved_fmt,
         report_id=snap_report_id,
@@ -1837,7 +1958,7 @@ async def export_report_snapshot(
         snapshot_sha256=snap_sha,
         published_at=snapshot.published_at,
         watermark_text=watermark_text,
-        frozen_blocks=snapshot.frozen_blocks_json or [],
+        frozen_blocks=normalized_export_blocks,
         evidence_payload=snapshot.evidence_json or {},
         exported_at=now,
     )

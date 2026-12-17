@@ -1,10 +1,21 @@
 import { Alert, Button, Card, Modal, Spinner, TextArea } from '@heroui/react'
-import { CheckCircle2, ExternalLink, FileCheck2, Lock, RefreshCw, ShieldAlert, Sparkles, XCircle } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  FileCheck2,
+  Lock,
+  RefreshCw,
+  ShieldAlert,
+  Sparkles,
+  XCircle,
+} from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import {
   AnalysisScheduleRunStatus,
+  RenderedReportBlockStatus,
   ReportBlockBlockType,
   ReviewScheduleRunRequestAction,
   type RenderedReportBlock,
@@ -27,6 +38,7 @@ import {
   parseDraftSnapshot,
   stripHtmlToPlainText,
 } from '@/features/analysis-automation/constants'
+import { readConclusionEvidence } from '@/features/analysis-deliverables/reports/report-helpers'
 import { formatDateTime, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
 import { sessionManager as defaultSessionManager, type SessionManager } from '@/lib/session-manager'
@@ -68,6 +80,9 @@ function DraftBlockPreviewCard({
   const columns = Object.keys(block.columns ?? {})
   const previewRows = (block.rows ?? []).slice(0, 5)
   const plainText = stripHtmlToPlainText(block.content)
+  const isUnverified = block.status === RenderedReportBlockStatus.unverified
+  const conclusionEvidence =
+    block.block_type === ReportBlockBlockType.ai_conclusion ? readConclusionEvidence(block.metric_definition) : null
 
   return (
     <Card
@@ -83,6 +98,14 @@ function DraftBlockPreviewCard({
               <Sparkles className="me-1 inline size-3" aria-hidden="true" />
               {DRAFT_CONCLUSION_CATEGORY_LABELS[block.conclusion_category] ?? block.conclusion_category}
             </ProChip>
+          ) : null}
+          {isUnverified ? (
+            <ProChip tone="warning">
+              <AlertTriangle className="me-1 inline size-3" aria-hidden="true" />
+              人工手填未绑定计算依据
+            </ProChip>
+          ) : block.block_type === ReportBlockBlockType.ai_conclusion && block.canvas_id ? (
+            <ProChip tone="default">人工编辑结论（附节点依据）</ProChip>
           ) : null}
           {block.canvas_version ? (
             <span className="font-mono text-xs text-muted tabular-nums">画布 v{block.canvas_version}</span>
@@ -127,9 +150,47 @@ function DraftBlockPreviewCard({
         </div>
       ) : block.block_type === ReportBlockBlockType.text || block.block_type === ReportBlockBlockType.ai_conclusion ? (
         <div className="flex flex-col gap-2">
+          {block.block_type === ReportBlockBlockType.ai_conclusion ? (
+            isUnverified ? (
+              <div className="flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft px-2.5 py-1.5 text-xs text-warning-soft-foreground">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span>{block.message || '人工手填未绑定计算依据：该结论未关联画布节点计算结果。'}</span>
+              </div>
+            ) : (
+              <div className="flex items-start gap-1.5 rounded-md border border-separator bg-surface-secondary px-2.5 py-1.5 text-xs text-muted">
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0 text-warning" aria-hidden="true" />
+                <span>
+                  {conclusionEvidence?.notice ||
+                    block.message ||
+                    '以下结论正文为人工编辑文本，所附画布节点计算结果为同次运行参考依据，请独立核对。'}
+                </span>
+              </div>
+            )
+          ) : null}
           <p className="rounded-md bg-surface-secondary p-2.5 text-xs leading-relaxed whitespace-pre-wrap text-foreground">
             {plainText || '（暂无正文内容）'}
           </p>
+          {block.block_type === ReportBlockBlockType.ai_conclusion &&
+          !isUnverified &&
+          (conclusionEvidence?.runId || block.node_id) ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-separator bg-surface px-2.5 py-1.5 font-mono text-[11px] text-muted">
+              <span className="font-sans font-semibold text-foreground">同次运行参考依据</span>
+              {conclusionEvidence?.runId ? <span>运行号：{conclusionEvidence.runId.slice(0, 8)}</span> : null}
+              {block.node_id ? (
+                <span>
+                  节点端口：{block.node_id}:{block.port || conclusionEvidence?.port || 'output'}
+                </span>
+              ) : null}
+              {conclusionEvidence && Object.keys(conclusionEvidence.parameterValues).length > 0 ? (
+                <span>
+                  生效参数：
+                  {Object.entries(conclusionEvidence.parameterValues)
+                    .map(([k, v]) => `${k}=${String(v)}`)
+                    .join(', ')}
+                </span>
+              ) : null}
+            </div>
+          ) : null}
           {block.evidence_note ? (
             <p className="rounded-md border border-accent-border bg-accent-soft px-2.5 py-1.5 text-xs text-accent-soft-foreground">
               <span className="font-semibold">口径说明：</span>

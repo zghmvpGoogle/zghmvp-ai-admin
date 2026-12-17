@@ -13,4 +13,5 @@ export const RenderedReportBlockStatus = {
   denied: 'denied',
   suppressed: 'suppressed',
   error: 'error',
+  unverified: 'unverified',
 } as const;

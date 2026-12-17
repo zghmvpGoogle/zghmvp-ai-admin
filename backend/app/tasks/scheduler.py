@@ -90,27 +90,29 @@ JOIN plans p ON p.id = t.plan_id
 WHERE t.id = %(tenant_uuid)s
 """
 
-# 持有单租户事务级咨询锁后，领取该租户优先级最高的可执行限额作业。
-_CLAIM_LIMITED_FOR_TENANT = f"""
-WITH candidate AS (
-    SELECT j.id
-    FROM procrastinate_jobs j
-    WHERE j.status = 'todo'
-      AND j.task_name = ANY(%(limited)s::varchar[])
-      AND j.args->>'tenant_id' = %(tenant_id)s
-      AND (%(queues)s::varchar[] IS NULL OR j.queue_name = ANY(%(queues)s))
-      AND (j.scheduled_at IS NULL OR j.scheduled_at <= now())
-      AND NOT (j.id = ANY(%(skip_ids)s::bigint[]))
-      AND (j.lock IS NULL OR NOT (j.lock = ANY(%(skip_locks)s::varchar[])))
-      AND {_LOCK_ELIGIBLE_CLAUSE}
-    ORDER BY j.priority DESC, j.id ASC
-    LIMIT 1
-    FOR NO KEY UPDATE OF j SKIP LOCKED
-)
+# 持有单租户事务级咨询锁后，先精确锁定该租户优先级最高的可执行限额作业及其真实 lock 键，再按 ID 领取，
+# 确保发生唯一锁冲突时跳过的始终是实际冲突行的 lock/id，绝不误用先前探查到的陈旧 candidate_lock。
+_SELECT_LIMITED_CANDIDATE_FOR_TENANT = f"""
+SELECT j.id, j.lock
+FROM procrastinate_jobs j
+WHERE j.status = 'todo'
+  AND j.task_name = ANY(%(limited)s::varchar[])
+  AND j.args->>'tenant_id' = %(tenant_id)s
+  AND (%(queues)s::varchar[] IS NULL OR j.queue_name = ANY(%(queues)s))
+  AND (j.scheduled_at IS NULL OR j.scheduled_at <= now())
+  AND NOT (j.id = ANY(%(skip_ids)s::bigint[]))
+  AND (j.lock IS NULL OR NOT (j.lock = ANY(%(skip_locks)s::varchar[])))
+  AND {_LOCK_ELIGIBLE_CLAUSE}
+ORDER BY j.priority DESC, j.id ASC
+LIMIT 1
+FOR NO KEY UPDATE OF j SKIP LOCKED
+"""
+
+_CLAIM_LIMITED_BY_ID = """
 UPDATE procrastinate_jobs j
 SET status = 'doing', worker_id = %(worker_id)s
-FROM candidate
-WHERE candidate.id = j.id
+WHERE j.id = %(job_id)s
+  AND j.status = 'todo'
 RETURNING j.*
 """
 
@@ -205,6 +207,8 @@ class TenantJobManager(JobManager):
 
                 tenant_id_str = str(tenant_id_raw)
                 lock_key = tenant_claim_lock_key(tenant_id_str)
+                selected_job_id: int | None = None
+                selected_lock: object = None
                 try:
                     async with connection.transaction():
                         # 严格先取单租户咨询锁，再由下一条语句在 READ COMMITTED 下读取该租户最新并发计数。
@@ -234,21 +238,33 @@ class TenantJobManager(JobManager):
                                 "限额任务未找到对应租户或套餐配额记录，按无配额上限继续领取",
                                 extra={"job_id": job_id, "task_name": task_name, "tenant_id": tenant_id_str},
                             )
-                        rows = await self.connector.execute_query_all_async_with_connection(
+                        selected_rows = await self.connector.execute_query_all_async_with_connection(
                             connection,
-                            query=_CLAIM_LIMITED_FOR_TENANT,
+                            query=_SELECT_LIMITED_CANDIDATE_FOR_TENANT,
                             queues=queue_list,
                             limited=limited,
                             tenant_id=tenant_id_str,
                             skip_locks=skip_locks,
                             skip_ids=skip_ids,
-                            worker_id=worker_id,
                         )
+                        if not selected_rows:
+                            rows = []
+                        else:
+                            selected_job_id = int(selected_rows[0]["id"])
+                            selected_lock = selected_rows[0]["lock"]
+                            rows = await self.connector.execute_query_all_async_with_connection(
+                                connection,
+                                query=_CLAIM_LIMITED_BY_ID,
+                                job_id=selected_job_id,
+                                worker_id=worker_id,
+                            )
                 except ProcrastinateUniqueViolation as exc:
                     if exc.constraint_name != LOCK_CONSTRAINT:
                         raise
-                    if isinstance(candidate_lock, str) and candidate_lock and candidate_lock not in skip_locks:
-                        skip_locks.append(candidate_lock)
+                    if isinstance(selected_lock, str) and selected_lock and selected_lock not in skip_locks:
+                        skip_locks.append(selected_lock)
+                    elif selected_job_id is not None and selected_job_id not in skip_ids:
+                        skip_ids.append(selected_job_id)
                     else:
                         skip_tenants.append(tenant_id_str)
                     continue
