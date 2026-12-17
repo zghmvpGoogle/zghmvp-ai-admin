@@ -18,6 +18,7 @@ import base64
 import secrets
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -682,6 +683,119 @@ def test_delivery_batch2_reports_parameters_dual_branch_and_stale_recovery(
                     p_sf = async_sessionmaker(p_eng, expire_on_commit=False)
                     t_sf = async_sessionmaker(t_eng, expire_on_commit=False)
                     try:
+                        # 5a-0. 冷 identity map 下提交后钩子读取 ORM 字段：
+                        # 必须在结束事务前完整加载并脱离 session，
+                        # 回调中无活跃事务、可安全读取全部字段且不得触发 MissingGreenlet
+                        cold_read_records: list[dict[str, Any]] = []
+                        t_sf_expiring = async_sessionmaker(t_eng, expire_on_commit=True)
+
+                        async with p_sf() as p_db_exp, t_sf_expiring() as t_db_exp:
+
+                            async def _inspect_committed_delivery_expiring(
+                                sched: AnalysisSchedule,
+                                run: AnalysisScheduleRun,
+                            ) -> None:
+                                assert not t_db_exp.in_transaction()
+                                assert not p_db_exp.in_transaction()
+                                sched_state = sa.inspect(sched)
+                                run_state = sa.inspect(run)
+                                assert sched_state is not None
+                                assert sched_state.detached is True
+                                assert run_state is not None
+                                assert run_state.detached is True
+                                assert not sched_state.expired_attributes
+                                assert not run_state.expired_attributes
+                                cold_read_records.append(
+                                    {
+                                        "mode": "execute_schedule_run_expire_on_commit",
+                                        "schedule_id": sched.id,
+                                        "schedule_name": sched.name,
+                                        "schedule_last_status": sched.last_run_status,
+                                        "schedule_delivery_config": dict(sched.delivery_config_json),
+                                        "run_id": run.id,
+                                        "run_schedule_id": run.schedule_id,
+                                        "run_status": run.status,
+                                        "run_delivered_at": run.delivered_at,
+                                        "run_idempotency_key": run.idempotency_key,
+                                        "run_summary": dict(run.result_summary_json),
+                                    }
+                                )
+
+                            res_cold_ok = await schedules_service.execute_schedule_run(
+                                t_db_exp,
+                                p_db_exp,
+                                tenant_id=tenant_a.tenant_id,
+                                schedule_id=UUID(dual_single_id),
+                                trigger_source="manual",
+                                idempotency_key="post-commit-hook-cold-read-001",
+                                box=box,
+                                settings=settings,
+                                on_deliver=_inspect_committed_delivery_expiring,
+                            )
+                            assert res_cold_ok.status is AnalysisScheduleRunStatus.SUCCEEDED
+                            assert res_cold_ok.delivered_at is not None
+                            assert res_cold_ok.deduplicated is False
+                            assert "delivery_hook_failed" not in res_cold_ok.result_summary
+                            assert "delivery_error_type" not in res_cold_ok.result_summary
+                            assert not t_db_exp.in_transaction()
+                            assert not p_db_exp.in_transaction()
+                            assert len(cold_read_records) == 1
+                            assert cold_read_records[0]["schedule_id"] == UUID(dual_single_id)
+                            assert cold_read_records[0]["schedule_name"] == "双分支单支调度"
+                            assert (
+                                cold_read_records[0]["schedule_last_status"]
+                                == AnalysisScheduleRunStatus.SUCCEEDED.value
+                            )
+                            assert cold_read_records[0]["run_id"] == res_cold_ok.id
+                            assert cold_read_records[0]["run_schedule_id"] == UUID(dual_single_id)
+                            assert cold_read_records[0]["run_status"] == AnalysisScheduleRunStatus.SUCCEEDED.value
+                            assert cold_read_records[0]["run_delivered_at"] == res_cold_ok.delivered_at
+                            assert cold_read_records[0]["run_idempotency_key"] == "post-commit-hook-cold-read-001"
+                            assert cold_read_records[0]["run_summary"]["row_count"] == 3
+
+                        # 直接用全新冷 identity map（expire_on_commit=False 但会话缓存全空）调用提交后钩子，
+                        # 同样必须真实查询 PG 并在回滚结束事务前脱离会话、允许回调无事务读取字段且不标记失败
+                        async with p_sf() as cold_p_db, t_sf() as cold_t_db:
+                            direct_read: list[tuple[UUID, str, UUID, str]] = []
+
+                            async def _inspect_cold_direct(
+                                sched: AnalysisSchedule,
+                                run: AnalysisScheduleRun,
+                            ) -> None:
+                                assert not cold_t_db.in_transaction()
+                                assert not cold_p_db.in_transaction()
+                                sched_state = sa.inspect(sched)
+                                run_state = sa.inspect(run)
+                                assert sched_state is not None
+                                assert sched_state.detached is True
+                                assert run_state is not None
+                                assert run_state.detached is True
+                                assert not sched_state.expired_attributes
+                                assert not run_state.expired_attributes
+                                direct_read.append((sched.id, sched.name, run.id, run.status))
+
+                            res_cold_direct = await schedules_service._invoke_post_commit_delivery_hook(
+                                cold_t_db,
+                                cold_p_db,
+                                schedule_id=UUID(dual_single_id),
+                                run_id=res_cold_ok.id,
+                                actor_ctx=None,
+                                committed_item=res_cold_ok,
+                                on_deliver=_inspect_cold_direct,
+                            )
+                            assert res_cold_direct.status is AnalysisScheduleRunStatus.SUCCEEDED
+                            assert "delivery_hook_failed" not in res_cold_direct.result_summary
+                            assert not cold_t_db.in_transaction()
+                            assert not cold_p_db.in_transaction()
+                            assert direct_read == [
+                                (
+                                    UUID(dual_single_id),
+                                    "双分支单支调度",
+                                    res_cold_ok.id,
+                                    AnalysisScheduleRunStatus.SUCCEEDED.value,
+                                )
+                            ]
+
                         # 5a. 提交后 on_deliver 失败不得把已提交业务标失败或重发
                         hook_calls = 0
 

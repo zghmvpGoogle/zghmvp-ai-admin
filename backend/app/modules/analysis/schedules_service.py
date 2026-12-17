@@ -2615,8 +2615,18 @@ async def _invoke_post_commit_delivery_hook(
     if on_deliver is None:
         return committed_item
 
-    sched_snap = await db.get(AnalysisSchedule, schedule_id)
-    run_snap = await db.get(AnalysisScheduleRun, run_id)
+    sched_snap = await db.scalar(
+        sa.select(AnalysisSchedule).where(AnalysisSchedule.id == schedule_id).execution_options(populate_existing=True)
+    )
+    run_snap = await db.scalar(
+        sa.select(AnalysisScheduleRun).where(AnalysisScheduleRun.id == run_id).execution_options(populate_existing=True)
+    )
+    # 结束只读查询事务（rollback）前必须先将已完整加载的快照脱离 session，
+    # 否则 rollback 会过期全部绑定属性，导致回调读取 sched/run 字段时触发隐式 I/O 与 MissingGreenlet。
+    if sched_snap is not None:
+        db.expunge(sched_snap)
+    if run_snap is not None:
+        db.expunge(run_snap)
     if db.in_transaction():
         await db.rollback()
     if platform.in_transaction():
