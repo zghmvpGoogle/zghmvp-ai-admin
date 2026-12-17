@@ -90,7 +90,7 @@ from app.db.tenant.config import TenantConfigState
 from app.db.tenant.employees import Employee, EmployeeType
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, Scalar
 from app.engine.analytics.plan import Parameter, Plan
-from app.modules.analysis import dashboards_service, export_service, quotas_service, scope_verify
+from app.modules.analysis import dashboards_service, export_service, quotas_service, reports_service, scope_verify
 from app.modules.analysis import phase2_deliverables_schemas as p2d
 from app.modules.analysis import phase4_shares_schemas as dto
 from app.modules.analysis.dataset_meta import readable, visible_fields_for_definition
@@ -363,9 +363,9 @@ async def _evaluate_source_for_share(
     project_id: UUID | None,
     derived_snapshot_version: int | None = None,
     require_pinned_derived_snapshot: bool = False,
-) -> tuple[scope_verify._EvaluatedSource | None, str | None]:
+) -> tuple[scope_verify.EvaluatedSource | None, str | None]:
     """评估单个依赖来源是否同时满足 read ∩ run ∩ export 授权与派生血缘复核（拒绝旧对象授权与缺权）。"""
-    evaluated, denied_reason = await scope_verify._evaluate_source_for_export(
+    evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
         ctx,
         db,
         dataset,
@@ -413,7 +413,7 @@ async def _evaluate_source_for_share(
     field_levels = {col: combined_access.field_levels.get(col, FieldPolicyLevel.PLAIN) for col in all_cols}
 
     return (
-        scope_verify._EvaluatedSource(
+        scope_verify.EvaluatedSource(
             dataset_id=evaluated.dataset_id,
             dataset_name=evaluated.dataset_name,
             dataset_version=evaluated.dataset_version,
@@ -448,23 +448,20 @@ async def _verify_report_snapshot_live_access_in_tx(
     if report is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在", detail={"reason": "report_not_found"})
 
-    if report.project_id is not None:
-        proj = await evaluate_project_access(db, ctx=ctx, project_id=report.project_id)
-        if not proj.can_read:
-            if for_create:
-                raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-            raise AppError(
-                ErrorCode.PERMISSION_DENIED,
-                "创建者已失去该分析项目的访问权限",
-                detail={"reason": "project_access_revoked"},
-            )
-    elif report.owner_employee_id != ctx.employee_id and not has_permission(ctx, ANALYSIS_CANVAS_MANAGE):
+    rep_caps = await reports_service.evaluate_report_capabilities(ctx, db, report)
+    if not rep_caps.can_view:
         if for_create:
             raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
-            "创建者已失去该独立分析报告的访问权限",
-            detail={"reason": "report_access_revoked"},
+            "创建者已失去该分析报告的访问权限",
+            detail={"reason": "project_access_revoked" if report.project_id is not None else "report_access_revoked"},
+        )
+    if not rep_caps.can_reshare or not rep_caps.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放对外再次分享或导出该静态报告快照",
+            detail={"reason": "share_reshare_denied"},
         )
 
     resolved_version = publish_version if publish_version is not None else report.latest_published_version
@@ -488,9 +485,10 @@ async def _verify_report_snapshot_live_access_in_tx(
             detail={"reason": "snapshot_not_found"},
         )
 
-    # 校验冻结块无 denied / error 且受小样本抑制块不包含明文行
+    # 校验冻结块无 denied / error 且受小样本抑制块不包含明文行，并收集全部关联画布编号
     raw_blocks = snapshot.frozen_blocks_json or []
     has_canvas_blocks = False
+    block_canvas_ids: set[UUID] = set()
     for raw_blk in raw_blocks:
         if not isinstance(raw_blk, Mapping):
             raise AppError(
@@ -500,6 +498,14 @@ async def _verify_report_snapshot_live_access_in_tx(
             )
         if raw_blk.get("canvas_id") is not None:
             has_canvas_blocks = True
+            try:
+                block_canvas_ids.add(UUID(str(raw_blk["canvas_id"])))
+            except ValueError:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "静态报告快照块关联画布标识无效，禁止对外分享",
+                    detail={"reason": "invalid_snapshot_block"},
+                ) from None
         blk_status = str(raw_blk.get("status", ""))
         if blk_status not in {"ok", "suppressed", "unverified"}:
             raise AppError(
@@ -533,6 +539,34 @@ async def _verify_report_snapshot_live_access_in_tx(
     checked_project_ids: set[UUID] = set()
     if report.project_id is not None:
         checked_project_ids.add(report.project_id)
+
+    async def _require_referenced_canvas_shareable(cid: UUID) -> None:
+        if cid in checked_canvas_ids:
+            return
+        cv = await db.get(AnalysisCanvas, cid)
+        if cv is None:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "静态快照关联画布已删除，无法完成对外分享权限复核",
+                detail={"reason": "canvas_missing"},
+            )
+        c_caps = await canvas_access(ctx, db, cv)
+        if not c_caps.can_view:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "创建者已失去静态快照关联画布的访问权限",
+                detail={"reason": "canvas_access_revoked"},
+            )
+        if not c_caps.can_export or not c_caps.can_reshare:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "创建者缺少静态快照关联画布的导出或再次分享权限，禁止借报告对外分享未授权画布结果",
+                detail={"reason": "canvas_reshare_denied"},
+            )
+        checked_canvas_ids.add(cid)
+
+    for blk_cid in sorted(block_canvas_ids):
+        await _require_referenced_canvas_shareable(blk_cid)
 
     for snap_src in snap_sources:
         if not isinstance(snap_src, Mapping) or not snap_src.get("dataset_id"):
@@ -569,15 +603,8 @@ async def _verify_report_snapshot_live_access_in_tx(
                 )
             checked_project_ids.add(src_project_id)
 
-        if src_canvas_id is not None and src_canvas_id not in checked_canvas_ids:
-            cv = await db.get(AnalysisCanvas, src_canvas_id)
-            if cv is not None and not (await canvas_access(ctx, db, cv)).can_read:
-                raise AppError(
-                    ErrorCode.PERMISSION_DENIED,
-                    "创建者已失去静态快照关联画布的访问权限",
-                    detail={"reason": "canvas_access_revoked"},
-                )
-            checked_canvas_ids.add(src_canvas_id)
+        if src_canvas_id is not None:
+            await _require_referenced_canvas_shareable(src_canvas_id)
 
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
@@ -587,7 +614,7 @@ async def _verify_report_snapshot_live_access_in_tx(
                 detail={"reason": "source_unavailable"},
             )
 
-        pinned_derived_ver = scope_verify._parse_positive_int(snap_src.get("input_version"))
+        pinned_derived_ver = scope_verify.parse_positive_int(snap_src.get("input_version"))
         if snap_src.get("kind") == "derived" and pinned_derived_ver is None:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
@@ -625,7 +652,7 @@ async def _verify_report_snapshot_live_access_in_tx(
                     )
 
         snap_scope_detail = snap_src.get("row_scope_detail")
-        if not isinstance(snap_scope_detail, Mapping) or not scope_verify._is_row_scope_at_least(
+        if not isinstance(snap_scope_detail, Mapping) or not scope_verify.is_row_scope_at_least(
             evaluated.row_scope_detail, snap_scope_detail
         ):
             raise AppError(
@@ -637,7 +664,7 @@ async def _verify_report_snapshot_live_access_in_tx(
         raw_req_ops = snap_src.get("required_operations") or []
         extra_ops = tuple(sorted(str(op) for op in raw_req_ops if str(op) in {"code", "combine"}))
         if extra_ops:
-            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -658,7 +685,7 @@ async def _verify_report_snapshot_live_access_in_tx(
     if isinstance(org_scopes, list):
         for org_scope in org_scopes:
             if isinstance(org_scope, Mapping) and org_scope.get("has_org_match"):
-                covers_org, _ = await scope_verify._org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
+                covers_org, _ = await scope_verify.org_match_scope_status(ctx, db, {"org_match_scope": org_scope})
                 if not covers_org:
                     raise AppError(
                         ErrorCode.PERMISSION_DENIED,
@@ -694,7 +721,7 @@ class _PreparedDashboardCheck:
     immediate_widgets: dict[str, dto.PublicShareDashboardWidget]
     tasks: dict[str, _PreparedShareWidgetTask]
     canvas_versions: dict[UUID, int]
-    baseline_sources: dict[tuple[UUID, UUID], tuple[UUID | None, scope_verify._EvaluatedSource, tuple[str, ...]]]
+    baseline_sources: dict[tuple[UUID, UUID], tuple[UUID | None, scope_verify.EvaluatedSource, tuple[str, ...]]]
 
 
 def _sanitize_json_scalar(value: object) -> JsonValue:
@@ -817,14 +844,20 @@ async def _prepare_shareable_dashboard_in_tx(
             detail={"reason": "dashboard_not_found"},
         )
 
-    can_read, _can_edit = await dashboards_service._evaluate_dashboard_access(ctx, db, dashboard)
-    if not can_read:
+    dash_caps = await dashboards_service.evaluate_dashboard_capabilities(ctx, db, dashboard)
+    if not dash_caps.can_view:
         if for_create:
             raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
             "创建者已失去该分析仪表盘的访问权限",
             detail={"reason": "dashboard_access_revoked"},
+        )
+    if not dash_caps.can_reshare or not dash_caps.can_run or not dash_caps.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放对外再次分享、运行或导出该分析仪表盘",
+            detail={"reason": "share_reshare_denied"},
         )
 
     if expected_version is not None and dashboard.version != expected_version:
@@ -860,11 +893,12 @@ async def _prepare_shareable_dashboard_in_tx(
                 "仪表盘引用的关联画布不存在或已删除，禁止对外分享",
                 detail={"reason": "canvas_missing"},
             )
-        if not (await canvas_access(ctx, db, canvas)).can_read:
+        c_caps = await canvas_access(ctx, db, canvas)
+        if not c_caps.can_view or not c_caps.can_run or not c_caps.can_export or not c_caps.can_reshare:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
-                "当前账号无权访问仪表盘关联画布，禁止对外分享",
-                detail={"reason": "canvas_access_revoked"},
+                "当前账号缺少仪表盘关联画布的运行、导出或再次分享权限，禁止对外分享",
+                detail={"reason": "canvas_reshare_denied" if c_caps.can_view else "canvas_access_revoked"},
             )
         plan = stored_plan(canvas)
         if any(isinstance(node, ExcelNode) for node in plan.nodes):
@@ -878,7 +912,7 @@ async def _prepare_shareable_dashboard_in_tx(
     immediate_widgets: dict[str, dto.PublicShareDashboardWidget] = {}
     tasks: dict[str, _PreparedShareWidgetTask] = {}
     canvas_versions: dict[UUID, int] = {}
-    baseline_sources: dict[tuple[UUID, UUID], tuple[UUID | None, scope_verify._EvaluatedSource, tuple[str, ...]]] = {}
+    baseline_sources: dict[tuple[UUID, UUID], tuple[UUID | None, scope_verify.EvaluatedSource, tuple[str, ...]]] = {}
 
     has_data_widget = any(not (w.widget_type == "text" and w.canvas_id is None) for w in layout.widgets)
     if has_data_widget and not (
@@ -962,7 +996,7 @@ async def _prepare_shareable_dashboard_in_tx(
                     detail={"reason": denied_reason or "source_export_revoked"},
                 )
             extra_ops = extra_ops_by_source.get(ds_id, ())
-            op_ok, op_reason = await scope_verify._verify_extra_operations_cover_scope(
+            op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,
@@ -1324,7 +1358,7 @@ async def create_share_link(
             ds = await db.get(AnalysisDataset, ds_id)
             if ds is None:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "仪表盘依赖的来源数据集已失效，请重试")
-            await scope_verify._reverify_consumed_source_before_commit(
+            await scope_verify.reverify_consumed_source_before_commit(
                 ctx,
                 db,
                 dataset=ds,
@@ -2274,31 +2308,73 @@ async def evaluate_public_share_embed_policy(
             ):
                 return deny_headers
 
-            # 校验目标对象仍存在且创建者仍具备只读访问权（独立报告已由上方 ANALYSIS_CANVAS_MANAGE 校验覆盖）
+            # 校验目标对象及所有引用画布仍具备对外分享所需权限（零视图计数、零执行）
             if link_target_kind is AnalysisShareTargetKind.REPORT_SNAPSHOT:
                 report = await db.get(AnalysisReport, link_target_id)
                 if report is None:
                     return deny_headers
-                if (
-                    report.project_id is not None
-                    and not (await evaluate_project_access(db, ctx=creator_ctx, project_id=report.project_id)).can_read
-                ):
+                rep_caps = await reports_service.evaluate_report_capabilities(creator_ctx, db, report)
+                if not rep_caps.can_view or not rep_caps.can_reshare or not rep_caps.can_export:
                     return deny_headers
-                snap_exists = await db.scalar(
-                    sa.select(AnalysisReportSnapshot.id).where(
+                snap_row = await db.scalar(
+                    sa.select(AnalysisReportSnapshot).where(
                         AnalysisReportSnapshot.report_id == link_target_id,
                         AnalysisReportSnapshot.publish_version == link_target_version,
                     )
                 )
-                if snap_exists is None:
+                if snap_row is None:
                     return deny_headers
+                ref_cids: set[UUID] = set()
+                for raw_blk in snap_row.frozen_blocks_json or []:
+                    if isinstance(raw_blk, Mapping) and raw_blk.get("canvas_id") is not None:
+                        try:
+                            ref_cids.add(UUID(str(raw_blk["canvas_id"])))
+                        except ValueError:
+                            return deny_headers
+                ev_sources = (snap_row.evidence_json or {}).get("sources")
+                if isinstance(ev_sources, list):
+                    for snap_src in ev_sources:
+                        if isinstance(snap_src, Mapping) and snap_src.get("canvas_id") is not None:
+                            try:
+                                ref_cids.add(UUID(str(snap_src["canvas_id"])))
+                            except ValueError:
+                                return deny_headers
+                for cid in sorted(ref_cids):
+                    cv = await db.get(AnalysisCanvas, cid)
+                    if cv is None:
+                        return deny_headers
+                    cv_caps = await canvas_access(creator_ctx, db, cv)
+                    if not cv_caps.can_view or not cv_caps.can_export or not cv_caps.can_reshare:
+                        return deny_headers
             else:
                 dashboard = await db.get(AnalysisDashboard, link_target_id)
                 if dashboard is None:
                     return deny_headers
-                can_read, _ = await dashboards_service._evaluate_dashboard_access(creator_ctx, db, dashboard)
-                if not can_read:
+                dash_caps = await dashboards_service.evaluate_dashboard_capabilities(creator_ctx, db, dashboard)
+                if (
+                    not dash_caps.can_view
+                    or not dash_caps.can_reshare
+                    or not dash_caps.can_run
+                    or not dash_caps.can_export
+                ):
                     return deny_headers
+                dash_ref_cids: set[UUID] = set()
+                for raw_cid in dashboard.canvas_ids or []:
+                    try:
+                        dash_ref_cids.add(UUID(str(raw_cid)))
+                    except ValueError:
+                        return deny_headers
+                dash_layout = p2d.DashboardLayout.model_validate(dashboard.layout_json or {})
+                for w in dash_layout.widgets:
+                    if w.canvas_id is not None:
+                        dash_ref_cids.add(w.canvas_id)
+                for cid in sorted(dash_ref_cids):
+                    cv = await db.get(AnalysisCanvas, cid)
+                    if cv is None:
+                        return deny_headers
+                    cv_caps = await canvas_access(creator_ctx, db, cv)
+                    if not cv_caps.can_view or not cv_caps.can_run or not cv_caps.can_export or not cv_caps.can_reshare:
+                        return deny_headers
 
             return {
                 "X-Share-Frame-Ancestors": " ".join(validated_ancestors),

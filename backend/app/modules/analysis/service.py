@@ -20,7 +20,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.analysis import AnalysisTurn, Catalog, Dataset, Facts, RowSliceEvidence
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
-from app.auth.analysis_access import evaluate_dataset_access, evaluate_project_access
+from app.auth.analysis_access import (
+    evaluate_dataset_access,
+    evaluate_project_access,
+    evaluate_projects_access,
+    list_accessible_project_ids,
+)
+from app.auth.analysis_shares import (
+    delete_asset_shares,
+    list_assets_shares,
+)
 from app.auth.authorization import align_read_grants_to_snapshot, scope_filter_all
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.object_access import (
@@ -51,8 +60,10 @@ from app.core.settings import Settings
 from app.db.tenant.analysis import (
     AnalysisCanvas,
     AnalysisDataset,
+    AnalysisDatasetPolicy,
     AnalysisDraft,
     AnalysisRuleSet,
+    AnalysisShareAssetType,
     AnalysisSubflow,
     CanvasDataset,
     DatasetModelAccessLevel,
@@ -169,6 +180,12 @@ from app.modules.analysis.file_datasets_service import (
     delete_dataset_batch,
     list_dataset_batches,
     release_all_dataset_file_batches,
+)
+from app.modules.analysis.internal_shares_service import (
+    list_internal_shares as list_internal_shares,
+)
+from app.modules.analysis.internal_shares_service import (
+    replace_internal_shares as replace_internal_shares,
 )
 from app.modules.analysis.model_access import (
     EffectiveModelAccessDecision,
@@ -642,21 +659,40 @@ async def list_datasets(
     manage = has_permission(ctx, ANALYSIS_DATASET_MANAGE)
     if manage_view and not manage:
         raise AppError(ErrorCode.PERMISSION_DENIED, "管理视图需要数据集管理权限")
-    project_access_cache: dict[UUID, tuple[bool, bool]] = {}
 
-    async def _owner_project_access(pid: UUID) -> tuple[bool, bool]:
-        cached = project_access_cache.get(pid)
-        if cached is not None:
-            return cached
-        res = await evaluate_project_access(db, ctx=ctx, project_id=pid)
-        pair = (res.can_read, res.can_edit_assets)
-        project_access_cache[pid] = pair
-        return pair
+    dataset_rows = list(
+        (await db.scalars(sa.select(AnalysisDataset).order_by(AnalysisDataset.name, AnalysisDataset.id))).all()
+    )
+    if standalone_only:
+        dataset_rows = [row for row in dataset_rows if row.project_id is None]
+
+    # BL-060：批量预取当前主体部门集合、可读项目集合、所属项目访问能力与全部五级策略，消除列表 N+1 查询。
+    dept_sets = await load_employee_department_sets(db, employee_id=ctx.employee_id)
+    accessible_project_ids = await list_accessible_project_ids(db, ctx=ctx, department_sets=dept_sets)
+    owner_project_ids = {row.project_id for row in dataset_rows if row.project_id is not None}
+    project_access_map = (
+        await evaluate_projects_access(
+            db,
+            ctx=ctx,
+            project_ids=owner_project_ids & accessible_project_ids,
+            department_sets=dept_sets,
+        )
+        if owner_project_ids & accessible_project_ids
+        else {}
+    )
+    all_dataset_ids = [row.id for row in dataset_rows]
+    policies_by_dataset: dict[UUID, list[AnalysisDatasetPolicy]] = {did: [] for did in all_dataset_ids}
+    if all_dataset_ids:
+        policy_rows = (
+            await db.scalars(
+                sa.select(AnalysisDatasetPolicy).where(AnalysisDatasetPolicy.dataset_id.in_(all_dataset_ids))
+            )
+        ).all()
+        for pol in policy_rows:
+            policies_by_dataset.setdefault(pol.dataset_id, []).append(pol)
 
     items = []
-    for row in await db.scalars(sa.select(AnalysisDataset).order_by(AnalysisDataset.name, AnalysisDataset.id)):
-        if standalone_only and row.project_id is not None:
-            continue
+    for row in dataset_rows:
         definition = DatasetDefinition.model_validate(row.definition)
         binding = definition.external
         file_binding = definition.file
@@ -669,12 +705,20 @@ async def list_datasets(
             target_project_id=project_id,
             required_operation="read",
             all_columns=all_cols,
+            department_sets=dept_sets,
+            prefetched_policies=policies_by_dataset.get(row.id, ()),
         )
         can_manage_this = manage and (not binding or has_permission(ctx, DATA_SOURCE_MANAGE))
         owner_proj_can_read = True
         owner_proj_can_edit = True
         if row.project_id is not None:
-            owner_proj_can_read, owner_proj_can_edit = await _owner_project_access(row.project_id)
+            proj_res = project_access_map.get(row.project_id)
+            if proj_res is not None:
+                owner_proj_can_read = proj_res.can_read
+                owner_proj_can_edit = proj_res.can_edit_assets
+            else:
+                owner_proj_can_read = False
+                owner_proj_can_edit = False
         can_manage_in_scope = (
             manage_view
             and can_manage_this
@@ -1142,7 +1186,7 @@ async def analysis_snapshot_with_access(
     plan = None
     if canvas_id is not None:
         canvas = await db.get(AnalysisCanvas, canvas_id)
-        if not canvas or not (await canvas_access(ctx, db, canvas)).can_read:
+        if not canvas or not (await canvas_access(ctx, db, canvas)).can_view:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         if canvas.dataset_ids:
             require_permission(ctx, ANALYSIS_DATASET_READ)
@@ -1404,7 +1448,7 @@ async def canvases(
             department_sets=department_sets,
             prefetched_projects=prefetched_projects,
         )
-        readable_rows = [row for row in rows if access_map[row.id].can_read]
+        readable_rows = [row for row in rows if access_map[row.id].can_view]
         authorized_ids = await authorized_canvas_dependencies_batch(
             ctx,
             db,
@@ -1412,8 +1456,12 @@ async def canvases(
             department_sets=department_sets,
         )
         visible_rows = [row for row in readable_rows if row.id in authorized_ids]
-        owned_ids = [row.id for row in visible_rows if access_map[row.id].is_owner]
-        grants_map = await grant_names_batch(ctx, db, CANVAS_OBJECT, owned_ids)
+        reshareable_ids = [row.id for row in visible_rows if access_map[row.id].can_reshare]
+        shares_map = (
+            await list_assets_shares(db, asset_type=AnalysisShareAssetType.CANVAS, asset_ids=reshareable_ids)
+            if reshareable_ids
+            else {}
+        )
         can_manage_canvas = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
         for row in visible_rows:
             access = access_map[row.id]
@@ -1432,7 +1480,11 @@ async def canvases(
                         "python_provenance": row.python_provenance,
                         "can_edit": access.can_edit and can_manage_canvas,
                         "is_owner": access.is_owner,
-                        "grants": grants_map.get(row.id, []) if access.is_owner else [],
+                        "can_interact": access.can_interact,
+                        "can_run": access.can_run,
+                        "can_export": access.can_export,
+                        "can_reshare": access.can_reshare,
+                        "share_count": len(shares_map.get(row.id, ())) if access.can_reshare else 0,
                     }
                 )
             )
@@ -1463,7 +1515,7 @@ async def list_canvas_runs(
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, row)
     if (
-        not access.can_read
+        not access.can_view
         or await authorized_dependencies(ctx, db, row.dataset_ids, project_id=row.project_id) is None
     ):
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
@@ -1663,19 +1715,9 @@ async def modify_canvas(
             raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
         row.confirmations = {**row.confirmations, node.id: stamp_python_confirmation(ctx, node, row.version, clock)}
         return await _finish(ctx, db, row, node)
-    if isinstance(payload, dto.CanvasGrantSave):
-        await _validate_grants(db, payload.grants)
-        await replace_object_grants(
-            db,
-            object_type=CANVAS_OBJECT,
-            object_id=row.id,
-            grants=[ObjectGrantSpec(**g.model_dump(exclude={"display_name"})) for g in payload.grants],
-            granted_by_employee_id=ctx.employee_id,
-            now=read_clock(clock),
-        )
-    else:
-        await delete_object_grants(db, object_type=CANVAS_OBJECT, object_id=row.id)
-        await db.delete(row)
+    await delete_asset_shares(db, asset_type=AnalysisShareAssetType.CANVAS, asset_id=row.id)
+    await delete_object_grants(db, object_type=CANVAS_OBJECT, object_id=row.id)
+    await db.delete(row)
     return await _finish(ctx, db, row)
 
 
@@ -1850,12 +1892,33 @@ async def validate_draft(
     box: SecretBox,
     settings: Settings,
 ) -> dto.DraftValidation:
-    ctx = await _snapshot(ctx, db, platform)
-    row, plan, result = await validate_candidate(ctx, db, payload, box, settings)
-    if plan and any(isinstance(n, SqlNode) for n in plan.nodes):
-        known = await known_drafts(ctx, db, plan, sql_only=True)
-        result.sql_pending = pending_sql_drafts(plan, stored_plan(row) if row else None, known)
-    return result
+    # BL-042：零行结构推导纳入并发槽位与公平队列限制；在只读快照内完成全部元数据读取并先回滚快照，
+    # 再在读写事务上经 tracker.supervise 执行零行结构推导，既避免只读事务撞 UPDATE，又不写正式执行审计。
+    async with runs.RunTracker(
+        ctx,
+        db,
+        uuid4(),
+        analysis_limits(ctx),
+        payload.canvas_id,
+        candidate=True,
+        platform=platform,
+    ) as tracker:
+        ctx = await _snapshot(ctx, db, platform, tracker)
+        _row, plan, result = await validate_candidate(
+            ctx,
+            db,
+            payload,
+            box,
+            settings,
+            tracker=tracker,
+            release_readonly_before_eval=True,
+        )
+        if plan and any(isinstance(n, SqlNode) for n in plan.nodes):
+            # release_readonly_before_eval 回滚了前序只读快照，按需在干净新只读快照中读取已保存草稿与画布定义
+            stored_row = await db.get(AnalysisCanvas, payload.canvas_id) if payload.canvas_id else None
+            known = await known_drafts(ctx, db, plan, sql_only=True)
+            result.sql_pending = pending_sql_drafts(plan, stored_plan(stored_row) if stored_row else None, known)
+        return result
 
 
 def _check_python(row: AnalysisCanvas, plan: Plan) -> None:
@@ -1940,6 +2003,14 @@ async def preview_draft(
         row, plan, validation = await validate_candidate(ctx, db, payload, box, settings)
         if validation.issues or plan is None:
             raise invalid_plan(validation.issues)
+        if row is not None:
+            row_access = await canvas_access(ctx, db, row)
+            if not row_access.can_run:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前分享权限未开放预览运行该画布",
+                    detail={"reason": "canvas_run_denied"},
+                )
         target_project_id = await resolve_draft_project_id(db, ctx, row, payload, require_run=True)
         restored = _restore_code(row, plan, payload.parameters)
         request = dto.Run(
@@ -2005,7 +2076,14 @@ async def run_canvas(
         plan = stored_plan(row)
         if not schema_only:
             require_permission(ctx, ANALYSIS_CANVAS_EXECUTE)
-            if row.project_id is not None:
+            row_access = await canvas_access(ctx, db, row)
+            if not row_access.can_run:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前分享权限或项目角色无权运行画布",
+                    detail={"reason": "canvas_run_denied"},
+                )
+            if row.project_id is not None and not row_access.via_internal_share:
                 proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
                 if not proj.can_run:
                     raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")
@@ -2068,6 +2146,20 @@ async def inspect_node_diff(
             row, plan, validation = await validate_candidate(ctx, db, payload.draft, box, settings)
             if validation.issues or plan is None:
                 raise invalid_plan(validation.issues)
+            if row is not None:
+                row_access = await canvas_access(ctx, db, row)
+                if not row_access.can_run:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "当前分享权限未开放运行或核查该画布",
+                        detail={"reason": "canvas_run_denied"},
+                    )
+                if not row_access.can_interact:
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        "当前分享权限未开放节点差异核查交互",
+                        detail={"reason": "canvas_interact_denied"},
+                    )
             project_id = await resolve_draft_project_id(db, ctx, row, payload.draft, require_run=True)
             plan = _restore_code(row, plan, payload.draft.parameters)
             parameters = list(payload.draft.parameters)
@@ -2077,9 +2169,22 @@ async def inspect_node_diff(
             assert payload.canvas_id is not None
             assert payload.version is not None
             row = await load_canvas(ctx, db, payload.canvas_id, payload.version)
+            row_access = await canvas_access(ctx, db, row)
+            if not row_access.can_run:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前分享权限未开放运行或核查该画布",
+                    detail={"reason": "canvas_run_denied"},
+                )
+            if not row_access.can_interact:
+                raise AppError(
+                    ErrorCode.PERMISSION_DENIED,
+                    "当前分享权限未开放节点差异核查交互",
+                    detail={"reason": "canvas_interact_denied"},
+                )
             plan = stored_plan(row)
             project_id = row.project_id
-            if project_id is not None:
+            if project_id is not None and not row_access.via_internal_share:
                 proj = await evaluate_project_access(db, ctx=ctx, project_id=project_id)
                 if not proj.can_run:
                     raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权运行画布")

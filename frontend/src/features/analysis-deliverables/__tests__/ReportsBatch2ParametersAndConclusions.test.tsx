@@ -44,7 +44,7 @@ const dimRecipeCanvas: CanvasItem = {
   ],
   confirmations: {},
   python_provenance: {},
-  grants: [],
+  share_count: 0,
   can_edit: true,
   is_owner: true,
   definition: {
@@ -72,7 +72,7 @@ const numRecipeCanvas: CanvasItem = {
   parameters: [{ name: 'cutoff', kind: ParameterKind.number }],
   confirmations: {},
   python_provenance: {},
-  grants: [],
+  share_count: 0,
   can_edit: true,
   is_owner: true,
   definition: {

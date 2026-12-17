@@ -54,7 +54,7 @@ async def _load_comment_canvas_context(
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, row)
     if (
-        not access.can_read
+        not access.can_view
         or await authorized_dependencies(ctx, db, row.dataset_ids, project_id=row.project_id) is None
     ):
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
@@ -63,7 +63,7 @@ async def _load_comment_canvas_context(
     is_project_admin = False
     if row.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-        if not proj.can_read:
+        if not proj.can_read and not access.via_internal_share:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         archived = proj.archived
         is_project_admin = proj.can_manage_members
@@ -74,7 +74,7 @@ async def _load_comment_canvas_context(
     return _CommentCanvasContext(
         canvas=row,
         node_ids=frozenset(n.id for n in plan.nodes),
-        can_comment=not archived,
+        can_comment=(not archived) and access.can_interact,
         can_moderate=can_moderate,
     )
 

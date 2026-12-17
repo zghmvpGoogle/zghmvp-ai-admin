@@ -25,7 +25,7 @@ const item: CanvasItem = {
   can_edit: true,
   is_owner: true,
   definition: { schema_version: 2, nodes: [node], edges: [] },
-  grants: [],
+  share_count: 0,
   confirmations: {},
   python_provenance: {},
 }

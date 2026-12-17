@@ -27,6 +27,7 @@ from app.auth.analysis_access import (
     expand_department_member_employee_ids,
     list_accessible_project_ids,
 )
+from app.auth.analysis_shares import expand_share_recipient_employee_ids
 from app.auth.authorization import align_read_grants_to_snapshot, load_tenant_grants, scope_filter_all
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now
 from app.auth.permissions import (
@@ -53,17 +54,17 @@ from app.db.tenant.analysis import (
     AnalysisProjectRole,
     AnalysisReport,
     AnalysisRuleSet,
+    AnalysisShareAssetType,
     CanvasDataset,
 )
 from app.db.tenant.employees import Employee, EmployeeType
-from app.db.tenant.object_grants import ObjectGrant, ObjectGrantGranteeType
+from app.db.tenant.object_grants import ObjectGrantGranteeType
 from app.engine.analytics.graph import PlanGraph
 from app.engine.analytics.nodes import PythonNode, SubflowNode
 from app.engine.analytics.plan import Parameter, Plan
 from app.modules.analysis import phase4_collab_schemas as dto
 from app.modules.analysis.proposal_service import known_drafts
 from app.modules.analysis.validation import (
-    CANVAS_OBJECT,
     authorized_dependencies,
     canvas_access,
     check_constants,
@@ -214,31 +215,16 @@ async def _load_canvas_collaborator_employee_ids(
     db: AsyncSession,
     canvas: AnalysisCanvas,
 ) -> set[UUID]:
-    """解析对指定画布具备协作可见性的成员员工编号集合（项目内严守项目成员边界，独立画布含创建者与对象授权协作者）。"""
-    if canvas.project_id is not None:
-        return await _load_project_member_employee_ids(db, canvas.project_id)
-
+    """解析对指定画布具备协作可见性的成员员工编号集合（含项目成员与细粒度内部分享的员工/部门/角色/项目主体）。"""
     collaborator_ids: set[UUID] = {canvas.created_by}
-    grants = (
-        await db.scalars(
-            sa.select(ObjectGrant).where(
-                ObjectGrant.object_type == CANVAS_OBJECT,
-                ObjectGrant.object_id == canvas.id,
-            )
-        )
-    ).all()
-    direct_depts: set[UUID] = set()
-    subtree_roots: set[UUID] = set()
-    for grant in grants:
-        if grant.grantee_type == ObjectGrantGranteeType.EMPLOYEE.value:
-            collaborator_ids.add(grant.grantee_id)
-        elif grant.grantee_type == ObjectGrantGranteeType.DEPARTMENT.value:
-            if grant.include_descendants:
-                subtree_roots.add(grant.grantee_id)
-            else:
-                direct_depts.add(grant.grantee_id)
+    if canvas.project_id is not None:
+        collaborator_ids.update(await _load_project_member_employee_ids(db, canvas.project_id))
     collaborator_ids.update(
-        await _expand_department_member_ids(db, direct_dept_ids=direct_depts, subtree_root_ids=subtree_roots)
+        await expand_share_recipient_employee_ids(
+            db,
+            asset_type=AnalysisShareAssetType.CANVAS,
+            asset_id=canvas.id,
+        )
     )
     return collaborator_ids
 
@@ -297,7 +283,7 @@ async def _load_presence_canvas_context(
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, canvas)
-    if not access.can_read:
+    if not access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
 
     archived = False
@@ -1186,7 +1172,7 @@ async def _ensure_editable_canvas_for_merge(
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     access = await canvas_access(ctx, db, canvas)
-    if not access.can_read:
+    if not access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     if canvas.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
@@ -1579,7 +1565,7 @@ async def notify_comment_mentions(
         if not has_permission(emp_ctx, ANALYSIS_CANVAS_READ):
             continue
         emp_access = await canvas_access(emp_ctx, db, canvas)
-        if not emp_access.can_read:
+        if not emp_access.can_view:
             continue
         if await authorized_dependencies(emp_ctx, db, canvas.dataset_ids, project_id=canvas.project_id) is None:
             continue
@@ -1704,7 +1690,7 @@ async def _load_deliverable_target(
             title=canvas.name,
             version=canvas.version,
             owner_employee_id=canvas.created_by,
-            can_read=access.can_read,
+            can_read=access.can_view,
             can_edit=can_edit,
             archived=archived,
             project_role=project_role,

@@ -28,6 +28,7 @@ from app.auth import (
     scope_filter,
     write_tenant_audit,
 )
+from app.auth.analysis_shares import delete_shares_for_grantee
 from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.field_policy import FIELD_CATALOG, FieldPolicyLevel, list_field_descriptors
 from app.auth.grant_guard import (
@@ -67,6 +68,7 @@ from app.core.config_registry import (
 from app.core.config_store import get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
 from app.core.pagination import clamp_page_size
+from app.db.tenant.analysis import AnalysisShareGranteeType
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.grants import PermissionTemplateItem
@@ -1366,6 +1368,11 @@ async def delete_role(
             "field_policies": _format_field_policies_for_audit(old_policies),
         }
 
+        await delete_shares_for_grantee(
+            tenant_session,
+            grantee_type=AnalysisShareGranteeType.ROLE,
+            grantee_id=role.id,
+        )
         await tenant_session.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
         await tenant_session.execute(delete(RoleScopeDepartment).where(RoleScopeDepartment.role_id == role.id))
         await tenant_session.execute(delete(RoleFieldPolicy).where(RoleFieldPolicy.role_id == role.id))

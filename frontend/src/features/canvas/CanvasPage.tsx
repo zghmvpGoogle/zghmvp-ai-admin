@@ -34,7 +34,6 @@ import {
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
   getListAnalysisProjectsQueryKey,
-  grantAnalysisCanvas,
   saveAnalysisCanvas,
   useListAnalysisCanvasRuns,
   useListAnalysisDatasets,
@@ -75,7 +74,8 @@ import { formatShortcut, isEditableShortcutTarget, type CanvasCommandMap } from 
 import { Dialog } from './Dialogs'
 import { contentOf, useDraftSession } from './drafts'
 import { useExcelPreflight } from './ExcelPreflight'
-import { Library, RunDialog, SaveDialog, ShareDialog } from './Library'
+import { InternalShareModal } from '@/features/analysis-deliverables/InternalShareModal'
+import { Library, RunDialog, SaveDialog } from './Library'
 import {
   address,
   affectedByRemoveBranch,
@@ -1460,8 +1460,14 @@ export function CanvasPage({
       id: 'run',
       label: '运行画布',
       shortcut: '⌘↵',
-      enabled: execute && !catalogFailed && !execution.running && !execution.cancelling && !runDisabledReason,
-      disabledReason: runDisabledReason,
+      enabled:
+        execute &&
+        saved?.can_run !== false &&
+        !catalogFailed &&
+        !execution.running &&
+        !execution.cancelling &&
+        !runDisabledReason,
+      disabledReason: saved?.can_run === false ? '当前分享权限未开放运行该画布' : runDisabledReason,
       run: () => {
         preview()
       },
@@ -1470,8 +1476,8 @@ export function CanvasPage({
       id: 'previewNode',
       label: '预览当前节点',
       shortcut: '⌘↵',
-      enabled: execute && !catalogFailed && !blocked && Boolean(node) && Boolean(port),
-      disabledReason: hint,
+      enabled: execute && saved?.can_run !== false && !catalogFailed && !blocked && Boolean(node) && Boolean(port),
+      disabledReason: saved?.can_run === false ? '当前分享权限未开放运行该画布' : hint,
       run: () => {
         if (node && port) preview(node.id, port)
       },
@@ -2034,6 +2040,13 @@ export function CanvasPage({
               }
             : undefined
         }
+        onOpenInternalShare={
+          saved && (saved.can_reshare ?? (manage && saved.is_owner)) && !comparison && !session?.support
+            ? () => {
+                show({ type: 'share', item: saved })
+              }
+            : undefined
+        }
         onOpenSubflows={
           editable && !comparison
             ? () => {
@@ -2248,7 +2261,7 @@ export function CanvasPage({
                 preview(target, output, !!inputEdge)
               }}
               onExport={
-                saved && execute && !comparison
+                saved && execute && saved.can_export !== false && !comparison
                   ? (target, output) => {
                       show({ type: 'export', nodeId: target, port: output })
                     }
@@ -2256,7 +2269,12 @@ export function CanvasPage({
               }
               exportDisabled={blocked || busy || execution.running}
               onSaveDerived={
-                saved && execute && canReadDatasets && !comparison
+                saved &&
+                execute &&
+                saved.can_run !== false &&
+                saved.can_export !== false &&
+                canReadDatasets &&
+                !comparison
                   ? (target, output) => {
                       show({ type: 'save_derived', nodeId: target, port: output })
                     }
@@ -3181,23 +3199,32 @@ export function CanvasPage({
         />
       )}
       {modal?.type === 'share' && (
-        <ShareDialog
-          {...common}
-          item={modal.item}
-          submit={(grants) => {
-            action.mutate(async () => {
-              const item = modal.item
-              const changed = await grantAnalysisCanvas(item.id, { version: item.version, grants })
-              if (changed.status !== 200) throw new Error('授权保存失败')
-              if (saved?.id === item.id) {
-                if (!dirty) await load(item.id, true, false, { readDraft: true })
-                else if (saved.version === item.version) {
-                  store.getState().clearRun()
-                  store.setState({ saved: { ...saved, version: changed.data.version, grants } })
-                }
+        <InternalShareModal
+          isOpen
+          assetType="canvas"
+          assetId={modal.item.id}
+          assetName={modal.item.name}
+          onClose={() => {
+            show(null)
+          }}
+          onSaved={(changed) => {
+            const item = modal.item
+            if (saved?.id === item.id) {
+              if (!dirty) {
+                void load(item.id, true, false, { readDraft: true })
+              } else if (saved.version === item.version) {
+                store.getState().clearRun()
+                store.setState({
+                  saved: {
+                    ...saved,
+                    version: changed.asset_version,
+                    share_count: (changed.items ?? []).length,
+                  },
+                })
               }
-              show(null)
-            })
+            }
+            showToast(`已更新「${item.name}」的内部分享配置`)
+            announce('已更新内部分享配置')
           }}
         />
       )}

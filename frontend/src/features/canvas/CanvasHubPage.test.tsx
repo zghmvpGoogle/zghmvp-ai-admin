@@ -46,7 +46,7 @@ const ownCanvas: CanvasItem = {
   parameters: [],
   is_owner: true,
   can_edit: true,
-  grants: [],
+  share_count: 0,
   confirmations: {},
   python_provenance: {},
   updated_at: '2026-12-14T10:00:00Z',
@@ -69,7 +69,7 @@ const sharedRecipe: CanvasItem = {
   parameters: [{ name: 'dept', kind: 'dimension' }],
   is_owner: false,
   can_edit: false,
-  grants: [],
+  share_count: 0,
   confirmations: {},
   python_provenance: {
     n2: {

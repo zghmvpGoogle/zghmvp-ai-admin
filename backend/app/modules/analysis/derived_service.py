@@ -67,7 +67,7 @@ from app.db.tenant.object_grants import ObjectGrantGranteeType
 from app.engine.analytics.graph import Issue
 from app.engine.analytics.nodes import DatasetNode, ExcelNode
 from app.engine.analytics.plan import Parameter, State
-from app.modules.analysis import export_service
+from app.modules.analysis import export_service, scope_verify
 from app.modules.analysis import phase2_assets_schemas as p2
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.derived_storage import (
@@ -150,8 +150,8 @@ class _PreparedDerivation:
     parameters: dict[str, Any]
     dep_dataset_ids: list[UUID]
     extra_ops_by_source: dict[UUID, tuple[str, ...]]
-    evaluated_sources: list[export_service._EvaluatedSource]
-    evaluated_by_id: dict[UUID, export_service._EvaluatedSource]
+    evaluated_sources: list[scope_verify.EvaluatedSource]
+    evaluated_by_id: dict[UUID, scope_verify.EvaluatedSource]
     rule_versions: dict[str, list[int]]
     plan_sha256: str
     org_match_scope: dict[str, Any]
@@ -198,13 +198,13 @@ async def _prepare_and_execute_derivation(
         raise AppError(ErrorCode.VALIDATION_FAILED, "目标子图缺少有效的持久化数据来源")
 
     extra_ops_by_source = export_service._required_extra_operations_by_source(graph)
-    evaluated_sources: list[export_service._EvaluatedSource] = []
-    evaluated_by_id: dict[UUID, export_service._EvaluatedSource] = {}
+    evaluated_sources: list[scope_verify.EvaluatedSource] = []
+    evaluated_by_id: dict[UUID, scope_verify.EvaluatedSource] = {}
     for ds_id in dep_dataset_ids:
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不存在或不可用")
-        evaluated, denied_reason = await export_service._evaluate_source_for_export(
+        evaluated, denied_reason = await scope_verify.evaluate_source_for_export(
             ctx,
             db,
             ds,
@@ -217,7 +217,7 @@ async def _prepare_and_execute_derivation(
                 "缺少依赖来源数据集的运行权限，无法保存为派生数据集",
                 detail={"dataset_id": str(ds_id), "reason": denied_reason or "run_denied"},
             )
-        op_ok, op_reason = await export_service._verify_extra_operations_cover_scope(
+        op_ok, op_reason = await scope_verify.verify_extra_operations_cover_scope(
             ctx,
             db,
             ds,
@@ -386,7 +386,7 @@ async def _recheck_live_sources_before_commit(
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效，无法保存派生数据集")
-        await export_service._reverify_consumed_source_before_commit(
+        await scope_verify.reverify_consumed_source_before_commit(
             ctx,
             db,
             dataset=ds,
@@ -396,7 +396,7 @@ async def _recheck_live_sources_before_commit(
             extra_operations=prepared.extra_ops_by_source.get(ds_id, ()),
         )
     if prepared.org_match_scope.get("has_org_match"):
-        covers_org, _ = await export_service._org_match_scope_status(
+        covers_org, _ = await scope_verify.org_match_scope_status(
             ctx, db, {"org_match_scope": prepared.org_match_scope}
         )
         if not covers_org:
@@ -463,12 +463,24 @@ async def create_derived_dataset(
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     c_access = await canvas_access(ctx, db, canvas)
-    if not c_access.can_read:
+    if not c_access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    if not c_access.can_run:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限或项目角色无权运行该画布",
+            detail={"reason": "canvas_run_denied"},
+        )
+    if not c_access.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放从该画布另存派生数据集",
+            detail={"reason": "canvas_export_denied"},
+        )
     if canvas.version != payload.canvas_version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布已变更，请刷新后重试")
 
-    if canvas.project_id is not None:
+    if canvas.project_id is not None and not c_access.via_internal_share:
         c_proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
         if not c_proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
@@ -514,8 +526,15 @@ async def create_derived_dataset(
     write_now = read_clock(clock)
 
     live_canvas = await db.get(AnalysisCanvas, payload.canvas_id)
-    if live_canvas is None or not (await canvas_access(ctx, db, live_canvas)).can_read:
+    live_access = await canvas_access(ctx, db, live_canvas) if live_canvas is not None else None
+    if live_canvas is None or live_access is None or not live_access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    if not live_access.can_run or not live_access.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "来源画布运行或导出分享权限已变更，请重试",
+            detail={"reason": "canvas_export_denied"},
+        )
     if live_canvas.version != payload.canvas_version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布已变更，请刷新后重试")
     if target_project_id is not None:
@@ -738,9 +757,16 @@ async def refresh_derived_dataset(
     canvas = await db.get(AnalysisCanvas, latest_snap.source_canvas_id)
     if canvas is None:
         raise AppError(ErrorCode.VALIDATION_FAILED, "来源画布已删除，无法刷新该派生数据集")
-    if not (await canvas_access(ctx, db, canvas)).can_read:
+    c_access = await canvas_access(ctx, db, canvas)
+    if not c_access.can_view:
         raise AppError(ErrorCode.PERMISSION_DENIED, "无权访问来源画布，无法刷新派生数据集")
-    if canvas.project_id is not None:
+    if not c_access.can_run or not c_access.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放从来源画布刷新派生数据集",
+            detail={"reason": "canvas_export_denied"},
+        )
+    if canvas.project_id is not None and not c_access.via_internal_share:
         c_proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
         if not c_proj.can_read or not c_proj.can_run:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权执行来源画布")
@@ -798,8 +824,15 @@ async def refresh_derived_dataset(
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集版本已变更，请刷新后重试")
 
     live_canvas = await db.get(AnalysisCanvas, source_canvas_id)
-    if live_canvas is None or not (await canvas_access(ctx, db, live_canvas)).can_read:
+    live_access = await canvas_access(ctx, db, live_canvas) if live_canvas is not None else None
+    if live_canvas is None or live_access is None or not live_access.can_view:
         raise AppError(ErrorCode.PERMISSION_DENIED, "来源画布已不可用，无法刷新派生数据集")
+    if not live_access.can_run or not live_access.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "来源画布运行或导出分享权限已变更，无法刷新派生数据集",
+            detail={"reason": "canvas_export_denied"},
+        )
     if live_canvas.version != expected_canvas_version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "来源画布在刷新期间已变更，请重试")
 
@@ -1069,7 +1102,7 @@ async def get_lineage_and_impact(
                 source_canvas_id is not None
                 and (src_canvas := await db.get(AnalysisCanvas, source_canvas_id)) is not None
                 and _proj_visible(src_canvas.project_id)
-                and (await canvas_access(ctx, db, src_canvas)).can_read
+                and (await canvas_access(ctx, db, src_canvas)).can_view
             ):
                 source_canvas_name = src_canvas.name
 
@@ -1199,7 +1232,7 @@ async def get_lineage_and_impact(
         for cv in canvas_rows:
             if not _proj_visible(cv.project_id):
                 continue
-            if not (await canvas_access(ctx, db, cv)).can_read:
+            if not (await canvas_access(ctx, db, cv)).can_view:
                 continue
             dep_ids = extract_dataset_ids_from_definition(cv.definition) | cv.dataset_ids
             if not (dep_ids & tracked_ds_ids):

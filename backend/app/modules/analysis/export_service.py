@@ -92,13 +92,13 @@ from app.modules.analysis.org_match_service import (
     load_org_match_lookups,
 )
 from app.modules.analysis.scope_verify import (
-    _evaluate_source_for_export,
-    _EvaluatedSource,
-    _is_row_scope_at_least,
-    _org_match_scope_status,
-    _parse_positive_int,
-    _reverify_consumed_source_before_commit,
-    _verify_extra_operations_cover_scope,
+    EvaluatedSource,
+    evaluate_source_for_export,
+    is_row_scope_at_least,
+    org_match_scope_status,
+    parse_positive_int,
+    reverify_consumed_source_before_commit,
+    verify_extra_operations_cover_scope,
 )
 from app.modules.analysis.validation import (
     all_columns_for_definition,
@@ -304,7 +304,7 @@ async def _caller_covers_export_baseline(
     *,
     record: AnalysisExport,
     project_id: UUID | None,
-    source_cache: dict[tuple[UUID, UUID | None, int | None], _EvaluatedSource | None],
+    source_cache: dict[tuple[UUID, UUID | None, int | None], EvaluatedSource | None],
     org_cache: dict[tuple[bool, bool], dict[str, Any]],
 ) -> bool:
     """判定非发起人当前实时数据权限（读/执行、code/combine、行范围、字段级别与 Q56 组织范围）是否覆盖导出基线。"""
@@ -320,7 +320,7 @@ async def _caller_covers_export_baseline(
         if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
             return False
         ds_id = UUID(str(snap["dataset_id"]))
-        pinned_derived_ver = _parse_positive_int(snap.get("input_version"))
+        pinned_derived_ver = parse_positive_int(snap.get("input_version"))
         if snap.get("kind") == "derived" and pinned_derived_ver is None:
             return False
         cache_key = (ds_id, project_id, pinned_derived_ver)
@@ -331,7 +331,7 @@ async def _caller_covers_export_baseline(
             if ds is None:
                 evaluated = None
             else:
-                evaluated, _ = await _evaluate_source_for_export(
+                evaluated, _ = await evaluate_source_for_export(
                     ctx,
                     db,
                     ds,
@@ -354,7 +354,7 @@ async def _caller_covers_export_baseline(
                 return False
 
         snap_scope_detail = snap.get("row_scope_detail") or {}
-        if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
+        if not is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
             return False
 
         extra_ops = extra_ops_by_source.get(ds_id, ())
@@ -362,7 +362,7 @@ async def _caller_covers_export_baseline(
             ds_obj = await db.get(AnalysisDataset, ds_id)
             if ds_obj is None:
                 return False
-            op_ok, _ = await _verify_extra_operations_cover_scope(
+            op_ok, _ = await verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds_obj,
@@ -375,7 +375,7 @@ async def _caller_covers_export_baseline(
             if not op_ok:
                 return False
 
-    covers_org, _ = await _org_match_scope_status(ctx, db, ev, scope_cache=org_cache)
+    covers_org, _ = await org_match_scope_status(ctx, db, ev, scope_cache=org_cache)
     return covers_org
 
 
@@ -797,11 +797,23 @@ async def create_analysis_export(
     if canvas is None:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     c_access = await canvas_access(ctx, db, canvas)
-    if not c_access.can_read:
+    if not c_access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    if not c_access.can_run:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限或项目角色无权运行该画布",
+            detail={"reason": "canvas_run_denied"},
+        )
+    if not c_access.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放导出该画布结果",
+            detail={"reason": "canvas_export_denied"},
+        )
     if canvas.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布已变更，请刷新后重试")
-    if canvas.project_id is not None:
+    if canvas.project_id is not None and not c_access.via_internal_share:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
         if not proj.can_run:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色无权执行并导出该画布")
@@ -823,13 +835,13 @@ async def create_analysis_export(
 
     dep_dataset_ids = sorted({node.config.dataset_id for node in graph.order if isinstance(node, DatasetNode)})
     extra_ops_by_source = _required_extra_operations_by_source(graph)
-    evaluated_sources: list[_EvaluatedSource] = []
-    evaluated_by_id: dict[UUID, _EvaluatedSource] = {}
+    evaluated_sources: list[EvaluatedSource] = []
+    evaluated_by_id: dict[UUID, EvaluatedSource] = {}
     for ds_id in dep_dataset_ids:
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "画布依赖的数据集不存在或不可用")
-        evaluated, denied_reason = await _evaluate_source_for_export(
+        evaluated, denied_reason = await evaluate_source_for_export(
             ctx,
             db,
             ds,
@@ -842,7 +854,7 @@ async def create_analysis_export(
                 "缺少依赖来源数据集的导出权限，无法生成可复核导出",
                 detail={"dataset_id": str(ds_id), "reason": denied_reason or "export_denied"},
             )
-        op_ok, op_reason = await _verify_extra_operations_cover_scope(
+        op_ok, op_reason = await verify_extra_operations_cover_scope(
             ctx,
             db,
             ds,
@@ -1011,15 +1023,22 @@ async def create_analysis_export(
     write_now = read_clock(clock)
 
     live_canvas = await db.get(AnalysisCanvas, canvas_id)
-    if live_canvas is None or not (await canvas_access(ctx, db, live_canvas)).can_read:
+    live_access = await canvas_access(ctx, db, live_canvas) if live_canvas is not None else None
+    if live_canvas is None or live_access is None or not live_access.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
+    if not live_access.can_run or not live_access.can_export:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "画布运行或导出分享权限已变更，请重试",
+            detail={"reason": "canvas_export_denied"},
+        )
     if live_canvas.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "画布已变更，请刷新后重试")
     for ds_id in dep_dataset_ids:
         ds = await db.get(AnalysisDataset, ds_id)
         if ds is None:
             raise AppError(ErrorCode.PERMISSION_DENIED, "依赖来源数据集已失效")
-        await _reverify_consumed_source_before_commit(
+        await reverify_consumed_source_before_commit(
             ctx,
             db,
             dataset=ds,
@@ -1029,7 +1048,7 @@ async def create_analysis_export(
             extra_operations=extra_ops_by_source.get(ds_id, ()),
         )
     if org_match_scope.get("has_org_match"):
-        covers_org, _ = await _org_match_scope_status(ctx, db, {"org_match_scope": org_match_scope})
+        covers_org, _ = await org_match_scope_status(ctx, db, {"org_match_scope": org_match_scope})
         if not covers_org:
             raise AppError(
                 ErrorCode.PERMISSION_DENIED,
@@ -1142,7 +1161,7 @@ async def list_analysis_exports(
     rows = (await db.scalars(stmt.limit(scan_limit))).all()
 
     canvas_cache: dict[UUID, tuple[bool, UUID | None]] = {}
-    source_cache: dict[tuple[UUID, UUID | None, int | None], _EvaluatedSource | None] = {}
+    source_cache: dict[tuple[UUID, UUID | None, int | None], EvaluatedSource | None] = {}
     org_cache: dict[tuple[bool, bool], dict[str, Any]] = {}
     items: list[dto.AnalysisExportItem] = []
     for row in rows:
@@ -1154,9 +1173,10 @@ async def list_analysis_exports(
             canvas_info = canvas_cache.get(row.canvas_id)
             if canvas_info is None:
                 cv = await db.get(AnalysisCanvas, row.canvas_id)
-                if cv is not None and (await canvas_access(ctx, db, cv)).can_read:
+                cv_caps = await canvas_access(ctx, db, cv) if cv is not None else None
+                if cv is not None and cv_caps is not None and cv_caps.can_view:
                     proj_ok = True
-                    if cv.project_id is not None:
+                    if cv.project_id is not None and not cv_caps.via_internal_share:
                         proj_ok = (await evaluate_project_access(db, ctx=ctx, project_id=cv.project_id)).can_read
                     canvas_info = (proj_ok, cv.project_id)
                 else:
@@ -1236,7 +1256,8 @@ async def download_analysis_export(
 
     fresh_ctx = await refresh_tenant_grants(ctx, db, platform_session=platform)
     canvas = await db.get(AnalysisCanvas, record.canvas_id) if record.canvas_id is not None else None
-    canvas_readable = bool(canvas is not None and (await canvas_access(fresh_ctx, db, canvas)).can_read)
+    canvas_caps = await canvas_access(fresh_ctx, db, canvas) if canvas is not None else None
+    canvas_readable = bool(canvas_caps is not None and canvas_caps.can_view)
 
     # ADR 0024 第六节：下载前必须复核导出发起人当前授权，严禁非发起人绕过发起人撤权下载他人文件
     if record.owner_account_id != actor_account_id:
@@ -1275,7 +1296,8 @@ async def download_analysis_export(
         )
 
     assert canvas is not None
-    if not canvas_readable:
+    assert canvas_caps is not None
+    if not canvas_caps.can_view:
         await _commit_download_denial(
             fresh_ctx,
             db,
@@ -1285,8 +1307,18 @@ async def download_analysis_export(
             error_code=ErrorCode.PERMISSION_DENIED,
             message="您对原画布的访问权限已撤销，无法下载该导出文件",
         )
+    if not canvas_caps.can_export:
+        await _commit_download_denial(
+            fresh_ctx,
+            db,
+            platform,
+            record=record,
+            reason="canvas_export_revoked",
+            error_code=ErrorCode.PERMISSION_DENIED,
+            message="您对原画布的导出权限已撤销，无法下载该导出文件",
+        )
 
-    if canvas.project_id is not None:
+    if canvas.project_id is not None and not canvas_caps.via_internal_share:
         proj = await evaluate_project_access(db, ctx=fresh_ctx, project_id=canvas.project_id)
         if not proj.can_read:
             await _commit_download_denial(
@@ -1339,7 +1371,7 @@ async def download_analysis_export(
                 message="导出依赖的数据集已被删除，旧导出文件不可下载，请重新生成",
             )
         assert ds is not None
-        pinned_derived_ver = _parse_positive_int(snap.get("input_version"))
+        pinned_derived_ver = parse_positive_int(snap.get("input_version"))
         if snap.get("kind") == "derived" and pinned_derived_ver is None:
             await _commit_download_denial(
                 fresh_ctx,
@@ -1350,7 +1382,7 @@ async def download_analysis_export(
                 error_code=ErrorCode.PERMISSION_DENIED,
                 message="导出记录缺少派生数据集历史快照版本依据，禁止继续下载",
             )
-        evaluated, denied_reason = await _evaluate_source_for_export(
+        evaluated, denied_reason = await evaluate_source_for_export(
             fresh_ctx,
             db,
             ds,
@@ -1409,7 +1441,7 @@ async def download_analysis_export(
 
         # 核对行级范围未被收窄
         snap_scope_detail = snap.get("row_scope_detail") or {}
-        if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
+        if not is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
             await _commit_download_denial(
                 fresh_ctx,
                 db,
@@ -1421,7 +1453,7 @@ async def download_analysis_export(
             )
 
         # 核对目标子图实际依赖的 code / combine 操作许可仍完整覆盖原导出行列与字段范围
-        op_ok, op_reason = await _verify_extra_operations_cover_scope(
+        op_ok, op_reason = await verify_extra_operations_cover_scope(
             fresh_ctx,
             db,
             ds,
@@ -1443,7 +1475,7 @@ async def download_analysis_export(
             )
 
     # 核对 Q56 组织匹配可见范围未被收窄
-    covers_org, _ = await _org_match_scope_status(fresh_ctx, db, ev)
+    covers_org, _ = await org_match_scope_status(fresh_ctx, db, ev)
     if not covers_org:
         await _commit_download_denial(
             fresh_ctx,
@@ -1542,9 +1574,16 @@ async def verify_analysis_export(
     ev = dict(record.evidence_json or {})
 
     canvas = await db.get(AnalysisCanvas, record_canvas_id) if record_canvas_id is not None else None
-    canvas_readable = bool(canvas is not None and (await canvas_access(fresh_ctx, db, canvas)).can_read)
+    canvas_caps = await canvas_access(fresh_ctx, db, canvas) if canvas is not None else None
+    canvas_readable = bool(canvas_caps is not None and canvas_caps.can_view)
     if record_owner_account_id != actor_account_id and not canvas_readable:
         raise AppError(ErrorCode.NOT_FOUND, "导出记录不存在")
+    if canvas_caps is not None and not canvas_caps.can_run:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放从源数据重算复核该画布",
+            detail={"reason": "canvas_run_denied"},
+        )
 
     async def _finish_verify(
         *,
@@ -1602,7 +1641,7 @@ async def verify_analysis_export(
 
     canvas_id_val = canvas.id
     canvas_project_id = canvas.project_id
-    if canvas_project_id is not None:
+    if canvas_project_id is not None and (canvas_caps is None or not canvas_caps.via_internal_share):
         proj = await evaluate_project_access(db, ctx=fresh_ctx, project_id=canvas_project_id)
         if not proj.can_run:
             return await _finish_verify(
@@ -1651,14 +1690,14 @@ async def verify_analysis_export(
                 status="source_unavailable",
                 reason="导出依赖的来源数据集已被删除，无法从源数据重算复核",
             )
-        pinned_derived_ver = _parse_positive_int(snap.get("input_version"))
+        pinned_derived_ver = parse_positive_int(snap.get("input_version"))
         if snap.get("kind") == "derived" and pinned_derived_ver is None:
             return await _finish_verify(
                 verified=False,
                 status="insufficient_permission",
                 reason="导出记录缺少派生数据集历史快照版本依据，无法复核完整导出结果",
             )
-        evaluated, _denied = await _evaluate_source_for_export(
+        evaluated, _denied = await evaluate_source_for_export(
             fresh_ctx,
             db,
             ds,
@@ -1687,12 +1726,12 @@ async def verify_analysis_export(
                 scope_strictly_wider = True
 
         snap_scope_detail = snap.get("row_scope_detail") or {}
-        if not _is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
+        if not is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
             scope_sufficient = False
-        elif not _is_row_scope_at_least(snap_scope_detail, evaluated.row_scope_detail):
+        elif not is_row_scope_at_least(snap_scope_detail, evaluated.row_scope_detail):
             scope_strictly_wider = True
 
-    covers_org, org_wider = await _org_match_scope_status(fresh_ctx, db, ev)
+    covers_org, org_wider = await org_match_scope_status(fresh_ctx, db, ev)
     if not covers_org:
         scope_sufficient = False
     elif org_wider:

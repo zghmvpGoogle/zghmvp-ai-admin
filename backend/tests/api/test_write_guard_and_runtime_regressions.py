@@ -1394,6 +1394,13 @@ def test_c2_support_session_denied_on_analysis_dataset_rename_and_draft_discard(
                         None,
                         True,
                     ),
+                    "replaceAnalysisInternalShares": (
+                        "PUT",
+                        f"/api/v1/tenant/analysis/internal-shares/canvas/{canvas_id}",
+                        {"expected_version": 1, "items": []},
+                        None,
+                        True,
+                    ),
                 }
                 expected_write_guard_ops = {
                     op_id

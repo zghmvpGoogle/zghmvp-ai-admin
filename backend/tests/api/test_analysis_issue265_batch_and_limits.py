@@ -194,17 +194,31 @@ def test_canvas_list_batch_authorization_query_count_equivalence_isolation_and_i
                 c_standalone_id = c_standalone.json()["id"]
                 assert (
                     client.put(
-                        f"{API}/canvases/{c_standalone_id}/grants",
+                        f"{API}/internal-shares/canvas/{c_standalone_id}",
                         headers=admin_a,
                         json={
-                            "version": 1,
-                            "grants": [
-                                {"grantee_type": "employee", "grantee_id": emp_li, "access_level": "edit"},
+                            "expected_version": 1,
+                            "items": [
+                                {
+                                    "grantee_type": "employee",
+                                    "grantee_id": emp_li,
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": True,
+                                    "can_export": True,
+                                    "can_reshare": False,
+                                },
                                 {
                                     "grantee_type": "department",
                                     "grantee_id": dept_sales_2,
                                     "include_descendants": False,
-                                    "access_level": "read",
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": False,
+                                    "can_export": True,
+                                    "can_reshare": False,
                                 },
                             ],
                         },
@@ -245,16 +259,21 @@ def test_canvas_list_batch_authorization_query_count_equivalence_isolation_and_i
                     extra_canvas_ids.append(cid)
                     assert (
                         client.put(
-                            f"{API}/canvases/{cid}/grants",
+                            f"{API}/internal-shares/canvas/{cid}",
                             headers=admin_a,
                             json={
-                                "version": 1,
-                                "grants": [
+                                "expected_version": 1,
+                                "items": [
                                     {
                                         "grantee_type": "department",
                                         "grantee_id": dept_east,
                                         "include_descendants": True,
-                                        "access_level": "read",
+                                        "can_view": True,
+                                        "can_interact": True,
+                                        "can_run": True,
+                                        "can_edit": False,
+                                        "can_export": True,
+                                        "can_reshare": False,
                                     }
                                 ],
                             },
@@ -272,11 +291,22 @@ def test_canvas_list_batch_authorization_query_count_equivalence_isolation_and_i
                 c_dep_blocked_id = c_dep_blocked.json()["id"]
                 assert (
                     client.put(
-                        f"{API}/canvases/{c_dep_blocked_id}/grants",
+                        f"{API}/internal-shares/canvas/{c_dep_blocked_id}",
                         headers=admin_a,
                         json={
-                            "version": 1,
-                            "grants": [{"grantee_type": "employee", "grantee_id": emp_li, "access_level": "edit"}],
+                            "expected_version": 1,
+                            "items": [
+                                {
+                                    "grantee_type": "employee",
+                                    "grantee_id": emp_li,
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": True,
+                                    "can_export": True,
+                                    "can_reshare": False,
+                                }
+                            ],
                         },
                     ).status_code
                     == 200
@@ -292,17 +322,31 @@ def test_canvas_list_batch_authorization_query_count_equivalence_isolation_and_i
                 c_li_owned_id = c_li_owned.json()["id"]
                 assert (
                     client.put(
-                        f"{API}/canvases/{c_li_owned_id}/grants",
+                        f"{API}/internal-shares/canvas/{c_li_owned_id}",
                         headers=li_hua,
                         json={
-                            "version": 1,
-                            "grants": [
-                                {"grantee_type": "employee", "grantee_id": emp_zhao, "access_level": "read"},
+                            "expected_version": 1,
+                            "items": [
+                                {
+                                    "grantee_type": "employee",
+                                    "grantee_id": emp_zhao,
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": False,
+                                    "can_export": True,
+                                    "can_reshare": False,
+                                },
                                 {
                                     "grantee_type": "department",
                                     "grantee_id": dept_sales_1,
                                     "include_descendants": False,
-                                    "access_level": "read",
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                    "can_edit": False,
+                                    "can_export": True,
+                                    "can_reshare": False,
                                 },
                             ],
                         },
@@ -396,14 +440,18 @@ def test_canvas_list_batch_authorization_query_count_equivalence_isolation_and_i
                 assert c_dep_blocked_id not in li_by_id
                 assert li_by_id[c_standalone_id]["can_edit"] is True
                 assert li_by_id[c_standalone_id]["is_owner"] is False
-                assert li_by_id[c_standalone_id]["grants"] == []
+                assert li_by_id[c_standalone_id]["can_reshare"] is False
+                assert li_by_id[c_standalone_id]["share_count"] == 0
                 assert li_by_id[c_proj1_id]["can_edit"] is False
                 assert li_by_id[c_proj1_li_id]["can_edit"] is True
                 assert li_by_id[c_proj1_li_id]["is_owner"] is True
                 assert li_by_id[c_proj2_id]["can_edit"] is False  # 归档项目不可编辑
                 assert li_by_id[c_li_owned_id]["is_owner"] is True
-                li_grant_names = {g["grantee_id"]: g["display_name"] for g in li_by_id[c_li_owned_id]["grants"]}
-                assert li_grant_names[emp_zhao] == "不可见"
+                assert li_by_id[c_li_owned_id]["share_count"] == 2
+                li_shares_resp = client.get(f"{API}/internal-shares/canvas/{c_li_owned_id}", headers=li_hua)
+                assert li_shares_resp.status_code == 200, li_shares_resp.text
+                li_grant_names = {g["grantee_id"]: g["display_name"] for g in li_shares_resp.json()["items"]}
+                assert li_grant_names[emp_zhao] == "不可见用户"
                 assert li_grant_names[dept_sales_1] == "销售一部"
 
                 zhao_items = {

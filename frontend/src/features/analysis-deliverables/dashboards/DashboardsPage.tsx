@@ -18,6 +18,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
+  Users,
   X,
 } from 'lucide-react'
 import { lazy, Suspense, useMemo, useState } from 'react'
@@ -78,6 +79,7 @@ import { sessionManager } from '@/lib/session-manager'
 
 const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
 const ExternalShareModal = lazy(() => import('@/features/analysis-deliverables/ExternalShareModal'))
+const InternalShareModal = lazy(() => import('@/features/analysis-deliverables/InternalShareModal'))
 
 export interface DashboardsPageProps {
   onOpenCanvas?: (canvasId: string) => void
@@ -124,6 +126,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
   const [widgetModal, setWidgetModal] = useState<{ editing: DashboardWidget | null } | null>(null)
   const [filtersModalOpen, setFiltersModalOpen] = useState(false)
   const [reviewDrawerOpen, setReviewDrawerOpen] = useState(false)
+  const [internalShareModalOpen, setInternalShareModalOpen] = useState(false)
   const [shareModalOpen, setShareModalOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<DashboardItem | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
@@ -219,8 +222,12 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
     }
   }, [appliedFilters, linkage])
 
+  const canRunDashboard = activeDashboard?.can_run !== false
+  const canInteractDashboard = activeDashboard?.can_interact !== false
+  const canReshareDashboard = Boolean(activeDashboard?.can_reshare)
+
   const dashboardDataQuery = useQuery({
-    enabled: Boolean(activeDashboard?.id),
+    enabled: Boolean(activeDashboard?.id) && canRunDashboard,
     queryKey: withTenantQueryKey(
       [
         '/api/v1/tenant/analysis/dashboards',
@@ -613,6 +620,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                       size="sm"
                       variant="outline"
                       isPending={dashboardDataQuery.isFetching}
+                      isDisabled={!canRunDashboard}
                       onPress={() => {
                         setRefreshNonce((n) => n + 1)
                       }}
@@ -632,10 +640,25 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                       <ClipboardCheck className="size-3.5" aria-hidden="true" />
                       <span>成果审核</span>
                     </Button>
+                    {canReshareDashboard ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="open-dashboard-internal-share-btn"
+                        onPress={() => {
+                          setInternalShareModalOpen(true)
+                        }}
+                      >
+                        <Users className="size-3.5" aria-hidden="true" />
+                        <span>内部分享</span>
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
+                      isDisabled={activeDashboard.can_reshare === false}
                       data-testid="open-dashboard-share-btn"
                       onPress={() => {
                         setShareModalOpen(true)
@@ -768,6 +791,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                         size="sm"
                         variant="primary"
                         isPending={dashboardDataQuery.isFetching}
+                        isDisabled={!canRunDashboard || !canInteractDashboard}
                         onPress={() => {
                           setAppliedFilters({ ...filterInputs })
                         }}
@@ -778,6 +802,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                         type="button"
                         size="sm"
                         variant="outline"
+                        isDisabled={!canInteractDashboard}
                         onPress={() => {
                           const defaults = buildInitialFilterInputs(displayedGlobalFilters)
                           setFilterInputs(defaults)
@@ -1263,6 +1288,25 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
             canSubmit={activeDashboard.can_edit}
             onClose={() => {
               setReviewDrawerOpen(false)
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {/* 仪表盘细粒度内部分享弹窗（按需懒加载） */}
+      {internalShareModalOpen && activeDashboard ? (
+        <Suspense fallback={null}>
+          <InternalShareModal
+            isOpen
+            assetType="dashboard"
+            assetId={activeDashboard.id}
+            assetName={activeDashboard.name}
+            onClose={() => {
+              setInternalShareModalOpen(false)
+            }}
+            onSaved={() => {
+              setFeedback({ tone: 'success', message: `已更新仪表盘「${activeDashboard.name}」的内部分享配置` })
+              void invalidateDashboards(activeDashboard.id)
             }}
           />
         </Suspense>

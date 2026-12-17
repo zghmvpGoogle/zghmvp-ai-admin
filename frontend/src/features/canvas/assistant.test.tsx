@@ -373,7 +373,7 @@ it('纯文件提案展示模型访问档位与字段绑定明细，应用到工�
     python_provenance: {},
     updated_at: '2026-12-15T00:00:00Z',
     confirmations: {},
-    grants: [],
+    share_count: 0,
     can_edit: true,
     is_owner: true,
   }

@@ -1317,7 +1317,28 @@ def _verify_canvas(
     assert saved_multi.status_code == 200, saved_multi.text
     multi_id = saved_multi.json()["id"]
     multi_url = canvases + "/" + multi_id
-    assert client.put(multi_url + "/grants", headers=admin, json={"version": 1, "grants": grants}).status_code == 200
+    share_items = [
+        {
+            "grantee_type": g["grantee_type"],
+            "grantee_id": g["grantee_id"],
+            "include_descendants": bool(g.get("include_descendants", False)),
+            "can_view": True,
+            "can_interact": True,
+            "can_run": True,
+            "can_edit": g.get("access_level") == "edit",
+            "can_export": True,
+            "can_reshare": False,
+        }
+        for g in grants
+    ]
+    assert (
+        client.put(
+            f"{api}/internal-shares/canvas/{multi_id}",
+            headers=admin,
+            json={"expected_version": 1, "items": share_items},
+        ).status_code
+        == 200
+    )
     run_multi = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "combined"}
     response = client.post(multi_url + "/execute", headers=runners[1], json=run_multi)
     assert response.status_code == 200, response.text
@@ -1423,11 +1444,19 @@ def _verify_canvas(
     assert client.delete(split_url + "?version=1", headers=admin).status_code == 200
     created = client.post(canvases, headers=admin, json=recipe)
     assert created.status_code == 200, created.text
-    url = canvases + "/" + created.json()["id"]
+    created_id = created.json()["id"]
+    url = canvases + "/" + created_id
     assert client.get(url, headers=runners[0]).status_code == 404
-    shared = client.put(url + "/grants", headers=admin, json={"version": 1, "grants": grants})
+    shared = client.put(
+        f"{api}/internal-shares/canvas/{created_id}",
+        headers=admin,
+        json={"expected_version": 1, "items": share_items},
+    )
     assert shared.status_code == 200, shared.text
-    assert client.get(url, headers=admin).json()["grants"][0]["display_name"] in ("李华", "赵磊")
+    assert client.get(url, headers=admin).json()["share_count"] == len(share_items)
+    assert client.get(f"{api}/internal-shares/canvas/{created_id}", headers=admin).json()["items"][0][
+        "display_name"
+    ] in ("李华", "赵磊")
     request = {"version": 2, "parameters": {"minimum": 90000}, "node_id": "filtered"}
     invalid = client.post(url + "/execute", headers=runners[0], json={**request, "parameters": {"minimum": "错误"}})
     assert invalid.json()["code"] == "VALIDATION_FAILED"
@@ -1523,7 +1552,14 @@ def _verify_canvas(
     body["version"] = 4
     assert client.post(canvases, headers=admin, json=body).status_code == 200
     assert client.post(url + "/execute", headers=admin, json={"version": 5}).status_code == 403
-    assert client.put(url + "/grants", headers=admin, json={"version": 5, "grants": []}).status_code == 200
+    assert (
+        client.put(
+            f"{api}/internal-shares/canvas/{created_id}",
+            headers=admin,
+            json={"expected_version": 5, "items": []},
+        ).status_code
+        == 200
+    )
     assert client.post(url + "/schema", headers=runners[0], json={"version": 6}).status_code == 404
     assert client.delete(url + "?version=6", headers=admin).status_code == 200
     config["code_source"] = "user"

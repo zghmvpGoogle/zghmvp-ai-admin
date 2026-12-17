@@ -209,6 +209,10 @@ class DashboardItem(Strict):
     version: int
     owner_employee_id: UUID
     can_edit: bool
+    can_interact: bool = True
+    can_run: bool = True
+    can_export: bool = True
+    can_reshare: bool = False
     created_at: datetime
     updated_at: datetime
 
@@ -435,6 +439,10 @@ class ReportItem(Strict):
     version: int
     owner_employee_id: UUID
     can_edit: bool
+    can_interact: bool = True
+    can_run: bool = True
+    can_export: bool = True
+    can_reshare: bool = False
     created_at: datetime
     updated_at: datetime
 

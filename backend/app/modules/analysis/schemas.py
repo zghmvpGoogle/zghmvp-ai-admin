@@ -264,10 +264,6 @@ class CanvasChange(CanvasVersion):
     id: UUID
 
 
-class CanvasGrantSave(CanvasVersion):
-    grants: list[DatasetGrant] = Field(max_length=200)
-
-
 class Confirmation(CanvasVersion):
     code_sha256: str = Field(pattern="^[a-f0-9]{64}$")
 
@@ -294,9 +290,13 @@ class CanvasItem(CanvasFields):
     version: int
     updated_at: datetime
     confirmations: dict[str, Stamp]
-    grants: list[DatasetGrant]
+    share_count: int = 0
     can_edit: bool
     is_owner: bool
+    can_interact: bool = True
+    can_run: bool = True
+    can_export: bool = True
+    can_reshare: bool = False
 
 
 class CanvasList(BaseModel):

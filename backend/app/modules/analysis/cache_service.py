@@ -350,7 +350,7 @@ async def lookup_node_cache(
             storage_root=storage_root,
         )
         frame = pl.read_parquet(io.BytesIO(raw_parquet))
-    except AppError, pl.exceptions.PolarsError:
+    except AppError, pl.exceptions.PolarsError, pl.exceptions.PanicException:
         return None
 
     actual_sha = compute_frame_sha256(frame)
@@ -600,7 +600,7 @@ async def list_canvas_cache_entries(
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     if verify_access:
         access = await canvas_access(ctx, db, canvas)
-        if not access.can_read:
+        if not access.can_view:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         if all_owners and not access.can_edit:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权查看其他成员的节点增量缓存")
@@ -661,7 +661,7 @@ async def purge_canvas_cache(
         raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
     if verify_access:
         access = await canvas_access(ctx, db, canvas)
-        if not access.can_read:
+        if not access.can_view:
             raise AppError(ErrorCode.NOT_FOUND, "画布不可用")
         if not owner_only and not access.can_edit:
             raise AppError(ErrorCode.PERMISSION_DENIED, "仅画布编辑者或项目分析编辑者可清除整张画布的节点缓存")

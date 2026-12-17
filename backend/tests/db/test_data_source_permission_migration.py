@@ -274,7 +274,12 @@ def test_tenant_data_source_codes_preserve_grants_denials_and_ordered_sod(platfo
             {"type": "python", "id": "code", "config_version": 1, "config": {}},
         ]
         assert confirmations == {"code": {"version": 2}}
-        assert conn.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 1
+        # ade912340025 将独立画布历史 object_grants 一次性迁入 analysis_asset_shares 并清除旧表画布记录
+        assert conn.exec_driver_sql("SELECT count(*) FROM object_grants").scalar_one() == 0
+        assert (
+            conn.exec_driver_sql("SELECT count(*) FROM analysis_asset_shares WHERE asset_type = 'canvas'").scalar_one()
+            == 1
+        )
         assert conn.exec_driver_sql("SELECT scene FROM ai_runs").scalar_one() == "list_filter"
         assert conn.exec_driver_sql("SELECT source_key FROM export_jobs").scalar_one() == "users.employees"
         assert conn.exec_driver_sql("SELECT count(*) FROM tenant_outbox").scalar_one() == 1

@@ -344,11 +344,20 @@ async def evaluate_project_access(
     return result[project_id]
 
 
-async def list_accessible_project_ids(db: AsyncSession, *, ctx: TenantContext) -> set[UUID]:
+async def list_accessible_project_ids(
+    db: AsyncSession,
+    *,
+    ctx: TenantContext,
+    department_sets: tuple[set[UUID], set[UUID]] | None = None,
+) -> set[UUID]:
     """查询当前运行者有可读成员身份的全部项目编号集合。"""
     if ctx.is_support_session:
         return set()
-    direct_depts, ancestor_depts = await load_employee_department_sets(db, employee_id=ctx.employee_id)
+    direct_depts, ancestor_depts = (
+        department_sets
+        if department_sets is not None
+        else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+    )
     owned = set(
         (await db.scalars(select(AnalysisProject.id).where(AnalysisProject.owner_employee_id == ctx.employee_id))).all()
     )
@@ -991,6 +1000,8 @@ async def evaluate_dataset_access(
     target_project_id: UUID | None = None,
     required_operation: str = "read",
     all_columns: Iterable[str] = (),
+    department_sets: tuple[set[UUID], set[UUID]] | None = None,
+    prefetched_policies: Sequence[AnalysisDatasetPolicy] | None = None,
 ) -> EffectiveDatasetAccess:
     """从数据库读取五级策略与部门闭包并执行统一判定。"""
     if ctx.is_support_session:
@@ -1008,9 +1019,17 @@ async def evaluate_dataset_access(
         )
 
     policies = (
-        await db.scalars(select(AnalysisDatasetPolicy).where(AnalysisDatasetPolicy.dataset_id == dataset.id))
-    ).all()
-    direct_depts, ancestor_depts = await load_employee_department_sets(db, employee_id=ctx.employee_id)
+        prefetched_policies
+        if prefetched_policies is not None
+        else (
+            await db.scalars(select(AnalysisDatasetPolicy).where(AnalysisDatasetPolicy.dataset_id == dataset.id))
+        ).all()
+    )
+    direct_depts, ancestor_depts = (
+        department_sets
+        if department_sets is not None
+        else await load_employee_department_sets(db, employee_id=ctx.employee_id)
+    )
     return evaluate_policies_in_memory(
         dataset_project_id=dataset.project_id,
         scope_migration_status=dataset.scope_migration_status,

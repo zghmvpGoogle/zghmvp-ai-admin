@@ -759,18 +759,27 @@ def test_blockers_1_2_4_7_overlapping_export_scope_code_permission_and_multibran
                 assert c_code.status_code == 200, c_code.text
                 c_code_id = c_code.json()["id"]
                 grant_c = client.put(
-                    f"{ANALYSIS}/canvases/{c_code_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{c_code_id}",
                     headers=mgr_headers,
                     json={
-                        "version": 1,
-                        "grants": [
-                            {"grantee_type": "employee", "grantee_id": str(analyst_emp_id), "access_level": "read"},
-                            {"grantee_type": "employee", "grantee_id": str(peer_emp_id), "access_level": "read"},
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(gid),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
+                            for gid in (analyst_emp_id, peer_emp_id)
                         ],
                     },
                 )
                 assert grant_c.status_code == 200, grant_c.text
-                c_code_ver = grant_c.json()["version"]
+                c_code_ver = grant_c.json()["asset_version"]
 
                 # 管理者自己先导出 sq，供后续无 code 的赵磊验证 verify
                 mgr_code_exp = client.post(
@@ -880,12 +889,21 @@ def test_blockers_1_2_4_7_overlapping_export_scope_code_permission_and_multibran
                 assert two_branch.status_code == 200, two_branch.text
                 tb_id = two_branch.json()["id"]
                 tb_grant = client.put(
-                    f"{ANALYSIS}/canvases/{tb_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{tb_id}",
                     headers=mgr_headers,
                     json={
-                        "version": 1,
-                        "grants": [
-                            {"grantee_type": "employee", "grantee_id": str(peer_emp_id), "access_level": "read"}
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(peer_emp_id),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
                         ],
                     },
                 )
@@ -895,7 +913,7 @@ def test_blockers_1_2_4_7_overlapping_export_scope_code_permission_and_multibran
                     f"{ANALYSIS}/canvases/{tb_id}/exports",
                     headers=mgr_headers,
                     json={
-                        "version": tb_grant.json()["version"],
+                        "version": tb_grant.json()["asset_version"],
                         "node_id": "b1",
                         "port": "output",
                         "export_format": "xlsx",
@@ -1967,18 +1985,27 @@ def test_r2_blockers_a_and_b_same_row_stitching_and_export_op_revocation_api(
                 assert cv.status_code == 200, cv.text
                 canvas_id = cv.json()["id"]
                 grant_cv = client.put(
-                    f"{ANALYSIS}/canvases/{canvas_id}/grants",
+                    f"{ANALYSIS}/internal-shares/canvas/{canvas_id}",
                     headers=mgr_headers,
                     json={
-                        "version": 1,
-                        "grants": [
-                            {"grantee_type": "employee", "grantee_id": str(analyst_emp_id), "access_level": "read"},
-                            {"grantee_type": "employee", "grantee_id": str(peer_emp_id), "access_level": "read"},
+                        "expected_version": 1,
+                        "items": [
+                            {
+                                "grantee_type": "employee",
+                                "grantee_id": str(gid),
+                                "can_view": True,
+                                "can_interact": True,
+                                "can_run": True,
+                                "can_edit": False,
+                                "can_export": True,
+                                "can_reshare": False,
+                            }
+                            for gid in (analyst_emp_id, peer_emp_id)
                         ],
                     },
                 )
                 assert grant_cv.status_code == 200, grant_cv.text
-                canvas_ver = grant_cv.json()["version"]
+                canvas_ver = grant_cv.json()["asset_version"]
 
                 # --- Part A：同一行 hide/mask 与 plain 交叠，严禁借用 combine/code ---
                 for broad_field_level in ("hide", "mask"):

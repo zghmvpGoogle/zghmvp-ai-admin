@@ -6,7 +6,6 @@
  */
 import type { CanvasItemConfirmations } from './canvasItemConfirmations';
 import type { CanvasItemPythonProvenance } from './canvasItemPythonProvenance';
-import type { DatasetGrant } from './datasetGrant';
 import type { Parameter } from './parameter';
 import type { Plan } from './plan';
 
@@ -26,7 +25,11 @@ export interface CanvasItem {
   version: number;
   updated_at: string;
   confirmations: CanvasItemConfirmations;
-  grants: DatasetGrant[];
+  share_count?: number;
   can_edit: boolean;
   is_owner: boolean;
+  can_interact?: boolean;
+  can_run?: boolean;
+  can_export?: boolean;
+  can_reshare?: boolean;
 }

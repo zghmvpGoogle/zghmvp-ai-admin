@@ -14,7 +14,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
@@ -26,7 +26,15 @@ from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
     evaluate_project_access,
-    list_accessible_project_ids,
+    evaluate_projects_access,
+)
+from app.auth.analysis_shares import (
+    DENIED_ASSET_CAPABILITIES,
+    AssetCapabilities,
+    delete_asset_shares,
+    evaluate_internal_shares_batch,
+    load_subject_memberships,
+    merge_capabilities,
 )
 from app.auth.authorization import align_read_grants_to_snapshot
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
@@ -40,10 +48,10 @@ from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
-from app.db.tenant.analysis import AnalysisCanvas, AnalysisDashboard, AnalysisDataset
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDashboard, AnalysisDataset, AnalysisShareAssetType
 from app.engine.analytics.nodes import DatasetNode, ExcelNode, FilterNode, Scalar, SplitNode
 from app.engine.analytics.plan import Parameter, Plan
-from app.modules.analysis import export_service
+from app.modules.analysis import export_service, scope_verify
 from app.modules.analysis import phase2_deliverables_schemas as dto
 from app.modules.analysis.validation import (
     canvas_access,
@@ -72,26 +80,140 @@ def _extract_canvas_ids(layout: dto.DashboardLayout) -> list[str]:
     return list(seen.keys())
 
 
+async def evaluate_dashboards_capabilities_batch(
+    ctx: TenantContext,
+    db: AsyncSession,
+    rows: Sequence[AnalysisDashboard],
+) -> dict[UUID, AssetCapabilities]:
+    """批量判定仪表盘细粒度访问能力（保留 BL-056 全局管理语义，并合并内部分享能力）。"""
+    if not rows:
+        return {}
+    if ctx.is_support_session:
+        return {row.id: DENIED_ASSET_CAPABILITIES for row in rows}
+
+    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    subject = await load_subject_memberships(db, ctx=ctx)
+    dept_sets = (set(subject.direct_depts), set(subject.ancestor_depts))
+    proj_ids = {row.project_id for row in rows if row.project_id is not None}
+    proj_map = (
+        await evaluate_projects_access(db, ctx=ctx, project_ids=proj_ids, department_sets=dept_sets) if proj_ids else {}
+    )
+    base_by_id: dict[UUID, AssetCapabilities] = {}
+    archived_by_id: dict[UUID, bool] = {}
+    need_share_ids: list[UUID] = []
+    for row in rows:
+        archived = False
+        if row.project_id is not None:
+            proj = proj_map.get(row.project_id)
+            if proj is not None:
+                archived = proj.archived
+            if proj is not None and proj.can_read:
+                is_owner = proj.can_manage_members or (
+                    proj.can_edit_assets and row.owner_employee_id == ctx.employee_id
+                )
+                base = AssetCapabilities(
+                    can_view=True,
+                    can_interact=True,
+                    can_run=proj.can_run,
+                    can_edit=proj.can_edit_assets and has_manage,
+                    can_export=proj.can_run,
+                    can_reshare=is_owner and has_manage and not archived,
+                    is_owner=is_owner,
+                    via_manage_permission=False,
+                    via_project_role=True,
+                    via_internal_share=False,
+                )
+            else:
+                base = DENIED_ASSET_CAPABILITIES
+        else:
+            is_owner = row.owner_employee_id == ctx.employee_id
+            if is_owner or has_manage:
+                base = AssetCapabilities(
+                    can_view=True,
+                    can_interact=True,
+                    can_run=True,
+                    can_edit=has_manage,
+                    can_export=True,
+                    can_reshare=has_manage,
+                    is_owner=is_owner,
+                    via_manage_permission=has_manage and not is_owner,
+                    via_project_role=False,
+                    via_internal_share=False,
+                )
+            else:
+                base = DENIED_ASSET_CAPABILITIES
+        base_by_id[row.id] = base
+        archived_by_id[row.id] = archived
+        # 项目成员受项目角色硬上限约束，无需叠加内部分享；仅非项目成员或未满权限独立资产查询内部分享表
+        if not base.via_project_role and not (
+            base.can_view
+            and base.can_interact
+            and base.can_run
+            and base.can_edit
+            and base.can_export
+            and base.can_reshare
+        ):
+            need_share_ids.append(row.id)
+
+    shared_map = (
+        await evaluate_internal_shares_batch(
+            db,
+            ctx=ctx,
+            asset_type=AnalysisShareAssetType.DASHBOARD,
+            asset_ids=need_share_ids,
+            memberships=subject,
+        )
+        if need_share_ids
+        else {}
+    )
+
+    results: dict[UUID, AssetCapabilities] = {}
+    for row in rows:
+        base = base_by_id[row.id]
+        merged = merge_capabilities(
+            base,
+            shared_map.get(row.id, DENIED_ASSET_CAPABILITIES),
+            project_archived=archived_by_id[row.id],
+        )
+        clamp_edit = merged.can_edit and not has_manage
+        clamp_reshare = merged.can_reshare and (merged.is_owner or merged.via_manage_permission) and not has_manage
+        if clamp_edit or clamp_reshare:
+            merged = AssetCapabilities(
+                can_view=merged.can_view,
+                can_interact=merged.can_interact,
+                can_run=merged.can_run,
+                can_edit=False if clamp_edit else merged.can_edit,
+                can_export=merged.can_export,
+                can_reshare=False if clamp_reshare else merged.can_reshare,
+                is_owner=merged.is_owner,
+                via_manage_permission=merged.via_manage_permission,
+                via_project_role=merged.via_project_role,
+                via_internal_share=merged.via_internal_share,
+            )
+        results[row.id] = merged
+    return results
+
+
+async def evaluate_dashboard_capabilities(
+    ctx: TenantContext,
+    db: AsyncSession,
+    row: AnalysisDashboard,
+) -> AssetCapabilities:
+    res = await evaluate_dashboards_capabilities_batch(ctx, db, (row,))
+    return res[row.id]
+
+
 async def _evaluate_dashboard_access(
     ctx: TenantContext,
     db: AsyncSession,
     row: AnalysisDashboard,
 ) -> tuple[bool, bool]:
     """返回当前用户对单个仪表盘的 (can_read, can_edit)。"""
-    if row.project_id is not None:
-        proj = await evaluate_project_access(db, ctx=ctx, project_id=row.project_id)
-        if not proj.can_read:
-            return False, False
-        return True, proj.can_edit_assets and has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-
-    is_owner = row.owner_employee_id == ctx.employee_id
-    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-    if is_owner or has_manage:
-        return True, True
-    return False, False
+    caps = await evaluate_dashboard_capabilities(ctx, db, row)
+    return caps.can_view, caps.can_edit
 
 
-def _to_dashboard_item(row: AnalysisDashboard, *, can_edit: bool) -> dto.DashboardItem:
+def _to_dashboard_item(row: AnalysisDashboard, *, caps: AssetCapabilities) -> dto.DashboardItem:
     layout = dto.DashboardLayout.model_validate(row.layout_json or {})
     global_filters = [dto.DashboardGlobalFilter.model_validate(item) for item in (row.global_filters_json or [])]
     canvas_uuids: list[UUID] = []
@@ -110,7 +232,11 @@ def _to_dashboard_item(row: AnalysisDashboard, *, can_edit: bool) -> dto.Dashboa
         canvas_ids=canvas_uuids,
         version=row.version,
         owner_employee_id=row.owner_employee_id,
-        can_edit=can_edit,
+        can_edit=caps.can_edit,
+        can_interact=caps.can_interact,
+        can_run=caps.can_run,
+        can_export=caps.can_export,
+        can_reshare=caps.can_reshare,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )
@@ -129,7 +255,7 @@ async def _validate_layout_canvas_references(
         plan = canvas_cache.get(widget.canvas_id)
         if plan is None:
             canvas = await db.get(AnalysisCanvas, widget.canvas_id)
-            if canvas is None or not (await canvas_access(ctx, db, canvas)).can_read:
+            if canvas is None or not (await canvas_access(ctx, db, canvas)).can_view:
                 raise AppError(
                     ErrorCode.VALIDATION_FAILED,
                     "仪表盘引用了不存在或当前无权访问的画布",
@@ -174,7 +300,6 @@ async def list_dashboards(
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
 
-    accessible_projects = await list_accessible_project_ids(db, ctx=ctx)
     stmt = sa.select(AnalysisDashboard).order_by(AnalysisDashboard.updated_at.desc(), AnalysisDashboard.id.asc())
     if project_id is not None:
         stmt = stmt.where(AnalysisDashboard.project_id == project_id)
@@ -182,14 +307,13 @@ async def list_dashboards(
         stmt = stmt.where(AnalysisDashboard.project_id.is_(None))
 
     rows = (await db.scalars(stmt)).all()
+    caps_map = await evaluate_dashboards_capabilities_batch(ctx, db, rows)
     items: list[dto.DashboardItem] = []
     for row in rows:
-        if row.project_id is not None and row.project_id not in accessible_projects:
+        caps = caps_map[row.id]
+        if not caps.can_view:
             continue
-        can_read, can_edit = await _evaluate_dashboard_access(ctx, db, row)
-        if not can_read:
-            continue
-        items.append(_to_dashboard_item(row, can_edit=can_edit))
+        items.append(_to_dashboard_item(row, caps=caps))
 
     return dto.DashboardList(items=items, can_create=has_permission(ctx, ANALYSIS_CANVAS_MANAGE))
 
@@ -210,10 +334,10 @@ async def get_dashboard(
     row = await db.get(AnalysisDashboard, dashboard_id)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
-    can_read, can_edit = await _evaluate_dashboard_access(ctx, db, row)
-    if not can_read:
+    caps = await evaluate_dashboard_capabilities(ctx, db, row)
+    if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
-    return _to_dashboard_item(row, can_edit=can_edit)
+    return _to_dashboard_item(row, caps=caps)
 
 
 async def create_dashboard(
@@ -359,16 +483,23 @@ async def delete_dashboard(
     row = await db.get(AnalysisDashboard, dashboard_id, with_for_update=True)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
-    can_read, can_edit = await _evaluate_dashboard_access(ctx, db, row)
-    if not can_read:
+    caps = await evaluate_dashboard_capabilities(ctx, db, row)
+    if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
-    if not can_edit:
-        raise AppError(ErrorCode.PERMISSION_DENIED, "当前角色或项目归档状态不允许删除该仪表盘")
+    # 仅所有者、管理员或项目编辑者可删除仪表盘；普通内部分享被授权者即使含 edit 亦不可删除原资产
+    can_delete = caps.is_owner or caps.via_manage_permission or (caps.via_project_role and caps.can_edit)
+    if not can_delete:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前角色或分享权限不允许删除该仪表盘",
+            detail={"reason": "dashboard_delete_denied"},
+        )
     if version is not None and row.version != version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析仪表盘已变更，请刷新后重试")
 
     snapshot_name = row.name
     snapshot_version = row.version
+    await delete_asset_shares(db, asset_type=AnalysisShareAssetType.DASHBOARD, asset_id=row.id)
     await db.delete(row)
     await db.flush()
 
@@ -548,9 +679,15 @@ async def query_dashboard_data(
     row = await db.get(AnalysisDashboard, dashboard_id)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
-    can_read, _can_edit = await _evaluate_dashboard_access(ctx, db, row)
-    if not can_read:
+    caps = await evaluate_dashboard_capabilities(ctx, db, row)
+    if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析仪表盘不存在")
+    if not caps.can_run and not caps.via_project_role:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放运行或刷新该仪表盘",
+            detail={"reason": "dashboard_run_denied"},
+        )
 
     dashboard_id_val = row.id
     dashboard_version_val = row.version
@@ -558,6 +695,12 @@ async def query_dashboard_data(
     global_filters = [dto.DashboardGlobalFilter.model_validate(item) for item in (row.global_filters_json or [])]
     executed_at = read_clock(clock)
     raw_filters = dict(filter_values or {})
+    if raw_filters and not caps.can_interact:
+        raise AppError(
+            ErrorCode.PERMISSION_DENIED,
+            "当前分享权限未开放仪表盘交互筛选或联动过滤",
+            detail={"reason": "dashboard_interact_denied"},
+        )
     clamped_max_rows = max(1, min(max_rows_per_widget, 2000))
 
     applied_filters: dict[str, Scalar] = {}
@@ -598,11 +741,11 @@ async def query_dashboard_data(
             continue
 
         c_access = await canvas_access(ctx, db, canvas)
-        if not c_access.can_read:
+        if not c_access.can_run:
             immediate_results[widget.widget_id] = _denied_widget(widget)
             continue
 
-        if canvas.project_id is not None:
+        if canvas.project_id is not None and not c_access.via_internal_share:
             proj = await evaluate_project_access(db, ctx=ctx, project_id=canvas.project_id)
             if not proj.can_read or not proj.can_run:
                 immediate_results[widget.widget_id] = _denied_widget(widget)
@@ -636,7 +779,7 @@ async def query_dashboard_data(
             if ds is None:
                 source_denied = True
                 break
-            evaluated, _reason = await export_service._evaluate_source_for_export(
+            evaluated, _reason = await scope_verify.evaluate_source_for_export(
                 ctx,
                 db,
                 ds,
@@ -646,7 +789,7 @@ async def query_dashboard_data(
             if evaluated is None:
                 source_denied = True
                 break
-            op_ok, _op_reason = await export_service._verify_extra_operations_cover_scope(
+            op_ok, _op_reason = await scope_verify.verify_extra_operations_cover_scope(
                 ctx,
                 db,
                 ds,

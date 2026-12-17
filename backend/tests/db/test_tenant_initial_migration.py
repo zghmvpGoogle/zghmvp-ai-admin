@@ -122,6 +122,7 @@ def test_platform_and_tenant_models_are_strictly_isolated() -> None:
         "analysis_model_access_records",
         "analysis_collab_presence",
         "analysis_deliverable_reviews",
+        "analysis_asset_shares",
         "analysis_share_links",
         "analysis_share_link_access_logs",
         "employees",
