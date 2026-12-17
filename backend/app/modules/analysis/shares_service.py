@@ -28,8 +28,6 @@ import ipaddress
 import logging
 import math
 import secrets
-import threading
-from collections import deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -71,6 +69,7 @@ from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.platform.accounts import PlatformAccount, PlatformAccountStatus
+from app.db.platform.analysis_runtime import PublicShareRateLimitHit
 from app.db.platform.config import PlatformConfigState
 from app.db.platform.plans import Plan as PlatformPlan
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
@@ -113,19 +112,18 @@ _ACCESS_LOG_PAGE_LIMIT = 200
 _PUBLIC_DASHBOARD_MAX_ROWS_PER_WIDGET = 500
 _PUBLIC_RATE_LIMIT_MAX_REQUESTS = 60
 _PUBLIC_RATE_LIMIT_WINDOW_SECONDS = 60
-_PUBLIC_RATE_LIMIT_MAX_BUCKETS = 10_000
-
-_RATE_LIMIT_LOCK = threading.Lock()
-_RATE_LIMIT_BUCKETS: dict[tuple[str, str], deque[float]] = {}
+_PUBLIC_RATE_LIMIT_BUCKET_MAX_LEN = 160
 
 
-def reset_public_share_rate_limiter() -> None:
-    """清空公开外链访问内存滑窗限流计数（供测试隔离使用）。"""
-    with _RATE_LIMIT_LOCK:
-        _RATE_LIMIT_BUCKETS.clear()
+def _build_rate_limit_bucket_key(tenant_code: str, client_ip_hash: str | None) -> str:
+    raw = f"{tenant_code.lower()}:{client_ip_hash or 'anonymous'}"
+    if len(raw) <= _PUBLIC_RATE_LIMIT_BUCKET_MAX_LEN:
+        return raw
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
-def _check_public_share_rate_limit(
+async def _check_public_share_rate_limit(
+    platform_session: AsyncSession,
     *,
     tenant_code: str,
     client_ip_hash: str | None,
@@ -134,27 +132,49 @@ def _check_public_share_rate_limit(
     max_requests: int = _PUBLIC_RATE_LIMIT_MAX_REQUESTS,
     window_seconds: int = _PUBLIC_RATE_LIMIT_WINDOW_SECONDS,
 ) -> None:
-    """同一租户编码 + 客户端 IP 摘要的滑动窗口限流（默认每分钟 60 次）。"""
-    bucket_key = (tenant_code.lower(), client_ip_hash or "anonymous")
-    now_ts = now.timestamp()
-    cutoff = now_ts - float(window_seconds)
+    """基于平台 PostgreSQL 18 滑窗表与按桶咨询锁的跨实例公开外链限流（默认每分钟 60 次，BL-034）。
 
-    with _RATE_LIMIT_LOCK:
-        if len(_RATE_LIMIT_BUCKETS) > _PUBLIC_RATE_LIMIT_MAX_BUCKETS:
-            stale_keys = [k for k, dq in _RATE_LIMIT_BUCKETS.items() if not dq or dq[-1] <= cutoff]
-            for stale_key in stale_keys:
-                _RATE_LIMIT_BUCKETS.pop(stale_key, None)
+    使用独立短事务提交命中记录，确保外链 404/403 探针同样累计计数且不干扰调用方平台库事务。
+    """
+    platform_engine = quotas_service.extract_async_engine(platform_session)
+    if platform_engine is None:
+        raise RuntimeError("公开外链跨实例限流缺少平台数据库连接引擎")
 
-        bucket = _RATE_LIMIT_BUCKETS.get(bucket_key)
-        if bucket is None:
-            bucket = deque()
-            _RATE_LIMIT_BUCKETS[bucket_key] = bucket
+    bucket_key = _build_rate_limit_bucket_key(tenant_code, client_ip_hash)
+    lock_name = f"public_share_rl:{bucket_key}"
+    cutoff = now - timedelta(seconds=float(window_seconds))
 
-        while bucket and bucket[0] <= cutoff:
-            bucket.popleft()
+    async with platform_engine.begin() as conn:
+        await conn.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:lock_name, 0))"),
+            {"lock_name": lock_name},
+        )
+        await conn.execute(
+            sa.delete(PublicShareRateLimitHit).where(
+                PublicShareRateLimitHit.bucket_key == bucket_key,
+                PublicShareRateLimitHit.hit_at <= cutoff,
+            )
+        )
+        row = (
+            await conn.execute(
+                sa.select(
+                    sa.func.count(PublicShareRateLimitHit.id),
+                    sa.func.min(PublicShareRateLimitHit.hit_at),
+                ).where(
+                    PublicShareRateLimitHit.bucket_key == bucket_key,
+                    PublicShareRateLimitHit.hit_at > cutoff,
+                )
+            )
+        ).one()
+        count = int(row[0] or 0)
+        oldest: datetime | None = row[1]
 
-        if len(bucket) >= max_requests:
-            retry_after = max(1, min(window_seconds, math.ceil(bucket[0] + window_seconds - now_ts)))
+        if count >= max_requests:
+            if oldest is not None:
+                remaining = (oldest + timedelta(seconds=float(window_seconds)) - now).total_seconds()
+                retry_after = max(1, min(window_seconds, math.ceil(remaining)))
+            else:
+                retry_after = max(1, window_seconds)
             rate_headers = {**headers, "Retry-After": str(retry_after)}
             raise AppError(
                 ErrorCode.RATE_LIMITED,
@@ -163,7 +183,107 @@ def _check_public_share_rate_limit(
                 headers=rate_headers,
             )
 
-        bucket.append(now_ts)
+        await conn.execute(
+            sa.insert(PublicShareRateLimitHit).values(
+                id=uuid4(),
+                bucket_key=bucket_key,
+                hit_at=now,
+            )
+        )
+
+
+# 不注册为 AI 工具：清理平台库过期公开外链限流滑窗记录仅供平台留存任务调用。
+async def cleanup_stale_public_share_rate_limit_hits(
+    platform: AsyncSession,
+    *,
+    now: datetime,
+    retention_seconds: int = 3600,
+) -> int:
+    """清理早于保留窗口的公开外链限流命中记录，防止平台表无限增长。"""
+    cutoff = now - timedelta(seconds=max(60, int(retention_seconds)))
+    res = await platform.execute(
+        sa.delete(PublicShareRateLimitHit)
+        .where(PublicShareRateLimitHit.hit_at <= cutoff)
+        .returning(PublicShareRateLimitHit.id)
+    )
+    return len(res.scalars().all())
+
+
+# 不注册为 AI 工具：外链与访问日志有序留存清理仅供租户留存清理作业调用（BL-034）。
+async def cleanup_expired_share_links_and_logs(
+    db: AsyncSession,
+    *,
+    log_cutoff: datetime,
+    link_cutoff: datetime,
+    limit: int = 5000,
+) -> tuple[int, int]:
+    """严格遵循 ON DELETE RESTRICT 外键约束的二阶段有序外链留存清理（BL-034）：
+
+    1) 先删除早于 log_cutoff 的过期公开外链访问日志（保留留存期内的近期日志）；
+    2) 再删除已过期/已撤销/次数已耗尽且早于 link_cutoff、并且已无任何残留访问日志的外链记录
+       （绝不删除仍在有效期内的活跃外链，也不违反 access_logs -> share_links RESTRICT 外键）。
+    """
+    if type(limit) is not int or limit < 1:
+        raise ValueError("limit 必须为正整数")
+
+    # 阶段 1：先清理过期访问日志
+    expired_log_ids = list(
+        (
+            await db.execute(
+                sa.select(AnalysisShareLinkAccessLog.id)
+                .where(AnalysisShareLinkAccessLog.accessed_at < log_cutoff)
+                .order_by(AnalysisShareLinkAccessLog.accessed_at.asc(), AnalysisShareLinkAccessLog.id.asc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    purged_logs = 0
+    if expired_log_ids:
+        await db.execute(
+            sa.delete(AnalysisShareLinkAccessLog).where(AnalysisShareLinkAccessLog.id.in_(expired_log_ids))
+        )
+        await db.flush()
+        purged_logs = len(expired_log_ids)
+
+    # 阶段 2：仅删除已失活超期且已无任何访问日志引用的外链
+    inactive_and_aged = sa.or_(
+        sa.and_(AnalysisShareLink.revoked_at.is_not(None), AnalysisShareLink.revoked_at < link_cutoff),
+        AnalysisShareLink.expires_at < link_cutoff,
+        sa.and_(
+            AnalysisShareLink.max_views.is_not(None),
+            AnalysisShareLink.view_count >= AnalysisShareLink.max_views,
+            sa.func.coalesce(
+                AnalysisShareLink.last_accessed_at,
+                AnalysisShareLink.updated_at,
+                AnalysisShareLink.created_at,
+            )
+            < link_cutoff,
+        ),
+    )
+    has_remaining_logs = sa.exists(
+        sa.select(sa.literal(1)).where(AnalysisShareLinkAccessLog.share_link_id == AnalysisShareLink.id)
+    )
+    deletable_link_ids = list(
+        (
+            await db.execute(
+                sa.select(AnalysisShareLink.id)
+                .where(inactive_and_aged, sa.not_(has_remaining_logs))
+                .order_by(AnalysisShareLink.expires_at.asc(), AnalysisShareLink.id.asc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    purged_links = 0
+    if deletable_link_ids:
+        await db.execute(sa.delete(AnalysisShareLink).where(AnalysisShareLink.id.in_(deletable_link_ids)))
+        await db.flush()
+        purged_links = len(deletable_link_ids)
+
+    return purged_logs, purged_links
 
 
 def build_public_share_security_headers(
@@ -1751,7 +1871,8 @@ async def access_public_share_link(
         )
     )
 
-    _check_public_share_rate_limit(
+    await _check_public_share_rate_limit(
+        platform_session,
         tenant_code=clean_tenant_code or "_",
         client_ip_hash=client_ip_hash,
         now=now,
@@ -2199,7 +2320,8 @@ async def evaluate_public_share_embed_policy(
     now = read_clock(clock)
     client_ip_hash = compute_client_ip_hash(client_ip, settings=settings, box=box)
     try:
-        _check_public_share_rate_limit(
+        await _check_public_share_rate_limit(
+            platform_session,
             tenant_code=f"embed-policy:{clean_tenant_code}",
             client_ip_hash=client_ip_hash,
             now=now,
@@ -2394,12 +2516,13 @@ async def evaluate_public_share_embed_policy(
 __all__ = [
     "access_public_share_link",
     "build_public_share_security_headers",
+    "cleanup_expired_share_links_and_logs",
+    "cleanup_stale_public_share_rate_limit_hits",
     "compute_client_ip_hash",
     "create_share_link",
     "evaluate_public_share_embed_policy",
     "list_share_link_access_logs",
     "list_share_links",
     "read_tenant_external_sharing_policy",
-    "reset_public_share_rate_limiter",
     "revoke_share_link",
 ]

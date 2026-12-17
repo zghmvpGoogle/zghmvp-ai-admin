@@ -299,9 +299,8 @@ def _create_dashboard(
 # ---------------------------------------------------------------------------
 
 
-def test_share_link_schema_frame_ancestors_headers_ip_hash_and_rate_limit() -> None:
-    """校验 Q47 协议红线：HTTPS 白名单、去重保序、响应头隔离、HMAC IP 摘要、滑窗限流与 ConfigStore fail-closed。"""
-    shares_service.reset_public_share_rate_limiter()
+def test_share_link_schema_frame_ancestors_headers_ip_hash_and_rate_limit(platform_db_url: str) -> None:
+    """校验 Q47 协议红线：HTTPS 白名单、去重保序、响应头隔离、HMAC IP 摘要、PG18 滑窗限流与 ConfigStore fail-closed。"""
     future = datetime(2026, 12, 20, 12, 0, 0, tzinfo=UTC)
 
     # allow_embed=False 禁止填写 frame_ancestors
@@ -419,37 +418,50 @@ def test_share_link_schema_frame_ancestors_headers_ip_hash_and_rate_limit() -> N
     assert shares_service.compute_client_ip_hash(None, settings=dummy_settings, box=box) is None
     assert shares_service.compute_client_ip_hash("   ", settings=dummy_settings, box=box) is None
 
-    # 内存滑窗限流：60 次放行，第 61 次抛 429 RATE_LIMITED，滑出窗口后恢复
-    t0 = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
-    for _ in range(60):
-        shares_service._check_public_share_rate_limit(
-            tenant_code="alpha",
-            client_ip_hash=ip_hash,
-            now=t0,
-            headers=default_hdrs,
-        )
-    with pytest.raises(AppError) as rl_exc:
-        shares_service._check_public_share_rate_limit(
-            tenant_code="alpha",
-            client_ip_hash=ip_hash,
-            now=t0 + timedelta(seconds=10),
-            headers=default_hdrs,
-        )
-    assert rl_exc.value.code is ErrorCode.RATE_LIMITED
-    assert rl_exc.value.detail is not None
-    assert int(str(rl_exc.value.detail["retry_after_seconds"])) >= 1
-    assert rl_exc.value.headers is not None
-    assert rl_exc.value.headers["Cache-Control"] == "no-store"
-    assert "Retry-After" in rl_exc.value.headers
+    # PG18 跨实例共享滑窗限流：60 次放行，第 61 次抛 429 RATE_LIMITED，滑出窗口后恢复（BL-034）
+    from app.db.platform.session import create_platform_engine, create_platform_session_factory
 
-    # 61 秒后窗口滑动恢复
-    shares_service._check_public_share_rate_limit(
-        tenant_code="alpha",
-        client_ip_hash=ip_hash,
-        now=t0 + timedelta(seconds=61),
-        headers=default_hdrs,
-    )
-    shares_service.reset_public_share_rate_limiter()
+    async def _verify_pg_rate_limit() -> None:
+        p_eng = create_platform_engine(platform_db_url)
+        p_factory = create_platform_session_factory(p_eng)
+        t0 = datetime(2026, 12, 15, 10, 0, 0, tzinfo=UTC)
+        try:
+            async with p_factory() as p_sess:
+                for _ in range(60):
+                    await shares_service._check_public_share_rate_limit(
+                        p_sess,
+                        tenant_code="alpha",
+                        client_ip_hash=ip_hash,
+                        now=t0,
+                        headers=default_hdrs,
+                    )
+                with pytest.raises(AppError) as rl_exc:
+                    await shares_service._check_public_share_rate_limit(
+                        p_sess,
+                        tenant_code="alpha",
+                        client_ip_hash=ip_hash,
+                        now=t0 + timedelta(seconds=10),
+                        headers=default_hdrs,
+                    )
+                assert rl_exc.value.code is ErrorCode.RATE_LIMITED
+                assert rl_exc.value.detail is not None
+                assert int(str(rl_exc.value.detail["retry_after_seconds"])) >= 1
+                assert rl_exc.value.headers is not None
+                assert rl_exc.value.headers["Cache-Control"] == "no-store"
+                assert "Retry-After" in rl_exc.value.headers
+
+                # 61 秒后窗口滑动恢复
+                await shares_service._check_public_share_rate_limit(
+                    p_sess,
+                    tenant_code="alpha",
+                    client_ip_hash=ip_hash,
+                    now=t0 + timedelta(seconds=61),
+                    headers=default_hdrs,
+                )
+        finally:
+            await p_eng.dispose()
+
+    asyncio.run(_verify_pg_rate_limit())
 
     # ConfigStore 未就绪时必须 fail-closed，绝不 fail-open
     unready_store = ConfigStore(
@@ -477,7 +489,6 @@ def test_share_links_default_closed_report_snapshot_embed_kill_switch_and_lifecy
     4. 租户或平台关闭外链开关后，存量有效外链即时失效并写 `denied` 台账与 SYSTEM 审计；
     5. 即时撤销（幂等且不物理删除）、过期、`max_views` 耗尽后即时失效并留存访问台账。
     """
-    shares_service.reset_public_share_rate_limiter()
     now_box = [datetime.now(UTC)]
 
     with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
@@ -879,7 +890,6 @@ def test_share_links_default_closed_report_snapshot_embed_kill_switch_and_lifecy
                 finally:
                     eng.dispose()
         finally:
-            shares_service.reset_public_share_rate_limiter()
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
 
@@ -898,7 +908,6 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
     8. 仪表盘外链公开只读访问 + 跨租户令牌隔离（租户 A 令牌用租户 B `tenant_code` 访问必 404）；
     9. 超出 `Plan.max_analysis_share_links` 套餐上限返回 403 `PLAN_LIMIT_EXCEEDED`，撤销后释放配额。
     """
-    shares_service.reset_public_share_rate_limiter()
     now_box = [datetime.now(UTC)]
 
     with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
@@ -1307,7 +1316,6 @@ def test_share_links_creator_revocation_dashboard_temp_excel_cross_tenant_and_pl
                 )
                 assert within_quota.status_code == 200, within_quota.text
         finally:
-            shares_service.reset_public_share_rate_limiter()
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
 
@@ -1352,7 +1360,6 @@ def test_public_share_token_redacted_from_access_logs_and_exhausted_quota_releas
 
         app = create_app(settings=settings)
         app.dependency_overrides[get_clock] = lambda: lambda: now_box[0]
-        shares_service.reset_public_share_rate_limiter()
         try:
             with TestClient(app, base_url="https://testserver") as client:
                 admin_hdr = _auth(
@@ -1466,6 +1473,5 @@ def test_public_share_token_redacted_from_access_logs_and_exhausted_quota_releas
                 )
                 assert recreated.status_code == 200, recreated.text
         finally:
-            shares_service.reset_public_share_rate_limiter()
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))

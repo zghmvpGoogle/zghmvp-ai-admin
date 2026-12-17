@@ -8,16 +8,21 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
+import os
+import socket
 import threading
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from time import monotonic
 from typing import Final
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from app.auth import TenantContext
 from app.auth.authorization import align_read_grants_to_snapshot, has_permission_anywhere
@@ -30,6 +35,11 @@ from app.core.config_registry import (
 )
 from app.core.config_store import ensure_tenant_config_loaded, get_tenant_config_value
 from app.core.errors import AppError, ErrorCode
+from app.db.platform.analysis_runtime import (
+    AnalysisFairnessGlobalState,
+    AnalysisFairnessSlot,
+    AnalysisFairnessTenantState,
+)
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
 from app.db.tenant.analysis import (
@@ -54,6 +64,25 @@ DEFAULT_GLOBAL_MAX_CONCURRENT_RUNS: Final[int] = 16
 _LOCK_KEY_PROJECTS: Final[str] = "analysis_quota_projects"
 _LOCK_KEY_SCHEDULES: Final[str] = "analysis_quota_schedules"
 _LOCK_KEY_SHARE_LINKS: Final[str] = "analysis_quota_share_links"
+_FAIRNESS_PG_LOCK_SQL = sa.text("SELECT pg_advisory_xact_lock(hashtextextended('analysis_fairness_scheduler', 0))")
+DEFAULT_FAIRNESS_LEASE_SECONDS: Final[float] = 60.0
+_FAIRNESS_POLL_INTERVAL_SECONDS: Final[float] = 0.05
+
+logger = logging.getLogger(__name__)
+
+
+def extract_async_engine(session: AsyncSession) -> AsyncEngine | None:
+    """从 AsyncSession 提取底层 AsyncEngine，供跨实例共享短事务协调器使用。"""
+    bind = session.bind
+    if isinstance(bind, AsyncEngine):
+        return bind
+    if isinstance(bind, AsyncConnection):
+        return bind.engine
+    return None
+
+
+def _lease_expiry_expr(lease_seconds: float) -> sa.ColumnElement[datetime]:
+    return sa.func.clock_timestamp() + sa.func.make_interval(0, 0, 0, 0, 0, 0, float(lease_seconds))
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -234,147 +263,240 @@ async def enforce_analysis_share_link_quota(
     return plan_limits
 
 
-@dataclass(slots=True)
-class _Waiter:
-    """公平调度排队条目：支持跨循环安全唤醒与精确一次性槽位归还。"""
-
-    tenant_id: UUID
-    tenant_limit: int
-    enqueue_order: int
-    future: asyncio.Future[None]
-    granted: bool = False
-    released: bool = False
-
-
 class TenantFairnessScheduler:
-    """进程级多租户公平并发调度器（Q54）：全局并发保护 + 单租户上限 + 最少活跃/赤字轮转防饥饿。
+    """基于平台 PostgreSQL 18 的跨实例共享多租户公平并发调度器（Q54 / BL-034）。
 
-    出队优先级按 `(tenant_active_count, tenant_dispatched_seq, enqueue_order)` 升序选取：
-    - `tenant_active_count` 更小者优先，确保低负载租户 B 不会被占满队列的高负载租户 A 饿死；
-    - 活跃数相同时，`tenant_dispatched_seq` 更小（最久未获调度）者优先实现公平轮转；
-    - 同一租户内部按 `enqueue_order` 先进先出。
+    零进程内双轨状态、零新增第三方依赖：
+    - 全部排队/活跃槽位、租户获调序号与租约均持久化于平台库 `analysis_fairness_slots` 等三张共享表，
+      经 `pg_advisory_xact_lock` 串行化出队；
+    - 出队优先级按 `(tenant_active_count, last_dispatched_seq, enqueue_seq, slot_id)` 升序选取，
+      确保低负载租户 B 不会被高负载租户 A 饿死，活跃数相同时按最久未获调度公平轮转；
+    - 心跳续租强制带 `lease_expires_at > clock_timestamp()` 且将整段 `begin + UPDATE + commit`
+      封顶在租约剩余时间内，严禁复活已过期租约；丢槽、挂起超时或持续续租失败到期时
+      立即触发 `on_lease_lost` 回调中止原任务，杜绝与新槽并行超卖。
     """
 
-    def __init__(self, *, global_max_concurrent: int = DEFAULT_GLOBAL_MAX_CONCURRENT_RUNS) -> None:
+    def __init__(
+        self,
+        *,
+        global_max_concurrent: int = DEFAULT_GLOBAL_MAX_CONCURRENT_RUNS,
+        instance_id: str | None = None,
+    ) -> None:
         if global_max_concurrent < 1:
             raise ValueError("global_max_concurrent 必须为大于等于 1 的整数")
         self._lock = threading.Lock()
         self._global_max_concurrent: int = int(global_max_concurrent)
-        self._active_total: int = 0
-        self._active_by_tenant: dict[UUID, int] = {}
-        self._dispatched_seq_by_tenant: dict[UUID, int] = {}
-        self._waiters: list[_Waiter] = []
-        self._enqueue_seq: int = 0
-        self._dispatch_seq: int = 0
+        self._instance_id: str = (instance_id or f"{socket.gethostname()}:{os.getpid()}:{uuid4().hex[:8]}")[:128]
 
     @property
     def global_max_concurrent(self) -> int:
         with self._lock:
             return self._global_max_concurrent
 
-    def _prune_done_waiters_locked(self) -> None:
-        if self._waiters:
-            self._waiters = [w for w in self._waiters if not w.future.done()]
+    async def _pg_ensure_global_state(self, conn: AsyncConnection) -> None:
+        await conn.execute(
+            pg_insert(AnalysisFairnessGlobalState)
+            .values(id=1, enqueue_seq=0, dispatch_seq=0)
+            .on_conflict_do_nothing(index_elements=[AnalysisFairnessGlobalState.id])
+        )
 
-    def _grant_slot_locked(self, tenant_id: UUID) -> None:
-        self._active_total += 1
-        self._active_by_tenant[tenant_id] = self._active_by_tenant.get(tenant_id, 0) + 1
-        self._dispatch_seq += 1
-        self._dispatched_seq_by_tenant[tenant_id] = self._dispatch_seq
+    async def _pg_next_seq(self, conn: AsyncConnection, *, field: str) -> int:
+        await self._pg_ensure_global_state(conn)
+        col = (
+            AnalysisFairnessGlobalState.enqueue_seq if field == "enqueue" else AnalysisFairnessGlobalState.dispatch_seq
+        )
+        res = await conn.execute(
+            sa.update(AnalysisFairnessGlobalState)
+            .where(AnalysisFairnessGlobalState.id == 1)
+            .values({col.key: col + 1})
+            .returning(col)
+        )
+        return int(res.scalar_one())
 
-    def _release_slot_only_locked(self, tenant_id: UUID) -> None:
-        if self._active_total > 0:
-            self._active_total -= 1
-        cur = self._active_by_tenant.get(tenant_id, 0)
-        if cur <= 1:
-            self._active_by_tenant.pop(tenant_id, None)
-        else:
-            self._active_by_tenant[tenant_id] = cur - 1
+    async def _pg_record_tenant_dispatch(self, conn: AsyncConnection, tenant_id: UUID, dispatch_seq: int) -> None:
+        stmt = pg_insert(AnalysisFairnessTenantState).values(
+            tenant_id=tenant_id,
+            last_dispatched_seq=dispatch_seq,
+            updated_at=sa.func.now(),
+        )
+        stmt = stmt.on_conflict_do_update(
+            index_elements=[AnalysisFairnessTenantState.tenant_id],
+            set_={"last_dispatched_seq": dispatch_seq, "updated_at": sa.func.now()},
+        )
+        await conn.execute(stmt)
 
-    def _dispatch_locked(self, *, current_loop: asyncio.AbstractEventLoop | None) -> list[_Waiter]:
-        """在持锁状态下按公平优先级为等待队列分配可用槽位，返回需跨事件循环唤醒的条目。"""
-        cross_loop_winners: list[_Waiter] = []
-        while self._active_total < self._global_max_concurrent:
-            self._prune_done_waiters_locked()
-            eligible = [w for w in self._waiters if self._active_by_tenant.get(w.tenant_id, 0) < w.tenant_limit]
+    async def _pg_dispatch_locked(
+        self,
+        conn: AsyncConnection,
+        *,
+        global_max: int,
+        lease_seconds: float,
+    ) -> tuple[int, dict[UUID, int], int, dict[UUID, int]]:
+        """在平台库咨询锁内清理过期租约，并按公平优先级将排队槽位晋升为活跃态。"""
+        await conn.execute(
+            sa.delete(AnalysisFairnessSlot).where(AnalysisFairnessSlot.lease_expires_at <= sa.func.clock_timestamp())
+        )
+        rows = (
+            await conn.execute(
+                sa.select(
+                    AnalysisFairnessSlot.slot_id,
+                    AnalysisFairnessSlot.tenant_id,
+                    AnalysisFairnessSlot.state,
+                    AnalysisFairnessSlot.tenant_limit,
+                    AnalysisFairnessSlot.enqueue_seq,
+                ).order_by(AnalysisFairnessSlot.enqueue_seq.asc(), AnalysisFairnessSlot.slot_id.asc())
+            )
+        ).all()
+
+        active_total = 0
+        active_by_tenant: dict[UUID, int] = {}
+        queued: list[tuple[UUID, UUID, int, int]] = []
+        for slot_id, tid, state, t_lim, enq_seq in rows:
+            if state == "active":
+                active_total += 1
+                active_by_tenant[tid] = active_by_tenant.get(tid, 0) + 1
+            else:
+                queued.append((slot_id, tid, int(t_lim), int(enq_seq)))
+
+        dispatched_seq: dict[UUID, int] = {}
+        if queued:
+            queued_tids = {tid for _, tid, _, _ in queued}
+            ts_rows = (
+                await conn.execute(
+                    sa.select(
+                        AnalysisFairnessTenantState.tenant_id,
+                        AnalysisFairnessTenantState.last_dispatched_seq,
+                    ).where(AnalysisFairnessTenantState.tenant_id.in_(queued_tids))
+                )
+            ).all()
+            dispatched_seq = {tid: int(seq) for tid, seq in ts_rows}
+
+        while active_total < global_max and queued:
+            eligible = [item for item in queued if active_by_tenant.get(item[1], 0) < item[2]]
             if not eligible:
                 break
             winner = min(
                 eligible,
-                key=lambda w: (
-                    self._active_by_tenant.get(w.tenant_id, 0),
-                    self._dispatched_seq_by_tenant.get(w.tenant_id, 0),
-                    w.enqueue_order,
+                key=lambda item: (
+                    active_by_tenant.get(item[1], 0),
+                    dispatched_seq.get(item[1], 0),
+                    item[3],
+                    str(item[0]),
                 ),
             )
-            self._waiters.remove(winner)
-            self._grant_slot_locked(winner.tenant_id)
-            winner.granted = True
-            if current_loop is not None and winner.future.get_loop() is current_loop:
-                if not winner.future.done():
-                    winner.future.set_result(None)
-                else:
-                    winner.released = True
-                    self._release_slot_only_locked(winner.tenant_id)
-            else:
-                cross_loop_winners.append(winner)
-        return cross_loop_winners
+            queued.remove(winner)
+            w_slot_id, w_tid, _, _ = winner
+            seq = await self._pg_next_seq(conn, field="dispatch")
+            await self._pg_record_tenant_dispatch(conn, w_tid, seq)
+            await conn.execute(
+                sa.update(AnalysisFairnessSlot)
+                .where(AnalysisFairnessSlot.slot_id == w_slot_id)
+                .values(
+                    state="active",
+                    granted_at=sa.func.clock_timestamp(),
+                    lease_expires_at=_lease_expiry_expr(lease_seconds),
+                )
+            )
+            active_total += 1
+            active_by_tenant[w_tid] = active_by_tenant.get(w_tid, 0) + 1
+            dispatched_seq[w_tid] = seq
 
-    def _wake_cross_loop(self, winners: list[_Waiter]) -> None:
-        for winner in winners:
-            try:
-                winner.future.get_loop().call_soon_threadsafe(self._complete_waiter_cross_loop, winner)
-            except RuntimeError:
-                self._cancel_or_release_waiter(winner)
+        queued_by_tenant: dict[UUID, int] = {}
+        for _, tid, _, _ in queued:
+            queued_by_tenant[tid] = queued_by_tenant.get(tid, 0) + 1
+        return active_total, active_by_tenant, len(queued), queued_by_tenant
 
-    def _complete_waiter_cross_loop(self, waiter: _Waiter) -> None:
-        cross_loop_winners: list[_Waiter] = []
-        with self._lock:
-            if waiter.released:
-                return
-            if not waiter.future.done():
-                waiter.future.set_result(None)
-                return
-            waiter.released = True
-            self._release_slot_only_locked(waiter.tenant_id)
-            try:
-                current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
-            except RuntimeError:
-                current_loop = None
-            cross_loop_winners = self._dispatch_locked(current_loop=current_loop)
-        if cross_loop_winners:
-            self._wake_cross_loop(cross_loop_winners)
+    async def _pg_release_slot(
+        self,
+        platform_engine: AsyncEngine,
+        *,
+        slot_id: UUID,
+        global_max: int,
+        lease_seconds: float,
+    ) -> None:
+        async with platform_engine.begin() as conn:
+            await conn.execute(_FAIRNESS_PG_LOCK_SQL)
+            await conn.execute(sa.delete(AnalysisFairnessSlot).where(AnalysisFairnessSlot.slot_id == slot_id))
+            await self._pg_dispatch_locked(conn, global_max=global_max, lease_seconds=lease_seconds)
 
-    def _cancel_or_release_waiter(self, waiter: _Waiter) -> None:
-        cross_loop_winners: list[_Waiter] = []
-        with self._lock:
-            if waiter in self._waiters:
-                self._waiters.remove(waiter)
-            if waiter.granted and not waiter.released:
-                waiter.released = True
-                self._release_slot_only_locked(waiter.tenant_id)
+    async def _pg_heartbeat_loop(
+        self,
+        platform_engine: AsyncEngine,
+        *,
+        slot_id: UUID,
+        lease_seconds: float,
+        initial_deadline: float,
+        lease_lost_event: asyncio.Event,
+        on_lease_lost: Callable[[], None] | None,
+    ) -> None:
+        """定期续租活跃槽位；严禁复活已过期租约，失租、连接/锁挂起超时或持续续租失败到期立即通知停止原任务。"""
+        base_interval = max(0.05, min(15.0, lease_seconds / 4.0))
+        local_deadline = initial_deadline
+
+        def _signal_lost(reason: str) -> None:
+            lease_lost_event.set()
+            logger.warning(
+                "跨实例公平并发槽位失租，立即中止关联分析任务以防超卖",
+                extra={"reason": reason},
+            )
+            if on_lease_lost is not None:
                 try:
-                    current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
-                except RuntimeError:
-                    current_loop = None
-                cross_loop_winners = self._dispatch_locked(current_loop=current_loop)
-            elif not waiter.future.done():
-                with contextlib.suppress(RuntimeError):
-                    waiter.future.cancel()
-        if cross_loop_winners:
-            self._wake_cross_loop(cross_loop_winners)
+                    on_lease_lost()
+                except Exception as cb_exc:
+                    logger.warning(
+                        "公平并发槽位失租回调执行异常",
+                        extra={"error_type": type(cb_exc).__name__},
+                    )
 
-    def _release_and_dispatch(self, tenant_id: UUID) -> None:
-        cross_loop_winners: list[_Waiter] = []
-        with self._lock:
-            self._release_slot_only_locked(tenant_id)
+        while True:
+            remaining = local_deadline - monotonic()
+            if remaining <= 0:
+                _signal_lost("renewal_deadline_exceeded")
+                return
+            await asyncio.sleep(min(base_interval, max(0.02, remaining)))
+            attempt_start = monotonic()
+            remaining_for_attempt = local_deadline - attempt_start
+            if remaining_for_attempt <= 0:
+                _signal_lost("renewal_deadline_exceeded")
+                return
             try:
-                current_loop: asyncio.AbstractEventLoop | None = asyncio.get_running_loop()
-            except RuntimeError:
-                current_loop = None
-            cross_loop_winners = self._dispatch_locked(current_loop=current_loop)
-        if cross_loop_winners:
-            self._wake_cross_loop(cross_loop_winners)
+                updated: UUID | None = None
+                async with asyncio.timeout(remaining_for_attempt):
+                    async with platform_engine.begin() as conn:
+                        # 仅允许续租仍处于活跃态且在语句实际执行时刻尚未过期的租约：
+                        # 用 clock_timestamp() 避免事务启动后因连接池等待或锁等待导致 now() 滞后。
+                        updated = (
+                            await conn.execute(
+                                sa.update(AnalysisFairnessSlot)
+                                .where(
+                                    AnalysisFairnessSlot.slot_id == slot_id,
+                                    AnalysisFairnessSlot.state == "active",
+                                    AnalysisFairnessSlot.lease_expires_at > sa.func.clock_timestamp(),
+                                )
+                                .values(lease_expires_at=_lease_expiry_expr(lease_seconds))
+                                .returning(AnalysisFairnessSlot.slot_id)
+                            )
+                        ).scalar_one_or_none()
+                if updated is None:
+                    _signal_lost("slot_expired_or_evicted")
+                    return
+                local_deadline = attempt_start + lease_seconds
+                if monotonic() >= local_deadline:
+                    _signal_lost("renewal_deadline_exceeded")
+                    return
+            except TimeoutError:
+                _signal_lost("renewal_timeout_exceeded")
+                return
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                if monotonic() >= local_deadline:
+                    _signal_lost(f"renewal_error_past_deadline:{type(exc).__name__}")
+                    return
+                logger.warning(
+                    "跨实例公平并发槽位续租失败，将在租约截止前重试",
+                    extra={"error_type": type(exc).__name__},
+                )
 
     @asynccontextmanager
     async def slot(
@@ -382,28 +504,63 @@ class TenantFairnessScheduler:
         tenant_id: UUID,
         tenant_limit: int,
         timeout_seconds: float = 30.0,
+        *,
+        platform_engine: AsyncEngine,
+        lease_seconds: float = DEFAULT_FAIRNESS_LEASE_SECONDS,
+        on_lease_lost: Callable[[], None] | None = None,
     ) -> AsyncGenerator[FairnessSchedulerSnapshot]:
-        """按公平优先级申请并发运行槽位，退出时无条件释放并唤醒下一个最公平租户；
-        超时抛 429 ANALYSIS_TENANT_BUSY。
+        """基于 PG18 跨实例按公平优先级申请并发运行槽位，退出时无条件释放并唤醒下一个最公平租户；
+        缺少平台引擎立即 Fail-Fast，超时抛 429 ANALYSIS_TENANT_BUSY。
         """
+        if platform_engine is None:
+            raise RuntimeError("分析公平并发调度必须提供平台数据库 AsyncEngine")
         effective_limit = max(1, int(tenant_limit))
+        effective_lease = max(0.2, float(lease_seconds))
+        global_max = self.global_max_concurrent
+        slot_id = uuid4()
+        registered = False
         acquired = False
-        waiter: _Waiter | None = None
-        cross_loop_winners: list[_Waiter] = []
+        heartbeat_task: asyncio.Task[None] | None = None
+        lease_lost_event = asyncio.Event()
+        snapshot: FairnessSchedulerSnapshot | None = None
+        initial_deadline: float = monotonic() + effective_lease
 
         try:
-            current_loop = asyncio.get_running_loop()
-            with self._lock:
-                self._prune_done_waiters_locked()
-                cur_active = self._active_by_tenant.get(tenant_id, 0)
-                has_same_tenant_waiter = any(w.tenant_id == tenant_id for w in self._waiters)
-                if (
-                    self._active_total < self._global_max_concurrent
-                    and cur_active < effective_limit
-                    and not has_same_tenant_waiter
-                ):
-                    self._grant_slot_locked(tenant_id)
+            acquire_start = monotonic()
+            async with platform_engine.begin() as conn:
+                await conn.execute(_FAIRNESS_PG_LOCK_SQL)
+                active_total, active_by_tenant, queued_total, queued_by_tenant = await self._pg_dispatch_locked(
+                    conn, global_max=global_max, lease_seconds=effective_lease
+                )
+                cur_active = active_by_tenant.get(tenant_id, 0)
+                has_same_tenant_waiter = queued_by_tenant.get(tenant_id, 0) > 0
+                if active_total < global_max and cur_active < effective_limit and not has_same_tenant_waiter:
+                    enq_seq = await self._pg_next_seq(conn, field="enqueue")
+                    disp_seq = await self._pg_next_seq(conn, field="dispatch")
+                    await self._pg_record_tenant_dispatch(conn, tenant_id, disp_seq)
+                    await conn.execute(
+                        sa.insert(AnalysisFairnessSlot).values(
+                            slot_id=slot_id,
+                            tenant_id=tenant_id,
+                            instance_id=self._instance_id,
+                            state="active",
+                            tenant_limit=effective_limit,
+                            enqueue_seq=enq_seq,
+                            granted_at=sa.func.clock_timestamp(),
+                            lease_expires_at=_lease_expiry_expr(effective_lease),
+                        )
+                    )
+                    registered = True
                     acquired = True
+                    initial_deadline = acquire_start + effective_lease
+                    snapshot = FairnessSchedulerSnapshot(
+                        global_max_concurrent=global_max,
+                        active_total=active_total + 1,
+                        queued_total=queued_total,
+                        tenant_active=cur_active + 1,
+                        tenant_queued=queued_by_tenant.get(tenant_id, 0),
+                        effective_tenant_limit=effective_limit,
+                    )
                 else:
                     if timeout_seconds <= 0:
                         raise AppError(
@@ -412,87 +569,189 @@ class TenantFairnessScheduler:
                             detail={
                                 "tenant_id": str(tenant_id),
                                 "effective_tenant_limit": effective_limit,
-                                "global_max_concurrent": self._global_max_concurrent,
+                                "global_max_concurrent": global_max,
                                 "timeout_seconds": timeout_seconds,
                             },
                         )
-                    self._enqueue_seq += 1
-                    waiter = _Waiter(
-                        tenant_id=tenant_id,
-                        tenant_limit=effective_limit,
-                        enqueue_order=self._enqueue_seq,
-                        future=current_loop.create_future(),
+                    enq_seq = await self._pg_next_seq(conn, field="enqueue")
+                    wait_lease = max(effective_lease, float(timeout_seconds) + 15.0)
+                    await conn.execute(
+                        sa.insert(AnalysisFairnessSlot).values(
+                            slot_id=slot_id,
+                            tenant_id=tenant_id,
+                            instance_id=self._instance_id,
+                            state="queued",
+                            tenant_limit=effective_limit,
+                            enqueue_seq=enq_seq,
+                            granted_at=None,
+                            lease_expires_at=_lease_expiry_expr(wait_lease),
+                        )
                     )
-                    self._waiters.append(waiter)
-                    cross_loop_winners = self._dispatch_locked(current_loop=current_loop)
-                    if waiter.granted and waiter.future.done() and not waiter.future.cancelled():
+                    registered = True
+                    active_total, active_by_tenant, queued_total, queued_by_tenant = await self._pg_dispatch_locked(
+                        conn, global_max=global_max, lease_seconds=effective_lease
+                    )
+                    cur_row = (
+                        await conn.execute(
+                            sa.select(
+                                AnalysisFairnessSlot.state,
+                                sa.func.extract(
+                                    "epoch", AnalysisFairnessSlot.lease_expires_at - sa.func.clock_timestamp()
+                                ),
+                            ).where(AnalysisFairnessSlot.slot_id == slot_id)
+                        )
+                    ).one_or_none()
+                    if cur_row is not None and cur_row[0] == "active":
                         acquired = True
-
-            if cross_loop_winners:
-                self._wake_cross_loop(cross_loop_winners)
+                        remaining_db = max(0.0, float(cur_row[1] or 0.0))
+                        initial_deadline = acquire_start + min(effective_lease, remaining_db)
+                        snapshot = FairnessSchedulerSnapshot(
+                            global_max_concurrent=global_max,
+                            active_total=active_total,
+                            queued_total=queued_total,
+                            tenant_active=active_by_tenant.get(tenant_id, 0),
+                            tenant_queued=queued_by_tenant.get(tenant_id, 0),
+                            effective_tenant_limit=effective_limit,
+                        )
 
             if not acquired:
-                assert waiter is not None
-                try:
-                    async with asyncio.timeout(timeout_seconds):
-                        await waiter.future
-                except TimeoutError:
-                    self._cancel_or_release_waiter(waiter)
-                    raise AppError(
-                        ErrorCode.ANALYSIS_TENANT_BUSY,
-                        "当前租户或系统分析并发已满，排队等待超时，请稍后再试",
-                        detail={
-                            "tenant_id": str(tenant_id),
-                            "effective_tenant_limit": effective_limit,
-                            "global_max_concurrent": self._global_max_concurrent,
-                            "timeout_seconds": timeout_seconds,
-                        },
-                    ) from None
-                except BaseException:
-                    self._cancel_or_release_waiter(waiter)
-                    raise
-                acquired = True
+                deadline = monotonic() + float(timeout_seconds)
+                while not acquired:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        raise AppError(
+                            ErrorCode.ANALYSIS_TENANT_BUSY,
+                            "当前租户或系统分析并发已满，排队等待超时，请稍后再试",
+                            detail={
+                                "tenant_id": str(tenant_id),
+                                "effective_tenant_limit": effective_limit,
+                                "global_max_concurrent": global_max,
+                                "timeout_seconds": timeout_seconds,
+                            },
+                        )
+                    await asyncio.sleep(min(_FAIRNESS_POLL_INTERVAL_SECONDS, remaining))
+                    poll_start = monotonic()
+                    async with platform_engine.begin() as conn:
+                        await conn.execute(_FAIRNESS_PG_LOCK_SQL)
+                        active_total, active_by_tenant, queued_total, queued_by_tenant = await self._pg_dispatch_locked(
+                            conn, global_max=global_max, lease_seconds=effective_lease
+                        )
+                        cur_row = (
+                            await conn.execute(
+                                sa.select(
+                                    AnalysisFairnessSlot.state,
+                                    sa.func.extract(
+                                        "epoch", AnalysisFairnessSlot.lease_expires_at - sa.func.clock_timestamp()
+                                    ),
+                                ).where(AnalysisFairnessSlot.slot_id == slot_id)
+                            )
+                        ).one_or_none()
+                        if cur_row is not None and cur_row[0] == "active":
+                            acquired = True
+                            remaining_db = max(0.0, float(cur_row[1] or 0.0))
+                            initial_deadline = poll_start + min(effective_lease, remaining_db)
+                            snapshot = FairnessSchedulerSnapshot(
+                                global_max_concurrent=global_max,
+                                active_total=active_total,
+                                queued_total=queued_total,
+                                tenant_active=active_by_tenant.get(tenant_id, 0),
+                                tenant_queued=queued_by_tenant.get(tenant_id, 0),
+                                effective_tenant_limit=effective_limit,
+                            )
+                        elif cur_row is None:
+                            registered = False
+                            raise AppError(
+                                ErrorCode.ANALYSIS_TENANT_BUSY,
+                                "当前租户或系统分析并发已满，排队等待超时，请稍后再试",
+                                detail={
+                                    "tenant_id": str(tenant_id),
+                                    "effective_tenant_limit": effective_limit,
+                                    "global_max_concurrent": global_max,
+                                    "timeout_seconds": timeout_seconds,
+                                },
+                            )
 
-            yield self.snapshot(tenant_id=tenant_id, effective_tenant_limit=effective_limit)
+            heartbeat_task = asyncio.create_task(
+                self._pg_heartbeat_loop(
+                    platform_engine,
+                    slot_id=slot_id,
+                    lease_seconds=effective_lease,
+                    initial_deadline=initial_deadline,
+                    lease_lost_event=lease_lost_event,
+                    on_lease_lost=on_lease_lost,
+                )
+            )
+            assert snapshot is not None
+            yield snapshot
         finally:
-            if acquired:
-                self._release_and_dispatch(tenant_id)
+            if heartbeat_task is not None:
+                heartbeat_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await heartbeat_task
+            if registered:
+                # 取消安全释放：防止外层 CancelledError 中断 DELETE 导致共享槽位滞留至租约过期
+                release_coro = self._pg_release_slot(
+                    platform_engine,
+                    slot_id=slot_id,
+                    global_max=global_max,
+                    lease_seconds=effective_lease,
+                )
+                release_task = asyncio.ensure_future(release_coro)
+                try:
+                    await asyncio.wait_for(asyncio.shield(release_task), timeout=5.0)
+                except asyncio.CancelledError:
+                    with contextlib.suppress(Exception):
+                        await asyncio.wait_for(release_task, timeout=5.0)
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "释放跨实例公平并发槽位失败，将由租约过期自动回收",
+                        extra={"error_type": type(exc).__name__},
+                    )
 
-    def snapshot(
+    async def snapshot(
         self,
+        platform: AsyncSession,
+        *,
         tenant_id: UUID,
         effective_tenant_limit: int,
     ) -> FairnessSchedulerSnapshot:
-        """返回当前进程内全局及指定租户的并发活跃与排队实时快照。"""
-        with self._lock:
-            self._prune_done_waiters_locked()
-            return FairnessSchedulerSnapshot(
-                global_max_concurrent=self._global_max_concurrent,
-                active_total=self._active_total,
-                queued_total=len(self._waiters),
-                tenant_active=self._active_by_tenant.get(tenant_id, 0),
-                tenant_queued=sum(1 for w in self._waiters if w.tenant_id == tenant_id),
-                effective_tenant_limit=max(1, int(effective_tenant_limit)),
+        """从平台库读取全部实例当前未过期活跃与排队槽位的跨实例实时快照（BL-034）。"""
+        rows = (
+            await platform.execute(
+                sa.select(AnalysisFairnessSlot.state, AnalysisFairnessSlot.tenant_id).where(
+                    AnalysisFairnessSlot.lease_expires_at > sa.func.clock_timestamp()
+                )
             )
+        ).all()
+        active_total = 0
+        queued_total = 0
+        tenant_active = 0
+        tenant_queued = 0
+        for state, tid in rows:
+            if state == "active":
+                active_total += 1
+                if tid == tenant_id:
+                    tenant_active += 1
+            else:
+                queued_total += 1
+                if tid == tenant_id:
+                    tenant_queued += 1
+        return FairnessSchedulerSnapshot(
+            global_max_concurrent=self.global_max_concurrent,
+            active_total=active_total,
+            queued_total=queued_total,
+            tenant_active=tenant_active,
+            tenant_queued=tenant_queued,
+            effective_tenant_limit=max(1, int(effective_tenant_limit)),
+        )
 
     def reset(self, *, global_max_concurrent: int | None = None) -> None:
-        """重置调度器全部状态（仅用于测试隔离）。"""
-        if global_max_concurrent is not None and global_max_concurrent < 1:
-            raise ValueError("global_max_concurrent 必须为大于等于 1 的整数")
-        with self._lock:
-            pending = list(self._waiters)
-            self._waiters.clear()
-            for waiter in pending:
-                waiter.released = True
-                if not waiter.future.done():
-                    with contextlib.suppress(RuntimeError):
-                        waiter.future.get_loop().call_soon_threadsafe(waiter.future.cancel)
-            self._active_total = 0
-            self._active_by_tenant.clear()
-            self._dispatched_seq_by_tenant.clear()
-            self._enqueue_seq = 0
-            self._dispatch_seq = 0
-            if global_max_concurrent is not None:
+        """调整全局并发上限配置（用于测试隔离）。"""
+        if global_max_concurrent is not None:
+            if global_max_concurrent < 1:
+                raise ValueError("global_max_concurrent 必须为大于等于 1 的整数")
+            with self._lock:
                 self._global_max_concurrent = int(global_max_concurrent)
 
 
@@ -515,6 +774,17 @@ def _build_usage_item(*, key: str, label: str, used: int, limit: int, unit: str)
         unit=unit,
         exceeded=used >= limit,
     )
+
+
+# 不注册为 AI 工具：清理平台库过期公平调度槽位仅供平台留存任务调用。
+async def cleanup_stale_fairness_slots(platform: AsyncSession) -> int:
+    """删除租约已到期的跨实例公平并发调度槽位记录。"""
+    res = await platform.execute(
+        sa.delete(AnalysisFairnessSlot)
+        .where(AnalysisFairnessSlot.lease_expires_at <= sa.func.clock_timestamp())
+        .returning(AnalysisFairnessSlot.slot_id)
+    )
+    return len(res.scalars().all())
 
 
 # 不注册为 AI 工具：租户套餐分析配额与公平调度快照汇总属于系统治理观测接口，按签定表不开放给 AI 智能体。
@@ -587,7 +857,8 @@ async def get_analysis_quotas_summary(
         ).scalar_one()
     )
 
-    fairness_snapshot = get_fairness_scheduler().snapshot(
+    fairness_snapshot = await get_fairness_scheduler().snapshot(
+        platform,
         tenant_id=ctx.tenant_id,
         effective_tenant_limit=effective_concurrent,
     )
@@ -641,13 +912,16 @@ async def get_analysis_quotas_summary(
 
 
 __all__ = [
+    "DEFAULT_FAIRNESS_LEASE_SECONDS",
     "DEFAULT_GLOBAL_MAX_CONCURRENT_RUNS",
     "PlanAnalysisLimits",
     "TenantFairnessScheduler",
+    "cleanup_stale_fairness_slots",
     "compute_effective_tenant_concurrency",
     "enforce_analysis_project_quota",
     "enforce_analysis_schedule_quota",
     "enforce_analysis_share_link_quota",
+    "extract_async_engine",
     "get_analysis_quotas_summary",
     "get_fairness_scheduler",
     "load_tenant_plan_analysis_limits",

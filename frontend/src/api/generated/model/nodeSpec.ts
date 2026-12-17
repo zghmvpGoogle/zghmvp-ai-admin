@@ -34,4 +34,5 @@ export interface NodeSpec {
   type: string;
   config_schema: NodeSpecConfigSchema;
   can_add: boolean;
+  out_of_core_supported?: boolean;
 }

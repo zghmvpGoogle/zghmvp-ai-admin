@@ -435,7 +435,9 @@ def engine_purity_violations(edges: list[ImportEdge]) -> list[str]:
 
 
 def collect_engine_row_loop_violations(package_root: Path, package: str = "app.engine") -> list[str]:
-    """R10: 计算引擎 app.engine 禁止调用 Polars 逐行低效方法 .map_elements / .map_rows / .iter_rows。"""
+    """R10: 计算引擎 app.engine 禁止调用 Polars 逐行低效方法 .map_elements / .map_rows / .iter_rows；
+    且 ts_forecast 实现禁止对数据列调用 .to_list() 回落 Python 逐行递推（BL-008）。
+    """
     if not package_root.exists():
         return []
     violations: list[str] = []
@@ -450,6 +452,19 @@ def collect_engine_row_loop_violations(package_root: Path, package: str = "app.e
             and isinstance(node.func, ast.Attribute)
             and node.func.attr in FORBIDDEN_ENGINE_ROW_LOOP_ATTRS
         )
+        if module_name == "app.engine.analytics.ml_ops":
+            for fn in tree.body:
+                if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and (
+                    fn.name in {"_apply_ts_forecast", "_build_future_time_frame", "_run_holt_linear_duckdb"}
+                    or fn.name.startswith("_forecast_")
+                ):
+                    violations.extend(
+                        f"[R10] {module_name}:{sub.lineno} ts_forecast 函数 {fn.name} 禁止调用 .to_list() 退化逐行循环"
+                        for sub in ast.walk(fn)
+                        if isinstance(sub, ast.Call)
+                        and isinstance(sub.func, ast.Attribute)
+                        and sub.func.attr == "to_list"
+                    )
     return violations
 
 

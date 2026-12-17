@@ -2059,6 +2059,7 @@ export const listAnalysisNodeTypes200ResponseItemsItemConfigVersionDefault = 1;
 export const listAnalysisNodeTypes200ResponseItemsItemConfigVersionMin = 1;
 
 export const listAnalysisNodeTypes200ResponseItemsItemDeprecatedDefault = false;
+export const listAnalysisNodeTypes200ResponseItemsItemOutOfCoreSupportedDefault = false;
 
 export const ListAnalysisNodeTypes200Response = zod.object({
   "items": zod.array(zod.object({
@@ -2091,7 +2092,8 @@ export const ListAnalysisNodeTypes200Response = zod.object({
   "replaced_by": zod.union([zod.string(),zod.null()]).optional(),
   "type": zod.string(),
   "config_schema": zod.record(zod.string(), zod.unknown()),
-  "can_add": zod.boolean()
+  "can_add": zod.boolean(),
+  "out_of_core_supported": zod.boolean().default(listAnalysisNodeTypes200ResponseItemsItemOutOfCoreSupportedDefault)
 }))
 })
 

@@ -842,18 +842,18 @@ async def release_bound_files(
     return len(rows)
 
 
-# 不注册为 AI 工具：物理清理文件并回减用量仅供留存清理服务调用。
-async def purge_file(
+# 不注册为 AI 工具：事务内标记文件 purged 并回减用量，返回待提交后物理删除的路径（由调用方在提交后清理）。
+async def purge_file_defer_unlink(
     tenant_session: AsyncSession,
     *,
     file_record: StoredFile,
     tenant_id: UUID,
     storage_root: Path,
     now: datetime | None = None,
-) -> bool:
-    """物理删除单个文件、标记状态为 purged 并在同事务内回减存储用量（幂等）。"""
+) -> tuple[bool, Path | None]:
+    """在事务内标记单个文件为 purged 并回减存储用量，不提前删除磁盘文件；返回 (是否变更, 提交后待删路径)。"""
     if file_record.status == FileStatus.PURGED.value:
-        return False
+        return False, None
     effective_now = utc_now() if now is None else now
     usage = (
         await tenant_session.execute(
@@ -867,10 +867,9 @@ async def purge_file(
         raise RuntimeError("租户库缺少 tenant_storage_usage 初始用量行")
 
     namespace = StorageNamespace.tenant(tenant_id)
+    deferred_path: Path | None = None
     try:
-        full_path = resolve_storage_path(storage_root, namespace, file_record.storage_key, file_id=file_record.id)
-        with contextlib.suppress(FileNotFoundError):
-            full_path.unlink()
+        deferred_path = resolve_storage_path(storage_root, namespace, file_record.storage_key, file_id=file_record.id)
     except AppError:
         logger.warning("清理文件时存储路径校验异常，继续标记为已清理", extra={"file_id": str(file_record.id)})
 
@@ -882,6 +881,31 @@ async def purge_file(
     usage.file_count = max(0, int(usage.file_count) - 1)
     usage.updated_at = effective_now
     await tenant_session.flush()
+    return True, deferred_path
+
+
+# 不注册为 AI 工具：物理清理文件并回减用量仅供留存清理服务调用。
+async def purge_file(
+    tenant_session: AsyncSession,
+    *,
+    file_record: StoredFile,
+    tenant_id: UUID,
+    storage_root: Path,
+    now: datetime | None = None,
+) -> bool:
+    """物理删除单个文件、标记状态为 purged 并在同事务内回减存储用量（幂等）。"""
+    changed, full_path = await purge_file_defer_unlink(
+        tenant_session,
+        file_record=file_record,
+        tenant_id=tenant_id,
+        storage_root=storage_root,
+        now=now,
+    )
+    if not changed:
+        return False
+    if full_path is not None:
+        with contextlib.suppress(FileNotFoundError):
+            full_path.unlink()
     return True
 
 
@@ -1178,11 +1202,16 @@ async def get_stored_file_by_id(tenant_session: AsyncSession, file_id: UUID) -> 
 async def get_stored_files_by_ids(
     tenant_session: AsyncSession,
     file_ids: Sequence[UUID],
+    *,
+    for_update: bool = False,
 ) -> dict[UUID, StoredFile]:
-    unique_ids = list(dict.fromkeys(file_ids))
+    unique_ids = sorted(set(file_ids))
     if not unique_ids:
         return {}
-    rows = (await tenant_session.execute(select(StoredFile).where(StoredFile.id.in_(unique_ids)))).scalars().all()
+    stmt = select(StoredFile).where(StoredFile.id.in_(unique_ids)).order_by(StoredFile.id.asc())
+    if for_update:
+        stmt = stmt.with_for_update().execution_options(populate_existing=True)
+    rows = (await tenant_session.execute(stmt)).scalars().all()
     return {row.id: row for row in rows}
 
 

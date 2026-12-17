@@ -68,10 +68,37 @@ class NodeInfo(Strict, frozen=True):
     replaced_by: str | None = None
 
 
+# 受控外存引擎支持算子类型集合（单一真相源：registry.specs / out_of_core / validation 共同校验）
+OOC_SUPPORTED_TYPE_NAMES: frozenset[str] = frozenset(
+    {
+        "dataset",
+        "filter",
+        "split",
+        "join",
+        "union",
+        "aggregate",
+        "post_calc",
+        "select_rename",
+        "sort",
+        "output",
+        "chart",
+        "deduplicate",
+        "trim",
+        "missing_values",
+        "validate_unique",
+        "convert_type",
+        "clean",
+        "standardize",
+        "formula",
+    }
+)
+
+
 class NodeSpec(NodeInfo):
     type: str
     config_schema: dict[str, Any]
     can_add: bool
+    out_of_core_supported: bool = False
 
 
 class BaseNode(Strict):
@@ -197,6 +224,7 @@ class NodeRegistry:
                     type=kind,
                     config_schema=schema,
                     can_add=manage and not info.deprecated and (not info.author_only or author),
+                    out_of_core_supported=kind in OOC_SUPPORTED_TYPE_NAMES,
                 )
             )
         return result

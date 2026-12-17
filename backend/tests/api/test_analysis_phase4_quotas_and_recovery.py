@@ -158,202 +158,268 @@ def _login_tenant(client: TestClient, *, username: str, tenant_id: UUID) -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_fairness_scheduler_prevents_tenant_starvation_under_global_saturation() -> None:
-    """高负载租户 A 占满全局并发且更早排队时，低负载租户 B 仍优先获得下一释放槽位（无饥饿）。"""
+def test_fairness_scheduler_prevents_tenant_starvation_under_global_saturation(platform_admin_url: str) -> None:
+    """高负载租户 A 占满全局并发且更早排队时，低负载租户 B 仍优先获得下一释放槽位（真实 PG18 共享状态）。"""
 
-    async def _scenario() -> None:
-        scheduler = TenantFairnessScheduler(global_max_concurrent=2)
-        tenant_a = uuid4()
-        tenant_b = uuid4()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
 
-        a1_entered = asyncio.Event()
-        a2_entered = asyncio.Event()
-        release_a1 = asyncio.Event()
-        release_a2 = asyncio.Event()
-        release_waiters = asyncio.Event()
-        acquired_order: list[str] = []
+        async def _scenario() -> None:
+            p_engine = create_platform_engine(p_url)
+            p_factory = create_platform_session_factory(p_engine)
+            scheduler = TenantFairnessScheduler(global_max_concurrent=2)
+            tenant_a = uuid4()
+            tenant_b = uuid4()
 
-        async def _hold_slot(
-            tag: str,
-            tenant_id: UUID,
-            entered: asyncio.Event | None,
-            release_evt: asyncio.Event,
-        ) -> None:
-            async with scheduler.slot(tenant_id=tenant_id, tenant_limit=2, timeout_seconds=5.0):
-                acquired_order.append(tag)
-                if entered is not None:
+            a1_entered = asyncio.Event()
+            a2_entered = asyncio.Event()
+            release_a1 = asyncio.Event()
+            release_a2 = asyncio.Event()
+            release_waiters = asyncio.Event()
+            acquired_order: list[str] = []
+
+            async def _hold_slot(
+                tag: str,
+                tenant_id: UUID,
+                entered: asyncio.Event | None,
+                release_evt: asyncio.Event,
+            ) -> None:
+                async with scheduler.slot(
+                    tenant_id=tenant_id,
+                    tenant_limit=2,
+                    timeout_seconds=5.0,
+                    platform_engine=p_engine,
+                ):
+                    acquired_order.append(tag)
+                    if entered is not None:
+                        entered.set()
+                    await release_evt.wait()
+
+            try:
+                t_a1 = asyncio.create_task(_hold_slot("A1", tenant_a, a1_entered, release_a1))
+                await a1_entered.wait()
+                t_a2 = asyncio.create_task(_hold_slot("A2", tenant_a, a2_entered, release_a2))
+                await a2_entered.wait()
+
+                # 租户 A 占满 2/2 后先排队 A3，随后租户 B 排队 B1，最后租户 A 再排队 A4
+                b1_entered = asyncio.Event()
+                t_a3 = asyncio.create_task(_hold_slot("A3", tenant_a, None, release_waiters))
+                await asyncio.sleep(0.05)
+                t_b1 = asyncio.create_task(_hold_slot("B1", tenant_b, b1_entered, release_waiters))
+                await asyncio.sleep(0.05)
+                t_a4 = asyncio.create_task(_hold_slot("A4", tenant_a, None, release_waiters))
+                await asyncio.sleep(0.05)
+
+                async with p_factory() as p_sess:
+                    snap_a = await scheduler.snapshot(p_sess, tenant_id=tenant_a, effective_tenant_limit=2)
+                    snap_b = await scheduler.snapshot(p_sess, tenant_id=tenant_b, effective_tenant_limit=2)
+                assert snap_a.global_max_concurrent == 2
+                assert snap_a.active_total == 2
+                assert snap_a.queued_total == 3
+                assert snap_a.tenant_active == 2
+                assert snap_a.tenant_queued == 2
+                assert snap_b.tenant_active == 0
+                assert snap_b.tenant_queued == 1
+
+                # 释放 A1：A 仍活跃 1 个，B 活跃 0 个 -> B1 必须先于更早排队的 A3 拿到槽位！
+                release_a1.set()
+                await asyncio.wait_for(b1_entered.wait(), timeout=2.0)
+                assert acquired_order[:3] == ["A1", "A2", "B1"]
+
+                async with p_factory() as p_sess:
+                    snap_after = await scheduler.snapshot(p_sess, tenant_id=tenant_b, effective_tenant_limit=2)
+                assert snap_after.active_total == 2
+                assert snap_after.tenant_active == 1
+                assert snap_after.tenant_queued == 0
+
+                release_a2.set()
+                release_waiters.set()
+                await asyncio.gather(t_a1, t_a2, t_a3, t_b1, t_a4)
+
+                async with p_factory() as p_sess:
+                    final_snap = await scheduler.snapshot(p_sess, tenant_id=tenant_a, effective_tenant_limit=2)
+                assert final_snap.active_total == 0
+                assert final_snap.queued_total == 0
+                assert final_snap.tenant_active == 0
+            finally:
+                await p_engine.dispose()
+
+        asyncio.run(_scenario())
+
+
+def test_fairness_scheduler_enforces_per_tenant_and_global_limits_and_timeout(platform_admin_url: str) -> None:
+    """单租户上限、全局并发上限、排队超时（429 ANALYSIS_TENANT_BUSY）与取消零泄漏严格生效（真实 PG18）。"""
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
+
+        async def _scenario() -> None:
+            p_engine = create_platform_engine(p_url)
+            p_factory = create_platform_session_factory(p_engine)
+            scheduler = TenantFairnessScheduler(global_max_concurrent=3)
+            tenant_a = uuid4()
+            tenant_b = uuid4()
+            tenant_c = uuid4()
+
+            a1_entered = asyncio.Event()
+            b1_entered = asyncio.Event()
+            b2_entered = asyncio.Event()
+            release_all = asyncio.Event()
+
+            async def _holder(tenant_id: UUID, limit: int, entered: asyncio.Event) -> None:
+                async with scheduler.slot(
+                    tenant_id=tenant_id,
+                    tenant_limit=limit,
+                    timeout_seconds=5.0,
+                    platform_engine=p_engine,
+                ):
                     entered.set()
-                await release_evt.wait()
+                    await release_all.wait()
 
-        t_a1 = asyncio.create_task(_hold_slot("A1", tenant_a, a1_entered, release_a1))
-        t_a2 = asyncio.create_task(_hold_slot("A2", tenant_a, a2_entered, release_a2))
-        await asyncio.gather(a1_entered.wait(), a2_entered.wait())
+            try:
+                # 1) 租户 A 单租户上限 = 1：即使全局还有空位，A 的第 2 个并发请求也必须受限超时报 429
+                t_a1 = asyncio.create_task(_holder(tenant_a, 1, a1_entered))
+                await a1_entered.wait()
 
-        # 租户 A 占满 2/2 后先排队 A3，随后租户 B 排队 B1，最后租户 A 再排队 A4
-        b1_entered = asyncio.Event()
-        t_a3 = asyncio.create_task(_hold_slot("A3", tenant_a, None, release_waiters))
-        await asyncio.sleep(0.01)
-        t_b1 = asyncio.create_task(_hold_slot("B1", tenant_b, b1_entered, release_waiters))
-        await asyncio.sleep(0.01)
-        t_a4 = asyncio.create_task(_hold_slot("A4", tenant_a, None, release_waiters))
-        await asyncio.sleep(0.01)
+                with pytest.raises(AppError) as exc_a2:
+                    async with scheduler.slot(
+                        tenant_id=tenant_a,
+                        tenant_limit=1,
+                        timeout_seconds=0.1,
+                        platform_engine=p_engine,
+                    ):
+                        pass
+                assert exc_a2.value.code is ErrorCode.ANALYSIS_TENANT_BUSY
+                assert exc_a2.value.status_code == 429
 
-        snap_a = scheduler.snapshot(tenant_id=tenant_a, effective_tenant_limit=2)
-        snap_b = scheduler.snapshot(tenant_id=tenant_b, effective_tenant_limit=2)
-        assert snap_a.global_max_concurrent == 2
-        assert snap_a.active_total == 2
-        assert snap_a.queued_total == 3
-        assert snap_a.tenant_active == 2
-        assert snap_a.tenant_queued == 2
-        assert snap_b.tenant_active == 0
-        assert snap_b.tenant_queued == 1
+                # timeout_seconds=0 快速失败
+                with pytest.raises(AppError) as exc_zero:
+                    async with scheduler.slot(
+                        tenant_id=tenant_a,
+                        tenant_limit=1,
+                        timeout_seconds=0.0,
+                        platform_engine=p_engine,
+                    ):
+                        pass
+                assert exc_zero.value.code is ErrorCode.ANALYSIS_TENANT_BUSY
 
-        # 释放 A1：A 仍活跃 1 个，B 活跃 0 个 -> B1 必须先于更早排队的 A3 拿到槽位！
-        release_a1.set()
-        await asyncio.wait_for(b1_entered.wait(), timeout=2.0)
-        assert acquired_order[:3] == ["A1", "A2", "B1"]
+                # 2) 租户 B 上限 = 2：立即拿到剩余 2 个全局槽位（全局达到 3/3）
+                t_b1 = asyncio.create_task(_holder(tenant_b, 2, b1_entered))
+                t_b2 = asyncio.create_task(_holder(tenant_b, 2, b2_entered))
+                await asyncio.gather(b1_entered.wait(), b2_entered.wait())
 
-        snap_after = scheduler.snapshot(tenant_id=tenant_b, effective_tenant_limit=2)
-        assert snap_after.active_total == 2
-        assert snap_after.tenant_active == 1
-        assert snap_after.tenant_queued == 0
+                async with p_factory() as p_sess:
+                    snap = await scheduler.snapshot(p_sess, tenant_id=tenant_b, effective_tenant_limit=2)
+                assert snap.active_total == 3
+                assert snap.tenant_active == 2
 
-        release_a2.set()
-        release_waiters.set()
-        await asyncio.gather(t_a1, t_a2, t_a3, t_b1, t_a4)
+                # 3) 租户 C 在全局满载时排队超时报 429，且另起一个排队任务中途取消不泄漏槽位
+                with pytest.raises(AppError) as exc_c:
+                    async with scheduler.slot(
+                        tenant_id=tenant_c,
+                        tenant_limit=2,
+                        timeout_seconds=0.1,
+                        platform_engine=p_engine,
+                    ):
+                        pass
+                assert exc_c.value.code is ErrorCode.ANALYSIS_TENANT_BUSY
+                assert exc_c.value.status_code == 429
 
-        final_snap = scheduler.snapshot(tenant_id=tenant_a, effective_tenant_limit=2)
-        assert final_snap.active_total == 0
-        assert final_snap.queued_total == 0
-        assert final_snap.tenant_active == 0
+                async def _cancellable_waiter() -> None:
+                    async with scheduler.slot(
+                        tenant_id=tenant_c,
+                        tenant_limit=2,
+                        timeout_seconds=5.0,
+                        platform_engine=p_engine,
+                    ):
+                        await asyncio.sleep(1.0)
 
-    asyncio.run(_scenario())
+                t_cancel = asyncio.create_task(_cancellable_waiter())
+                await asyncio.sleep(0.08)
+                async with p_factory() as p_sess:
+                    q_snap = await scheduler.snapshot(p_sess, tenant_id=tenant_c, effective_tenant_limit=2)
+                    assert q_snap.tenant_queued == 1
+                t_cancel.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await t_cancel
 
+                release_all.set()
+                await asyncio.gather(t_a1, t_b1, t_b2)
 
-def test_fairness_scheduler_enforces_per_tenant_and_global_limits_and_timeout() -> None:
-    """单租户上限、全局并发上限、排队超时（429 ANALYSIS_TENANT_BUSY）与取消零泄漏严格生效。"""
+                async with p_factory() as p_sess:
+                    end_snap = await scheduler.snapshot(p_sess, tenant_id=tenant_c, effective_tenant_limit=2)
+                assert end_snap.active_total == 0
+                assert end_snap.queued_total == 0
+            finally:
+                await p_engine.dispose()
 
-    async def _scenario() -> None:
-        scheduler = TenantFairnessScheduler(global_max_concurrent=3)
-        tenant_a = uuid4()
-        tenant_b = uuid4()
-        tenant_c = uuid4()
-
-        a1_entered = asyncio.Event()
-        b1_entered = asyncio.Event()
-        b2_entered = asyncio.Event()
-        release_all = asyncio.Event()
-
-        async def _holder(tenant_id: UUID, limit: int, entered: asyncio.Event) -> None:
-            async with scheduler.slot(tenant_id=tenant_id, tenant_limit=limit, timeout_seconds=5.0):
-                entered.set()
-                await release_all.wait()
-
-        # 1) 租户 A 单租户上限 = 1：即使全局还有空位，A 的第 2 个并发请求也必须受限超时报 429
-        t_a1 = asyncio.create_task(_holder(tenant_a, 1, a1_entered))
-        await a1_entered.wait()
-
-        with pytest.raises(AppError) as exc_a2:
-            async with scheduler.slot(tenant_id=tenant_a, tenant_limit=1, timeout_seconds=0.05):
-                pass
-        assert exc_a2.value.code is ErrorCode.ANALYSIS_TENANT_BUSY
-        assert exc_a2.value.status_code == 429
-
-        # timeout_seconds=0 快速失败
-        with pytest.raises(AppError) as exc_zero:
-            async with scheduler.slot(tenant_id=tenant_a, tenant_limit=1, timeout_seconds=0.0):
-                pass
-        assert exc_zero.value.code is ErrorCode.ANALYSIS_TENANT_BUSY
-
-        # 2) 租户 B 上限 = 2：立即拿到剩余 2 个全局槽位（全局达到 3/3）
-        t_b1 = asyncio.create_task(_holder(tenant_b, 2, b1_entered))
-        t_b2 = asyncio.create_task(_holder(tenant_b, 2, b2_entered))
-        await asyncio.gather(b1_entered.wait(), b2_entered.wait())
-
-        snap = scheduler.snapshot(tenant_id=tenant_b, effective_tenant_limit=2)
-        assert snap.active_total == 3
-        assert snap.tenant_active == 2
-
-        # 3) 租户 C 在全局满载时排队超时报 429，且另起一个排队任务中途取消不泄漏槽位
-        with pytest.raises(AppError) as exc_c:
-            async with scheduler.slot(tenant_id=tenant_c, tenant_limit=2, timeout_seconds=0.05):
-                pass
-        assert exc_c.value.code is ErrorCode.ANALYSIS_TENANT_BUSY
-        assert exc_c.value.status_code == 429
-
-        async def _cancellable_waiter() -> None:
-            async with scheduler.slot(tenant_id=tenant_c, tenant_limit=2, timeout_seconds=5.0):
-                await asyncio.sleep(1.0)
-
-        t_cancel = asyncio.create_task(_cancellable_waiter())
-        await asyncio.sleep(0.01)
-        assert scheduler.snapshot(tenant_id=tenant_c, effective_tenant_limit=2).tenant_queued == 1
-        t_cancel.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await t_cancel
-
-        release_all.set()
-        await asyncio.gather(t_a1, t_b1, t_b2)
-
-        end_snap = scheduler.snapshot(tenant_id=tenant_c, effective_tenant_limit=2)
-        assert end_snap.active_total == 0
-        assert end_snap.queued_total == 0
-
-    asyncio.run(_scenario())
+        asyncio.run(_scenario())
 
 
-def test_fairness_scheduler_round_robin_deficit_when_active_counts_equal() -> None:
-    """当多个排队租户当前活跃数相同时，按最久未获调度序号（tenant_dispatched_seq）公平轮转。"""
+def test_fairness_scheduler_round_robin_deficit_when_active_counts_equal(platform_admin_url: str) -> None:
+    """当多个排队租户当前活跃数相同时，按最久未获调度序号（last_dispatched_seq）公平轮转（真实 PG18）。"""
 
-    async def _scenario() -> None:
-        scheduler = TenantFairnessScheduler(global_max_concurrent=3)
-        tenant_b = uuid4()
-        tenant_a = uuid4()
-        tenant_c = uuid4()
+    with temporary_platform_database(platform_admin_url) as (_db_name, p_url):
 
-        b1_ready = asyncio.Event()
-        a1_ready = asyncio.Event()
-        c1_ready = asyncio.Event()
-        release_c1 = asyncio.Event()
-        release_rest = asyncio.Event()
-        winners: list[str] = []
+        async def _scenario() -> None:
+            p_engine = create_platform_engine(p_url)
+            p_factory = create_platform_session_factory(p_engine)
+            scheduler = TenantFairnessScheduler(global_max_concurrent=3)
+            tenant_b = uuid4()
+            tenant_a = uuid4()
+            tenant_c = uuid4()
 
-        async def _run(
-            name: str,
-            tenant_id: UUID,
-            ready: asyncio.Event | None,
-            rel: asyncio.Event,
-        ) -> None:
-            async with scheduler.slot(tenant_id=tenant_id, tenant_limit=2, timeout_seconds=5.0):
-                winners.append(name)
-                if ready is not None:
-                    ready.set()
-                await rel.wait()
+            b1_ready = asyncio.Event()
+            a1_ready = asyncio.Event()
+            c1_ready = asyncio.Event()
+            release_c1 = asyncio.Event()
+            release_rest = asyncio.Event()
+            winners: list[str] = []
 
-        # B 先调度（seq=1），再 A（seq=2），再 C（seq=3）；此时 A/B 活跃数均为 1，但 B 的 dispatched_seq < A
-        t_b1 = asyncio.create_task(_run("B1", tenant_b, b1_ready, release_rest))
-        await b1_ready.wait()
-        t_a1 = asyncio.create_task(_run("A1", tenant_a, a1_ready, release_rest))
-        await a1_ready.wait()
-        t_c1 = asyncio.create_task(_run("C1", tenant_c, c1_ready, release_c1))
-        await c1_ready.wait()
+            async def _run(
+                name: str,
+                tenant_id: UUID,
+                ready: asyncio.Event | None,
+                rel: asyncio.Event,
+            ) -> None:
+                async with scheduler.slot(
+                    tenant_id=tenant_id,
+                    tenant_limit=2,
+                    timeout_seconds=5.0,
+                    platform_engine=p_engine,
+                ):
+                    winners.append(name)
+                    if ready is not None:
+                        ready.set()
+                    await rel.wait()
 
-        # A2 比 B2 更早入队，但 B 的 dispatched_seq 更小，释放 C1 时 B2 应优先出队
-        b2_ready = asyncio.Event()
-        t_a2 = asyncio.create_task(_run("A2", tenant_a, None, release_rest))
-        await asyncio.sleep(0.01)
-        t_b2 = asyncio.create_task(_run("B2", tenant_b, b2_ready, release_rest))
-        await asyncio.sleep(0.01)
+            try:
+                # B 先调度（seq=1），再 A（seq=2），再 C（seq=3）；此时 A/B 活跃数均为 1，但 B 的 dispatched_seq < A
+                t_b1 = asyncio.create_task(_run("B1", tenant_b, b1_ready, release_rest))
+                await b1_ready.wait()
+                t_a1 = asyncio.create_task(_run("A1", tenant_a, a1_ready, release_rest))
+                await a1_ready.wait()
+                t_c1 = asyncio.create_task(_run("C1", tenant_c, c1_ready, release_c1))
+                await c1_ready.wait()
 
-        release_c1.set()
-        await asyncio.wait_for(b2_ready.wait(), timeout=2.0)
-        assert winners[:4] == ["B1", "A1", "C1", "B2"]
+                # A2 比 B2 更早入队，但 B 的 dispatched_seq 更小，释放 C1 时 B2 应优先出队
+                b2_ready = asyncio.Event()
+                t_a2 = asyncio.create_task(_run("A2", tenant_a, None, release_rest))
+                await asyncio.sleep(0.05)
+                t_b2 = asyncio.create_task(_run("B2", tenant_b, b2_ready, release_rest))
+                await asyncio.sleep(0.05)
 
-        release_rest.set()
-        await asyncio.gather(t_b1, t_a1, t_c1, t_a2, t_b2)
-        assert scheduler.snapshot(tenant_id=tenant_a, effective_tenant_limit=2).active_total == 0
+                release_c1.set()
+                await asyncio.wait_for(b2_ready.wait(), timeout=2.0)
+                assert winners[:4] == ["B1", "A1", "C1", "B2"]
 
-    asyncio.run(_scenario())
+                release_rest.set()
+                await asyncio.gather(t_b1, t_a1, t_c1, t_a2, t_b2)
+                async with p_factory() as p_sess:
+                    a_snap = await scheduler.snapshot(p_sess, tenant_id=tenant_a, effective_tenant_limit=2)
+                    assert a_snap.active_total == 0
+            finally:
+                await p_engine.dispose()
+
+        asyncio.run(_scenario())
 
 
 # ---------------------------------------------------------------------------

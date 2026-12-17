@@ -96,20 +96,12 @@ from app.engine.analytics.node_diff import NodeDiffRequestedCategory, NodeDiffRe
 from app.engine.analytics.nodes import (
     LOCAL_EXCEL_DEPARTMENT,
     LOCAL_EXCEL_DOMAIN,
-    AggregateNode,
-    ChartNode,
     DatasetNode,
     ExcelNode,
-    FilterNode,
     JoinNode,
     Node,
-    OutputNode,
     PythonNode,
-    RatioNode,
-    SelectNode,
-    SortNode,
     SourceNode,
-    SplitNode,
     SqlNode,
     StandardizeNode,
     SubflowNode,
@@ -122,14 +114,11 @@ from app.engine.analytics.out_of_core import (
     OutOfCoreError,
     OutOfCoreWorkspace,
     StagedSource,
+    node_config_supports_out_of_core,
 )
 from app.engine.analytics.plan import Parameter, Plan, State, digest
 from app.engine.analytics.processing import (
-    DeduplicateNode,
-    MissingNode,
     ProcessingError,
-    TrimNode,
-    UniqueNode,
 )
 from app.engine.analytics.python_sandbox import PersonReductionError
 from app.engine.analytics.readonly_pg import MAX_SOURCE_TABLE_ROWS
@@ -250,30 +239,11 @@ def _apply_policy_lazy_or_error(
         raise AppError(ErrorCode.VALIDATION_FAILED, str(exc)) from exc
 
 
-_OOC_SUPPORTED_NODE_TYPES = (
-    DatasetNode,
-    FilterNode,
-    SplitNode,
-    JoinNode,
-    UnionNode,
-    AggregateNode,
-    RatioNode,
-    SelectNode,
-    SortNode,
-    OutputNode,
-    ChartNode,
-    DeduplicateNode,
-    TrimNode,
-    MissingNode,
-    UniqueNode,
-)
-
-
 def plan_supports_out_of_core(graph: PlanGraph) -> bool:
-    """判断分析执行图是否全部由受控外存算子组成（严格排除临时 Excel 及不支持外存的算子）。"""
+    """判断分析执行图是否全部由受控外存算子组成（严格排除临时 Excel 及不支持外存的算子或正则替换子集）。"""
     has_dataset = False
     for node in graph.order:
-        if isinstance(node, ExcelNode) or not isinstance(node, _OOC_SUPPORTED_NODE_TYPES):
+        if not node_config_supports_out_of_core(node):
             return False
         if isinstance(node, DatasetNode):
             has_dataset = True

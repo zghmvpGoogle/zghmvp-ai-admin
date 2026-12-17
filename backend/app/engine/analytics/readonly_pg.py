@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -10,7 +11,6 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Final
-from uuid import uuid4
 
 import polars as pl
 import psycopg
@@ -310,20 +310,110 @@ def _resolve_stream_column_dtypes(
     return dtypes
 
 
-def _build_stream_batch_frame(
+_CANCEL_CHECK_ROW_STRIDE: Final[int] = 4_096
+_MAX_COPY_BUFFER_BYTES: Final[int] = 64 * 1024 * 1024
+
+
+def _inspect_copy_session_settings(cur: psycopg.Cursor[tuple[object, ...]]) -> bool:
+    """校验外部 PG 连接编码为 UTF8（严禁静默乱码），并检查 DateStyle 是否为 ISO 格式。"""
+    cur.execute("SELECT current_setting('client_encoding'), current_setting('DateStyle')")
+    row = cur.fetchone()
+    if row is None:
+        raise DuckDBSourceError("无法读取外部业务库会话编码与日期格式设置，已拒绝提取")
+    encoding = str(row[0] or "").strip().upper()
+    if encoding not in {"UTF8", "UTF-8", "UNICODE"}:
+        raise DuckDBSourceError(f"外部业务库连接客户端编码必须为 UTF8（当前为 {encoding or '未知'}），已拒绝提取")
+    datestyle = str(row[1] or "").strip().upper()
+    return datestyle.startswith("ISO")
+
+
+def _build_copy_select_fields(
     cols: Sequence[str],
     dtypes: Sequence[pl.DataType],
-    raw_rows: Sequence[tuple[object, ...]],
+    *,
+    iso_datestyle: bool,
+) -> pg_sql.Composable:
+    """构造 COPY 子查询列投影：timestamptz 统一库内转 UTC；非 ISO DateStyle 自动用 to_char 锁定 ISO 格式。"""
+    exprs: list[pg_sql.Composable] = []
+    for col, dtype in zip(cols, dtypes, strict=True):
+        ident = pg_sql.Identifier(col)
+        if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+            if iso_datestyle:
+                exprs.append(pg_sql.SQL("{} AT TIME ZONE 'UTC'").format(ident))
+            else:
+                exprs.append(pg_sql.SQL("to_char({} AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.US')").format(ident))
+        elif isinstance(dtype, pl.Datetime):
+            if iso_datestyle:
+                exprs.append(ident)
+            else:
+                exprs.append(pg_sql.SQL("to_char({}, 'YYYY-MM-DD HH24:MI:SS.US')").format(ident))
+        elif dtype == pl.Date:
+            if iso_datestyle:
+                exprs.append(ident)
+            else:
+                exprs.append(pg_sql.SQL("to_char({}, 'YYYY-MM-DD')").format(ident))
+        else:
+            exprs.append(ident)
+    return pg_sql.SQL(", ").join(exprs)
+
+
+def _build_copy_csv_schema(
+    cols: Sequence[str],
+    dtypes: Sequence[pl.DataType],
+) -> tuple[dict[str, pl.DataType], list[str], list[str]]:
+    """构造 Polars 零推断 CSV Schema，并标出需向量化后处理的布尔列与 UTC 时间戳列。"""
+    csv_schema: dict[str, pl.DataType] = {}
+    bool_cols: list[str] = []
+    utc_dt_cols: list[str] = []
+    for col, dtype in zip(cols, dtypes, strict=True):
+        if dtype == pl.Boolean:
+            csv_schema[col] = pl.String()
+            bool_cols.append(col)
+        elif isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+            csv_schema[col] = pl.Datetime(dtype.time_unit or "us")
+            utc_dt_cols.append(col)
+        else:
+            csv_schema[col] = dtype
+    return csv_schema, bool_cols, utc_dt_cols
+
+
+def _parse_pg_copy_csv_batch(
+    buf: bytearray,
+    *,
+    expected_rows: int,
+    csv_schema: dict[str, pl.DataType],
+    bool_cols: Sequence[str],
+    utc_dt_cols: Sequence[str],
 ) -> pl.DataFrame:
-    series_list = [
-        pl.Series(
-            name=col,
-            values=[_normalize_pg_cell(row[idx], dtypes[idx]) for row in raw_rows],
-            dtype=dtypes[idx],
-        )
-        for idx, col in enumerate(cols)
+    """使用 Polars Rust CSV 引擎零推断批量解析 PostgreSQL COPY CSV 字节块。
+
+    PostgreSQL COPY (FORMAT CSV, HEADER FALSE) 约定：
+    - SQL NULL 输出为未加引号的空字段；空字符串 '' 输出为 ""；
+    - 配合 null_values=[]，Polars 精确区分 NULL（None）与空字符串（""）且不误转 "NA"/"null"/"\\N"；
+    - 布尔列 PG 输出 't'/'f'，以向量化表达式转为 pl.Boolean（保留 NULL）；
+    - timestamptz 经 AT TIME ZONE 'UTC' 输出后按无时区微秒解析并向量化标注 UTC 时区。
+    """
+    frame = pl.read_csv(
+        io.BytesIO(buf),
+        has_header=False,
+        schema=csv_schema,
+        null_values=[],
+    )
+    if frame.height != expected_rows:
+        raise DuckDBSourceError(f"外部业务库流式 CSV 批解析行数不一致（预期 {expected_rows}，实际 {frame.height}）")
+    post_exprs: list[pl.Expr] = [
+        *((pl.col(col) == "t").alias(col) for col in bool_cols),
+        *(pl.col(col).dt.replace_time_zone("UTC").alias(col) for col in utc_dt_cols),
     ]
-    return pl.DataFrame(series_list)
+    if post_exprs:
+        frame = frame.with_columns(post_exprs)
+    return frame
+
+
+def _cancel_pg_copy_safely(pg_conn: psycopg.Connection[tuple[object, ...]]) -> None:
+    """提前中止 COPY TO STDOUT 时立即发送 PG 查询取消请求，避免客户端排空剩余千万行。"""
+    with contextlib.suppress(Exception):
+        pg_conn.cancel_safe(timeout=2.0)
 
 
 def extract_table_to_parquet_from_readonly_pg(
@@ -339,10 +429,10 @@ def extract_table_to_parquet_from_readonly_pg(
     schema_only: bool = False,
     check_cancelled: Callable[[], None] | None = None,
 ) -> StreamedPgTableResult:
-    """使用 PostgreSQL 服务端命名游标在只读事务中分批拉取白名单表，直接流式落盘 Parquet 避免整表常驻内存。
+    """使用 PostgreSQL 只读事务流式 COPY TO STDOUT + Polars 向量化解析分批落盘 Parquet（BL-037）。
 
     反例 1 守卫：无条件执行与原路径完全相同的只读事务与内部库/哨兵表自检，绝不绕过。
-    异常或超限时立即删除已写入的分片文件，保证零残留。
+    支持准备期实时取消（cancel_safe 立即中止服务端流）、行数与字节硬上限，异常时立即清理已写分片。
     """
     assert_readonly_external_pg_connection(pg_conn)
 
@@ -369,11 +459,10 @@ def extract_table_to_parquet_from_readonly_pg(
     if resolved_dir.is_symlink() or not resolved_dir.is_dir():
         raise DuckDBSourceError("外存分片输出目录无效")
 
-    query = pg_sql.SQL("SELECT {fields} FROM {schema}.{table} LIMIT {limit}").format(
+    schema_query = pg_sql.SQL("SELECT {fields} FROM {schema}.{table} LIMIT 0").format(
         fields=pg_sql.SQL(", ").join(pg_sql.Identifier(col) for col in cols),
         schema=pg_sql.Identifier(safe_schema),
         table=pg_sql.Identifier(table_name),
-        limit=pg_sql.Literal(0 if schema_only else max_rows + 1),
     )
 
     written_paths: list[Path] = []
@@ -382,7 +471,6 @@ def extract_table_to_parquet_from_readonly_pg(
     batch_count = 0
     col_dtypes: list[pl.DataType] = []
 
-    cursor_name = f"zghmvp_ro_{uuid4().hex[:16]}"
     needs_tx = pg_conn.info.transaction_status == pg_pq.TransactionStatus.IDLE
 
     try:
@@ -391,46 +479,110 @@ def extract_table_to_parquet_from_readonly_pg(
             if needs_tx:
                 with pg_conn.cursor() as prep_cur:
                     prep_cur.execute("SET TRANSACTION READ ONLY")
-            with pg_conn.cursor(name=cursor_name) as cur:
-                cur.itersize = batch_rows
-                cur.execute(query)
+            with pg_conn.cursor() as cur:
+                cur.execute(schema_query)
                 description = cur.description or ()
                 col_dtypes = _resolve_stream_column_dtypes(description, cols, schema_only=schema_only)
 
                 if schema_only:
-                    empty_frame = _build_stream_batch_frame(cols, col_dtypes, ())
+                    empty_frame = pl.DataFrame(schema=dict(zip(cols, col_dtypes, strict=True)))
                     part_path = resolved_dir / "part_000000.parquet"
-                    empty_frame.write_parquet(part_path, compression="zstd")
+                    empty_frame.write_parquet(part_path, compression="zstd", compression_level=1)
                     written_paths.append(part_path)
                     total_bytes += part_path.stat().st_size
                 else:
-                    while True:
+                    iso_datestyle = _inspect_copy_session_settings(cur)
+                    csv_schema, bool_cols, utc_dt_cols = _build_copy_csv_schema(cols, col_dtypes)
+                    copy_query = pg_sql.SQL(
+                        "COPY (SELECT {fields} FROM {schema}.{table} LIMIT {limit}) "
+                        "TO STDOUT (FORMAT CSV, HEADER FALSE)"
+                    ).format(
+                        fields=_build_copy_select_fields(cols, col_dtypes, iso_datestyle=iso_datestyle),
+                        schema=pg_sql.Identifier(safe_schema),
+                        table=pg_sql.Identifier(table_name),
+                        limit=pg_sql.Literal(max_rows + 1),
+                    )
+                    if check_cancelled is not None:
+                        check_cancelled()
+                    buf = bytearray()
+                    rows_in_buf = 0
+                    aborted_copy = False
+                    try:
+                        with cur.copy(copy_query) as copy:
+                            for row_bytes in copy:
+                                total_rows += 1
+                                if total_rows > max_rows:
+                                    aborted_copy = True
+                                    _cancel_pg_copy_safely(pg_conn)
+                                    raise DuckDBSourceError(
+                                        f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，"
+                                        "请缩小业务表范围后再取数"
+                                    )
+                                buf.extend(row_bytes)
+                                rows_in_buf += 1
+                                if check_cancelled is not None and (rows_in_buf & (_CANCEL_CHECK_ROW_STRIDE - 1)) == 0:
+                                    try:
+                                        check_cancelled()
+                                    except BaseException:
+                                        aborted_copy = True
+                                        _cancel_pg_copy_safely(pg_conn)
+                                        raise
+                                if rows_in_buf >= batch_rows or len(buf) >= _MAX_COPY_BUFFER_BYTES:
+                                    if check_cancelled is not None:
+                                        try:
+                                            check_cancelled()
+                                        except BaseException:
+                                            aborted_copy = True
+                                            _cancel_pg_copy_safely(pg_conn)
+                                            raise
+                                    batch_frame = _parse_pg_copy_csv_batch(
+                                        buf,
+                                        expected_rows=rows_in_buf,
+                                        csv_schema=csv_schema,
+                                        bool_cols=bool_cols,
+                                        utc_dt_cols=utc_dt_cols,
+                                    )
+                                    buf.clear()
+                                    rows_in_buf = 0
+                                    part_path = resolved_dir / f"part_{batch_count:06d}.parquet"
+                                    batch_frame.write_parquet(part_path, compression="zstd", compression_level=1)
+                                    written_paths.append(part_path)
+                                    batch_count += 1
+                                    total_bytes += part_path.stat().st_size
+                                    if max_bytes is not None and total_bytes > max_bytes:
+                                        aborted_copy = True
+                                        _cancel_pg_copy_safely(pg_conn)
+                                        raise DuckDBSourceError(
+                                            "业务库分批落盘数据超过外存临时空间上限，请缩小数据范围"
+                                        )
+                    except BaseException:
+                        if not aborted_copy:
+                            _cancel_pg_copy_safely(pg_conn)
+                        raise
+
+                    if rows_in_buf > 0:
                         if check_cancelled is not None:
                             check_cancelled()
-                        raw_rows = cur.fetchmany(batch_rows)
-                        if not raw_rows:
-                            break
-                        total_rows += len(raw_rows)
-                        if total_rows > max_rows:
-                            raise DuckDBSourceError(
-                                f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，"
-                                "请缩小业务表范围后再取数"
-                            )
-                        batch_frame = _build_stream_batch_frame(cols, col_dtypes, raw_rows)
+                        batch_frame = _parse_pg_copy_csv_batch(
+                            buf,
+                            expected_rows=rows_in_buf,
+                            csv_schema=csv_schema,
+                            bool_cols=bool_cols,
+                            utc_dt_cols=utc_dt_cols,
+                        )
+                        buf.clear()
                         part_path = resolved_dir / f"part_{batch_count:06d}.parquet"
-                        batch_frame.write_parquet(part_path, compression="zstd")
+                        batch_frame.write_parquet(part_path, compression="zstd", compression_level=1)
                         written_paths.append(part_path)
                         batch_count += 1
                         total_bytes += part_path.stat().st_size
                         if max_bytes is not None and total_bytes > max_bytes:
                             raise DuckDBSourceError("业务库分批落盘数据超过外存临时空间上限，请缩小数据范围")
-                        if len(raw_rows) < batch_rows:
-                            break
 
                     if not written_paths:
-                        empty_frame = _build_stream_batch_frame(cols, col_dtypes, ())
+                        empty_frame = pl.DataFrame(schema=dict(zip(cols, col_dtypes, strict=True)))
                         part_path = resolved_dir / "part_000000.parquet"
-                        empty_frame.write_parquet(part_path, compression="zstd")
+                        empty_frame.write_parquet(part_path, compression="zstd", compression_level=1)
                         written_paths.append(part_path)
                         total_bytes += part_path.stat().st_size
     except BaseException:
@@ -531,11 +683,10 @@ def extract_table_adaptive_from_readonly_pg(
     if max_bytes is not None and max_bytes <= 0:
         raise DuckDBSourceError("外表流式读取字节上限无效")
 
-    query = pg_sql.SQL("SELECT {fields} FROM {schema}.{table} LIMIT {limit}").format(
+    schema_query = pg_sql.SQL("SELECT {fields} FROM {schema}.{table} LIMIT 0").format(
         fields=pg_sql.SQL(", ").join(pg_sql.Identifier(col) for col in cols),
         schema=pg_sql.Identifier(safe_schema),
         table=pg_sql.Identifier(table_name),
-        limit=pg_sql.Literal(max_rows + 1),
     )
 
     # 仅在跨过阈值后才创建目录与落盘，首段按较小批次避免小表多分配
@@ -548,7 +699,6 @@ def extract_table_adaptive_from_readonly_pg(
     batch_count = 0
     col_dtypes: list[pl.DataType] = []
 
-    cursor_name = f"zghmvp_adp_{uuid4().hex[:16]}"
     needs_tx = pg_conn.info.transaction_status == pg_pq.TransactionStatus.IDLE
 
     def _flush_frame_to_parquet(frame: pl.DataFrame) -> None:
@@ -561,12 +711,25 @@ def extract_table_adaptive_from_readonly_pg(
             if resolved_dir.is_symlink() or not resolved_dir.is_dir():
                 raise DuckDBSourceError("外存分片输出目录无效")
         part_path = resolved_dir / f"part_{batch_count:06d}.parquet"
-        frame.write_parquet(part_path, compression="zstd")
+        frame.write_parquet(part_path, compression="zstd", compression_level=1)
         written_paths.append(part_path)
         batch_count += 1
         total_bytes += part_path.stat().st_size
         if max_bytes is not None and total_bytes > max_bytes:
             raise DuckDBSourceError("业务库分批落盘数据超过外存临时空间上限，请缩小数据范围")
+
+    def _emit_adaptive_batch(frame: pl.DataFrame) -> None:
+        if resolved_dir is not None:
+            _flush_frame_to_parquet(frame)
+        elif total_rows > spill_threshold_rows:
+            # 首次越过阈值：将已有内存批次合并写出首片，立即释放内存并切入纯流式落盘
+            mem_chunks.append(frame)
+            combined = pl.concat(mem_chunks, how="vertical") if len(mem_chunks) > 1 else mem_chunks[0]
+            mem_chunks.clear()
+            _flush_frame_to_parquet(combined)
+            del combined
+        else:
+            mem_chunks.append(frame)
 
     try:
         tx_cm = pg_conn.transaction() if needs_tx else contextlib.nullcontext()
@@ -574,39 +737,88 @@ def extract_table_adaptive_from_readonly_pg(
             if needs_tx:
                 with pg_conn.cursor() as prep_cur:
                     prep_cur.execute("SET TRANSACTION READ ONLY")
-            with pg_conn.cursor(name=cursor_name) as cur:
-                cur.itersize = batch_rows
-                cur.execute(query)
+            with pg_conn.cursor() as cur:
+                cur.execute(schema_query)
                 description = cur.description or ()
                 col_dtypes = _resolve_stream_column_dtypes(description, cols, schema_only=False)
-                fetch_size = initial_fetch
-                while True:
+                iso_datestyle = _inspect_copy_session_settings(cur)
+                csv_schema, bool_cols, utc_dt_cols = _build_copy_csv_schema(cols, col_dtypes)
+                copy_query = pg_sql.SQL(
+                    "COPY (SELECT {fields} FROM {schema}.{table} LIMIT {limit}) TO STDOUT (FORMAT CSV, HEADER FALSE)"
+                ).format(
+                    fields=_build_copy_select_fields(cols, col_dtypes, iso_datestyle=iso_datestyle),
+                    schema=pg_sql.Identifier(safe_schema),
+                    table=pg_sql.Identifier(table_name),
+                    limit=pg_sql.Literal(max_rows + 1),
+                )
+                if check_cancelled is not None:
+                    check_cancelled()
+                buf = bytearray()
+                rows_in_buf = 0
+                current_batch_target = initial_fetch
+                aborted_copy = False
+                try:
+                    with cur.copy(copy_query) as copy:
+                        for row_bytes in copy:
+                            total_rows += 1
+                            if total_rows > max_rows:
+                                aborted_copy = True
+                                _cancel_pg_copy_safely(pg_conn)
+                                raise DuckDBSourceError(
+                                    f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，"
+                                    "请缩小业务表范围后再取数"
+                                )
+                            buf.extend(row_bytes)
+                            rows_in_buf += 1
+                            if check_cancelled is not None and (rows_in_buf & (_CANCEL_CHECK_ROW_STRIDE - 1)) == 0:
+                                try:
+                                    check_cancelled()
+                                except BaseException:
+                                    aborted_copy = True
+                                    _cancel_pg_copy_safely(pg_conn)
+                                    raise
+                            if rows_in_buf >= current_batch_target or len(buf) >= _MAX_COPY_BUFFER_BYTES:
+                                if check_cancelled is not None:
+                                    try:
+                                        check_cancelled()
+                                    except BaseException:
+                                        aborted_copy = True
+                                        _cancel_pg_copy_safely(pg_conn)
+                                        raise
+                                batch_frame = _parse_pg_copy_csv_batch(
+                                    buf,
+                                    expected_rows=rows_in_buf,
+                                    csv_schema=csv_schema,
+                                    bool_cols=bool_cols,
+                                    utc_dt_cols=utc_dt_cols,
+                                )
+                                buf.clear()
+                                rows_in_buf = 0
+                                try:
+                                    _emit_adaptive_batch(batch_frame)
+                                except BaseException:
+                                    aborted_copy = True
+                                    _cancel_pg_copy_safely(pg_conn)
+                                    raise
+                                if resolved_dir is not None:
+                                    current_batch_target = batch_rows
+                except BaseException:
+                    if not aborted_copy:
+                        _cancel_pg_copy_safely(pg_conn)
+                    raise
+
+                if rows_in_buf > 0:
                     if check_cancelled is not None:
                         check_cancelled()
-                    requested_rows = fetch_size
-                    raw_rows = cur.fetchmany(requested_rows)
-                    if not raw_rows:
-                        break
-                    total_rows += len(raw_rows)
-                    if total_rows > max_rows:
-                        raise DuckDBSourceError(
-                            f"业务库白名单表「{table_name}」超过单表读取上限 {max_rows} 行，请缩小业务表范围后再取数"
-                        )
-                    batch_frame = _build_stream_batch_frame(cols, col_dtypes, raw_rows)
-                    if resolved_dir is not None:
-                        _flush_frame_to_parquet(batch_frame)
-                    elif total_rows > spill_threshold_rows:
-                        # 首次越过阈值：将已有内存批次合并写出首片，立即释放内存并切入纯流式落盘
-                        mem_chunks.append(batch_frame)
-                        combined = pl.concat(mem_chunks, how="vertical") if len(mem_chunks) > 1 else mem_chunks[0]
-                        mem_chunks.clear()
-                        _flush_frame_to_parquet(combined)
-                        del combined
-                        fetch_size = batch_rows
-                    else:
-                        mem_chunks.append(batch_frame)
-                    if len(raw_rows) < requested_rows:
-                        break
+                    batch_frame = _parse_pg_copy_csv_batch(
+                        buf,
+                        expected_rows=rows_in_buf,
+                        csv_schema=csv_schema,
+                        bool_cols=bool_cols,
+                        utc_dt_cols=utc_dt_cols,
+                    )
+                    buf.clear()
+                    _emit_adaptive_batch(batch_frame)
     except BaseException:
         for fp in written_paths:
             with contextlib.suppress(OSError):
@@ -630,7 +842,7 @@ def extract_table_adaptive_from_readonly_pg(
             ),
         )
     if not mem_chunks:
-        frame = _build_stream_batch_frame(cols, col_dtypes, ())
+        frame = pl.DataFrame(schema=schema)
     elif len(mem_chunks) == 1:
         frame = mem_chunks[0]
     else:

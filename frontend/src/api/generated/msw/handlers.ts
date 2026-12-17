@@ -6770,7 +6770,8 @@ export const responseExamples = {
             "title": "DatasetConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "Excel 输入",
@@ -6823,7 +6824,8 @@ export const responseExamples = {
             "title": "ExcelConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "筛选",
@@ -6951,7 +6953,8 @@ export const responseExamples = {
             "title": "ConditionConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "条件分流",
@@ -7086,7 +7089,8 @@ export const responseExamples = {
             "title": "ConditionConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "关联",
@@ -7193,7 +7197,8 @@ export const responseExamples = {
             "title": "JoinConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "追加合并",
@@ -7235,7 +7240,8 @@ export const responseExamples = {
             "title": "UnionConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "查维",
@@ -7304,7 +7310,8 @@ export const responseExamples = {
             "title": "LookupConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "经办与部门匹配",
@@ -7431,7 +7438,8 @@ export const responseExamples = {
             "title": "OrgMatchConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "分组汇总",
@@ -7583,7 +7591,8 @@ export const responseExamples = {
             "title": "AggregateConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "计算比值",
@@ -7653,7 +7662,8 @@ export const responseExamples = {
             "title": "RatioConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "选列与改名",
@@ -7712,7 +7722,8 @@ export const responseExamples = {
             "title": "SelectConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "排序",
@@ -7770,7 +7781,8 @@ export const responseExamples = {
             "title": "SortConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "去除空白",
@@ -7837,7 +7849,8 @@ export const responseExamples = {
             "title": "TrimConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "类型转换",
@@ -7924,7 +7937,8 @@ export const responseExamples = {
             "title": "ConvertConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "处理缺失值",
@@ -7993,7 +8007,8 @@ export const responseExamples = {
             "title": "MissingConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "唯一性校验",
@@ -8050,7 +8065,8 @@ export const responseExamples = {
             "title": "UniqueConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "去重",
@@ -8120,7 +8136,8 @@ export const responseExamples = {
             "title": "DeduplicateConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "高级清洗",
@@ -8294,7 +8311,8 @@ export const responseExamples = {
             "title": "CleanConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "聚类分析",
@@ -8388,7 +8406,8 @@ export const responseExamples = {
             "title": "MlClusterConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "回归与分类",
@@ -8497,7 +8516,8 @@ export const responseExamples = {
             "title": "MlSupervisedConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "异常检测",
@@ -8598,7 +8618,8 @@ export const responseExamples = {
             "title": "AnomalyDetectConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "时间序列预测",
@@ -8730,7 +8751,8 @@ export const responseExamples = {
             "title": "TsForecastConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "关联规则",
@@ -8821,7 +8843,8 @@ export const responseExamples = {
             "title": "AssociationRulesConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "业务标准化",
@@ -9068,7 +9091,8 @@ export const responseExamples = {
             "title": "StandardizeConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "窗口与统计分析",
@@ -9343,7 +9367,8 @@ export const responseExamples = {
             "title": "WindowStatsConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "子流程",
@@ -9467,7 +9492,8 @@ export const responseExamples = {
             "title": "SubflowConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "公式",
@@ -9528,7 +9554,8 @@ export const responseExamples = {
             "title": "FormulaConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "SQL",
@@ -9597,7 +9624,8 @@ export const responseExamples = {
             "title": "SqlConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "Python",
@@ -9682,7 +9710,8 @@ export const responseExamples = {
             "title": "PythonConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": false
         },
         {
           "label": "输出",
@@ -9740,7 +9769,8 @@ export const responseExamples = {
             "title": "OutputConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         },
         {
           "label": "图表展示",
@@ -9901,7 +9931,8 @@ export const responseExamples = {
             "title": "ChartConfig",
             "type": "object"
           },
-          "can_add": true
+          "can_add": true,
+          "out_of_core_supported": true
         }
       ]
     }

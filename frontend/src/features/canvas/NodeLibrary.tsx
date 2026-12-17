@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, PlusCircle, Search, X } from 'lucide-react'
 import { useState } from 'react'
 import { formatNumber } from '@/lib/format'
 import type { Structure } from './model'
+import { oocCapabilityHint } from './oocBoundary'
 import {
   allowed,
   iconFor,
@@ -210,15 +211,20 @@ export function NodeLibrary({
                   const compatible = !activeInfo || spec.inputs.length === 0 || allowed(spec, activeInfo)
                   const incompatibleReason = !compatible ? incompatibleInputReason(spec, activeInfo) : null
                   const iconColor = groupIconColor(group, spec.type)
+                  const oocHint = oocCapabilityHint(spec)
+                  const fullDescription = oocHint ? `${description}（${oocHint}）` : description
                   const tooltip = compatible
-                    ? `${label}：${description}`
-                    : `${label}：${incompatibleReason ?? description}（可拖放至空白处连接其他分支）`
+                    ? `${label}：${fullDescription}`
+                    : `${label}：${incompatibleReason ?? description}（可拖放至空白处连接其他分支${oocHint ? `；${oocHint}` : ''}）`
                   return (
                     <div
                       className="min-w-0"
                       key={spec.type}
                       draggable={enabled}
                       title={tooltip}
+                      data-ooc-supported={
+                        spec.out_of_core_supported === undefined ? undefined : String(spec.out_of_core_supported)
+                      }
                       onDragStart={(e) => {
                         e.dataTransfer.setData('application/x-canvas-node', spec.type)
                       }}
@@ -238,7 +244,7 @@ export function NodeLibrary({
                         <Icon size={13} className={`shrink-0 ${iconColor}`} aria-hidden />
                         <span className="min-w-0 truncate text-xs font-medium text-foreground">{label}</span>
                         <span id={`desc-${spec.type}`} className="sr-only">
-                          {description}
+                          {fullDescription}
                         </span>
                       </Button>
                     </div>

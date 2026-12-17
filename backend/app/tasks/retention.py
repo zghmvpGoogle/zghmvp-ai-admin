@@ -59,6 +59,8 @@ async def run_platform_audit_retention_task(payload: PeriodicRetentionPayload) -
         + result.deleted_files_purged
         + result.orphan_files_deleted
         + result.orphan_tenant_dirs_deleted
+        + result.analysis_fairness_slots_purged
+        + result.share_rate_limit_hits_purged
     )
 
 
@@ -112,6 +114,9 @@ async def run_tenant_retention_sweep_task(payload: TenantRetentionSweepPayload) 
             + result.ai_model_calls_purged
             + result.expired_multipart_sessions_cleaned
             + result.orphan_multipart_dirs_deleted
+            + result.share_link_access_logs_purged
+            + result.share_links_purged
+            + result.node_cache_entries_purged
         )
     except TenantTaskMaintenanceError, TenantTaskUnavailableError:
         raise

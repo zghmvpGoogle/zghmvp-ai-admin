@@ -116,6 +116,8 @@ class PlatformRetentionResult:
     deleted_files_purged: int = 0
     orphan_files_deleted: int = 0
     orphan_tenant_dirs_deleted: int = 0
+    analysis_fairness_slots_purged: int = 0
+    share_rate_limit_hits_purged: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +143,9 @@ class TenantRetentionResult:
     ai_model_calls_purged: int = 0
     expired_multipart_sessions_cleaned: int = 0
     orphan_multipart_dirs_deleted: int = 0
+    share_link_access_logs_purged: int = 0
+    share_links_purged: int = 0
+    node_cache_entries_purged: int = 0
 
 
 async def _ensure_and_drop_partitions(
@@ -220,6 +225,12 @@ async def run_platform_audit_retention(
                 p_sess,
                 now=effective_now,
             )
+            from app.modules.analysis.service import cleanup_stale_platform_runtime_state
+
+            (
+                analysis_fairness_slots_purged,
+                share_rate_limit_hits_purged,
+            ) = await cleanup_stale_platform_runtime_state(p_sess, now=effective_now)
             if storage_root is not None:
                 expired_staged, expired_deleted = await files_service.list_platform_files_for_retention(
                     p_sess,
@@ -294,6 +305,8 @@ async def run_platform_audit_retention(
         deleted_files_purged=deleted_files_purged,
         orphan_files_deleted=orphan_files_deleted,
         orphan_tenant_dirs_deleted=orphan_tenant_dirs_deleted,
+        analysis_fairness_slots_purged=analysis_fairness_slots_purged,
+        share_rate_limit_hits_purged=share_rate_limit_hits_purged,
     )
 
 
@@ -379,8 +392,9 @@ async def run_tenant_retention_sweep(
     actor_description: str = "系统审计留存任务",
 ) -> TenantRetentionResult:
     """执行单租户全量留存清理：双类审计分区独立留存、三类到期文件清理、24h 孤立文件清理与用量纠偏。"""
-    # AI 管理在加载时依赖审计服务。仅单租户清理需要 AI，进入任务后、打开数据库会话前再加载。
+    # AI 管理与分析服务在加载时依赖审计服务。仅单租户清理需要，进入任务后、打开数据库会话前再延迟导入。
     from app.modules.ai.service import purge_expired_ai_data
+    from app.modules.analysis.service import cleanup_expired_cache, cleanup_expired_share_links_and_logs
 
     effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
 
@@ -508,6 +522,19 @@ async def run_tenant_retention_sweep(
                 effective_audit_cutoff=effective_access_cutoff,
                 now=effective_now,
             )
+            share_link_access_logs_purged, share_links_purged = await cleanup_expired_share_links_and_logs(
+                t_sess,
+                log_cutoff=effective_access_cutoff,
+                link_cutoff=effective_access_cutoff,
+            )
+            cache_cleanup_res = await cleanup_expired_cache(
+                t_sess,
+                tenant_id=tenant_id,
+                storage_root=storage_root,
+                clock=lambda: effective_now,
+                commit=False,
+            )
+            node_cache_entries_purged = cache_cleanup_res.purged_count
             recalc = await files_service.recalculate_usage(t_sess, tenant_id=tenant_id)
             await write_tenant_audit(
                 t_sess,
@@ -530,6 +557,9 @@ async def run_tenant_retention_sweep(
                     "purged_ai_call_count": ai_model_calls_purged,
                     "expired_multipart_sessions_cleaned": expired_multipart_sessions_cleaned,
                     "orphan_multipart_dirs_deleted": orphan_multipart_dirs_deleted,
+                    "share_link_access_logs_purged": share_link_access_logs_purged,
+                    "share_links_purged": share_links_purged,
+                    "node_cache_entries_purged": node_cache_entries_purged,
                     "usage_drifted": recalc.drifted,
                 },
             )
@@ -572,6 +602,9 @@ async def run_tenant_retention_sweep(
         ai_model_calls_purged=ai_model_calls_purged,
         expired_multipart_sessions_cleaned=expired_multipart_sessions_cleaned,
         orphan_multipart_dirs_deleted=orphan_multipart_dirs_deleted,
+        share_link_access_logs_purged=share_link_access_logs_purged,
+        share_links_purged=share_links_purged,
+        node_cache_entries_purged=node_cache_entries_purged,
     )
 
 

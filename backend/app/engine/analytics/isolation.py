@@ -62,53 +62,83 @@ class Budget(BaseModel):
     threads: int = Field(ge=1, le=8)
     input_bytes: int = Field(gt=0, le=1024**3)
     output_bytes: int = Field(gt=0, le=1024**3)
+    cache_input_bytes: int = Field(default=0, ge=0, le=1024**3)
     workspace_root: str | None = None
     spill_bytes: int = Field(default=0, ge=0, le=16 * 1024**3)
 
 
 class Pipe:
-    """每条消息先验长度再分配。整个方向累计扣减，包括 JSON 和 Python 中间帧。"""
+    """每条消息先验长度再分配。来源通道与节点缓存通道分别独立累计扣减预算，互不挤占。"""
 
-    def __init__(self, reader: IO[bytes], writer: IO[bytes], incoming: int, outgoing: int) -> None:
+    def __init__(
+        self,
+        reader: IO[bytes],
+        writer: IO[bytes],
+        incoming: int,
+        outgoing: int,
+        *,
+        cache_incoming: int = 0,
+        cache_outgoing: int = 0,
+    ) -> None:
         self.reader, self.writer = reader, writer
         self.incoming, self.outgoing = incoming, outgoing
+        self.cache_incoming, self.cache_outgoing = cache_incoming, cache_outgoing
         self.memory: int | None = None
         self.workspace_root: Path | None = None
 
-    def send(self, data: bytes) -> None:
+    def _send_with_budget(self, data: bytes, *, cache: bool) -> None:
         if self.memory is not None:
             _check_rss(self.memory)
-        self.outgoing -= 4 + len(data)
-        if self.outgoing < 0:
-            raise LimitExceeded("分析管道超过字节上限")
+        cost = 4 + len(data)
+        if cache:
+            self.cache_outgoing -= cost
+            if self.cache_outgoing < 0:
+                raise LimitExceeded("分析节点缓存管道超过字节上限")
+        else:
+            self.outgoing -= cost
+            if self.outgoing < 0:
+                raise LimitExceeded("分析管道超过字节上限")
         self.writer.write(struct.pack(">I", len(data)))
         self.writer.write(data)
         self.writer.flush()
 
-    def receive(self) -> bytes:
+    def _receive_with_budget(self, *, cache: bool) -> bytes:
         header = self.reader.read(4)
         if len(header) != 4:
             raise EOFError
         size = int.from_bytes(header)
-        self.incoming -= 4 + size
-        if self.incoming < 0:
-            raise LimitExceeded("分析管道超过字节上限")
+        cost = 4 + size
+        if cache:
+            self.cache_incoming -= cost
+            if self.cache_incoming < 0:
+                raise LimitExceeded("分析节点缓存管道超过字节上限")
+        else:
+            self.incoming -= cost
+            if self.incoming < 0:
+                raise LimitExceeded("分析管道超过字节上限")
         data = self.reader.read(size)
         if len(data) != size:
             raise EOFError
         return data
 
-    def write_frame(self, frame: pl.DataFrame, rows: int) -> None:
+    def send(self, data: bytes) -> None:
+        self._send_with_budget(data, cache=False)
+
+    def receive(self) -> bytes:
+        return self._receive_with_budget(cache=False)
+
+    def _write_frame_with_budget(self, frame: pl.DataFrame, rows: int, *, cache: bool) -> None:
         if pl.Object in frame.dtypes:
             raise ValueError("不允许传输对象列")
-        if frame.height > rows or frame.estimated_size() > self.outgoing:
-            raise LimitExceeded("分析表超过行数或字节上限")
+        budget_left = self.cache_outgoing if cache else self.outgoing
+        if frame.height > rows or frame.estimated_size() > budget_left:
+            raise LimitExceeded("分析节点缓存帧超过行数或字节上限" if cache else "分析表超过行数或字节上限")
         buf = io.BytesIO()
         frame.write_ipc_stream(buf, compression="uncompressed", compat_level=pl.CompatLevel.oldest())
-        self.send(buf.getvalue())
+        self._send_with_budget(buf.getvalue(), cache=cache)
 
-    def read_frame(self, rows: int) -> pl.DataFrame:
-        data = self.receive()
+    def _read_frame_with_budget(self, rows: int, *, cache: bool) -> pl.DataFrame:
+        data = self._receive_with_budget(cache=cache)
         try:
             declared = check_stream(data, rows)
             frame = pl.read_ipc_stream(data, n_rows=rows + 1)
@@ -137,6 +167,20 @@ class Pipe:
         ):
             raise LimitExceeded("分析数据帧不符合要求")
         return frame
+
+    def write_frame(self, frame: pl.DataFrame, rows: int) -> None:
+        self._write_frame_with_budget(frame, rows, cache=False)
+
+    def read_frame(self, rows: int) -> pl.DataFrame:
+        return self._read_frame_with_budget(rows, cache=False)
+
+    def write_cache_frame(self, frame: pl.DataFrame, rows: int) -> None:
+        """经独立节点缓存 IPC 预算发送预加载缓存帧，不扣减来源数据帧的 input_bytes 额度。"""
+        self._write_frame_with_budget(frame, rows, cache=True)
+
+    def read_cache_frame(self, rows: int) -> pl.DataFrame:
+        """经独立节点缓存 IPC 预算读取预加载缓存帧，不扣减来源数据帧的 input_bytes 额度。"""
+        return self._read_frame_with_budget(rows, cache=True)
 
 
 class Job:
@@ -307,10 +351,15 @@ class Job:
         kind: Literal["plan", "python", "excel", "plan_ooc", "node_diff"],
         *,
         workspace: OutOfCoreWorkspace | None = None,
+        cache_input_bytes: int = 0,
     ) -> Generator[Pipe]:
         self.check()
         limits = self.limits
         threads = 1 if kind == "python" else limits.threads
+        if cache_input_bytes < 0 or cache_input_bytes > limits.input_bytes:
+            raise IsolationError("分析节点缓存 IPC 预算超出允许上限")
+        if cache_input_bytes > 0 and kind != "plan":
+            raise IsolationError("仅内存计划执行进程允许挂载独立节点缓存 IPC 预算")
         active_workspace: OutOfCoreWorkspace | None = None
         if kind == "plan_ooc":
             if self._workspace is None or self._workspace.is_closed:
@@ -324,6 +373,7 @@ class Job:
                 threads=threads,
                 input_bytes=limits.input_bytes,
                 output_bytes=limits.output_bytes,
+                cache_input_bytes=0,
                 workspace_root=active_workspace.root.as_posix(),
                 spill_bytes=self._spill_limit_bytes,
             )
@@ -336,6 +386,7 @@ class Job:
                 threads=threads,
                 input_bytes=limits.input_bytes,
                 output_bytes=limits.output_bytes,
+                cache_input_bytes=cache_input_bytes,
             )
         if sys.platform not in {"darwin", "linux"}:
             raise IsolationError("当前系统无法隔离分析进程")
@@ -370,7 +421,13 @@ class Job:
             self.check()
             if proc.stdin is None or proc.stdout is None:
                 raise IsolationError("无法建立分析管道")
-            pipe = Pipe(proc.stdout, proc.stdin, budget.output_bytes, budget.input_bytes)
+            pipe = Pipe(
+                proc.stdout,
+                proc.stdin,
+                budget.output_bytes,
+                budget.input_bytes,
+                cache_outgoing=budget.cache_input_bytes,
+            )
             pipe.send(budget.model_dump_json().encode())
             if pipe.receive() != b"ready":
                 raise IsolationError("无法确认分析进程隔离")
@@ -619,6 +676,7 @@ def restrict() -> Pipe:
     else:
         sys.addaudithook(_restrict_io)
     pipe.incoming += budget.input_bytes - 4096
+    pipe.cache_incoming = budget.cache_input_bytes
     pipe.outgoing = budget.output_bytes
     pipe.memory = _peak() + budget.memory
     pipe.send(b"ready")

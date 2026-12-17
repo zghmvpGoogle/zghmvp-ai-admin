@@ -29951,7 +29951,8 @@
                         "title": "DatasetConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "Excel 输入",
@@ -30004,7 +30005,8 @@
                         "title": "ExcelConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "筛选",
@@ -30132,7 +30134,8 @@
                         "title": "ConditionConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "条件分流",
@@ -30267,7 +30270,8 @@
                         "title": "ConditionConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "关联",
@@ -30374,7 +30378,8 @@
                         "title": "JoinConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "追加合并",
@@ -30416,7 +30421,8 @@
                         "title": "UnionConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "查维",
@@ -30485,7 +30491,8 @@
                         "title": "LookupConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "经办与部门匹配",
@@ -30612,7 +30619,8 @@
                         "title": "OrgMatchConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "分组汇总",
@@ -30764,7 +30772,8 @@
                         "title": "AggregateConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "计算比值",
@@ -30834,7 +30843,8 @@
                         "title": "RatioConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "选列与改名",
@@ -30893,7 +30903,8 @@
                         "title": "SelectConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "排序",
@@ -30951,7 +30962,8 @@
                         "title": "SortConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "去除空白",
@@ -31018,7 +31030,8 @@
                         "title": "TrimConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "类型转换",
@@ -31105,7 +31118,8 @@
                         "title": "ConvertConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "处理缺失值",
@@ -31174,7 +31188,8 @@
                         "title": "MissingConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "唯一性校验",
@@ -31231,7 +31246,8 @@
                         "title": "UniqueConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "去重",
@@ -31301,7 +31317,8 @@
                         "title": "DeduplicateConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "高级清洗",
@@ -31475,7 +31492,8 @@
                         "title": "CleanConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "聚类分析",
@@ -31569,7 +31587,8 @@
                         "title": "MlClusterConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "回归与分类",
@@ -31678,7 +31697,8 @@
                         "title": "MlSupervisedConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "异常检测",
@@ -31779,7 +31799,8 @@
                         "title": "AnomalyDetectConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "时间序列预测",
@@ -31911,7 +31932,8 @@
                         "title": "TsForecastConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "关联规则",
@@ -32002,7 +32024,8 @@
                         "title": "AssociationRulesConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "业务标准化",
@@ -32249,7 +32272,8 @@
                         "title": "StandardizeConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "窗口与统计分析",
@@ -32524,7 +32548,8 @@
                         "title": "WindowStatsConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "子流程",
@@ -32648,7 +32673,8 @@
                         "title": "SubflowConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "公式",
@@ -32709,7 +32735,8 @@
                         "title": "FormulaConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "SQL",
@@ -32778,7 +32805,8 @@
                         "title": "SqlConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "Python",
@@ -32863,7 +32891,8 @@
                         "title": "PythonConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": false
                     },
                     {
                       "label": "输出",
@@ -32921,7 +32950,8 @@
                         "title": "OutputConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     },
                     {
                       "label": "图表展示",
@@ -33082,7 +33112,8 @@
                         "title": "ChartConfig",
                         "type": "object"
                       },
-                      "can_add": true
+                      "can_add": true,
+                      "out_of_core_supported": true
                     }
                   ]
                 }
@@ -69029,6 +69060,11 @@
           "can_add": {
             "type": "boolean",
             "title": "Can Add"
+          },
+          "out_of_core_supported": {
+            "type": "boolean",
+            "title": "Out Of Core Supported",
+            "default": false
           }
         },
         "additionalProperties": false,

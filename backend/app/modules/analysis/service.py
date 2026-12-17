@@ -1,12 +1,12 @@
 """数据集管理涉及授权及原始映射，不注册为 AI 工具。分析问答只可使用保护后的统计。"""
 
 import asyncio
-import hashlib
 import hmac
 import json
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from time import monotonic
 from typing import Any
@@ -110,10 +110,13 @@ from app.modules.analysis.cache_service import (
     cleanup_expired_cache_for_tenant,
     compute_frame_sha256,
     compute_scope_signature_sha256,
+    detach_canvas_cache_for_delete,
     list_canvas_cache_entries,
     lookup_node_cache,
     plan_has_temp_excel,
     purge_canvas_cache,
+    record_node_cache_hits,
+    recycle_detached_cache_files,
     store_node_cache,
 )
 from app.modules.analysis.collab_service import (
@@ -247,6 +250,7 @@ from app.modules.analysis.proposal_service import (
     review_proposal,
 )
 from app.modules.analysis.quotas_service import (
+    cleanup_stale_fairness_slots,
     get_analysis_quotas_summary,
 )
 from app.modules.analysis.reports_service import (
@@ -301,6 +305,8 @@ from app.modules.analysis.schemas import (
 from app.modules.analysis.shares_service import (
     access_public_share_link,
     build_public_share_security_headers,
+    cleanup_expired_share_links_and_logs,
+    cleanup_stale_public_share_rate_limit_hits,
     create_share_link,
     evaluate_public_share_embed_policy,
     list_share_link_access_logs,
@@ -367,6 +373,19 @@ from app.modules.analysis.versions_service import (
 )
 from app.modules.audit import service as audit_service
 
+
+# 不注册为 AI 工具：供平台留存清理任务统一清理过期公平调度槽位与滑窗限流历史记录（BL-034）。
+async def cleanup_stale_platform_runtime_state(
+    platform: AsyncSession,
+    *,
+    now: datetime,
+) -> tuple[int, int]:
+    """清理平台库过期公平调度槽位与超期公开外链限流命中记录，返回 (槽位清理数, 限流记录清理数)。"""
+    slots_purged = await cleanup_stale_fairness_slots(platform)
+    hits_purged = await cleanup_stale_public_share_rate_limit_hits(platform, now=now)
+    return slots_purged, hits_purged
+
+
 __all__ = [
     "NODE_TYPES_EXAMPLE",
     "ActiveAnalysisSpec",
@@ -406,6 +425,8 @@ __all__ = [
     "change",
     "cleanup_expired_cache",
     "cleanup_expired_cache_for_tenant",
+    "cleanup_expired_share_links_and_logs",
+    "cleanup_stale_platform_runtime_state",
     "collect_referenced_fields",
     "context_base_digest",
     "create_analysis_export",
@@ -1699,6 +1720,8 @@ async def modify_canvas(
     payload: dto.CanvasVersion,
     clock: UtcClock,
     node_id: str | None = None,
+    *,
+    storage_root: Path | None = None,
 ) -> dto.CanvasChange:
     permission = ANALYSIS_PYTHON_AUTHOR if isinstance(payload, dto.Confirmation) else ANALYSIS_CANVAS_MANAGE
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=permission, clock=clock)).ctx
@@ -1715,9 +1738,20 @@ async def modify_canvas(
             raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
         row.confirmations = {**row.confirmations, node.id: stamp_python_confirmation(ctx, node, row.version, clock)}
         return await _finish(ctx, db, row, node)
+    # 先显式清除该画布全部成员的节点增量缓存行，待画布删除外键 flush 通过后再安全回收托管 Parquet 文件（BL-038）。
+    detached_cache_files = await detach_canvas_cache_for_delete(db, canvas_id=row.id)
     await delete_asset_shares(db, asset_type=AnalysisShareAssetType.CANVAS, asset_id=row.id)
     await delete_object_grants(db, object_type=CANVAS_OBJECT, object_id=row.id)
     await db.delete(row)
+    await db.flush()
+    if detached_cache_files:
+        await recycle_detached_cache_files(
+            db,
+            tenant_id=ctx.tenant_id,
+            file_canvas_pairs=detached_cache_files,
+            storage_root=storage_root,
+            now=read_clock(clock),
+        )
     return await _finish(ctx, db, row)
 
 
@@ -2452,22 +2486,6 @@ async def run_status(ctx: TenantContext, db: AsyncSession, identifier: UUID, *, 
     return await runs.status(ctx, db, identifier, cancel=cancel)
 
 
-def _hash_staged_files_sync(paths: Sequence[Path]) -> str:
-    """流式分块计算外存暂存 Parquet 文件组的内容摘要，避免整表载入内存。"""
-    hasher = hashlib.sha256()
-    for p in paths:
-        hasher.update(p.name.encode("utf-8"))
-        hasher.update(b"\x00")
-        with p.open("rb") as handle:
-            while True:
-                chunk = handle.read(1024 * 1024)
-                if not chunk:
-                    break
-                hasher.update(chunk)
-        hasher.update(b"\x00")
-    return hasher.hexdigest()
-
-
 async def _run(
     ctx: TenantContext,
     db: AsyncSession,
@@ -2705,8 +2723,10 @@ async def _run(
                     limits.threshold,
                     policy_scope_digest=ev_policy_digest,
                 )
+        # BL-012 止血：外存大表路径不读节点缓存，严禁对多 GB 暂存 Parquet 重复算 SHA-256 或写入永不命中的缓存行。
         cache_eligible = (
             request.use_cache
+            and staged_sources is None
             and not schema_only
             and not candidate
             and identifier is not None
@@ -2736,19 +2756,11 @@ async def _run(
 
             source_digests: dict[str, object] = {}
             for view_key, src_view in sorted(views.items(), key=lambda pair: str(pair[0])):
-                if staged_sources is not None and view_key in staged_sources:
-                    staged_sha = await asyncio.to_thread(_hash_staged_files_sync, staged_sources[view_key].paths)
-                    source_digests[str(view_key)] = [
-                        staged_sha,
-                        src_view.person_key is not None,
-                        src_view.lookup is not None,
-                    ]
-                else:
-                    source_digests[str(view_key)] = [
-                        compute_frame_sha256(src_view.frame),
-                        src_view.person_key is not None,
-                        src_view.lookup is not None,
-                    ]
+                source_digests[str(view_key)] = [
+                    compute_frame_sha256(src_view.frame),
+                    src_view.person_key is not None,
+                    src_view.lookup is not None,
+                ]
             org_lookup_digests: dict[str, str] = {
                 str(node_id): compute_frame_sha256(lookup_frame)
                 for node_id, lookup_frame in sorted(org_lookups.items())
@@ -2775,8 +2787,8 @@ async def _run(
         if tracker:
             tracker.prepare(graph, recipe)
             preloaded_cache: dict[tuple[str, str], tuple[pl.DataFrame, dict[str, Any]]] = {}
+            candidate_cache_entry_ids: dict[tuple[str, str], UUID] = {}
             if cache_eligible and staged_sources is None and cache_scope_sig is not None and identifier is not None:
-                cache_hit_recorded = False
                 for node in graph.order:
                     if isinstance(node, DatasetNode | ExcelNode):
                         continue
@@ -2793,6 +2805,7 @@ async def _run(
                             port=pname,
                             values=request.parameters,
                         )
+                        # 先不递增 hit_count，待 evaluate 校验兼容并实际采纳缓存帧后再统一记账（BL-038）
                         cached = await lookup_node_cache(
                             ctx,
                             db,
@@ -2809,18 +2822,15 @@ async def _run(
                             plan=plan,
                             has_temp_excel=False,
                             clock=clock,
-                            record_hit=True,
+                            record_hit=False,
                         )
                         if cached is not None and isinstance(cached.metadata.get("node_result_meta"), dict):
                             preloaded_cache[(node.id, pname)] = (
                                 cached.frame,
                                 dict(cached.metadata["node_result_meta"]),
                             )
-                            cache_hit_recorded = True
-                if cache_hit_recorded:
-                    await db.commit()
-                else:
-                    await db.rollback()
+                            candidate_cache_entry_ids[(node.id, pname)] = cached.entry.id
+                await db.rollback()
             result = await evaluate(
                 graph,
                 parameters,
@@ -2838,67 +2848,96 @@ async def _run(
                 staged_sources=staged_sources,
                 workspace=ooc_workspace,
             )
-            if cache_eligible and cache_scope_sig is not None and identifier is not None and platform is not None:
-                stored_any = False
-                states_map = result._states or {}
-                nodes_by_id = {n.id: n for n in graph.order}
-                for nr in result.nodes:
-                    if nr.cache_hit:
-                        continue
-                    node_obj = nodes_by_id.get(nr.node_id)
-                    if isinstance(node_obj, DatasetNode | ExcelNode):
-                        continue
-                    st = states_map.get((nr.node_id, nr.port))
-                    if (
-                        st is None
-                        or nr.schema_only
-                        or st.view.person_key is not None
-                        or st.view.lookup is not None
-                        or st.hidden
-                        or plan_has_temp_excel(plan, nr.node_id)
-                    ):
-                        continue
-                    await store_node_cache(
-                        ctx,
-                        db,
-                        platform,
-                        canvas_id=identifier,
-                        node_id=nr.node_id,
-                        port=nr.port,
-                        scope_signature_sha256=cache_scope_sig,
-                        upstream_plan_sha256=node_upstream_plan_sha256(
-                            plan,
-                            parameters,
-                            node_id=nr.node_id,
-                            port=nr.port,
-                            values=request.parameters,
-                        ),
-                        dataset_versions=live_dataset_versions,
-                        rule_versions=cache_rule_versions or None,
-                        subflow_versions=live_subflow_versions or None,
-                        min_group_size=limits.threshold,
-                        storage_root=settings.file_storage_root,
-                        state=st,
-                        plan=plan,
-                        has_temp_excel=False,
-                        metadata={
-                            "node_result_meta": {
-                                "row_count": nr.row_count,
-                                "truncated": nr.truncated,
-                                "complete_frame": not bool(nr.truncated),
-                                "small_groups": nr.small_groups,
-                                "dimensions": nr.dimensions,
-                                "notes": list(st.notes),
-                                "evaluation": nr.evaluation,
-                                "node_evidence": nr.node_evidence.model_dump(mode="json") if nr.node_evidence else None,
-                            }
-                        },
-                        clock=clock,
-                        commit=False,
-                    )
-                    stored_any = True
-                if stored_any:
+            confirmed_hit_ids = [
+                candidate_cache_entry_ids[(nr.node_id, nr.port)]
+                for nr in result.nodes
+                if nr.cache_hit and (nr.node_id, nr.port) in candidate_cache_entry_ids
+            ]
+            cache_tx_dirty = False
+            try:
+                if confirmed_hit_ids:
+                    await record_node_cache_hits(db, entry_ids=confirmed_hit_ids, now=read_clock(clock))
+                    cache_tx_dirty = True
+                if (
+                    cache_eligible
+                    and staged_sources is None
+                    and cache_scope_sig is not None
+                    and identifier is not None
+                    and platform is not None
+                ):
+                    states_map = result._states or {}
+                    nodes_by_id = {n.id: n for n in graph.order}
+                    for nr in result.nodes:
+                        if nr.cache_hit:
+                            continue
+                        node_obj = nodes_by_id.get(nr.node_id)
+                        if isinstance(node_obj, DatasetNode | ExcelNode):
+                            continue
+                        st = states_map.get((nr.node_id, nr.port))
+                        if (
+                            st is None
+                            or nr.schema_only
+                            or st.view.person_key is not None
+                            or st.view.lookup is not None
+                            or st.hidden
+                            or plan_has_temp_excel(plan, nr.node_id)
+                        ):
+                            continue
+                        try:
+                            await store_node_cache(
+                                ctx,
+                                db,
+                                platform,
+                                canvas_id=identifier,
+                                node_id=nr.node_id,
+                                port=nr.port,
+                                scope_signature_sha256=cache_scope_sig,
+                                upstream_plan_sha256=node_upstream_plan_sha256(
+                                    plan,
+                                    parameters,
+                                    node_id=nr.node_id,
+                                    port=nr.port,
+                                    values=request.parameters,
+                                ),
+                                dataset_versions=live_dataset_versions,
+                                rule_versions=cache_rule_versions or None,
+                                subflow_versions=live_subflow_versions or None,
+                                min_group_size=limits.threshold,
+                                storage_root=settings.file_storage_root,
+                                state=st,
+                                plan=plan,
+                                has_temp_excel=False,
+                                metadata={
+                                    "node_result_meta": {
+                                        "row_count": nr.row_count,
+                                        "truncated": nr.truncated,
+                                        "complete_frame": not bool(nr.truncated),
+                                        "small_groups": nr.small_groups,
+                                        "dimensions": nr.dimensions,
+                                        "notes": list(st.notes),
+                                        "evaluation": nr.evaluation,
+                                        "node_evidence": (
+                                            nr.node_evidence.model_dump(mode="json") if nr.node_evidence else None
+                                        ),
+                                    }
+                                },
+                                clock=clock,
+                                commit=False,
+                            )
+                        except AppError as exc:
+                            if (
+                                isinstance(exc.detail, dict)
+                                and exc.detail.get("reason") == "cache_entry_exceeds_capacity"
+                            ):
+                                continue
+                            raise
+                        cache_tx_dirty = True
+                if cache_tx_dirty:
                     await db.commit()
+            except BaseException:
+                if db.in_transaction():
+                    await db.rollback()
+                raise
             if binding is not None:
                 evidence.attach_evidence(
                     result,
