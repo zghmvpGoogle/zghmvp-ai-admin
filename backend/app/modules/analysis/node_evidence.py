@@ -9,6 +9,13 @@ from typing import Literal
 from uuid import UUID
 
 from app.ai.protocol import CalculationEvidenceRef, CalculationSourceVersionRef
+from app.engine.analytics.advanced_stats import (
+    AnovaTestNode,
+    CohortRetentionNode,
+    CrosstabAnalysisNode,
+    HypothesisTestNode,
+    WeightedStatsNode,
+)
 from app.engine.analytics.graph import Address, PlanGraph
 from app.engine.analytics.ml_ops import (
     AnomalyDetectNode,
@@ -46,7 +53,9 @@ from app.engine.analytics.processing import (
     CleanNode,
     ConvertNode,
     DeduplicateNode,
+    DropEmptyNode,
     MissingNode,
+    SplitMergeColumnsNode,
     TrimNode,
     UniqueNode,
 )
@@ -737,6 +746,60 @@ def summarize_node_logic(
             summary.append(f"覆盖率分母：{denom_desc}")
         return summary
 
+    if isinstance(node, CohortRetentionNode):
+        cfg = node.config
+        seg_part = f"，分组 {_format_column_list(cfg.segment_by)}" if cfg.segment_by else ""
+        return [
+            f"留存队列分析（粒度 {cfg.granularity}，最多 {cfg.max_periods} 期）："
+            f"主体 {cfg.entity_column}，周期 {cfg.period_column}{seg_part}"
+        ]
+
+    if isinstance(node, HypothesisTestNode):
+        cfg = node.config
+        if cfg.test_kind == "paired_t":
+            return [f"假设检验（配对 t 检验，α={cfg.alpha:g}）：{cfg.value_column} vs {cfg.second_value_column}"]
+        if cfg.test_kind == "chi_square":
+            return [f"假设检验（卡方独立性检验，α={cfg.alpha:g}）：{cfg.group_column} × {cfg.target_column}"]
+        kind_lbl = "Welch t 检验" if cfg.test_kind == "welch_t" else "Student t 检验"
+        return [f"假设检验（双样本 {kind_lbl}，α={cfg.alpha:g}）：{cfg.value_column} 按 {cfg.group_column} 分组对比"]
+
+    if isinstance(node, AnovaTestNode):
+        cfg = node.config
+        return [f"单因素方差分析（ANOVA，α={cfg.alpha:g}）：{cfg.value_column} ~ {cfg.group_column}"]
+
+    if isinstance(node, WeightedStatsNode):
+        cfg = node.config
+        grp_part = f"，分组 {_format_column_list(cfg.group_by)}" if cfg.group_by else "（全表）"
+        return [
+            f"抽样加权统计（置信水平 {cfg.confidence_level * 100:.1f}%）："
+            f"值列 {cfg.value_column}，权重列 {cfg.weight_column}{grp_part}"
+        ]
+
+    if isinstance(node, CrosstabAnalysisNode):
+        cfg = node.config
+        mode_lbl = f"多选（分隔符 {cfg.multi_select_delimiter}）" if cfg.multi_select_delimiter else "单选"
+        weight_part = f"，加权列 {cfg.weight_column}" if cfg.weight_column else ""
+        return [f"问卷交叉分析（{mode_lbl}）：{cfg.row_column} × {cfg.col_column}{weight_part}"]
+
+    if isinstance(node, DropEmptyNode):
+        cfg = node.config
+        scope_map = {"both": "空行与空列", "rows_only": "仅空行", "columns_only": "仅空列"}
+        keep_part = f"，强制保留 {_format_column_list(cfg.keep_columns)}" if cfg.keep_columns else ""
+        return [
+            f"一键清理空行列（{scope_map.get(cfg.scope, cfg.scope)}，"
+            f"列空值阈值 {cfg.column_null_threshold:.0%}）{keep_part}"
+        ]
+
+    if isinstance(node, SplitMergeColumnsNode):
+        cfg = node.config
+        if cfg.mode == "split":
+            targets = cfg.resolved_split_targets()
+            how_txt = f"正则 {cfg.regex_pattern}" if cfg.split_by == "regex" else f"分隔符 {cfg.delimiter!r}"
+            return [f"多列拆分：{cfg.source_column} 按 {how_txt} 拆分为 {_format_column_list(targets)}"]
+        return [
+            f"多列合并：{_format_column_list(cfg.source_columns)} 以 {cfg.merge_separator!r} 合并为 {cfg.output_column}"
+        ]
+
     if isinstance(node, MlClusterNode):
         cfg = node.config
         return [
@@ -800,15 +863,30 @@ def summarize_node_logic(
         return [f"排序：按 {node.config.column} {direction}"]
 
     if isinstance(node, JoinNode):
-        how_label = _JOIN_HOW_LABELS.get(node.config.how, node.config.how)
-        m2m_note = (
-            f"（多对多防爆上限 {node.config.max_output_rows}）"
-            if node.config.allow_many_to_many and node.config.max_output_rows is not None
-            else "（多对多预估防爆模式）"
-            if node.config.allow_many_to_many
-            else ""
-        )
-        return [f"关联（{how_label}）：左键 {node.config.left_key} = 右键 {node.config.right_key}{m2m_note}"]
+        cfg = node.config
+        how_label = _JOIN_HOW_LABELS.get(cfg.how, cfg.how)
+        pairs = cfg.resolved_key_pairs()
+        mode_map = {"exact": "精确等值", "fuzzy": "模糊相似度", "asof": "时间区间 As-Of"}
+        mode_label = mode_map.get(cfg.match_mode, cfg.match_mode)
+        pair_desc = " 且 ".join(f"{lk} = {rk}" for lk, rk in pairs)
+        extra_notes: list[str] = []
+        if cfg.match_mode == "fuzzy":
+            extra_notes.append(
+                f"算法 {cfg.fuzzy_algorithm}，阈值 ≥ {cfg.fuzzy_threshold:.2f}，置信度列 {cfg.confidence_column}"
+            )
+        elif cfg.match_mode == "asof":
+            tol_desc = (
+                f"容差 {cfg.asof_tolerance_value}{cfg.asof_tolerance_unit}"
+                if cfg.asof_tolerance_value is not None
+                else "不限容差"
+            )
+            extra_notes.append(f"方向 {cfg.asof_strategy}，{tol_desc}")
+        if cfg.allow_many_to_many:
+            extra_notes.append(
+                f"多对多防爆上限 {cfg.max_output_rows}" if cfg.max_output_rows is not None else "多对多预估防爆模式"
+            )
+        suffix = f"（{'；'.join(extra_notes)}）" if extra_notes else ""
+        return [f"关联（{how_label} · {mode_label}）：{pair_desc}{suffix}"]
 
     if isinstance(node, UnionNode):
         return [f"追加合并：按顺序合并 {len(incoming_edges)} 个输入端口"]

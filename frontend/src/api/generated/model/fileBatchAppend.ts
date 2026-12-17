@@ -17,12 +17,6 @@ export interface FileBatchAppend {
      */
   original_filename: string;
   /**
-     * 本批次业务标签，如 2026-04-A批
-     * @minLength 1
-     * @maxLength 80
-     */
-  batch_label?: string;
-  /**
      * Base64 编码的 .xlsx/.csv/.tsv 文件
      * @minLength 1
      * @maxLength 2796204
@@ -59,6 +53,8 @@ export interface FileBatchAppend {
      * @maxItems 64
      */
   selected_columns: FileColumnSelection[];
+  /** 本批次业务标签，留空时按现有最大批次数自动递增生成「批次 N」 */
+  batch_label?: string | null;
   /** @minimum 1 */
   expected_version: number;
   /** 默认拒绝与现有活跃批次内容（SHA-256）完全一致的重复上传，显式确认后方可追加 */

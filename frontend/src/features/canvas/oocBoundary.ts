@@ -2,7 +2,7 @@ import type { Plan } from '@/api/generated/model'
 import { nodeDisplayName, type Step } from './model'
 import type { Catalogue, Spec } from './schema'
 
-export type OocFallbackReason = 'operator' | 'regex'
+export type OocFallbackReason = 'operator' | 'regex' | 'join_mode'
 
 export interface OocFallbackNode {
   id: string
@@ -192,6 +192,11 @@ export function oocFallbackReason(step: Step, specs: Catalogue): OocFallbackReas
       if (!isRe2ExtractEquivalentToRustRegex(cfg.pattern, cfg.group_index)) {
         return 'regex'
       }
+    }
+  }
+  if (step.type === 'join') {
+    if (cfg.match_mode === 'fuzzy' || cfg.match_mode === 'asof') {
+      return 'join_mode'
     }
   }
   if (step.type === 'standardize' && Array.isArray(cfg.rules)) {

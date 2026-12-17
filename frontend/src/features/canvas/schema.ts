@@ -11,14 +11,18 @@ import {
   Columns3,
   Database,
   Divide,
+  Eraser,
   FileCode2,
   FileSpreadsheet,
+  Grid3x3,
+  Layers,
   LineChart,
   ListFilter,
   Merge,
   Network,
   Radar,
   Rows3,
+  Scale,
   Search,
   Sigma,
   Split,
@@ -149,6 +153,22 @@ export function isPhase3MlNodeType(type: string | undefined | null): type is Pha
   return Boolean(type && PHASE3_ML_NODE_TYPE_SET.has(type))
 }
 
+export const ADVANCED_STATS_NODE_TYPES = [
+  'cohort_retention',
+  'hypothesis_test',
+  'anova_test',
+  'weighted_stats',
+  'crosstab_analysis',
+] as const
+
+export type AdvancedStatsNodeType = (typeof ADVANCED_STATS_NODE_TYPES)[number]
+
+const ADVANCED_STATS_NODE_TYPE_SET: ReadonlySet<string> = new Set(ADVANCED_STATS_NODE_TYPES)
+
+export function isAdvancedStatsNodeType(type: string | undefined | null): type is AdvancedStatsNodeType {
+  return Boolean(type && ADVANCED_STATS_NODE_TYPE_SET.has(type))
+}
+
 const CATEGORY_MAP: Record<string, (typeof NODE_CATEGORY_ORDER)[number]> = {
   数据来源: '数据来源',
   整理数据: '变换',
@@ -198,8 +218,15 @@ export function iconFor(icon?: string | null, type?: string): LucideIcon {
   if (type === 'lookup') return BookOpen
   if (type === 'org_match') return UserCheck
   if (type === 'clean') return Wand2
+  if (type === 'drop_empty') return Eraser
+  if (type === 'split_merge_columns') return Columns3
   if (type === 'standardize') return BookCheck
   if (type === 'window_stats') return TrendingUp
+  if (type === 'cohort_retention') return Layers
+  if (type === 'hypothesis_test') return Scale
+  if (type === 'anova_test') return ChartColumn
+  if (type === 'weighted_stats') return Sigma
+  if (type === 'crosstab_analysis') return Grid3x3
   if (type === 'subflow') return Workflow
   if (type === 'ml_cluster') return Boxes
   if (type === 'ml_supervised') return BrainCircuit
@@ -626,6 +653,134 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
       },
     })
   }
+  if (spec.type === 'drop_empty') {
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'drop_empty',
+      config_version: spec.config_version,
+      config: {
+        scope: 'both',
+        treat_whitespace_as_empty: true,
+        column_null_threshold: 1,
+        keep_columns: [],
+      },
+    })
+  }
+  if (spec.type === 'split_merge_columns') {
+    const srcCol = inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'text_col'
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'split_merge_columns',
+      config_version: spec.config_version,
+      config: {
+        mode: 'split',
+        source_column: srcCol,
+        split_by: 'delimiter',
+        delimiter: ',',
+        regex_pattern: null,
+        split_count: 2,
+        output_prefix: null,
+        output_names: null,
+        trim_parts: true,
+        max_input_length: 4096,
+        source_columns: [],
+        merge_separator: '-',
+        output_column: null,
+        ignore_nulls: true,
+        drop_source: false,
+      },
+    })
+  }
+  if (spec.type === 'cohort_retention') {
+    const entityCol = inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'entity_id'
+    const periodCol =
+      inputs.main.dimensions.find((c) => c !== entityCol) ??
+      inputs.main.columns.find((c) => c !== entityCol) ??
+      (entityCol === 'period' ? 'event_date' : 'period')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'cohort_retention',
+      config_version: spec.config_version,
+      config: {
+        entity_column: entityCol,
+        period_column: periodCol,
+        granularity: 'month',
+        max_periods: 12,
+        segment_by: [],
+      },
+    })
+  }
+  if (spec.type === 'hypothesis_test') {
+    const groupCol = inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'group_col'
+    const valueCol = inputs.main.measures[0] ?? inputs.main.columns.find((c) => c !== groupCol) ?? 'value'
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'hypothesis_test',
+      config_version: spec.config_version,
+      config: {
+        test_kind: 'welch_t',
+        group_column: groupCol,
+        value_column: valueCol,
+        second_value_column: null,
+        target_column: null,
+        group_a: null,
+        group_b: null,
+        alpha: 0.05,
+      },
+    })
+  }
+  if (spec.type === 'anova_test') {
+    const groupCol = inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'group_col'
+    const valueCol = inputs.main.measures[0] ?? inputs.main.columns.find((c) => c !== groupCol) ?? 'value'
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'anova_test',
+      config_version: spec.config_version,
+      config: {
+        group_column: groupCol,
+        value_column: valueCol,
+        alpha: 0.05,
+      },
+    })
+  }
+  if (spec.type === 'weighted_stats') {
+    const valueCol = inputs.main.measures[0] ?? inputs.main.columns[0] ?? 'value'
+    const weightCol =
+      inputs.main.measures.find((c) => c !== valueCol) ??
+      inputs.main.columns.find((c) => c !== valueCol) ??
+      (valueCol === 'weight' ? 'sample_weight' : 'weight')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'weighted_stats',
+      config_version: spec.config_version,
+      config: {
+        value_column: valueCol,
+        weight_column: weightCol,
+        group_by: [],
+        confidence_level: 0.95,
+      },
+    })
+  }
+  if (spec.type === 'crosstab_analysis') {
+    const rowCol = inputs.main.dimensions[0] ?? inputs.main.columns[0] ?? 'row_dim'
+    const colCol =
+      inputs.main.dimensions.find((c) => c !== rowCol) ??
+      inputs.main.columns.find((c) => c !== rowCol) ??
+      (rowCol === 'col_dim' ? 'option_dim' : 'col_dim')
+    return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
+      id,
+      type: 'crosstab_analysis',
+      config_version: spec.config_version,
+      config: {
+        row_column: rowCol,
+        col_column: colCol,
+        multi_select_delimiter: null,
+        weight_column: null,
+        include_chi_square: true,
+        max_categories: 30,
+      },
+    })
+  }
   return SaveAnalysisCanvasBody.shape.definition.shape.nodes.element.parse({
     config,
     id,
@@ -635,7 +790,7 @@ export function createNode(spec: Spec, id: string, dataset: DatasetItem | undefi
 }
 export function allowed(spec: Spec, s: Structure, port = spec.inputs[0]?.name) {
   if (s.lookupPending && spec.privacy !== 'protect') return false
-  if (isPhase3MlNodeType(spec.type) && s.personRelated) return false
+  if ((isPhase3MlNodeType(spec.type) || isAdvancedStatsNodeType(spec.type)) && s.personRelated) return false
   if (spec.type === 'org_match' && s.dimensions.length === 0) return false
   if ((spec.requires_grouped && !s.grouped) || s.measures.length < (spec.min_measures ?? 0)) return false
   switch (spec.privacy) {
@@ -663,8 +818,8 @@ export function incompatibleInputReason(spec: Spec, s: Structure, port = spec.in
   if (s.lookupPending && spec.privacy !== 'protect') {
     return '查维后的涉人数据必须先按主部门保护汇总'
   }
-  if (isPhase3MlNodeType(spec.type) && s.personRelated) {
-    return '高级分析算子自动拒绝涉人明细及涉人汇总，请使用非涉人数据表'
+  if ((isPhase3MlNodeType(spec.type) || isAdvancedStatsNodeType(spec.type)) && s.personRelated) {
+    return '高级分析与统计算子自动拒绝涉人明细及涉人汇总，请使用非涉人数据表'
   }
   if (spec.privacy === 'row_filter' && s.personRelated) {
     return '涉人数据禁止筛选或条件分流，请先按主部门保护汇总'

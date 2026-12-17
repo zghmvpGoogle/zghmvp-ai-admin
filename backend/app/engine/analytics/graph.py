@@ -8,6 +8,7 @@ from uuid import UUID
 
 import polars as pl
 
+from app.engine.analytics.advanced_stats import AdvancedStatsNode
 from app.engine.analytics.combine import CombinationError, check_lookup_key, combine
 from app.engine.analytics.isolation import Job
 from app.engine.analytics.ml_ops import (
@@ -192,7 +193,7 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
                 return "regroup_forbidden", None
             if isinstance(node, WindowStatsNode) and node.config.metric in PERSON_AGGREGATE_FORBIDDEN_METRICS:
                 return "regroup_forbidden", "metric"
-            if isinstance(node, MlNode):
+            if isinstance(node, MlNode | AdvancedStatsNode):
                 return "regroup_forbidden", None
         elif privacy not in {"protect", "display"}:
             return "person_needs_aggregate", None

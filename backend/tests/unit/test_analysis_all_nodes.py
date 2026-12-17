@@ -1,4 +1,4 @@
-"""全节点端到端验证测试：覆盖目录中注册的全部 31 种分析节点。
+"""全节点端到端验证测试：覆盖目录中注册的全部 38 种分析节点。
 
 每次新增节点类型时，若本文件未覆盖该节点，完整性守护用例会自动失败。
 """
@@ -59,8 +59,15 @@ COVERED_NODE_TYPES = frozenset(
         "validate_unique",
         "deduplicate",
         "clean",
+        "drop_empty",
+        "split_merge_columns",
         "standardize",
         "window_stats",
+        "cohort_retention",
+        "hypothesis_test",
+        "anova_test",
+        "weighted_stats",
+        "crosstab_analysis",
         "ml_cluster",
         "ml_supervised",
         "anomaly_detect",
@@ -205,9 +212,21 @@ def _build_excel_view(node_id: str) -> tuple[dict[str, Classification], View]:
 
 
 def test_registry_coverage_is_complete() -> None:
+    from typing import get_args
+
+    from app.ai.analysis import NodeKind
+    from app.modules.analysis.autonomous_service import _VALID_NODE_KINDS
+
     registered = {spec.type for spec in registry.specs(manage=True, author=True)}
     assert registered == COVERED_NODE_TYPES, (
         f"全节点验证集合与注册表不一致：缺少 {registered - COVERED_NODE_TYPES}，多余 {COVERED_NODE_TYPES - registered}"
+    )
+    ai_node_kinds = set(get_args(NodeKind.__value__))
+    assert registered == ai_node_kinds, (
+        f"AI 封闭词表 NodeKind 与注册表不一致：缺少 {registered - ai_node_kinds}，多余 {ai_node_kinds - registered}"
+    )
+    assert registered == set(_VALID_NODE_KINDS), (
+        f"自主分析 _VALID_NODE_KINDS 与注册表不一致：缺少 {registered - set(_VALID_NODE_KINDS)}"
     )
 
 
@@ -1120,3 +1139,156 @@ def test_phase3_ml_nodes_end_to_end_isolated() -> None:
     assert sum(1 for r in fc_rows if r["record_kind"] == "forecast") == 2
     assoc_rows = _rows(outputs, "n_assoc")
     assert any(r["antecedent"] == "啤酒" and r["consequent"] == "纸尿裤" for r in assoc_rows)
+
+
+def test_batch7_cleaning_and_advanced_stats_nodes_end_to_end() -> None:
+    """端到端覆盖第 7 批新增 7 类算子（空行列清理、多列拆分合并、留存队列、假设检验、ANOVA、抽样加权、问卷交叉）。"""
+    ds_clean = uuid4()
+    clean_frame = pl.DataFrame(
+        {
+            "code": ["A-10", "B-20", "   ", None],
+            "empty_col": [None, None, None, None],
+            "amount": [10.0, 20.0, None, None],
+            ROW_DEPARTMENT: ["scope:c"] * 4,
+        }
+    )
+    clean_view = View(
+        "clean_src",
+        clean_frame,
+        measures=frozenset({"amount"}),
+        dimensions=("code", "empty_col"),
+        person_key=None,
+        department_domain=DOMAIN,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"scope:c"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+    )
+
+    ds_stats = uuid4()
+    stats_frame = pl.DataFrame(
+        {
+            "entity": ["u1", "u1", "u2", "u3", "u3", "u4", "u5", "u6"],
+            "event_date": [
+                date(2026, 1, 5),
+                date(2026, 2, 8),
+                date(2026, 1, 12),
+                date(2026, 2, 3),
+                date(2026, 3, 9),
+                date(2026, 1, 15),
+                date(2026, 2, 18),
+                date(2026, 3, 20),
+            ],
+            "grp": ["A", "A", "A", "B", "B", "B", "C", "C"],
+            "channel": ["线上", "线上,门店", "门店", "线上", "门店", "线上,门店", "门店", "线上"],
+            "val": [10.0, 12.0, 14.0, 20.0, 22.0, 24.0, 30.0, 32.0],
+            "weight": [1.0, 2.0, 1.0, 1.5, 1.5, 2.0, 1.0, 1.0],
+            ROW_DEPARTMENT: ["scope:s"] * 8,
+        }
+    )
+    stats_view = View(
+        "stats_src",
+        stats_frame,
+        measures=frozenset({"val", "weight"}),
+        dimensions=("entity", "event_date", "grp", "channel"),
+        person_key=None,
+        department_domain=DOMAIN,
+        department_identity=ROW_DEPARTMENT,
+        authorized_departments=frozenset({"scope:s"}),
+        scope_kind="business_scope",
+        combine_allowed=True,
+        cross_source_combine=True,
+    )
+
+    plan = Plan.model_validate(
+        {
+            "schema_version": 2,
+            "nodes": [
+                {"type": "dataset", "id": "src_c", "config_version": 1, "config": {"dataset_id": ds_clean}},
+                {"type": "dataset", "id": "src_s", "config_version": 1, "config": {"dataset_id": ds_stats}},
+                {
+                    "type": "drop_empty",
+                    "id": "n_drop",
+                    "config_version": 1,
+                    "config": {"scope": "both", "treat_whitespace_as_empty": True, "column_null_threshold": 1.0},
+                },
+                {
+                    "type": "split_merge_columns",
+                    "id": "n_split",
+                    "config_version": 1,
+                    "config": {
+                        "mode": "split",
+                        "source_column": "code",
+                        "split_by": "delimiter",
+                        "delimiter": "-",
+                        "split_count": 2,
+                        "output_names": "prefix,suffix",
+                    },
+                },
+                {
+                    "type": "cohort_retention",
+                    "id": "n_cohort",
+                    "config_version": 1,
+                    "config": {
+                        "entity_column": "entity",
+                        "period_column": "event_date",
+                        "granularity": "month",
+                        "max_periods": 3,
+                    },
+                },
+                {
+                    "type": "hypothesis_test",
+                    "id": "n_hyp",
+                    "config_version": 1,
+                    "config": {
+                        "test_kind": "welch_t",
+                        "group_column": "grp",
+                        "value_column": "val",
+                        "group_a": "A",
+                        "group_b": "B",
+                    },
+                },
+                {
+                    "type": "anova_test",
+                    "id": "n_anova",
+                    "config_version": 1,
+                    "config": {"group_column": "grp", "value_column": "val"},
+                },
+                {
+                    "type": "weighted_stats",
+                    "id": "n_weighted",
+                    "config_version": 1,
+                    "config": {"value_column": "val", "weight_column": "weight", "group_by": ["grp"]},
+                },
+                {
+                    "type": "crosstab_analysis",
+                    "id": "n_crosstab",
+                    "config_version": 1,
+                    "config": {"row_column": "grp", "col_column": "channel", "multi_select_delimiter": ","},
+                },
+            ],
+            "edges": [
+                _edge("src_c", "n_drop"),
+                _edge("n_drop", "n_split"),
+                _edge("src_s", "n_cohort"),
+                _edge("src_s", "n_hyp"),
+                _edge("src_s", "n_anova"),
+                _edge("src_s", "n_weighted"),
+                _edge("src_s", "n_crosstab"),
+            ],
+        }
+    )
+    _, outputs = _run_graph(plan, {ds_clean: clean_view, ds_stats: stats_view})
+    drop_rows = _rows(outputs, "n_drop")
+    assert len(drop_rows) == 2
+    assert "empty_col" not in drop_rows[0]
+    split_rows = _rows(outputs, "n_split")
+    assert [(r["prefix"], r["suffix"]) for r in split_rows] == [("A", "10"), ("B", "20")]
+    for nid in ("n_cohort", "n_hyp", "n_anova", "n_weighted", "n_crosstab"):
+        assert outputs[nid, "output"].notes
+        assert outputs[nid, "output"].evaluation is not None
+    assert _rows(outputs, "n_hyp")[0]["p_value"] is not None
+    assert _rows(outputs, "n_anova")[0]["f_statistic"] is not None
+    assert len(_rows(outputs, "n_weighted")) == 3
+    assert len(_rows(outputs, "n_crosstab")) > 0

@@ -212,7 +212,7 @@ describe('画布结果展示边界', () => {
       {
         error_code: 'ANALYSIS_ISOLATION' as const,
         badge: '隔离异常',
-        message: '分析隔离执行异常，请稍后重试。',
+        message: '无法建立分析隔离执行环境，请联系管理员检查运行环境。',
       },
       {
         error_code: 'INTERNAL_ERROR' as const,

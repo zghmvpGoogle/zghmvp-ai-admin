@@ -4,7 +4,7 @@ import { ProposalReceiptRejectedError, type PendingNodeProposal } from '@/featur
 import { Button, Input } from '@heroui/react'
 import { useController, useForm } from 'react-hook-form'
 import { formatNumber } from '@/lib/format'
-import type { DatasetItem, Parameter } from '@/api/generated/model'
+import type { DatasetItem, FormulaFunctionSpec, Parameter } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
 import { DatabaseInput, DatabaseFields } from './DatabaseInput'
@@ -60,6 +60,7 @@ interface Props {
   readOnly: boolean
   pending: boolean
   issues: Issue[]
+  formulaFunctions?: readonly FormulaFunctionSpec[]
 }
 export function NodeEditor(props: Props) {
   const displayName = nodeDisplayName(props.draft.plan, props.initial.id, props.specs)
@@ -88,6 +89,7 @@ function NodeForm({
   readOnly,
   pending,
   issues,
+  formulaFunctions,
 }: Props) {
   const original = incoming(draft.plan, initial.id)[0]
   const spec = specFor(specs, initial.type)
@@ -635,6 +637,7 @@ function NodeForm({
               }}
               readOnly={readOnly}
               pivotWarning={pivotWarning}
+              formulaFunctions={formulaFunctions}
             />
           )}
         </div>

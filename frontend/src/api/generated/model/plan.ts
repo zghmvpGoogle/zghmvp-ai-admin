@@ -6,16 +6,21 @@
  */
 import type { AggregateNode } from './aggregateNode';
 import type { AnomalyDetectNode } from './anomalyDetectNode';
+import type { AnovaTestNode } from './anovaTestNode';
 import type { AssociationRulesNode } from './associationRulesNode';
 import type { ChartNode } from './chartNode';
 import type { CleanNode } from './cleanNode';
+import type { CohortRetentionNode } from './cohortRetentionNode';
 import type { ConvertNode } from './convertNode';
+import type { CrosstabAnalysisNode } from './crosstabAnalysisNode';
 import type { DatasetNode } from './datasetNode';
 import type { DeduplicateNode } from './deduplicateNode';
+import type { DropEmptyNode } from './dropEmptyNode';
 import type { Edge } from './edge';
 import type { ExcelNode } from './excelNode';
 import type { FilterNode } from './filterNode';
 import type { FormulaNode } from './formulaNode';
+import type { HypothesisTestNode } from './hypothesisTestNode';
 import type { JoinNode } from './joinNode';
 import type { LookupNode } from './lookupNode';
 import type { MissingNode } from './missingNode';
@@ -29,6 +34,7 @@ import type { PythonNode } from './pythonNode';
 import type { RatioNode } from './ratioNode';
 import type { SelectNode } from './selectNode';
 import type { SortNode } from './sortNode';
+import type { SplitMergeColumnsNode } from './splitMergeColumnsNode';
 import type { SplitNode } from './splitNode';
 import type { SqlNode } from './sqlNode';
 import type { StandardizeNode } from './standardizeNode';
@@ -37,6 +43,7 @@ import type { TrimNode } from './trimNode';
 import type { TsForecastNode } from './tsForecastNode';
 import type { UnionNode } from './unionNode';
 import type { UniqueNode } from './uniqueNode';
+import type { WeightedStatsNode } from './weightedStatsNode';
 import type { WindowStatsNode } from './windowStatsNode';
 
 export interface Plan {
@@ -50,5 +57,5 @@ export interface Plan {
      * @minItems 1
      * @maxItems 64
      */
-  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | CleanNode | MlClusterNode | MlSupervisedNode | AnomalyDetectNode | TsForecastNode | AssociationRulesNode | StandardizeNode | WindowStatsNode | SubflowNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
+  nodes: (DatasetNode | ExcelNode | FilterNode | SplitNode | JoinNode | UnionNode | LookupNode | OrgMatchNode | AggregateNode | RatioNode | SelectNode | SortNode | TrimNode | ConvertNode | MissingNode | UniqueNode | DeduplicateNode | CleanNode | DropEmptyNode | SplitMergeColumnsNode | MlClusterNode | MlSupervisedNode | AnomalyDetectNode | TsForecastNode | AssociationRulesNode | CohortRetentionNode | HypothesisTestNode | AnovaTestNode | WeightedStatsNode | CrosstabAnalysisNode | StandardizeNode | WindowStatsNode | SubflowNode | FormulaNode | SqlNode | PythonNode | OutputNode | ChartNode)[];
 }

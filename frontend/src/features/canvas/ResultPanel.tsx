@@ -820,6 +820,11 @@ const EVALUATION_OPERATOR_LABELS: Record<string, string> = {
   anomaly_detect: '异常检测',
   ts_forecast: '时间序列预测',
   association_rules: '关联规则挖掘',
+  cohort_retention: '留存队列分析',
+  hypothesis_test: '假设检验',
+  anova_test: '单因素方差分析（ANOVA）',
+  weighted_stats: '抽样加权统计',
+  crosstab_analysis: '问卷交叉分析',
 }
 
 interface EvaluationMetricDef {
@@ -861,6 +866,20 @@ const EVALUATION_METRIC_DEFS: readonly EvaluationMetricDef[] = [
   { key: 'iterations', label: '迭代轮数', format: 'number', digits: 0 },
   { key: 'converged', label: '收敛状态', format: 'boolean' },
   { key: 'threshold', label: '判定阈值', format: 'number', digits: 2 },
+  { key: 'p_value', label: 'p 值', format: 'number', digits: 6 },
+  { key: 'statistic', label: '检验统计量', format: 'number', digits: 4 },
+  { key: 'f_statistic', label: 'F 统计量', format: 'number', digits: 4 },
+  { key: 'chi2', label: '卡方统计量 χ²', format: 'number', digits: 4 },
+  { key: 'df', label: '自由度', format: 'number', digits: 2 },
+  { key: 'effect_size', label: '效应量', format: 'number', digits: 4 },
+  { key: 'eta_squared', label: '效应量 η²', format: 'number', digits: 4 },
+  { key: 'alpha', label: '显著性水平 α', format: 'number', digits: 3 },
+  { key: 'cohort_count', label: '有效队列数', format: 'number', digits: 0 },
+  { key: 'min_cohort_size', label: '最小队列规模', format: 'number', digits: 0 },
+  { key: 'group_count', label: '分组数量', format: 'number', digits: 0 },
+  { key: 'min_group_size', label: '最小组样本量', format: 'number', digits: 0 },
+  { key: 'min_effective_n', label: '最小 Kish 有效样本量', format: 'number', digits: 2 },
+  { key: 'effective_n', label: 'Kish 有效样本量', format: 'number', digits: 2 },
 ]
 
 function formatEvaluationMetric(def: EvaluationMetricDef, raw: unknown): string {
@@ -892,10 +911,15 @@ export function NodeEvaluationCard({
         ? '受控二分类模型'
         : '受控回归模型'
       : (EVALUATION_OPERATOR_LABELS[operator] ?? '高级分析模型')
+  const limitationsFromList = Array.isArray(evaluation.limitations)
+    ? evaluation.limitations
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .join('；')
+    : ''
   const limitationNotice =
     typeof evaluation.limitation_notice === 'string' && evaluation.limitation_notice.trim()
       ? evaluation.limitation_notice.trim()
-      : '模型与预测结果仅反映当前样本统计规律，不代表绝对事实或因果关系，请结合业务复核。'
+      : limitationsFromList || '模型与统计结果仅反映当前样本规律，不代表绝对事实或因果关系，请结合业务复核。'
 
   const metricItems = EVALUATION_METRIC_DEFS.flatMap((def) => {
     if (!Object.hasOwn(evaluation, def.key)) return []
@@ -1093,7 +1117,7 @@ export function ResultPanel({
         : status?.error_code === 'ANALYSIS_LIMIT'
           ? '超出分析资源限制，请减少输入列或缩小计算范围后重试。'
           : status?.error_code === 'ANALYSIS_ISOLATION'
-            ? '分析隔离执行异常，请稍后重试。'
+            ? '无法建立分析隔离执行环境，请联系管理员检查运行环境。'
             : '运行失败，请检查节点配置后重试。'
       : failure === 'cancelled'
         ? '运行已取消。'

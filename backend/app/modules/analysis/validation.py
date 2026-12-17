@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import logging
 import os
 import re
 import shutil
@@ -88,6 +89,7 @@ from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.execution import Execution, lineage
+from app.engine.analytics.formula import formula_function_specs
 from app.engine.analytics.graph import Address as _Address
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.isolated_plan import Progress, run, run_node_diff
@@ -359,6 +361,8 @@ async def external_view(
                 ):
                     extra_scope_cols.append(flt.column)
     timeout = int(analysis_limits(ctx).timeout_seconds)
+    # BL-044：无部门列非涉人外表仅建集核验（validate_only）时走 schema_only 探测，禁止全量抽数触发超限或慢查。
+    deptless_validate_only = validate_only and not binding.person_related and not dept
     frame = await extract_analysis_columns(
         db,
         tenant_id=ctx.tenant_id,
@@ -369,11 +373,13 @@ async def external_view(
         columns=[*binding.columns, *(k for k in (dept, emp) if k), *extra_scope_cols],
         timeout=timeout,
         max_rows=min(_integer(ctx, ANALYSIS_SOURCE_MAX_ROWS_KEY), MAX_SOURCE_TABLE_ROWS),
-        schema_only=structure_only,
+        schema_only=structure_only or deptless_validate_only,
     )
     for col, kind in binding.columns.items():
         if kind == "measure" and not frame.schema[col].is_numeric():
             raise AppError(ErrorCode.VALIDATION_FAILED, "度量必须为数值列")
+    if deptless_validate_only and not structure_only:
+        return frame.clear(), frozenset()
     if emp:
         frame = frame.drop([k for k in (DEPARTMENT_KEY, DEPARTMENT_NAME) if k in frame.columns])
     if structure_only:
@@ -469,10 +475,6 @@ async def external_view(
         scope_tag = f"scope:{dataset_id or binding.source_id}"
         tagged = filtered.with_columns(pl.lit(scope_tag, dtype=pl.String).alias(ROW_DEPARTMENT))
         return tagged, frozenset({scope_tag})
-
-    if validate_only and not binding.person_related and not dept:
-        # 无部门列非涉人市场表建集核验：已完成连接、白名单表、列存在与度量数值类型检查，读取仍受五级策略约束。
-        return frame.clear(), frozenset()
 
     if not dept:
         raise AppError(ErrorCode.VALIDATION_FAILED, "缺少部门映射或显式业务范围策略")
@@ -1107,8 +1109,18 @@ async def authorized_canvas_dependencies_batch(
 
     definitions: dict[UUID, DatasetDefinition] = {}
     all_cols_map: dict[UUID, list[str]] = {}
+    invalid_dataset_ids: set[UUID] = set()
     for ds_id, ds in datasets_by_id.items():
-        definition = DatasetDefinition.model_validate(ds.definition)
+        try:
+            definition = DatasetDefinition.model_validate(ds.definition)
+        except ValidationError:
+            # BL-044：批量校验单条数据集定义损坏时仅隔离该数据集（Fail-Closed），不拖垮同租户其余健康画布列表。
+            logging.getLogger(__name__).warning(
+                "analysis.batch_dataset_definition_invalid dataset_id=%s",
+                ds_id,
+            )
+            invalid_dataset_ids.add(ds_id)
+            continue
         definitions[ds_id] = definition
         all_cols_map[ds_id] = all_columns_for_definition(definition)
 
@@ -1117,7 +1129,7 @@ async def authorized_canvas_dependencies_batch(
     for _, ds_ids, project_id in pending:
         for ds_id in ds_ids:
             pair = (ds_id, project_id)
-            if pair in policy_results or ds_id not in datasets_by_id:
+            if pair in policy_results or ds_id not in datasets_by_id or ds_id in invalid_dataset_ids:
                 continue
             ds = datasets_by_id[ds_id]
             pa = evaluate_policies_in_memory(
@@ -2086,12 +2098,13 @@ async def authorized_dependency(
 
 
 def node_types(ctx: TenantContext) -> dto.NodeTypes:
-    # 目录含表单模板和代码样例，仅供画布使用。分析 AI 单独投影允许外发的元数据。
+    # 目录含表单模板、公式函数元数据与代码样例，仅供画布使用。分析 AI 单独投影允许外发的元数据。
     require_permission(ctx, ANALYSIS_CANVAS_READ)
     return dto.NodeTypes(
         items=registry.specs(
             manage=has_permission(ctx, ANALYSIS_CANVAS_MANAGE), author=has_permission(ctx, ANALYSIS_PYTHON_AUTHOR)
-        )
+        ),
+        formula_functions=formula_function_specs(),
     )
 
 

@@ -35,8 +35,10 @@ from app.engine.analytics.processing import (
     CleanNode,
     ConvertNode,
     DeduplicateNode,
+    DropEmptyNode,
     MissingNode,
     TrimNode,
+    _cell_empty,
     process,
 )
 from app.engine.analytics.registry import Strict
@@ -64,6 +66,7 @@ SUPPORTED_NODE_DIFF_TYPES: frozenset[str] = frozenset(
         "filter",
         "split",
         "missing_values",
+        "drop_empty",
         "trim",
         "convert_type",
         "standardize",
@@ -121,6 +124,16 @@ def _drop_internal(frame: pl.DataFrame) -> pl.DataFrame:
     return frame.drop([c for c in (ROW_DEPARTMENT, _SEQ_COL, _SIDE_COL) if c in frame.columns])
 
 
+def _sanitize_non_finite_floats(frame: pl.DataFrame) -> pl.DataFrame:
+    float_cols = [c for c, dtype in frame.schema.items() if dtype.is_float()]
+    if not float_cols:
+        return frame
+    return frame.with_columns(
+        pl.when(pl.col(c).is_finite()).then(pl.col(c)).otherwise(pl.lit(None, dtype=frame.schema[c])).alias(c)
+        for c in float_cols
+    )
+
+
 def _paginate_frame(frame: pl.DataFrame, *, page: int, page_size: int) -> tuple[pl.DataFrame, int]:
     total = frame.height
     offset = (page - 1) * page_size
@@ -176,7 +189,7 @@ def _rows_from_indexed(
     if sliced.is_empty():
         return []
     seqs = [int(v) for v in sliced[_SEQ_COL].to_list()]
-    dicts = result_rows(_drop_internal(sliced))
+    dicts = result_rows(_sanitize_non_finite_floats(_drop_internal(sliced)))
     return [
         NodeDiffRowPayload(
             row_index=seq + 1,
@@ -200,8 +213,8 @@ def _modified_rows_from_indexed(
     if after_sliced.is_empty():
         return []
     seqs = [int(v) for v in after_sliced[_SEQ_COL].to_list()]
-    before_dicts = result_rows(before_sliced.select(before_col))
-    after_dicts = result_rows(_drop_internal(after_sliced))
+    before_dicts = result_rows(_sanitize_non_finite_floats(before_sliced.select(before_col)))
+    after_dicts = result_rows(_sanitize_non_finite_floats(_drop_internal(after_sliced)))
     rows: list[NodeDiffRowPayload] = []
     for seq, b_dict, a_dict in zip(seqs, before_dicts, after_dicts, strict=True):
         rows.append(
@@ -735,11 +748,50 @@ def compute_node_diff(
             rows=rows,
         )
 
+    if isinstance(node, DropEmptyNode):
+        (upstream,) = upstream_states
+        frame = upstream.view.frame
+        allowed = set(upstream.view.dimensions) | upstream.view.measures
+        public_cols = [c for c in frame.columns if c in allowed]
+        out_view = process(node, upstream.view)
+        if node.config.scope in {"both", "rows_only"} and frame.height > 0 and public_cols:
+            row_empty = pl.all_horizontal(
+                _cell_empty(c, frame.schema[c], treat_whitespace=node.config.treat_whitespace_as_empty)
+                for c in public_cols
+            )
+            removed_indexed = frame.with_row_index(_SEQ_COL).filter(row_empty)
+        else:
+            removed_indexed = frame.with_row_index(_SEQ_COL).clear()
+        available_de: list[NodeDiffCategory] = ["removed"]
+        counts = {
+            "input_rows": frame.height,
+            "output_rows": out_view.frame.height,
+            "removed": removed_indexed.height,
+        }
+        active = _select_category(category, available_de, counts)
+        sliced, total = _paginate_frame(removed_indexed, page=page, page_size=page_size)
+        return NodeDiffResultPayload(
+            node_id=node.id,
+            node_type=node.type,
+            supported=True,
+            available_categories=available_de,
+            active_category=active,
+            counts=counts,
+            columns=_public_schema(frame),
+            highlight_columns=public_cols[:4],
+            page=page,
+            page_size=page_size,
+            total=total,
+            rows=_rows_from_indexed(sliced, category="removed", reason="整行单元格均为空或纯空白（已清理）"),
+        )
+
     if isinstance(node, JoinNode):
         left_state, right_state = upstream_states
         out_state = combine(node, [left_state, right_state], limits)
         left_view, right_view = left_state.view, right_state.view
-        lk, rk = node.config.left_key, node.config.right_key
+        pairs = node.config.resolved_key_pairs()
+        l_keys_raw = [lk for lk, _ in pairs]
+        r_keys_raw = [rk for _, rk in pairs]
         all_dept_or_excel = all(v.scope_kind == "department_domain" for v in (left_view, right_view)) or all(
             v.scope_kind == "local_excel" for v in (left_view, right_view)
         )
@@ -749,17 +801,75 @@ def compute_node_diff(
             common = left_view.authorized_departments & right_view.authorized_departments
             eff_left = _restrict(left_view, common).frame
             eff_right = _restrict(right_view, common).frame
-            left_keys = [ROW_DEPARTMENT, lk]
-            right_keys = [ROW_DEPARTMENT, rk]
+            left_keys = [ROW_DEPARTMENT, *l_keys_raw]
+            right_keys = [ROW_DEPARTMENT, *r_keys_raw]
         else:
             eff_left = left_view.frame
             eff_right = right_view.frame
-            left_keys = [lk]
-            right_keys = [rk]
+            left_keys = l_keys_raw
+            right_keys = r_keys_raw
 
         left_indexed = eff_left.with_row_index(_SEQ_COL)
         right_indexed = eff_right.with_row_index(_SEQ_COL)
         how = node.config.how
+
+        if node.config.match_mode in {"fuzzy", "asof"}:
+            # 模糊/As-Of 仅支持 inner/left：构造左连接定位精确未命中左表行，不丢失重复行身份
+            left_probe_node = node.model_copy(update={"config": node.config.model_copy(update={"how": "left"})})
+            probe_out = combine(left_probe_node, [left_state, right_state], limits).view.frame
+            if node.config.match_mode == "fuzzy":
+                unmatched_mask = probe_out[node.config.confidence_column].is_null()
+                # 多候选时先按左表原行检查是否完全无命中：借助单候选左连接 1:1 对齐
+                if node.config.fuzzy_max_candidates_per_row > 1:
+                    single_probe_node = node.model_copy(
+                        update={
+                            "config": node.config.model_copy(update={"how": "left", "fuzzy_max_candidates_per_row": 1})
+                        }
+                    )
+                    probe_out = combine(single_probe_node, [left_state, right_state], limits).view.frame
+                    unmatched_mask = probe_out[node.config.confidence_column].is_null()
+                reason = (
+                    "左表行未达模糊相似度阈值（内连接已移除）"
+                    if how == "inner"
+                    else "左表行未达模糊相似度阈值（左连接保留且置信度为空）"
+                )
+            else:
+                right_out_cols = [c for c in probe_out.columns if c not in eff_left.columns and c != ROW_DEPARTMENT]
+                unmatched_mask = (
+                    pl.all_horizontal(pl.col(c).is_null() for c in right_out_cols) if right_out_cols else pl.lit(False)
+                )
+                unmatched_mask = probe_out.select(unmatched_mask.alias("__u__"))["__u__"]
+                reason = (
+                    "左表行在时间区间与容差内无匹配右表记录（内连接已移除）"
+                    if how == "inner"
+                    else "左表行在时间区间与容差内无匹配右表记录（左连接保留）"
+                )
+            unmatched_idx = left_indexed.filter(unmatched_mask)
+            avail_adv: list[NodeDiffCategory] = ["unmatched", "removed"] if how == "inner" else ["unmatched"]
+            counts = {
+                "left_input_rows": eff_left.height,
+                "right_input_rows": eff_right.height,
+                "output_rows": out_state.view.frame.height,
+                "unmatched": unmatched_idx.height,
+                **({"removed": unmatched_idx.height} if how == "inner" else {}),
+            }
+            active = _select_category(category, avail_adv, counts)
+            sliced, total = _paginate_frame(unmatched_idx, page=page, page_size=page_size)
+            out_cat_adv: NodeDiffCategory = "removed" if active == "removed" else "unmatched"
+            return NodeDiffResultPayload(
+                node_id=node.id,
+                node_type=node.type,
+                supported=True,
+                available_categories=avail_adv,
+                active_category=active,
+                counts=counts,
+                columns=_public_schema(eff_left),
+                highlight_columns=l_keys_raw,
+                page=page,
+                page_size=page_size,
+                total=total,
+                rows=_rows_from_indexed(sliced, category=out_cat_adv, reason=reason),
+            )
 
         if how in {"inner", "left"}:
             unmatched_idx = _anti_unmatched_indexed(
@@ -793,7 +903,7 @@ def compute_node_diff(
                 active_category=active,
                 counts=counts,
                 columns=_public_schema(eff_left),
-                highlight_columns=[lk],
+                highlight_columns=l_keys_raw,
                 page=page,
                 page_size=page_size,
                 total=total,
@@ -824,7 +934,7 @@ def compute_node_diff(
                 active_category=active,
                 counts=counts,
                 columns=_public_schema(eff_right),
-                highlight_columns=[rk],
+                highlight_columns=r_keys_raw,
                 page=page,
                 page_size=page_size,
                 total=total,
@@ -857,11 +967,12 @@ def compute_node_diff(
         active = _select_category(category, available_join_full, counts)
         left_pub = _public_schema(eff_left)
         right_pub = _public_schema(eff_right)
+        rk_to_lk = {rk: lk for lk, rk in pairs}
         right_rename: dict[str, str] = {}
         for col in right_pub:
-            if col == rk:
-                if rk != lk:
-                    right_rename[col] = lk
+            if col in rk_to_lk:
+                if col != rk_to_lk[col]:
+                    right_rename[col] = rk_to_lk[col]
             elif col in left_pub:
                 right_rename[col] = f"right_{col}"
         right_projected = right_unmatched.rename(right_rename) if right_rename else right_unmatched
@@ -907,7 +1018,7 @@ def compute_node_diff(
             active_category=active,
             counts=counts,
             columns=merged_schema,
-            highlight_columns=[lk],
+            highlight_columns=l_keys_raw,
             page=page,
             page_size=page_size,
             total=total,

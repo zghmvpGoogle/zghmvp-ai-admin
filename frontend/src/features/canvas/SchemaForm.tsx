@@ -1,14 +1,15 @@
-import { Button, InputGroup, TextArea } from '@heroui/react'
+import { Button, InputGroup } from '@heroui/react'
 import { Maximize2, Search, X } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { z } from 'zod'
-import type { DatasetItem, Parameter } from '@/api/generated/model'
+import type { DatasetItem, FormulaFunctionSpec, Parameter } from '@/api/generated/model'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
 import { ProSelect } from '@/components/common/ProSelect'
 import { formatNumber } from '@/lib/format'
 import { PythonEditor, SqlEditor } from './CodeEditor'
 import { Choice, Text } from './Dialogs'
+import { FormulaEditor } from './FormulaEditor'
 import { parameterLabels } from './model'
 import {
   formatDataType,
@@ -36,6 +37,7 @@ interface Props {
   readOnly: boolean
   pivotWarning?: string
   invalidFields?: string[]
+  formulaFunctions?: readonly FormulaFunctionSpec[]
   onExpandCode?: () => void
 }
 const tableRows = z.array(z.record(z.string(), z.unknown()))
@@ -257,51 +259,8 @@ function MappingPicker({
   )
 }
 
-function FormulaFieldPills({ names, onInsert }: { names: string[]; onInsert: (name: string) => void }) {
-  const [query, setQuery] = useState('')
-  const showSearch = names.length >= 6
-  const needle = query.trim().toLowerCase()
-  const visible = needle ? names.filter((n) => n.toLowerCase().includes(needle)) : names
-  return (
-    <div className="grid gap-1.5">
-      {showSearch && (
-        <InputGroup className="h-7">
-          <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
-            <Search size={13} aria-hidden />
-          </InputGroup.Prefix>
-          <InputGroup.Input
-            aria-label="搜索可插入字段"
-            placeholder="搜索可插入字段…"
-            className="min-w-0 flex-1 text-xs"
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value)
-            }}
-          />
-        </InputGroup>
-      )}
-      <div className="flex flex-wrap gap-1" role="group" aria-label="插入字段">
-        {visible.map((name) => (
-          <Button
-            size="sm"
-            variant="secondary"
-            key={name}
-            onPress={() => {
-              onInsert(name)
-            }}
-          >
-            {name}
-          </Button>
-        ))}
-        {visible.length === 0 && <span className="text-xs text-muted">无匹配字段</span>}
-      </div>
-    </div>
-  )
-}
-
 export function SchemaForm(props: Props) {
   const { spec, fields, values, inputs, dataset, kind, setKind, change, readOnly, pivotWarning } = props
-  const expression = useRef<HTMLTextAreaElement>(null)
   return Object.entries(fields).map(([key, f]) => {
     const s = f['x-port'] ? input(f, inputs) : inputs.main
     if (
@@ -531,7 +490,7 @@ export function SchemaForm(props: Props) {
           )
         }
         case 'table': {
-          const rows = tableRows.parse(value)
+          const rows = tableRows.parse(value ?? [])
           const children = rowFields(spec, f)
           return (
             <div key={key} className="grid min-w-0 gap-2">
@@ -673,53 +632,17 @@ export function SchemaForm(props: Props) {
         }
         case 'formula':
           return (
-            <div key={key} className="grid min-w-0 gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-foreground">{label}</span>
-                {props.onExpandCode && (
-                  <Button size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-xs" onPress={props.onExpandCode}>
-                    <Maximize2 size={12} aria-hidden />
-                    展开代码工作室
-                  </Button>
-                )}
-              </div>
-              <label className="grid gap-1">
-                <span className="sr-only">{label}</span>
-                <TextArea
-                  ref={expression}
-                  aria-label={label}
-                  value={text}
-                  maxLength={1024}
-                  rows={3}
-                  readOnly={readOnly}
-                  spellCheck={false}
-                  className="w-full font-mono"
-                  onChange={(event) => {
-                    set(event.target.value)
-                  }}
-                />
-              </label>
-              <p className="text-xs text-muted">{f.description}</p>
-              {!readOnly && (
-                <FormulaFieldPills
-                  names={s.personRelated ? s.measures : s.columns}
-                  onInsert={(name) => {
-                    const field = expression.current
-                    if (!field) return
-                    const start = field.selectionStart
-                    const next = text.slice(0, start) + name + text.slice(field.selectionEnd)
-                    if (next.length > 1024) return
-                    set(next)
-                    requestAnimationFrame(() => {
-                      if (field.isConnected) {
-                        field.focus()
-                        field.setSelectionRange(start + name.length, start + name.length)
-                      }
-                    })
-                  }}
-                />
-              )}
-            </div>
+            <FormulaEditor
+              key={key}
+              label={label}
+              value={text}
+              description={f.description}
+              columns={s.personRelated ? s.measures : s.columns}
+              functions={props.formulaFunctions}
+              readOnly={readOnly}
+              onChange={set}
+              onExpandCode={props.onExpandCode}
+            />
           )
         case 'code': {
           if (!f['x-language']) throw new Error('代码字段缺少语言')

@@ -360,6 +360,7 @@ export function useExcelPreflight(store?: RevisionStore) {
   return {
     prepare,
     configureNode,
+    bindManualTable: setNodeCache,
     clearNode,
     clearAll,
     cachedFiles,

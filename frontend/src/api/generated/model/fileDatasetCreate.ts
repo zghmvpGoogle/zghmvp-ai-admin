@@ -18,12 +18,6 @@ export interface FileDatasetCreate {
      */
   original_filename: string;
   /**
-     * 本批次业务标签，如 2026-04-A批
-     * @minLength 1
-     * @maxLength 80
-     */
-  batch_label?: string;
-  /**
      * Base64 编码的 .xlsx/.csv/.tsv 文件
      * @minLength 1
      * @maxLength 2796204
@@ -65,6 +59,12 @@ export interface FileDatasetCreate {
      * @maxLength 80
      */
   name: string;
+  /**
+     * 本批次业务标签，如 2026-04-A批
+     * @minLength 1
+     * @maxLength 80
+     */
+  batch_label?: string;
   project_id?: string | null;
   /** @maxItems 200 */
   policies?: DatasetPolicyInput[];

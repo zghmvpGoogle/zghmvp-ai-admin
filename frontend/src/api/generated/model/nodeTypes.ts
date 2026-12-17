@@ -4,8 +4,10 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { FormulaFunctionSpec } from './formulaFunctionSpec';
 import type { NodeSpec } from './nodeSpec';
 
 export interface NodeTypes {
   items: NodeSpec[];
+  formula_functions?: FormulaFunctionSpec[];
 }

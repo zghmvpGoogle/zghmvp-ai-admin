@@ -210,7 +210,7 @@ function resolveActionErrorMessage(error: unknown, context: 'create' | 'list' | 
       case ErrorCode.ANALYSIS_TENANT_BUSY:
         return '当前分析计算队列繁忙，请稍后再试。'
       case ErrorCode.ANALYSIS_ISOLATION:
-        return '隔离执行环境暂不可用，请稍后重试。'
+        return '无法建立分析隔离执行环境，请联系管理员检查运行环境。'
       case ErrorCode.NOT_FOUND:
         return '目标导出记录、画布或依赖数据源不存在，或当前账号无权查看。'
       default:

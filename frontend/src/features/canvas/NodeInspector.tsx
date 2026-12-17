@@ -26,7 +26,14 @@ import {
   useRef,
   useState,
 } from 'react'
-import type { CanvasItem, CanvasRunRecord, DatasetItem, Parameter, RuleSetItem } from '@/api/generated/model'
+import type {
+  CanvasItem,
+  CanvasRunRecord,
+  DatasetItem,
+  FormulaFunctionSpec,
+  Parameter,
+  RuleSetItem,
+} from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProStatusDot } from '@/components/common/ProChip'
@@ -76,6 +83,7 @@ export type InspectorTab = 'props' | 'ai' | 'comments' | 'problems'
 export interface ExcelDesignSession {
   cachedFiles: Record<string, CachedExcelBinding>
   onConfigure: (nodeId: string) => Promise<void>
+  onOpenManualTable?: (nodeId: string) => void
   onClear: (nodeId: string) => void
   onPreview?: (nodeId: string) => void
 }
@@ -83,6 +91,7 @@ export interface ExcelDesignSession {
 export interface NodeInspectorProps {
   saved?: CanvasItem
   specs: Catalogue
+  formulaFunctions?: readonly FormulaFunctionSpec[]
   draft: Draft
   datasets: DatasetItem[]
   schema: Results
@@ -193,6 +202,7 @@ function UpstreamFieldPills({
 function SelectedNodeBody({
   node,
   specs,
+  formulaFunctions,
   draft,
   datasets,
   schema,
@@ -209,6 +219,7 @@ function SelectedNodeBody({
 }: {
   node: Step
   specs: Catalogue
+  formulaFunctions?: readonly FormulaFunctionSpec[]
   draft: Draft
   datasets: DatasetItem[]
   schema: Results
@@ -640,6 +651,7 @@ function SelectedNodeBody({
               }}
               readOnly={readOnly}
               pivotWarning={pivotWarning}
+              formulaFunctions={formulaFunctions}
               onExpandCode={
                 hasCodeOrFormula
                   ? () => {
@@ -675,16 +687,29 @@ function SelectedNodeBody({
                   <p className="text-[11px] leading-relaxed text-muted">
                     挂载本地 .xlsx / .csv / .tsv 文件后，自动写入列结构并支持修改下游节点后实时预览。
                   </p>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onPress={() => {
-                      void excelSession.onConfigure(node.id)
-                    }}
-                  >
-                    <FileSpreadsheet size={13} aria-hidden />
-                    选择表格文件 (.xlsx / .csv)
-                  </Button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      onPress={() => {
+                        void excelSession.onConfigure(node.id)
+                      }}
+                    >
+                      <FileSpreadsheet size={13} aria-hidden />
+                      选择表格文件 (.xlsx / .csv)
+                    </Button>
+                    {excelSession.onOpenManualTable && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onPress={() => {
+                          excelSession.onOpenManualTable?.(node.id)
+                        }}
+                      >
+                        手工建表 / 粘贴
+                      </Button>
+                    )}
+                  </div>
                 </>
               )
             }
@@ -726,6 +751,17 @@ function SelectedNodeBody({
                   >
                     更换 / 调表头
                   </Button>
+                  {excelSession.onOpenManualTable && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onPress={() => {
+                        excelSession.onOpenManualTable?.(node.id)
+                      }}
+                    >
+                      手工建表 / 粘贴
+                    </Button>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -750,6 +786,7 @@ function SelectedNodeBody({
 export function NodeInspector({
   saved,
   specs,
+  formulaFunctions,
   draft,
   datasets,
   schema,
@@ -921,6 +958,7 @@ export function NodeInspector({
               key={selectedNode.id}
               node={selectedNode}
               specs={specs}
+              formulaFunctions={formulaFunctions}
               draft={draft}
               datasets={datasets}
               schema={schema}

@@ -11,6 +11,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  Table2,
   X,
 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
@@ -42,6 +43,7 @@ import { DatasetPoliciesModal } from '@/features/analysis/DatasetPoliciesModal'
 import { DataSourcePicker } from '@/features/analysis/DataSourcePicker'
 import { CreateFileDatasetModal, FileBatchesModal } from '@/features/analysis/FileDatasetModals'
 import { LineageDrawer } from '@/features/analysis/LineageDrawer'
+import { ManualTableBuilderModal } from '@/features/canvas/ManualTableBuilderModal'
 import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
 import { useDataSourceTablesQuery } from '@/features/data-sources/hooks'
 import { useDepartmentTreeQuery } from '@/features/org/hooks'
@@ -64,6 +66,7 @@ const STANDALONE_PROJECT = '__standalone__'
 type Dialog =
   | { mode: '新建'; initialSourceId?: string }
   | { mode: '保存文件' }
+  | { mode: '手工建表' }
   | {
       mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理' | '五级授权' | '血缘与影响'
       item: DatasetItem
@@ -385,7 +388,12 @@ function Editor({
 }: {
   dialog: Exclude<
     Dialog,
-    { mode: '引用画布' } | { mode: '保存文件' } | { mode: '批次管理' } | { mode: '五级授权' } | { mode: '血缘与影响' }
+    | { mode: '引用画布' }
+    | { mode: '保存文件' }
+    | { mode: '手工建表' }
+    | { mode: '批次管理' }
+    | { mode: '五级授权' }
+    | { mode: '血缘与影响' }
   >
   projects: readonly AnalysisProjectItem[]
   close: () => void
@@ -806,6 +814,15 @@ function TenantDatasets({
               <Button
                 variant="outline"
                 onPress={() => {
+                  show({ mode: '手工建表' })
+                }}
+              >
+                <Table2 size={16} aria-hidden />
+                手工建表 / 粘贴
+              </Button>
+              <Button
+                variant="outline"
+                onPress={() => {
                   show({ mode: '保存文件' })
                 }}
               >
@@ -1026,6 +1043,21 @@ function TenantDatasets({
             projects={projects}
             close={closeDialog}
             done={() => {
+              closeDialog()
+              void query.refetch()
+            }}
+          />
+        ) : activeDialog.mode === '手工建表' ? (
+          <ManualTableBuilderModal
+            key={tenant}
+            open
+            scopeKey={tenant}
+            allowTemp={false}
+            allowPersistent={Boolean(data?.can_manage)}
+            defaultDestination="persistent"
+            projects={projects}
+            onClose={closeDialog}
+            onCreatedDataset={() => {
               closeDialog()
               void query.refetch()
             }}

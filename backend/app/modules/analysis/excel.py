@@ -98,7 +98,7 @@ def _parse(job: Job, payload: ExcelInspection) -> tuple[Layout, pl.DataFrame]:
     except AppError:
         raise
     except IsolationError:
-        raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立工作簿解析隔离") from None
+        raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立工作簿解析隔离，请联系管理员检查运行环境") from None
     except LimitExceeded:
         raise AppError(
             ErrorCode.ANALYSIS_LIMIT,

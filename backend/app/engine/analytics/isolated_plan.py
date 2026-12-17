@@ -11,6 +11,7 @@ from uuid import UUID
 import polars as pl
 from pydantic import Field
 
+from app.engine.analytics.advanced_stats import AdvancedStatsNode
 from app.engine.analytics.combine import CombinationError, combine, lookup_table
 from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
@@ -47,7 +48,13 @@ from app.engine.analytics.out_of_core import (
     execute_out_of_core_plan,
 )
 from app.engine.analytics.plan import SUBFLOW_ERRORS, Parameter, Plan, State, SubflowError, step
-from app.engine.analytics.processing import DATA_ERRORS, ProcessingError, ProcessingNode
+from app.engine.analytics.processing import (
+    DATA_ERRORS,
+    DropEmptyNode,
+    ProcessingError,
+    ProcessingNode,
+    SplitMergeColumnsNode,
+)
 from app.engine.analytics.python_sandbox import compute
 from app.engine.analytics.registry import Strict
 from app.engine.analytics.sandbox import (
@@ -178,10 +185,65 @@ def _sample_limit(limits: Limits) -> int:
     return min(50, limits.max_rows)
 
 
+def _subflow_drops_columns(node: SubflowNode) -> bool:
+    from app.engine.analytics.plan import SubflowError, expand_subflow_steps
+
+    try:
+        expanded = expand_subflow_steps(node)
+    except SubflowError:
+        return False
+    for sub in expanded.order:
+        if isinstance(sub, DropEmptyNode) and sub.config.scope in {"both", "columns_only"}:
+            return True
+        if isinstance(sub, SubflowNode) and _subflow_drops_columns(sub):
+            return True
+    return False
+
+
+def _has_column_dropping_ancestor(graph: PlanGraph, node_id: str) -> bool:
+    nodes_by_id = {n.id: n for n in graph.order}
+    visited: set[str] = set()
+    stack = [node_id]
+    while stack:
+        cur = stack.pop()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        node = nodes_by_id.get(cur)
+        if isinstance(node, DropEmptyNode) and node.config.scope in {"both", "columns_only"}:
+            return True
+        if isinstance(node, SubflowNode) and _subflow_drops_columns(node):
+            return True
+        stack.extend(edge.source for edge in graph.inputs.get(cur, ()))
+    return False
+
+
+def _node_sends_notes(node: Node, *, is_ooc: bool) -> bool:
+    if is_ooc:
+        return isinstance(node, StandardizeNode)
+    return isinstance(
+        node,
+        StandardizeNode | WindowStatsNode | MlNode | AdvancedStatsNode | DropEmptyNode | SplitMergeColumnsNode,
+    ) or (isinstance(node, JoinNode) and node.config.match_mode != "exact")
+
+
+def _node_sends_evaluation(node: Node, *, is_ooc: bool) -> bool:
+    return (not is_ooc) and isinstance(node, MlNode | AdvancedStatsNode)
+
+
 def _check_schema(graph: PlanGraph, address: Address, frame: pl.DataFrame, shape: State) -> None:
     expected = shape.visible(True).schema
     if frame.schema == expected and not (shape.view.person_key and frame.height):
         return
+    if (
+        not shape.view.person_key
+        and _has_column_dropping_ancestor(graph, address[0])
+        and frame.width >= 1
+        and all(col in expected and expected[col] == dtype for col, dtype in frame.schema.items())
+    ):
+        cur_node = next((n for n in graph.order if n.id == address[0]), None)
+        if not isinstance(cur_node, DropEmptyNode) or set(cur_node.config.keep_columns) <= set(frame.schema):
+            return
     # 上游帧现在先于组合节点到达。输入类型漂移仍按受影响的组合节点和字段报告，拒绝发布此帧。
     for child in graph.order:
         for edge in graph.inputs[child.id]:
@@ -189,9 +251,13 @@ def _check_schema(graph: PlanGraph, address: Address, frame: pl.DataFrame, shape
                 continue
             if isinstance(child, UnionNode):
                 raise CombinationError("union_schema", node_id=child.id)
-            if isinstance(child, JoinNode | LookupNode):
+            if isinstance(child, LookupNode):
                 key = child.config.left_key if edge.target_port == "left" else child.config.right_key
                 if frame.schema.get(key) != expected.get(key):
+                    raise CombinationError("join_type", "right_key", node_id=child.id)
+            if isinstance(child, JoinNode):
+                keys = [lk if edge.target_port == "left" else rk for lk, rk in child.config.resolved_key_pairs()]
+                if any(frame.schema.get(k) != expected.get(k) for k in keys):
                     raise CombinationError("join_type", "right_key", node_id=child.id)
     raise ValueError("分析输出与授权结构不一致")
 
@@ -308,9 +374,9 @@ def execute(
                     pipe.write_frame(visible.head(size), size)
             else:
                 pipe.write_frame(visible, limits.max_rows)
-            if isinstance(node, StandardizeNode | WindowStatsNode | MlNode):
+            if _node_sends_notes(node, is_ooc=False):
                 pipe.send(json.dumps(list(state.notes), ensure_ascii=False).encode())
-            if isinstance(node, MlNode):
+            if _node_sends_evaluation(node, is_ooc=False):
                 pipe.send(json.dumps(state.evaluation, ensure_ascii=False, allow_nan=False).encode())
 
 
@@ -1067,7 +1133,7 @@ def _run(
                 _check_schema(graph, address, frame, shape)
                 notes: tuple[str, ...] = shape.notes
                 evaluation = shape.evaluation
-                if isinstance(node, StandardizeNode | WindowStatsNode | MlNode):
+                if _node_sends_notes(node, is_ooc=is_ooc):
                     raw_notes = json.loads(pipe.receive().decode())
                     if (
                         not isinstance(raw_notes, list)
@@ -1076,7 +1142,7 @@ def _run(
                     ):
                         raise ValueError("节点计算说明格式无效")
                     notes = tuple(raw_notes)
-                if isinstance(node, MlNode):
+                if _node_sends_evaluation(node, is_ooc=is_ooc):
                     raw_eval_bytes = pipe.receive()
                     if len(raw_eval_bytes) > 32768:
                         raise ValueError("高级分析评估摘要过大")
@@ -1094,9 +1160,16 @@ def _run(
                     if lookup in pending:
                         needs_verification = True
                 if not shape.view.person_key:
+                    present_cols = set(frame.columns)
+                    narrowed_view = replace(
+                        shape.view,
+                        frame=frame,
+                        dimensions=tuple(c for c in shape.view.dimensions if c in present_cols),
+                        measures=frozenset(c for c in shape.view.measures if c in present_cols),
+                    )
                     shape = replace(
                         shape,
-                        view=replace(shape.view, frame=frame),
+                        view=narrowed_view,
                         small_groups=small,
                         row_count=row_count,
                         notes=notes,

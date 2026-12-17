@@ -1515,6 +1515,56 @@ test('分析画布 · AI 代码编辑同步、坏草稿恢复、URL 切换、草
     await zoomInBtn.click()
     await expect(firstNodeCard).toHaveAttribute('data-density', 'compact')
 
+    // 8. BL-022 & BL-027：手工建表粘贴零落盘绑定、真实节点预览 + 公式自动补全、实时签名高亮与函数帮助面板（严禁条件跳过）
+    await page.unroute(`**/api/v1/tenant/analysis/canvases/${canvasAId}/execute`)
+    const manualBtn = page.getByRole('button', { name: '手工建表 / 粘贴数据' })
+    await expect(manualBtn).toBeVisible()
+    await manualBtn.click()
+    const manualDialog = page.getByRole('dialog')
+    await expect(manualDialog).toBeVisible({ timeout: 10000 })
+    await expect(manualDialog.getByRole('heading', { name: /手工建表与剪贴板粘贴/ })).toBeVisible()
+
+    await manualDialog.getByRole('button', { name: /从剪贴板批量粘贴/ }).click()
+    await manualDialog.getByLabel('粘贴表格文本（TSV 或 CSV）').fill('城市\t销售额\n上海\t120\n北京\t95\n深圳\t160')
+    await manualDialog.getByRole('button', { name: '解析并覆盖网格' }).click()
+    await manualDialog.getByRole('button', { name: /校验结构并识别列类型/ }).click()
+    await expect(manualDialog.getByText('安全解析通过')).toBeVisible({ timeout: 15000 })
+    await expect(manualDialog.getByText('推断：数值')).toBeVisible()
+    await shot('第7批手工建表结构识别')
+    await manualDialog.getByRole('button', { name: '绑定为临时分析表（零落盘）' }).click()
+    await expect(manualDialog).toBeHidden({ timeout: 10000 })
+    await expect(graph.getByText(/已新增手工临时表格节点（零落盘/)).toBeVisible({ timeout: 10000 })
+
+    // 对刚绑定的手工临时表节点执行真实隔离预览，严格断言粘贴行数据完整渲染
+    const previewManualBtn = rightAside.getByRole('button', { name: '预览此节点' })
+    await expect(previewManualBtn).toBeVisible({ timeout: 10000 })
+    await previewManualBtn.click()
+    await expect(panel.locator('tbody')).toContainText('上海', { timeout: 15000 })
+    await expect(panel.locator('tbody')).toContainText('160')
+
+    // 通过左侧节点库搜索显式选择「公式」节点，严格断言自动补全、实时参数高亮与函数帮助面板
+    const libSearch = leftAside.getByLabel('搜索节点')
+    await expect(libSearch).toBeVisible()
+    await libSearch.fill('公式')
+    const formulaLibBtn = leftAside.getByRole('button', { name: '公式', exact: true })
+    await expect(formulaLibBtn).toBeVisible({ timeout: 5000 })
+    await formulaLibBtn.click()
+
+    const formulaInput = rightAside.getByLabel('公式', { exact: true })
+    await expect(formulaInput).toBeVisible({ timeout: 10000 })
+    await formulaInput.click()
+    await formulaInput.fill('')
+    await formulaInput.pressSequentially('co')
+    await expect(page.getByRole('listbox', { name: '公式补全建议' })).toBeVisible({ timeout: 5000 })
+    await formulaInput.press('Enter')
+    await expect(formulaInput).toHaveValue('coalesce()')
+    await expect(page.getByTestId('formula-signature-help')).toContainText('当前参数：主值')
+    await rightAside.getByRole('button', { name: /函数参考/ }).click()
+    await expect(page.getByTestId('formula-help-panel')).toBeVisible()
+    await expect(page.getByTestId('formula-help-panel')).toContainText('coalesce(discount_price, list_price)')
+    await shot('第7批公式补全与函数参考')
+    await leftAside.getByRole('button', { name: '清空节点搜索' }).click()
+
     // 暗色主题与 390px 窄视口验证：无横向溢出、窄视口自动隐藏左右拖拽手柄
     await page.evaluate(() => {
       document.documentElement.classList.add('dark')
