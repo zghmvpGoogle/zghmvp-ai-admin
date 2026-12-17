@@ -2535,13 +2535,24 @@ def check_constants(
 
 
 # 个人副本可以包含未完成的表达式，不注册 AI 工具，也不进入共享画布响应。
-def draft_owner(ctx: TenantContext, canvas_id: UUID | None) -> tuple[sa.ColumnElement[bool], ...]:
+def draft_owner(
+    ctx: TenantContext,
+    canvas_id: UUID | None,
+    *,
+    project_id: UUID | None = None,
+) -> tuple[sa.ColumnElement[bool], ...]:
     require_permission(ctx, ANALYSIS_CANVAS_READ)
-    return (
+    clauses: list[sa.ColumnElement[bool]] = [
         AnalysisDraft.account_id == ctx.require_human_account_id(),
         AnalysisDraft.employee_id == ctx.employee_id,
         AnalysisDraft.canvas_id == canvas_id,
-    )
+    ]
+    # BL-046：新建画布草稿（canvas_id IS NULL）按 project_id 分槽隔离（含独立区 NULL），互不覆盖。
+    if canvas_id is None:
+        clauses.append(
+            AnalysisDraft.project_id.is_(None) if project_id is None else AnalysisDraft.project_id == project_id
+        )
+    return tuple(clauses)
 
 
 async def draft_base(ctx: TenantContext, db: AsyncSession, payload: dto.DraftContent) -> AnalysisCanvas | None:
@@ -2983,6 +2994,13 @@ async def resolve_draft_project_id(
         proj = await evaluate_project_access(db, ctx=ctx, project_id=payload.project_id)
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
+        # BL-046：已归档项目不允许新建、校验或预览未保存新画布草稿。
+        if proj.archived:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "已归档项目不允许新建、校验或预览未保存画布草稿",
+                detail={"reason": "project_archived"},
+            )
         if require_create and not proj.can_create_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许在项目中保存草稿")
         if require_run and not proj.can_run:
@@ -3180,16 +3198,21 @@ def resolve_canvas_code_governance(
             previous = old.get(node.id)
             if previous != node and node.id in known and node.config.code_source != "ai_draft":
                 raise AppError(ErrorCode.VALIDATION_FAILED, "请保留 AI 起草的 Python 来源并另行确认")
-            provenance[node.id] = (
-                existing_provenance[node.id]
-                if previous == node
-                else dto.PythonProvenance(
+            if previous == node:
+                if node.id not in existing_provenance:
+                    raise AppError(
+                        ErrorCode.VALIDATION_FAILED,
+                        "已保存 Python 节点缺少来源审计记录，请重新确认代码后保存",
+                        detail={"reason": "python_provenance_missing", "node_id": node.id},
+                    )
+                provenance[node.id] = existing_provenance[node.id]
+            else:
+                provenance[node.id] = dto.PythonProvenance(
                     version=new_version,
                     author_account_id=ctx.require_human_account_id(),
                     code_sha256=digest(node.config.code),
                     origin=node.config.code_source,
                 ).model_dump(mode="json")
-            )
             if previous and previous.config.code_source == "ai_draft" and node.config.code_source != "ai_draft":
                 raise AppError(ErrorCode.VALIDATION_FAILED, "不能更改草稿来源")
             if node.config.code_source == "user" and previous is None:

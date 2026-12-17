@@ -4,6 +4,7 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { DiagnosticErrorCode } from './diagnosticErrorCode';
 import type { DraftContent } from './draftContent';
 import type { ProposalBaseAnchorPort } from './proposalBaseAnchorPort';
 
@@ -12,11 +13,13 @@ export interface ProposalBase {
   workspace_id: string;
   revision: string;
   draft_revision?: string | null;
+  project_id?: string | null;
   dataset_id?: string | null;
   source_node_id?: string | null;
   /** 仅空画布预选数据集的版本 */
   initial_version?: number | null;
   anchor?: string | null;
   anchor_port?: ProposalBaseAnchorPort;
+  diagnostic_error_code?: DiagnosticErrorCode | null;
   draft: DraftContent;
 }

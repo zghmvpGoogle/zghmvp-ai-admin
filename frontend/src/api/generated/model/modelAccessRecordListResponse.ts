@@ -7,7 +7,7 @@
 import type { ModelAccessRecordItem } from './modelAccessRecordItem';
 
 /**
- * 分页模型访问记录受权查询响应。
+ * 分页模型访问记录受权查询响应（支持大租户游标分页与有界精确计数，BL-043）。
  */
 export interface ModelAccessRecordListResponse {
   items?: ModelAccessRecordItem[];
@@ -21,4 +21,8 @@ export interface ModelAccessRecordListResponse {
      */
   page_size: number;
   can_audit_tenant?: boolean;
+  has_more?: boolean;
+  total_is_estimated?: boolean;
+  next_cursor_created_at?: string | null;
+  next_cursor_id?: number | null;
 }

@@ -4351,6 +4351,8 @@ export const responseExamples = {
       "name": "市场价格分析",
       "description": null,
       "status": "active",
+      "monthly_budget_cny": null,
+      "current_month_used_cost_cny": "0",
       "version": 1,
       "my_role": "owner",
       "can_edit": true,
@@ -5988,7 +5990,23 @@ export const responseExamples = {
           "instructions": "你是企业数据分析后台的 AI 助手。",
           "is_default": true
         }
-      ]
+      ],
+      "allowed_model_access_levels": [
+        "none",
+        "schema",
+        "summary"
+      ],
+      "model_tier_grants": {
+        "00000000-0000-4000-8000-000000000601": "summary"
+      },
+      "model_tier_grants_corrupted": false,
+      "config_version": 1,
+      "budget_settings": {
+        "user_monthly_budget_cny": "50.00",
+        "budget_warn_percent": 80,
+        "version": 1,
+        "updated_at": "2026-12-06T08:00:00Z"
+      }
     }
   },
   "getTenantAiUsage": {
@@ -6048,7 +6066,10 @@ export const responseExamples = {
           "fallback_count": 0,
           "failed_count": 0
         }
-      ]
+      ],
+      "user_monthly_budget_cny": null,
+      "user_monthly_used_cost_cny": "0",
+      "budget_warn_percent": 80
     },
     "422": {
       "code": "VALIDATION_FAILED",
@@ -6841,7 +6862,9 @@ export const responseExamples = {
           },
           "created_at": "2026-12-15T00:00:00Z"
         }
-      ]
+      ],
+      "has_more": false,
+      "truncated": false
     }
   },
   "listAnalysisInternalShares": {
@@ -6904,7 +6927,11 @@ export const responseExamples = {
       "total": 1,
       "page": 1,
       "page_size": 20,
-      "can_audit_tenant": false
+      "can_audit_tenant": false,
+      "has_more": false,
+      "total_is_estimated": false,
+      "next_cursor_created_at": null,
+      "next_cursor_id": null
     }
   },
   "listAnalysisNodeComments": {
@@ -18105,6 +18132,37 @@ export const responseExamples = {
       }
     }
   },
+  "updateTenantAiBudgetSettings": {
+    "200": {
+      "user_monthly_budget_cny": "50.00",
+      "budget_warn_percent": 80,
+      "version": 1,
+      "updated_at": "2026-12-06T08:00:00Z"
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
   "updateTenantAiKey": {
     "200": {
       "provider_code": "deepseek",
@@ -18113,6 +18171,43 @@ export const responseExamples = {
       "last4": "5678",
       "version": 1,
       "updated_at": "2026-12-06T08:00:00Z"
+    },
+    "409": {
+      "code": "OBJECT_VERSION_CONFLICT",
+      "message": "数据已被他人更新，请刷新后重试",
+      "detail": {
+        "current_version": 2
+      }
+    },
+    "422": {
+      "code": "VALIDATION_FAILED",
+      "message": "参数校验失败",
+      "detail": {
+        "fields": [
+          {
+            "loc": [
+              "body",
+              "model_name"
+            ],
+            "code": "ai_model_name_invalid",
+            "message": "模型名称格式无效"
+          }
+        ]
+      }
+    }
+  },
+  "updateTenantAiModelTierGrants": {
+    "200": {
+      "config_version": 2,
+      "allowed_model_access_levels": [
+        "none",
+        "schema",
+        "summary"
+      ],
+      "grants": {
+        "00000000-0000-4000-8000-000000000601": "summary"
+      },
+      "corrupted": false
     },
     "409": {
       "code": "OBJECT_VERSION_CONFLICT",
@@ -19768,9 +19863,17 @@ export const errorHandlers = {
     "409": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/grants/sod-rules/:rule_id", () => HttpResponse.json(responseExamples["updateSodRule"]["422"], { status: 422 })),
   },
+  "updateTenantAiBudgetSettings": {
+    "409": http.put("*/api/v1/tenant/ai/budget-settings", () => HttpResponse.json(responseExamples["updateTenantAiBudgetSettings"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/ai/budget-settings", () => HttpResponse.json(responseExamples["updateTenantAiBudgetSettings"]["422"], { status: 422 })),
+  },
   "updateTenantAiKey": {
     "409": http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["409"], { status: 409 })),
     "422": http.put("*/api/v1/tenant/ai/keys/:provider_code", () => HttpResponse.json(responseExamples["updateTenantAiKey"]["422"], { status: 422 })),
+  },
+  "updateTenantAiModelTierGrants": {
+    "409": http.put("*/api/v1/tenant/ai/model-tier-grants", () => HttpResponse.json(responseExamples["updateTenantAiModelTierGrants"]["409"], { status: 409 })),
+    "422": http.put("*/api/v1/tenant/ai/model-tier-grants", () => HttpResponse.json(responseExamples["updateTenantAiModelTierGrants"]["422"], { status: 422 })),
   },
   "updateTenantAiSceneRoute": {
     "409": http.put("*/api/v1/tenant/ai/scene-routes/:scene", () => HttpResponse.json(responseExamples["updateTenantAiSceneRoute"]["409"], { status: 409 })),
@@ -20002,10 +20105,12 @@ export const handlers = [
   http.get("*/api/v1/public/analysis-shares/embed-policy", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["listAccessReviewCampaigns"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/access-reviews/campaigns", () => HttpResponse.json(responseExamples["createAccessReviewCampaign"]["201"], { status: 201 })),
+  http.put("*/api/v1/tenant/ai/budget-settings", () => HttpResponse.json(responseExamples["updateTenantAiBudgetSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["listAiConversations"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/conversations", () => HttpResponse.json(responseExamples["createAiConversation"]["201"], { status: 201 })),
   http.post("*/api/v1/tenant/ai/form-fill", () => HttpResponse.json(responseExamples["runAiFormFill"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/list-filter", () => HttpResponse.json(responseExamples["runAiListFilter"]["200"], { status: 200 })),
+  http.put("*/api/v1/tenant/ai/model-tier-grants", () => HttpResponse.json(responseExamples["updateTenantAiModelTierGrants"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/ai/record-summary", () => HttpResponse.json(responseExamples["runAiRecordSummary"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/settings", () => HttpResponse.json(responseExamples["getTenantAiSettings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/ai/usage", () => HttpResponse.json(responseExamples["getTenantAiUsage"]["200"], { status: 200 })),

@@ -44,12 +44,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.config_store import bind_config_store
 from app.db.tenant.ai import AiConversation, AiMessage, AiRun, AnalysisConversationContext
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.employees import Employee
 from app.main import create_app
 from app.modules.ai.service import purge_expired_ai_data
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -271,7 +273,9 @@ def test_q2_07_multi_turn_context_followup_preview_and_all_counterexamples(
             return ModelResponse(parts=[TextPart('{"intent":"nl_proposal"}')])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         t_engine = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             with TestClient(app) as client:

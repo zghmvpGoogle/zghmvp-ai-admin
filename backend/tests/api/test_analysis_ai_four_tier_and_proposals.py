@@ -22,6 +22,7 @@ from sqlalchemy.pool import NullPool
 from app.ai.gateway import ResolvedModelTarget
 from app.ai.providers import build_provider_key_aad
 from app.ai.quota import shanghai_month_start
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.secret_box import SecretBox
 from app.core.security import hash_password
 from app.db.ai_enums import AiProviderCode, AiScene
@@ -33,6 +34,7 @@ from app.db.tenant.analysis import AnalysisCanvas, AnalysisDraft
 from app.db.tenant.audit import TenantAuditEvent, TenantAuditOutcome
 from app.db.tenant.employees import Employee
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -192,7 +194,9 @@ def test_pure_file_field_bound_proposal_and_upstream_invalidation(
             return ModelResponse(parts=[TextPart("field_bar")])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 admin_headers = _auth(
@@ -479,7 +483,9 @@ def test_authorized_external_table_field_bindings_hidden_columns_and_clarificati
             return ModelResponse(parts=[TextPart("field_bar")])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 admin_headers = _auth(
@@ -769,7 +775,7 @@ def test_four_tier_model_access_failover_revalidation_and_revocation(
             return _make_streaming_model(respond), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, inner_builder)
         try:
             with TestClient(app) as client:
                 admin_headers = _auth(
@@ -1130,7 +1136,9 @@ def test_quota_exhaustion_preserves_canvas_draft_audit_and_persistent_file_stale
             return ModelResponse(parts=[TextPart("field_summary")])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 admin_headers = _auth(

@@ -32,6 +32,8 @@ class TemplateCode(StrEnum):
     ANALYSIS_COMMENT_MENTION = "analysis.comment_mention"
     ANALYSIS_DELIVERABLE_REVIEW_PENDING = "analysis.deliverable_review_pending"
     ANALYSIS_DELIVERABLE_REVIEW_DECIDED = "analysis.deliverable_review_decided"
+    AI_USER_BUDGET_WARNING = "ai.user_budget_warning"
+    AI_PROJECT_BUDGET_WARNING = "ai.project_budget_warning"
 
 
 class TaskSucceededVariables(BaseModel):
@@ -130,6 +132,29 @@ class AnalysisDeliverableReviewDecidedVariables(BaseModel):
     target_kind_label: str = Field(min_length=1, max_length=32)
     target_title: str = Field(min_length=1, max_length=120)
     outcome_label: str = Field(min_length=1, max_length=32)
+
+
+class AiUserBudgetWarningVariables(BaseModel):
+    """ai.user_budget_warning 模板变量模型（BL-032D）。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    month: str = Field(min_length=7, max_length=7)
+    used_cny: str = Field(min_length=1, max_length=32)
+    budget_cny: str = Field(min_length=1, max_length=32)
+    warn_percent: int = Field(ge=50, le=99)
+
+
+class AiProjectBudgetWarningVariables(BaseModel):
+    """ai.project_budget_warning 模板变量模型（BL-032D）。"""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    project_name: str = Field(min_length=1, max_length=100)
+    month: str = Field(min_length=7, max_length=7)
+    used_cny: str = Field(min_length=1, max_length=32)
+    budget_cny: str = Field(min_length=1, max_length=32)
+    warn_percent: int = Field(ge=50, le=99)
 
 
 @dataclass(frozen=True, slots=True)
@@ -239,6 +264,30 @@ _REGISTERED_TEMPLATES: Final[tuple[TemplateDeclaration, ...]] = (
         variables_model=AnalysisDeliverableReviewDecidedVariables,
         link_target=None,
     ),
+    TemplateDeclaration(
+        code=TemplateCode.AI_USER_BUDGET_WARNING,
+        level=NotificationLevel.IMPORTANT,
+        title="个人月度 AI 预算预警（{month}）",
+        body=(
+            "您在 {month} 月的 AI 调用累计费用已达 ¥{used_cny}，"
+            "达到个人月度预算上限（¥{budget_cny}）的 {warn_percent}% 预警阈值。"
+            "超额后将自动拦截新增模型调用，请合理规划分析任务。"
+        ),
+        variables_model=AiUserBudgetWarningVariables,
+        link_target=None,
+    ),
+    TemplateDeclaration(
+        code=TemplateCode.AI_PROJECT_BUDGET_WARNING,
+        level=NotificationLevel.IMPORTANT,
+        title="分析项目月度 AI 预算预警：{project_name}（{month}）",
+        body=(
+            "分析项目「{project_name}」在 {month} 月的 AI 调用累计费用已达 ¥{used_cny}，"
+            "达到项目月度预算上限（¥{budget_cny}）的 {warn_percent}% 预警阈值。"
+            "超额后该项目下将自动拦截新增模型调用，请及时核查或调整项目预算。"
+        ),
+        variables_model=AiProjectBudgetWarningVariables,
+        link_target=None,
+    ),
 )
 
 
@@ -289,6 +338,8 @@ __all__ = [
     "MAX_NOTIFICATION_TITLE_LEN",
     "TEMPLATE_REGISTRY",
     "AccessReviewStartedVariables",
+    "AiProjectBudgetWarningVariables",
+    "AiUserBudgetWarningVariables",
     "AnalysisCommentMentionVariables",
     "AnalysisDeliverableReviewDecidedVariables",
     "AnalysisDeliverableReviewPendingVariables",

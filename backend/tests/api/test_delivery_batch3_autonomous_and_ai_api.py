@@ -55,6 +55,7 @@ from app.ai.autonomous import (
 from app.ai.gateway import GatewayModel, ResolvedModelTarget, resolve_scene_route
 from app.ai.metering import calculate_cost_cny, record_autonomous_task_usage_in_tx
 from app.ai.providers import build_provider_key_aad
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.ai_enums import AiModelCallOutcome, AiProviderCode, AiQuotaReservationStatus, AiScene
@@ -72,6 +73,7 @@ from app.db.tenant.analysis import (
 from app.main import create_app
 from app.modules.analysis import autonomous_service
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import _make_streaming_model
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.api.test_q2_01_autonomous_model_decision_api import (
@@ -446,7 +448,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _bl006_builder
+                set_ai_override(app, get_ai_inner_model_builder, _bl006_builder)
                 t1_r = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
                     headers=hdr,
@@ -580,7 +582,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _anom_builder
+                set_ai_override(app, get_ai_inner_model_builder, _anom_builder)
                 for bad_term in ("总额", "合计", "总计", "峰值", "排名"):
                     bad_r = client.post(
                         f"/api/v1/tenant/analysis/autonomous/tasks/{t_anom_id}/step",
@@ -630,7 +632,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _ok_sum_builder
+                set_ai_override(app, get_ai_inner_model_builder, _ok_sum_builder)
                 ok_sum_r = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{t_anom_id}/step",
                     headers=hdr,
@@ -705,7 +707,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _pause_midflight_builder
+                set_ai_override(app, get_ai_inner_model_builder, _pause_midflight_builder)
                 aborted_step = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{t_meter_id}/step",
                     headers=hdr,
@@ -791,7 +793,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _proactive_ok_builder
+                set_ai_override(app, get_ai_inner_model_builder, _proactive_ok_builder)
                 pro_ok = client.post(
                     f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",
                     headers=hdr,
@@ -847,7 +849,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _proactive_abort_builder
+                set_ai_override(app, get_ai_inner_model_builder, _proactive_abort_builder)
                 pro_abort = client.post(
                     f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",
                     headers=hdr,
@@ -936,7 +938,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _blocking_stream_builder
+                set_ai_override(app, get_ai_inner_model_builder, _blocking_stream_builder)
                 stream1_result: dict[str, Any] = {}
 
                 def _run_stream1() -> None:
@@ -1046,7 +1048,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _fail_mid_builder
+                set_ai_override(app, get_ai_inner_model_builder, _fail_mid_builder)
                 fail_stream = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{t_fail_id}/stream",
                     headers=hdr,
@@ -1096,7 +1098,7 @@ def test_delivery_batch3_all_six_items_end_to_end(platform_admin_url: str) -> No
 
                     return _make_streaming_model(_resp), None
 
-                app.state.ai_inner_model_builder = _chat_builder
+                set_ai_override(app, get_ai_inner_model_builder, _chat_builder)
                 fake_proposal_base = {
                     "workspace_id": str(uuid4()),
                     "revision": str(uuid4()),
@@ -1413,7 +1415,7 @@ def test_delivery_batch3_stream_lease_expiry_fencing_and_gateway_cancel_at_settl
 
                     return FunctionModel(_resp), None
 
-                app.state.ai_inner_model_builder = _lease_lost_builder
+                set_ai_override(app, get_ai_inner_model_builder, _lease_lost_builder)
                 lost_stream = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{t_lease_id}/stream",
                     headers=hdr,

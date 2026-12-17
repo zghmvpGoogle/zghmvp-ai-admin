@@ -120,9 +120,9 @@ def test_final_request_rebuilt_on_primary_fallback_and_retry(
         inner_model_builder=build,
     )
     gateway.analysis = turn
-    reserve = AsyncMock(return_value=uuid4())
+    reserve = AsyncMock(return_value=(uuid4(), ()))
     finalize = AsyncMock()
-    gateway._reserve_quota_if_platform = reserve
+    gateway._reserve_all_quotas = reserve
     gateway._finalize_call = finalize
     schema = ToolDefinition(
         name="analysis_describe",
@@ -356,9 +356,9 @@ def test_autonomous_decision_final_request_uses_approved_codes_only_on_primary_f
         inner_model_builder=build,
     )
     gateway.analysis = turn
-    reserve = AsyncMock(return_value=uuid4())
+    reserve = AsyncMock(return_value=(uuid4(), ()))
     finalize = AsyncMock()
-    gateway._reserve_quota_if_platform = reserve
+    gateway._reserve_all_quotas = reserve
     gateway._finalize_call = finalize
 
     injected_tool = ToolDefinition(
@@ -494,8 +494,8 @@ def test_autonomous_decision_rejects_incompatible_prompt_version_before_egress(l
         inner_model_builder=build,
     )
     gateway.analysis = turn
-    reserve = AsyncMock(return_value=uuid4())
-    gateway._reserve_quota_if_platform = reserve
+    reserve = AsyncMock(return_value=(uuid4(), ()))
+    gateway._reserve_all_quotas = reserve
 
     with pytest.raises(AppError) as exc_info:
         asyncio.run(gateway.request([], None, ModelRequestParameters()))

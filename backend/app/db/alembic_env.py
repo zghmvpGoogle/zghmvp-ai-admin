@@ -39,8 +39,8 @@ def _run(
     target_metadata: MetaData,
     *,
     include_object: IncludeObjectFn | None = None,
-    include_name: IncludeNameFn | None,
-    preflight: Callable[[Connection], None] | None,
+    include_name: IncludeNameFn | None = None,
+    preflight: Callable[[Connection], None] | None = None,
 ) -> None:
     context.configure(
         connection=connection,

@@ -4,7 +4,7 @@ import { ProposalReceiptRejectedError, type PendingNodeProposal } from '@/featur
 import { Button, Input } from '@heroui/react'
 import { useController, useForm } from 'react-hook-form'
 import { formatNumber } from '@/lib/format'
-import type { DatasetItem, FormulaFunctionSpec, Parameter } from '@/api/generated/model'
+import { DiagnosticErrorCode, type DatasetItem, type FormulaFunctionSpec, type Parameter } from '@/api/generated/model'
 import { pivotIssue, pivotNeedsGrouping } from '@/components/charts/PivotTable'
 import { ProSelect } from '@/components/common/ProSelect'
 import { DatabaseInput, DatabaseFields } from './DatabaseInput'
@@ -55,12 +55,32 @@ interface Props {
   datasets: DatasetItem[]
   schema: Results
   results: Results
+  isStale?: boolean
   close: () => void
   apply: (next: Draft, proposal?: string, options?: { keepOpen?: boolean }) => void
   readOnly: boolean
   pending: boolean
   issues: Issue[]
   formulaFunctions?: readonly FormulaFunctionSpec[]
+}
+
+function inferDiagnosticCode(kind: 'sql' | 'python' | 'formula', issues: readonly Issue[]): DiagnosticErrorCode {
+  for (const item of issues) {
+    if (item.code === 'person_needs_aggregate') {
+      if (kind === 'sql') return DiagnosticErrorCode.sql_person_reduction_required
+      if (kind === 'python') return DiagnosticErrorCode.python_person_reduction_required
+    }
+    if (item.code === 'unknown_column') {
+      if (kind === 'sql') return DiagnosticErrorCode.sql_unknown_column
+      if (kind === 'formula') return DiagnosticErrorCode.formula_unknown_column
+    }
+    if (item.code === 'type_mismatch' && kind === 'formula') {
+      return DiagnosticErrorCode.formula_type_error
+    }
+  }
+  if (kind === 'sql') return DiagnosticErrorCode.sql_syntax_error
+  if (kind === 'python') return DiagnosticErrorCode.python_syntax_error
+  return DiagnosticErrorCode.formula_syntax_error
 }
 export function NodeEditor(props: Props) {
   const displayName = nodeDisplayName(props.draft.plan, props.initial.id, props.specs)
@@ -84,6 +104,7 @@ function NodeForm({
   datasets,
   schema,
   results,
+  isStale = false,
   apply,
   close,
   readOnly,
@@ -137,14 +158,25 @@ function NodeForm({
     (original && parent === address(original.source, original.source_port)
       ? results[address(n.id, spec.primary)]
       : undefined)
+  const hasFreshUpstreamOutput = Boolean(
+    output && !isStale && output.rows.length > 0 && !output.suppressed && !output.schema_only,
+  )
   const pivotWarning =
     spec.privacy !== 'display'
       ? undefined
       : !s.grouped
         ? pivotNeedsGrouping
-        : output?.rows.length && !output.suppressed && !output.schema_only
+        : hasFreshUpstreamOutput && output
           ? pivotIssue(output, s.grouped)
           : undefined
+  const pivotStaleHint =
+    spec.privacy === 'display' &&
+    s.grouped &&
+    !pivotWarning &&
+    !hasFreshUpstreamOutput &&
+    ('display' in n.config ? n.config.display === 'pivot' : false)
+      ? '上游结果尚未运行或已过期，透视表重复键核验将在重新运行后执行。'
+      : undefined
   const [editedKind, setKind] = useState<Parameter['kind']>()
   const kind =
     editedKind ??
@@ -537,19 +569,27 @@ function NodeForm({
             .join('、') || '结构待确定，请检查上游配置'}
         </p>
       )}
-      {ready &&
-        assistant &&
-        !readOnly &&
-        parent &&
-        spec.can_add &&
-        (n.type === 'python' || (n.type === 'formula' && !s.personal) || n.type === 'sql') &&
-        (assisting ? (
+      {(() => {
+        if (!ready || !assistant || !parent) return null
+        if (n.type !== 'python' && n.type !== 'sql' && !(n.type === 'formula' && !s.personal)) return null
+        const hasExistingCode =
+          n.type === 'sql'
+            ? Boolean(typeof n.config.sql === 'string' && n.config.sql.trim())
+            : n.type === 'python'
+              ? Boolean(typeof n.config.code === 'string' && n.config.code.trim())
+              : Boolean(typeof n.config.expression === 'string' && n.config.expression.trim())
+        const canModifyCode = !readOnly && spec.can_add
+        if (!canModifyCode && !hasExistingCode) return null
+        return assisting ? (
           <Suspense fallback={<p role="status">正在加载节点助手…</p>}>
             <NodeAssistant
               {...assistant}
               target={{
                 kind: n.type,
                 snapshot,
+                hasExistingCode,
+                readOnly: !canModifyCode,
+                defaultDiagnosticCode: inferDiagnosticCode(n.type, issues),
                 apply: (node, id, staged) => {
                   verifyAbortRef.current?.abort()
                   verifyAbortRef.current = undefined
@@ -570,17 +610,36 @@ function NodeForm({
             />
           </Suspense>
         ) : (
-          <Button
-            size="sm"
-            className="justify-self-start"
-            variant="secondary"
-            onPress={() => {
-              assist(true)
-            }}
-          >
-            AI 起草
-          </Button>
-        ))}
+          <div className="flex flex-wrap items-center gap-2">
+            {canModifyCode && (
+              <Button
+                size="sm"
+                className="justify-self-start"
+                variant="secondary"
+                data-testid="open-node-assistant-btn"
+                onPress={() => {
+                  assist(true)
+                }}
+              >
+                AI 起草
+              </Button>
+            )}
+            {hasExistingCode && (
+              <Button
+                size="sm"
+                className="justify-self-start"
+                variant="outline"
+                data-testid="open-node-explain-fix-btn"
+                onPress={() => {
+                  assist(true)
+                }}
+              >
+                {canModifyCode ? '解释 / 修复代码' : 'AI 解释当前代码（只读）'}
+              </Button>
+            )}
+          </div>
+        )
+      })()}
       {(pending || proposalId) && (
         <p className="rounded-md bg-warning-soft p-3 text-warning-soft-foreground">
           {proposalId && 'AI 起草·待确认。'}
@@ -648,6 +707,11 @@ function NodeForm({
           <DatabaseFields key={`${selectedDataset.id}-${String(selectedDataset.version)}`} dataset={selectedDataset} />
         )}
       {ready && pivotWarning && <p className="text-sm text-muted">{pivotWarning}</p>}
+      {ready && pivotStaleHint && (
+        <p role="status" data-testid="pivot-stale-check-hint" className="text-xs text-muted">
+          {pivotStaleHint}
+        </p>
+      )}
     </Dialog>
   )
 }

@@ -1,13 +1,14 @@
 import { useChat } from '@ai-sdk/react'
 import { Button, TextArea } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import type {
-  AnalysisAnswerDataScopeKind,
-  AnalysisContextSummary,
-  AnalysisPlanOutline,
-  CalculationEvidenceRef,
-  DatasetModelAccessLevel,
-  ProposalBase,
+import {
+  DiagnosticErrorCode,
+  type AnalysisAnswerDataScopeKind,
+  type AnalysisContextSummary,
+  type AnalysisPlanOutline,
+  type CalculationEvidenceRef,
+  type DatasetModelAccessLevel,
+  type ProposalBase,
 } from '@/api/generated/model'
 import { Crosshair, ShieldCheck } from 'lucide-react'
 import { CalculationEvidenceDetail } from '@/features/canvas/CalculationEvidenceDetail'
@@ -185,12 +186,58 @@ const instructions = {
   python: ['将度量乘以二', '计算平均值'],
   formula: ['将度量乘以二', '将空值填零', '计算文本长度', '提取年份'],
 }
+
+const CODE_EXPLAIN_QUESTIONS: Readonly<Record<keyof typeof instructions, string>> = {
+  sql: '解释当前 SQL 代码',
+  python: '解释当前 Python 代码',
+  formula: '解释当前公式代码',
+}
+
+const CODE_FIX_QUESTIONS: Readonly<Record<keyof typeof instructions, string>> = {
+  sql: '修复当前 SQL 报错代码',
+  python: '修复当前 Python 报错代码',
+  formula: '修复当前公式报错代码',
+}
+
+const DIAGNOSTIC_CODE_OPTIONS: Readonly<
+  Record<keyof typeof instructions, ReadonlyArray<{ value: DiagnosticErrorCode; label: string }>>
+> = {
+  sql: [
+    { value: DiagnosticErrorCode.sql_syntax_error, label: 'SQL 语法错误' },
+    { value: DiagnosticErrorCode.sql_unknown_column, label: 'SQL 引用列不存在' },
+    { value: DiagnosticErrorCode.sql_forbidden_statement, label: 'SQL 包含禁用语句' },
+    { value: DiagnosticErrorCode.sql_person_reduction_required, label: '涉人 SQL 需按部门保护汇总' },
+    { value: DiagnosticErrorCode.validation_failed, label: '画布结构或节点校验失败' },
+  ],
+  python: [
+    { value: DiagnosticErrorCode.python_syntax_error, label: 'Python 语法或表达式错误' },
+    { value: DiagnosticErrorCode.python_missing_compute, label: 'Python 缺少 compute 入口函数' },
+    { value: DiagnosticErrorCode.python_missing_return, label: 'Python 缺少返回值' },
+    { value: DiagnosticErrorCode.python_forbidden_import, label: 'Python 包含受限导入或调用' },
+    { value: DiagnosticErrorCode.python_person_reduction_required, label: '涉人 Python 需按部门保护汇总' },
+    { value: DiagnosticErrorCode.python_runtime_error, label: 'Python 运行期异常' },
+  ],
+  formula: [
+    { value: DiagnosticErrorCode.formula_syntax_error, label: '公式语法错误' },
+    { value: DiagnosticErrorCode.formula_unknown_column, label: '公式引用列不存在' },
+    { value: DiagnosticErrorCode.formula_type_error, label: '公式参数或列类型不匹配' },
+    { value: DiagnosticErrorCode.formula_division_by_zero, label: '公式存在除零风险' },
+    { value: DiagnosticErrorCode.validation_failed, label: '节点配置校验失败' },
+  ],
+}
+
 export interface AssistantProps extends Props {
   editor: ProposalEditor
 }
 interface Target extends NodeTarget {
   kind: keyof typeof instructions
   snapshot: () => Draft
+  /** 当前代码节点是否已填写代码/表达式（控制「解释当前代码」与「修复报错代码」可用性） */
+  hasExistingCode?: boolean
+  /** 仅允许只读解释，不可起草或修复改图（例如只读成员或缺少 Python 作者权限） */
+  readOnly?: boolean
+  /** 从当前节点最新校验错误推导出的封闭诊断码 */
+  defaultDiagnosticCode?: DiagnosticErrorCode
 }
 export function NodeAssistant({ target, ...props }: AssistantProps & { target: Target }) {
   return <Conversation {...props} canvasId={props.editor.store.getState().saved?.id} target={target} />
@@ -341,6 +388,12 @@ function Conversation({
   const confirmingPlanId = useRef<string | undefined>(undefined)
   const [id, setId] = useState('')
   const [input, setInput] = useState('')
+  const [diagnosticCode, setDiagnosticCode] = useState<DiagnosticErrorCode>(
+    () =>
+      target?.defaultDiagnosticCode ??
+      (target ? DIAGNOSTIC_CODE_OPTIONS[target.kind][0]?.value : DiagnosticErrorCode.validation_failed) ??
+      DiagnosticErrorCode.validation_failed,
+  )
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState('')
   const log = useRef<HTMLDivElement>(null)
@@ -710,9 +763,14 @@ function Conversation({
     }
   }
 
-  async function send(instruction?: string) {
+  async function send(
+    instruction?: string,
+    sendOptions?: { nodeAction?: 'draft' | 'explain' | 'fix'; diagnosticErrorCode?: DiagnosticErrorCode },
+  ) {
     const text = instruction ?? input.trim()
     if (!text || pending || streaming) return
+    const nodeAction = target ? (sendOptions?.nodeAction ?? 'draft') : undefined
+    const isNodeExplain = nodeAction === 'explain'
     if (
       !target &&
       /^(?:请|帮我)?(?:解释(?:一下)?(?:这个|当前|选中)?节点|(?:这个|当前)?节点做了什么|为什么(?:运行)?失败|诊断(?:运行)?失败|推荐下一步|下一步(?:做什么|怎么做))[？?。！!]*$/.test(
@@ -735,6 +793,7 @@ function Conversation({
       Boolean(clarification || (analysisContext && !analysisContext.context_invalidated_reason))
     const wantsProposal =
       !isManualMode &&
+      !isNodeExplain &&
       (Boolean(target) ||
         isProposalQuestion(text) ||
         (hasActiveFollowupContext && !wantsClarification && !isReadOnlyAnalysisQuestion(text)))
@@ -785,9 +844,9 @@ function Conversation({
       }
       const canCaptureProposal =
         !isManualMode &&
-        (wantsProposal || wantsClarification) &&
+        (wantsProposal || wantsClarification || isNodeExplain) &&
         editor &&
-        !editor.blocked &&
+        (!editor.blocked || isNodeExplain) &&
         (dataset || pureFileSource)
       const proposal = canCaptureProposal ? await captureBase(editor, dataset) : undefined
       if (controller.current.signal.aborted) return
@@ -798,6 +857,9 @@ function Conversation({
         proposal.anchor = snapshot.selected
         proposal.anchor_port = (firstOutput ?? snapshot.port ?? 'output') as ProposalBase['anchor_port']
         proposal.draft = contentOf(snapshot, proposal.draft.dataset_versions, editor.store.getState().saved)
+        if (nodeAction === 'fix') {
+          proposal.diagnostic_error_code = sendOptions?.diagnosticErrorCode ?? diagnosticCode
+        }
         setTicket(undefined)
       }
       if (!target) {
@@ -970,59 +1032,151 @@ function Conversation({
     senderBox?.focus()
   }
 
-  if (target && editor)
+  if (target && editor) {
+    const canModifyCode = !target.readOnly
+    const hasExistingCode = Boolean(target.hasExistingCode)
+    const latestAssistantText = (() => {
+      for (let i = messages.length - 1; i >= 0; i -= 1) {
+        const msg = messages[i]
+        if (msg?.role !== 'assistant') continue
+        const joined = msg.parts
+          .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+          .map((part) => part.text)
+          .join('\n')
+          .trim()
+        if (joined) return joined
+      }
+      return ''
+    })()
+    const diagOptions = DIAGNOSTIC_CODE_OPTIONS[target.kind]
     return (
       <section
         aria-label="节点助手"
-        className="grid min-w-0 gap-2 rounded-lg border border-separator bg-surface-secondary p-3 text-sm"
+        data-testid="node-code-assistant"
+        className="grid min-w-0 gap-2.5 rounded-lg border border-separator bg-surface-secondary p-3 text-sm"
       >
-        <p className="font-medium">节点助手</p>
-        <p className="text-xs text-muted">仅发送支持的指令、节点类型和输入字段代号与类型。请按下方示例描述计算。</p>
-        <div className="flex min-w-0 items-center gap-2">
-          <TextArea
-            className="min-w-0 flex-1"
-            aria-label="起草指令"
-            placeholder={instructions[target.kind][0]}
-            rows={1}
-            maxLength={120}
-            value={input}
-            onChange={(event) => {
-              setInput(event.target.value)
-            }}
-          />
-          <Button
-            size="sm"
-            isDisabled={!input.trim() || pending || streaming || editor.blocked}
-            onPress={() => void send(`起草${target.kind === 'formula' ? '公式' : target.kind}${input.trim()}`)}
-          >
-            起草候选
-          </Button>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {instructions[target.kind].map((label) => (
+        <p className="font-medium">节点代码助手</p>
+        <p className="text-xs text-muted">
+          「解释当前代码」仅在本地脱敏解析结构，不向外部模型发送原始代码或修改画布；「起草候选」与「修复报错代码」仅发送批准的封闭指令/诊断码与字段代号，生成后仍需人工核对确认。
+        </p>
+
+        {/* BL-040：只读代码解释与受控报错修复专用指令 */}
+        {hasExistingCode && (
+          <div className="flex flex-wrap items-center gap-2 rounded-md border border-separator bg-surface p-2">
             <Button
-              key={label}
               size="sm"
               variant="outline"
-              isDisabled={pending || streaming || editor.blocked}
-              onPress={() => void send(`起草${target.kind === 'formula' ? '公式' : target.kind}${label}`)}
+              data-testid="node-assistant-explain-btn"
+              isDisabled={pending || streaming}
+              onPress={() => void send(CODE_EXPLAIN_QUESTIONS[target.kind], { nodeAction: 'explain' })}
             >
-              {label}
+              解释当前代码（只读）
             </Button>
-          ))}
-        </div>
-        {streaming && <p role="status">正在校验候选…</p>}
+            {canModifyCode && (
+              <>
+                <div className="min-w-[180px] flex-1">
+                  <ProSelect
+                    size="sm"
+                    aria-label="选择封闭报错诊断类型"
+                    data-testid="node-assistant-diagnostic-select"
+                    searchable={false}
+                    disabled={pending || streaming || editor.blocked}
+                    value={diagnosticCode}
+                    options={diagOptions}
+                    onChange={(next) => {
+                      if (diagOptions.some((opt) => opt.value === next)) {
+                        setDiagnosticCode(next as DiagnosticErrorCode)
+                      }
+                    }}
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  data-testid="node-assistant-fix-btn"
+                  isDisabled={pending || streaming || editor.blocked}
+                  onPress={() =>
+                    void send(CODE_FIX_QUESTIONS[target.kind], {
+                      nodeAction: 'fix',
+                      diagnosticErrorCode: diagnosticCode,
+                    })
+                  }
+                >
+                  修复报错代码
+                </Button>
+              </>
+            )}
+          </div>
+        )}
+
+        {canModifyCode && (
+          <>
+            <div className="flex min-w-0 items-center gap-2">
+              <TextArea
+                className="min-w-0 flex-1"
+                aria-label="起草指令"
+                placeholder={instructions[target.kind][0]}
+                rows={1}
+                maxLength={120}
+                value={input}
+                onChange={(event) => {
+                  setInput(event.target.value)
+                }}
+              />
+              <Button
+                size="sm"
+                isDisabled={!input.trim() || pending || streaming || editor.blocked}
+                onPress={() =>
+                  void send(`起草${target.kind === 'formula' ? '公式' : target.kind}${input.trim()}`, {
+                    nodeAction: 'draft',
+                  })
+                }
+              >
+                起草候选
+              </Button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {instructions[target.kind].map((label) => (
+                <Button
+                  key={label}
+                  size="sm"
+                  variant="outline"
+                  isDisabled={pending || streaming || editor.blocked}
+                  onPress={() =>
+                    void send(`起草${target.kind === 'formula' ? '公式' : target.kind}${label}`, {
+                      nodeAction: 'draft',
+                    })
+                  }
+                >
+                  {label}
+                </Button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {streaming && <p role="status">正在处理节点代码请求…</p>}
         {(error || failure) && (
           <p role="alert" className="text-danger">
             {failure || failureMessage(error)}
           </p>
         )}
         {ticket && <ProposalCard key={ticket.base.turn_id} editor={editor} ticket={ticket} nodeTarget={target} />}
-        {!streaming && !pending && !ticket && messages.length > 0 && !error && (
+        {!streaming && !pending && !ticket && latestAssistantText && !error && (
+          <div
+            role="status"
+            data-testid="node-assistant-explanation"
+            className="rounded-md border border-separator bg-surface p-2.5 text-xs text-foreground"
+          >
+            <AiMarkdown>{latestAssistantText}</AiMarkdown>
+          </div>
+        )}
+        {!streaming && !pending && !ticket && !latestAssistantText && messages.length > 0 && !error && (
           <p role="status">请检查输入列是否支持这项运算。</p>
         )}
       </section>
     )
+  }
 
   return (
     <>

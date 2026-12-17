@@ -31,6 +31,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.ai.analysis import AnalysisTurn
 from app.ai.autonomous import AutonomousDecisionTurn
+from app.ai.budget import (
+    BudgetReservationHandle,
+    estimate_request_cost_cny,
+    finalize_cny_budgets,
+    reserve_cny_budgets,
+)
 from app.ai.dashboard_propose import DashboardProposeTurn
 from app.ai.egress import filter_for_egress
 from app.ai.metering import (
@@ -80,7 +86,8 @@ from app.db.ai_enums import (
 from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant
-from app.db.tenant.ai import AiTenantKey, AiTenantSceneRoute
+from app.db.tenant.ai import AiConversation, AiTenantKey, AiTenantSceneRoute
+from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset
 from app.tenancy import TenantEnginePool, open_tenant_session
 
 logger = logging.getLogger(__name__)
@@ -478,6 +485,8 @@ class GatewayModel(Model):
         run_id: UUID,
         conversation_id: UUID | None = None,
         canvas_id: UUID | None = None,
+        project_id: UUID | None = None,
+        project_ids: Sequence[UUID] = (),
         task_id: UUID | None = None,
         access_scope: (
             Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend", "dashboard_propose"]
@@ -499,6 +508,10 @@ class GatewayModel(Model):
         self._run_id = run_id
         self._conversation_id = conversation_id
         self._canvas_id = canvas_id
+        merged_pids = list(project_ids)
+        if project_id is not None:
+            merged_pids.append(project_id)
+        self._explicit_project_ids: tuple[UUID, ...] = tuple(sorted(set(merged_pids)))
         self._task_id = task_id
         self._access_scope = access_scope
         self._source_ids: tuple[str, ...] = tuple(sanitize_source_ids(source_ids))
@@ -654,25 +667,130 @@ class GatewayModel(Model):
             inner_transport=self._inner_transport,
         )
 
-    async def _reserve_quota_if_platform(self, estimated_tokens: int) -> UUID | None:
+    async def _reserve_all_quotas(
+        self, estimated_tokens: int
+    ) -> tuple[UUID | None, tuple[BudgetReservationHandle, ...]]:
+        """同时原子预留租户项目/单用户月度 CNY 预算与平台月度 Token 额度，任一失败均零悬挂预留。
+
+        权威项目归属防绕过：除显式服务端传入的 project_ids 外，凡绑定画布、分析会话或数据集 source_ids
+        均从租户库实时查询权威 `project_id`，禁止不可信或空缺 `project_id` 漏算项目预算。
+        """
+        now = self._clock()
+        est_cost = estimate_request_cost_cny(
+            scene=self._route.scene,
+            estimated_total_tokens=estimated_tokens,
+            primary_input_price_per_million=self._route.primary.input_price_per_million,
+            primary_output_price_per_million=self._route.primary.output_price_per_million,
+            backup_input_price_per_million=(
+                self._route.backup.input_price_per_million if self._route.backup is not None else None
+            ),
+            backup_output_price_per_million=(
+                self._route.backup.output_price_per_million if self._route.backup is not None else None
+            ),
+        )
+        authoritative_pids: set[UUID] = set(self._explicit_project_ids)
+        source_ds_ids: list[UUID] = []
+        for token in self._source_ids:
+            if token.startswith("dataset:"):
+                with contextlib.suppress(ValueError):
+                    source_ds_ids.append(UUID(token[8:]))
+
+        budget_handles: tuple[BudgetReservationHandle, ...] = ()
+        async with self._platform_session_factory() as p_sess:
+            async with open_tenant_session(
+                self._tenant_id,
+                platform_session=p_sess,
+                engine_pool=self._engine_pool,
+                now=now,
+            ) as t_sess:
+                effective_canvas_id = self._canvas_id
+                if effective_canvas_id is None and self._conversation_id is not None:
+                    effective_canvas_id = await t_sess.scalar(
+                        select(AiConversation.canvas_id).where(AiConversation.id == self._conversation_id)
+                    )
+                if effective_canvas_id is not None:
+                    canvas_pid = await t_sess.scalar(
+                        select(AnalysisCanvas.project_id).where(AnalysisCanvas.id == effective_canvas_id)
+                    )
+                    if canvas_pid is not None:
+                        authoritative_pids.add(canvas_pid)
+                if source_ds_ids:
+                    ds_pids = (
+                        await t_sess.scalars(
+                            select(AnalysisDataset.project_id)
+                            .where(
+                                AnalysisDataset.id.in_(source_ds_ids),
+                                AnalysisDataset.project_id.is_not(None),
+                            )
+                            .distinct()
+                        )
+                    ).all()
+                    for dpid in ds_pids:
+                        if dpid is not None:
+                            authoritative_pids.add(dpid)
+                resolved_project_ids = tuple(sorted(authoritative_pids))
+                budget_handles = await reserve_cny_budgets(
+                    t_sess,
+                    account_id=self._account_id,
+                    employee_id=self._employee_id,
+                    run_id=self._run_id,
+                    project_ids=resolved_project_ids,
+                    estimated_cost_cny=est_cost,
+                    now=now,
+                )
+                await t_sess.commit()
+            await p_sess.rollback()
+
         if self._route.key_source is not AiKeySource.PLATFORM:
-            return None
-        async with self._platform_session_factory() as p_sess, p_sess.begin():
-            return await reserve_platform_quota(
-                p_sess,
-                tenant_id=self._tenant_id,
-                account_id=self._account_id,
-                run_id=self._run_id,
-                scene=self._route.scene,
-                estimated_tokens=estimated_tokens,
-                monthly_quota=self._route.monthly_token_quota,
-                now=self._clock(),
-            )
+            return None, budget_handles
+
+        try:
+            async with self._platform_session_factory() as p_sess, p_sess.begin():
+                plat_res = await reserve_platform_quota(
+                    p_sess,
+                    tenant_id=self._tenant_id,
+                    account_id=self._account_id,
+                    run_id=self._run_id,
+                    scene=self._route.scene,
+                    estimated_tokens=estimated_tokens,
+                    monthly_quota=self._route.monthly_token_quota,
+                    now=now,
+                )
+            return plat_res, budget_handles
+        except BaseException:
+            if budget_handles:
+
+                async def _release_tenant_budgets() -> None:
+                    async with self._platform_session_factory() as cleanup_ps:
+                        async with open_tenant_session(
+                            self._tenant_id,
+                            platform_session=cleanup_ps,
+                            engine_pool=self._engine_pool,
+                            now=now,
+                        ) as cleanup_ts:
+                            await finalize_cny_budgets(
+                                cleanup_ts,
+                                platform_session=cleanup_ps,
+                                tenant_id=self._tenant_id,
+                                account_id=self._account_id,
+                                employee_id=self._employee_id,
+                                reservation_handles=budget_handles,
+                                actual_cost_cny=Decimal("0"),
+                                settle=False,
+                                now=now,
+                            )
+                            await cleanup_ts.commit()
+                        await cleanup_ps.rollback()
+
+                with contextlib.suppress(Exception):
+                    await _await_shielded_settlement(_release_tenant_budgets())
+            raise
 
     async def _finalize_call(
         self,
         *,
         reservation_id: UUID | None,
+        budget_reservations: Sequence[BudgetReservationHandle] = (),
         target: ResolvedModelTarget,
         attempt: AiModelCallAttempt,
         outcome: AiModelCallOutcome,
@@ -865,6 +983,18 @@ class GatewayModel(Model):
                             denied_reason=safe_denied,
                             detail=egress_detail,
                         )
+                    if settle_reservation or release_reservation:
+                        await finalize_cny_budgets(
+                            t_sess,
+                            platform_session=p_sess,
+                            tenant_id=self._tenant_id,
+                            account_id=self._account_id,
+                            employee_id=self._employee_id,
+                            reservation_handles=budget_reservations,
+                            actual_cost_cny=cost,
+                            settle=settle_reservation,
+                            now=now,
+                        )
                     if reservation_id is not None:
                         if settle_reservation:
                             await settle_platform_quota(
@@ -890,7 +1020,29 @@ class GatewayModel(Model):
                     await p_sess.commit()
             except Exception:
                 await p_sess.rollback()
-                # 兜底确保平台预留绝不悬挂
+                # 兜底确保平台与租户 CNY 预算预留绝不悬挂
+                if budget_reservations and (settle_reservation or release_reservation):
+                    with contextlib.suppress(Exception):
+                        async with self._platform_session_factory() as fallback_bps:
+                            async with open_tenant_session(
+                                self._tenant_id,
+                                platform_session=fallback_bps,
+                                engine_pool=self._engine_pool,
+                                now=now,
+                            ) as fallback_bts:
+                                await finalize_cny_budgets(
+                                    fallback_bts,
+                                    platform_session=fallback_bps,
+                                    tenant_id=self._tenant_id,
+                                    account_id=self._account_id,
+                                    employee_id=self._employee_id,
+                                    reservation_handles=budget_reservations,
+                                    actual_cost_cny=cost,
+                                    settle=settle_reservation,
+                                    now=now,
+                                )
+                                await fallback_bts.commit()
+                            await fallback_bps.rollback()
                 if reservation_id is not None and (settle_reservation or release_reservation):
                     async with self._platform_session_factory() as fallback_ps, fallback_ps.begin():
                         if settle_reservation:
@@ -946,7 +1098,7 @@ class GatewayModel(Model):
             messages, model_settings, model_request_parameters
         )
         try:
-            reservation_id = await self._reserve_quota_if_platform(est_tokens)
+            reservation_id, budget_reservations = await self._reserve_all_quotas(est_tokens)
         except AppError as exc:
             await self._record_preflight_block(exc)
             raise
@@ -979,6 +1131,7 @@ class GatewayModel(Model):
                     await _await_shielded_settlement(
                         self._finalize_call(
                             reservation_id=reservation_id,
+                            budget_reservations=budget_reservations,
                             target=target,
                             attempt=attempt,
                             outcome=AiModelCallOutcome.CANCELLED,
@@ -1007,6 +1160,7 @@ class GatewayModel(Model):
                 )
                 await self._finalize_call(
                     reservation_id=reservation_id,
+                    budget_reservations=budget_reservations,
                     target=target,
                     attempt=attempt,
                     outcome=AiModelCallOutcome.AUTH_FAILED,
@@ -1043,6 +1197,7 @@ class GatewayModel(Model):
                 should_fallback = retryable and has_next
                 await self._finalize_call(
                     reservation_id=reservation_id,
+                    budget_reservations=budget_reservations,
                     target=target,
                     attempt=attempt,
                     outcome=outcome,
@@ -1070,6 +1225,7 @@ class GatewayModel(Model):
                 await _await_shielded_settlement(
                     self._finalize_call(
                         reservation_id=reservation_id,
+                        budget_reservations=budget_reservations,
                         target=target,
                         attempt=attempt,
                         outcome=AiModelCallOutcome.OK,
@@ -1114,7 +1270,7 @@ class GatewayModel(Model):
             messages, model_settings, model_request_parameters
         )
         try:
-            reservation_id = await self._reserve_quota_if_platform(est_tokens)
+            reservation_id, budget_reservations = await self._reserve_all_quotas(est_tokens)
         except AppError as exc:
             await self._record_preflight_block(exc)
             raise
@@ -1174,21 +1330,24 @@ class GatewayModel(Model):
                 await stack.aclose()
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
                 with contextlib.suppress(Exception):
-                    await self._finalize_call(
-                        reservation_id=reservation_id,
-                        target=target,
-                        attempt=attempt,
-                        outcome=AiModelCallOutcome.CANCELLED,
-                        input_tokens=0,
-                        output_tokens=0,
-                        latency_ms=latency_ms,
-                        settle_reservation=False,
-                        release_reservation=True,
-                        total_calls_for_quota=idx + 1,
-                        fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
-                        dispatched_to_provider=dispatched,
-                        recheck_result="cancelled",
-                        denied_reason="cancelled",
+                    await _await_shielded_settlement(
+                        self._finalize_call(
+                            reservation_id=reservation_id,
+                            budget_reservations=budget_reservations,
+                            target=target,
+                            attempt=attempt,
+                            outcome=AiModelCallOutcome.CANCELLED,
+                            input_tokens=0,
+                            output_tokens=0,
+                            latency_ms=latency_ms,
+                            settle_reservation=False,
+                            release_reservation=True,
+                            total_calls_for_quota=idx + 1,
+                            fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                            dispatched_to_provider=dispatched,
+                            recheck_result="cancelled",
+                            denied_reason="cancelled",
+                        )
                     )
                 raise
             except AppError as exc:
@@ -1200,6 +1359,7 @@ class GatewayModel(Model):
                 )
                 await self._finalize_call(
                     reservation_id=reservation_id,
+                    budget_reservations=budget_reservations,
                     target=target,
                     attempt=attempt,
                     outcome=AiModelCallOutcome.AUTH_FAILED,
@@ -1234,6 +1394,7 @@ class GatewayModel(Model):
                 should_fallback = retryable and has_next
                 await self._finalize_call(
                     reservation_id=reservation_id,
+                    budget_reservations=budget_reservations,
                     target=target,
                     attempt=attempt,
                     outcome=outcome,
@@ -1277,18 +1438,21 @@ class GatewayModel(Model):
                     "error_type": type(exc).__name__,
                 },
             )
-            await self._finalize_call(
-                reservation_id=reservation_id,
-                target=active_target,
-                attempt=active_attempt,
-                outcome=outcome,
-                input_tokens=in_tok,
-                output_tokens=out_tok,
-                latency_ms=latency_ms,
-                settle_reservation=False,
-                release_reservation=True,
-                total_calls_for_quota=active_calls_count,
-                fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+            await _await_shielded_settlement(
+                self._finalize_call(
+                    reservation_id=reservation_id,
+                    budget_reservations=budget_reservations,
+                    target=active_target,
+                    attempt=active_attempt,
+                    outcome=outcome,
+                    input_tokens=in_tok,
+                    output_tokens=out_tok,
+                    latency_ms=latency_ms,
+                    settle_reservation=False,
+                    release_reservation=True,
+                    total_calls_for_quota=active_calls_count,
+                    fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                )
             )
 
         wrapper = _GatewayStreamedResponse(
@@ -1312,18 +1476,21 @@ class GatewayModel(Model):
                 in_tok = int(active_inner.usage.input_tokens or 0)
                 out_tok = int(active_inner.usage.output_tokens or 0)
                 with contextlib.suppress(Exception):
-                    await self._finalize_call(
-                        reservation_id=reservation_id,
-                        target=active_target,
-                        attempt=active_attempt,
-                        outcome=outcome,
-                        input_tokens=in_tok,
-                        output_tokens=out_tok,
-                        latency_ms=latency_ms,
-                        settle_reservation=False,
-                        release_reservation=True,
-                        total_calls_for_quota=active_calls_count,
-                        fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                    await _await_shielded_settlement(
+                        self._finalize_call(
+                            reservation_id=reservation_id,
+                            budget_reservations=budget_reservations,
+                            target=active_target,
+                            attempt=active_attempt,
+                            outcome=outcome,
+                            input_tokens=in_tok,
+                            output_tokens=out_tok,
+                            latency_ms=latency_ms,
+                            settle_reservation=False,
+                            release_reservation=True,
+                            total_calls_for_quota=active_calls_count,
+                            fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                        )
                     )
             raise
         finally:
@@ -1333,18 +1500,21 @@ class GatewayModel(Model):
                     latency_ms = int((time.perf_counter() - active_start_mono) * 1000)
                     in_tok = int(active_inner.usage.input_tokens or 0)
                     out_tok = int(active_inner.usage.output_tokens or 0)
-                    await self._finalize_call(
-                        reservation_id=reservation_id,
-                        target=active_target,
-                        attempt=active_attempt,
-                        outcome=AiModelCallOutcome.OK,
-                        input_tokens=in_tok,
-                        output_tokens=out_tok,
-                        latency_ms=latency_ms,
-                        settle_reservation=True,
-                        release_reservation=False,
-                        total_calls_for_quota=active_calls_count,
-                        fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                    await _await_shielded_settlement(
+                        self._finalize_call(
+                            reservation_id=reservation_id,
+                            budget_reservations=budget_reservations,
+                            target=active_target,
+                            attempt=active_attempt,
+                            outcome=AiModelCallOutcome.OK,
+                            input_tokens=in_tok,
+                            output_tokens=out_tok,
+                            latency_ms=latency_ms,
+                            settle_reservation=True,
+                            release_reservation=False,
+                            total_calls_for_quota=active_calls_count,
+                            fallback_count_for_quota=1 if active_attempt is AiModelCallAttempt.FALLBACK else 0,
+                        )
                     )
             finally:
                 await active_stack.aclose()

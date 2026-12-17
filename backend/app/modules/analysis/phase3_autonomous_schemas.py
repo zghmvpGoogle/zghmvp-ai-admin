@@ -589,13 +589,17 @@ class ModelAccessRecordItem(_StrictAutonomousSchema):
 
 
 class ModelAccessRecordListResponse(_StrictAutonomousSchema):
-    """分页模型访问记录受权查询响应。"""
+    """分页模型访问记录受权查询响应（支持大租户游标分页与有界精确计数，BL-043）。"""
 
     items: list[ModelAccessRecordItem] = Field(default_factory=list)
     total: int = Field(ge=0)
     page: int = Field(ge=1)
     page_size: int = Field(ge=1, le=100)
     can_audit_tenant: bool = False
+    has_more: bool = False
+    total_is_estimated: bool = False
+    next_cursor_created_at: datetime | None = None
+    next_cursor_id: int | None = None
 
 
 class ProactiveInsightsResponse(_StrictAutonomousSchema):

@@ -1609,6 +1609,15 @@ async def propose_dashboard(
         assert decision.used_model_id is not None
         return decision.effective_level.value, decision.used_model_id
 
+    # 事务回滚前提前快照所有涉及的项目 ID（含显式目标项目与各画布所属项目），
+    # 避免回滚后读取过期 ORM 属性触发 MissingGreenlet
+    propose_project_ids_set: set[UUID] = {
+        canvas.project_id for canvas, *_ in loaded_canvases if canvas.project_id is not None
+    }
+    if payload.project_id is not None:
+        propose_project_ids_set.add(payload.project_id)
+    propose_project_ids = tuple(sorted(propose_project_ids_set))
+
     if db.in_transaction():
         await db.rollback()
 
@@ -1627,6 +1636,7 @@ async def propose_dashboard(
         run_id=run_id,
         conversation_id=None,
         canvas_id=payload.canvas_ids[0] if len(payload.canvas_ids) == 1 else None,
+        project_ids=propose_project_ids,
         task_id=None,
         access_scope="dashboard_propose",
         source_ids=source_ids,

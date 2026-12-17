@@ -1,5 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
 
+// 本地默认使用已安装的 Chrome（channel='chrome'）；若仅安装了 Google Chrome for Testing，
+// 可通过 PLAYWRIGHT_CHANNEL=chromium 显式指定（本机严禁运行 playwright install，且保持 workers=1）。
 const channel = process.env.PLAYWRIGHT_CHANNEL?.trim() || (process.env.CI ? undefined : 'chrome')
 const brandThemePort = process.env.PLAYWRIGHT_BRAND_THEME_PORT?.trim() || '5173'
 const brandThemeBaseURL = `http://localhost:${brandThemePort}`

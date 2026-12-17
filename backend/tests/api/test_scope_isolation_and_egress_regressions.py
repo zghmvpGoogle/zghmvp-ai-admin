@@ -40,6 +40,7 @@ from app.auth.permissions import (
     USER_EMPLOYEE_EXPORT,
     USER_EMPLOYEE_READ,
 )
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.errors import AppError, ErrorCode
 from app.core.redaction import redact_text
 from app.core.secret_box import SecretBox, generate_encryption_key
@@ -85,6 +86,7 @@ from app.tenancy.backup import (
     dump_database,
     restore_dump_into_new_database,
 )
+from tests.ai_overrides import set_ai_override
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -646,7 +648,7 @@ def test_m02_announcement_target_options_and_ai_form_fill_scope_filtering(
             file_delivery_mode=FileDeliveryMode.DIRECT,
         )
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (FunctionModel(_form_fill_fn), None)
+        set_ai_override(app, get_ai_inner_model_builder, lambda _target, _timeout: (FunctionModel(_form_fill_fn), None))
         try:
             with TestClient(app, base_url="https://testserver") as client:
                 zl_tok = _login_tenant(
@@ -987,9 +989,13 @@ def test_m04_multimodal_file_ui_part_and_non_string_egress_fail_closed(
             file_delivery_mode=FileDeliveryMode.DIRECT,
         )
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (
-            FunctionModel(function=_chat_fn, stream_function=_chat_stream),
-            None,
+        set_ai_override(
+            app,
+            get_ai_inner_model_builder,
+            lambda _target, _timeout: (
+                FunctionModel(function=_chat_fn, stream_function=_chat_stream),
+                None,
+            ),
         )
         try:
             with TestClient(app, base_url="https://testserver") as client:

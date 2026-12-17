@@ -250,14 +250,29 @@ function ModelAccessRecordsModalContent({
   const [accessScope, setAccessScope] = useState<string>('')
   const [recheckFilter, setRecheckFilter] = useState<string>('')
   const [levelFilter, setLevelFilter] = useState<string>('')
-  const [page, setPage] = useState<number>(1)
+  // BL-043：使用游标分页栈替代深页 offset，保障大租户翻页稳定不漏不重
+  const [cursorStack, setCursorStack] = useState<Array<{ createdAt: string; id: number } | null>>([null])
+  const [pageIndex, setPageIndex] = useState<number>(0)
   const pageSize = 20
+
+  const resetPagination = () => {
+    setCursorStack([null])
+    setPageIndex(0)
+  }
+
+  const activeCursor = cursorStack[pageIndex] ?? null
+  const displayPage = pageIndex + 1
 
   const queryParams = useMemo<ListAnalysisModelAccessRecordsParams>(() => {
     const params: ListAnalysisModelAccessRecordsParams = {
       scope: auditScope,
-      page,
       page_size: pageSize,
+    }
+    if (activeCursor) {
+      params.cursor_created_at = activeCursor.createdAt
+      params.cursor_id = activeCursor.id
+    } else {
+      params.page = 1
     }
     if (contextMode === 'task' && taskId) {
       params.task_id = taskId
@@ -276,7 +291,7 @@ function ModelAccessRecordsModalContent({
       params.effective_model_access_level = levelFilter as DatasetModelAccessLevel
     }
     return params
-  }, [auditScope, page, contextMode, taskId, conversationId, canvasId, accessScope, recheckFilter, levelFilter])
+  }, [auditScope, activeCursor, contextMode, taskId, conversationId, canvasId, accessScope, recheckFilter, levelFilter])
 
   const queryKey = useMemo(
     () => [
@@ -307,6 +322,11 @@ function ModelAccessRecordsModalContent({
 
   const items = useMemo(() => verifiedPayload?.items ?? [], [verifiedPayload?.items])
   const total = verifiedPayload?.total ?? 0
+  const totalIsEstimated = Boolean(verifiedPayload?.total_is_estimated)
+  const hasMore = Boolean(verifiedPayload?.has_more)
+  const nextCursorCreatedAt = verifiedPayload?.next_cursor_created_at ?? null
+  const nextCursorId = verifiedPayload?.next_cursor_id ?? null
+  const canGoNext = Boolean(hasMore && nextCursorCreatedAt && nextCursorId != null)
   const canAuditTenant = Boolean(verifiedPayload?.can_audit_tenant)
   const totalPages = Math.max(1, Math.ceil(total / pageSize))
 
@@ -360,6 +380,7 @@ function ModelAccessRecordsModalContent({
                 isDisabled={isChecking}
                 aria-label="刷新模型访问记录"
                 onPress={() => {
+                  resetPagination()
                   setOpenEpoch(crypto.randomUUID())
                 }}
               >
@@ -394,7 +415,7 @@ function ModelAccessRecordsModalContent({
                       data-testid="records-ctx-task"
                       onPress={() => {
                         setContextMode('task')
-                        setPage(1)
+                        resetPagination()
                       }}
                     >
                       当前探索任务
@@ -407,7 +428,7 @@ function ModelAccessRecordsModalContent({
                       data-testid="records-ctx-conversation"
                       onPress={() => {
                         setContextMode('conversation')
-                        setPage(1)
+                        resetPagination()
                       }}
                     >
                       当前分析会话
@@ -420,7 +441,7 @@ function ModelAccessRecordsModalContent({
                       data-testid="records-ctx-canvas"
                       onPress={() => {
                         setContextMode('canvas')
-                        setPage(1)
+                        resetPagination()
                       }}
                     >
                       当前画布
@@ -432,7 +453,7 @@ function ModelAccessRecordsModalContent({
                     data-testid="records-ctx-all"
                     onPress={() => {
                       setContextMode('all')
-                      setPage(1)
+                      resetPagination()
                     }}
                   >
                     全部受权画布
@@ -447,7 +468,7 @@ function ModelAccessRecordsModalContent({
                       data-testid="records-scope-mine"
                       onPress={() => {
                         setAuditScope('mine')
-                        setPage(1)
+                        resetPagination()
                       }}
                     >
                       本人记录
@@ -458,7 +479,7 @@ function ModelAccessRecordsModalContent({
                       data-testid="records-scope-tenant"
                       onPress={() => {
                         setAuditScope('tenant')
-                        setPage(1)
+                        resetPagination()
                       }}
                     >
                       全租户受权审阅
@@ -476,7 +497,7 @@ function ModelAccessRecordsModalContent({
                   options={ACCESS_SCOPE_OPTIONS}
                   onChange={(val) => {
                     setAccessScope(val)
-                    setPage(1)
+                    resetPagination()
                   }}
                 />
                 <ProSelect
@@ -487,7 +508,7 @@ function ModelAccessRecordsModalContent({
                   options={RECHECK_OPTIONS}
                   onChange={(val) => {
                     setRecheckFilter(val)
-                    setPage(1)
+                    resetPagination()
                   }}
                 />
                 <ProSelect
@@ -498,7 +519,7 @@ function ModelAccessRecordsModalContent({
                   options={LEVEL_OPTIONS}
                   onChange={(val) => {
                     setLevelFilter(val)
-                    setPage(1)
+                    resetPagination()
                   }}
                 />
               </div>
@@ -509,7 +530,9 @@ function ModelAccessRecordsModalContent({
                   className="flex flex-wrap items-center gap-3 rounded-md border border-separator bg-surface-secondary/40 px-3 py-2 text-[11px] text-muted tabular-nums"
                 >
                   <span data-testid="records-total-count" className="font-medium text-foreground">
-                    共 {formatNumber(total)} 条受权记录
+                    {totalIsEstimated
+                      ? `共 ${formatNumber(total)}+ 条受权记录（已达单次精确扫描上限）`
+                      : `共 ${formatNumber(total)} 条受权记录`}
                   </span>
                   <span>本页实际外发：{formatNumber(pageStats.dispatched)} 次</span>
                   <span>本页调用前拦截：{formatNumber(pageStats.blocked)} 次</span>
@@ -663,25 +686,34 @@ function ModelAccessRecordsModalContent({
               <Button
                 size="sm"
                 variant="outline"
-                isDisabled={!hasVerifiedData || page <= 1 || isChecking}
+                isDisabled={!hasVerifiedData || pageIndex <= 0 || isChecking}
                 aria-label="上一页"
                 onPress={() => {
-                  setPage((p) => Math.max(1, p - 1))
+                  setPageIndex((idx) => Math.max(0, idx - 1))
                 }}
               >
                 <ChevronLeft className="size-3.5" aria-hidden="true" />
                 上一页
               </Button>
-              <span>
-                第 {formatNumber(page)} / {formatNumber(totalPages)} 页
+              <span data-testid="records-page-indicator">
+                {totalIsEstimated || pageIndex > 0
+                  ? `第 ${formatNumber(displayPage)} 页`
+                  : `第 ${formatNumber(displayPage)} / ${formatNumber(totalPages)} 页`}
               </span>
               <Button
                 size="sm"
                 variant="outline"
-                isDisabled={!hasVerifiedData || page >= totalPages || isChecking}
+                isDisabled={!hasVerifiedData || !canGoNext || isChecking}
                 aria-label="下一页"
                 onPress={() => {
-                  setPage((p) => Math.min(totalPages, p + 1))
+                  if (!nextCursorCreatedAt || nextCursorId == null) return
+                  const nextCursor = { createdAt: nextCursorCreatedAt, id: nextCursorId }
+                  setCursorStack((prev) => {
+                    const next = prev.slice(0, pageIndex + 1)
+                    next.push(nextCursor)
+                    return next
+                  })
+                  setPageIndex((idx) => idx + 1)
                 }}
               >
                 下一页

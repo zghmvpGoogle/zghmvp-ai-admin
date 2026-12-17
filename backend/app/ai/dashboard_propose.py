@@ -55,7 +55,7 @@ type DashboardProposeVisualType = Literal[
     "table",
 ]
 
-DASHBOARD_PROPOSE_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v7"})
+DASHBOARD_PROPOSE_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v7", "v8"})
 
 
 class _StrictOutboundFragment(BaseModel):

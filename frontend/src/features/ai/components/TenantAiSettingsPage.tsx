@@ -1,6 +1,6 @@
 import { Alert, Button, Card, CloseButton, Input, Label, ProgressBar, Spinner, Tabs } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { BookOpen, KeyRound, RefreshCw, RotateCcw, Sparkles, Wifi } from 'lucide-react'
+import { BookOpen, KeyRound, RefreshCw, RotateCcw, ShieldCheck, Sparkles, Wallet, Wifi } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
@@ -8,8 +8,10 @@ import {
   AiKeySource,
   type AiPromptVersionItem,
   type AiScene,
+  type DatasetModelAccessLevel,
   ErrorCode,
   SessionType,
+  type TenantAiBudgetSettingsItem,
   type TenantAiKeyItem,
   type TenantAiSceneRouteItem,
   TenantAiSceneRouteItemSource,
@@ -39,7 +41,9 @@ import {
   useTenantAiSettingsQuery,
   useTenantAiUsageQuery,
   useTestTenantAiKey,
+  useUpdateTenantAiBudgetSettings,
   useUpdateTenantAiKey,
+  useUpdateTenantAiModelTierGrants,
   useUpdateTenantAiSceneRoute,
 } from '@/features/ai/hooks'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
@@ -50,7 +54,38 @@ export interface TenantAiSettingsPageProps {
   sessionManager: SessionManager
 }
 
-type TenantAiTabId = 'keys' | 'routes' | 'prompts' | 'usage'
+type TenantAiTabId = 'keys' | 'routes' | 'grants' | 'budgets' | 'prompts' | 'usage'
+
+const MODEL_ACCESS_LEVEL_ORDER: readonly DatasetModelAccessLevel[] = ['none', 'schema', 'summary', 'sample', 'detail']
+
+const MODEL_ACCESS_LEVEL_LABELS: Readonly<Record<DatasetModelAccessLevel, string>> = {
+  none: '禁止外发（none）',
+  schema: '仅发送结构（schema）',
+  summary: '发送汇总结果（summary）',
+  sample: '发送脱敏样本（sample）',
+  detail: '发送明细分片（detail）',
+}
+
+const MODEL_ACCESS_LEVEL_DESCRIPTIONS: Readonly<Record<DatasetModelAccessLevel, string>> = {
+  none: '默认拦截一切外发调用，不向该模型发送任何分析上下文。',
+  schema: '仅允许发送脱敏列代号、类型与画布结构，不发送任何数据值。',
+  summary: '允许发送受保护聚合汇总结果（含小样本抑制），不发送明细行。',
+  sample: '允许在受权数据源上发送有限行脱敏样本，供规则推荐与异常抽样。',
+  detail: '允许在显式授权的明细分片场景下发送受控明细片段。',
+}
+
+function parsePositiveCnyInput(raw: string): { valid: boolean; value: string | null; error?: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { valid: true, value: null }
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) {
+    return { valid: false, value: null, error: '预算上限须为最多保留两位小数的正数（留空表示不限）' }
+  }
+  const num = Number(trimmed)
+  if (!Number.isFinite(num) || num <= 0 || num > 10_000_000) {
+    return { valid: false, value: null, error: '预算上限须大于 0 且不超过 10,000,000 元' }
+  }
+  return { valid: true, value: trimmed }
+}
 
 function resolveQuotaColor(percent: number): 'accent' | 'warning' | 'danger' {
   if (percent >= 95) {
@@ -624,6 +659,391 @@ function TenantSceneRouteCard({
   )
 }
 
+function TenantModelTierGrantsPanel({
+  availableModels,
+  allowedLevels,
+  initialGrants,
+  corrupted,
+  configVersion,
+  canEdit,
+  onSaved,
+}: {
+  availableModels: readonly TenantAvailableAiModelItem[]
+  allowedLevels: readonly DatasetModelAccessLevel[]
+  initialGrants: Readonly<Record<string, DatasetModelAccessLevel>>
+  corrupted: boolean
+  configVersion: number
+  canEdit: boolean
+  onSaved: () => Promise<void>
+}) {
+  const updateGrantsMutation = useUpdateTenantAiModelTierGrants()
+  const allowedOrder = useMemo(() => {
+    const allowedSet = new Set<DatasetModelAccessLevel>(['none', ...allowedLevels])
+    return MODEL_ACCESS_LEVEL_ORDER.filter((lvl) => allowedSet.has(lvl))
+  }, [allowedLevels])
+
+  const buildDraftMap = useMemo(() => {
+    const map: Record<string, DatasetModelAccessLevel> = {}
+    for (const model of availableModels) {
+      map[model.model_id] = initialGrants[model.model_id] ?? 'none'
+    }
+    return map
+  }, [availableModels, initialGrants])
+
+  const signature = `${String(configVersion)}:${String(corrupted)}:${JSON.stringify(buildDraftMap)}`
+  const [syncedSig, setSyncedSig] = useState(signature)
+  const [draftGrants, setDraftGrants] = useState<Record<string, DatasetModelAccessLevel>>(buildDraftMap)
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [versionConflict, setVersionConflict] = useState(false)
+
+  if (syncedSig !== signature) {
+    setSyncedSig(signature)
+    setDraftGrants(buildDraftMap)
+    setVersionConflict(false)
+  }
+
+  const levelOptions = useMemo(
+    () =>
+      allowedOrder.map((lvl) => ({
+        value: lvl,
+        label: MODEL_ACCESS_LEVEL_LABELS[lvl],
+        description: MODEL_ACCESS_LEVEL_DESCRIPTIONS[lvl],
+      })),
+    [allowedOrder],
+  )
+
+  const handleSave = async () => {
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    setVersionConflict(false)
+    const grantsPayload: Record<string, DatasetModelAccessLevel> = {}
+    for (const model of availableModels) {
+      const level = draftGrants[model.model_id] ?? 'none'
+      if (level !== 'none') {
+        grantsPayload[model.model_id] = level
+      }
+    }
+    try {
+      await updateGrantsMutation.mutateAsync({
+        data: {
+          grants: grantsPayload,
+          expected_config_version: configVersion,
+        },
+      })
+      setSuccessMessage('已保存逐模型数据访问档位授权并立即生效')
+      await onSaved()
+    } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
+      setVersionConflict(err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT)
+      setErrorMessage(formatAiErrorMessage(err, '保存模型数据访问授权失败，请稍后重试'))
+    }
+  }
+
+  return (
+    <Card
+      data-testid="tenant-ai-model-tier-grants-card"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-start gap-2">
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">逐模型分析数据访问四档授权</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              为每个启用模型显式限定允许外发的最高数据档位（默认禁止外发）；实际发送档位取「数据集策略、模型授权与租户白名单」交集。
+            </p>
+          </div>
+        </div>
+        <ProChip tone="default">配置版本 v{formatNumber(configVersion)}</ProChip>
+      </div>
+
+      {corrupted ? (
+        <Alert status="danger" role="alert" data-testid="model-tier-grants-corrupted-alert">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title className="text-xs">检测到逐模型访问授权配置已损坏</Alert.Title>
+            <Alert.Description className="text-xs">
+              为防止越权外发，系统已按 Fail-Fast
+              策略拦截所有分析模型调用。请核对下方各模型的允许档位后点击「保存授权配置」完成修复。
+            </Alert.Description>
+          </Alert.Content>
+        </Alert>
+      ) : null}
+
+      {availableModels.length === 0 ? (
+        <p className="py-4 text-center text-xs text-muted">当前环境暂无已启用的可用模型。</p>
+      ) : (
+        <div className="grid gap-2">
+          {availableModels.map((model) => {
+            const currentLevel = draftGrants[model.model_id] ?? 'none'
+            return (
+              <div
+                key={model.model_id}
+                data-testid={`model-tier-grant-row-${model.model_id}`}
+                className="flex flex-col gap-2 rounded-md border border-separator bg-surface-secondary/40 p-3 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-foreground">{model.display_name}</span>
+                    <ProChip tone="accent">{model.provider_name}</ProChip>
+                    <span className="font-mono text-[11px] text-muted">{model.model_name}</span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] text-muted">{MODEL_ACCESS_LEVEL_DESCRIPTIONS[currentLevel]}</p>
+                </div>
+                <div className="w-full shrink-0 sm:w-64">
+                  <ProSelect
+                    aria-label={`${model.display_name} 数据访问档位上限`}
+                    data-testid={`model-tier-grant-select-${model.model_id}`}
+                    searchable={false}
+                    disabled={!canEdit || updateGrantsMutation.isPending}
+                    value={currentLevel}
+                    options={levelOptions}
+                    onChange={(nextVal) => {
+                      if (
+                        nextVal === 'none' ||
+                        nextVal === 'schema' ||
+                        nextVal === 'summary' ||
+                        nextVal === 'sample' ||
+                        nextVal === 'detail'
+                      ) {
+                        setDraftGrants((prev) => ({ ...prev, [model.model_id]: nextVal }))
+                      }
+                    }}
+                  />
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      )}
+
+      {canEdit ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-separator pt-3">
+          <span className="text-[11px] text-muted">未显式授权或设为「禁止外发」的模型将禁止发送任何分析上下文。</span>
+          <Button
+            type="button"
+            variant="primary"
+            data-testid="save-model-tier-grants-btn"
+            isDisabled={availableModels.length === 0}
+            isPending={updateGrantsMutation.isPending}
+            onPress={() => {
+              void handleSave()
+            }}
+          >
+            保存授权配置
+          </Button>
+        </div>
+      ) : null}
+
+      {successMessage ? (
+        <Alert status="success" role="status" data-testid="model-tier-grants-success">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title className="text-xs">{successMessage}</Alert.Title>
+          </Alert.Content>
+        </Alert>
+      ) : null}
+
+      {errorMessage ? (
+        <Alert status="danger" role="alert" data-testid="model-tier-grants-error">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title className="text-xs">{errorMessage}</Alert.Title>
+            {versionConflict ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-1.5"
+                onPress={() => {
+                  void onSaved()
+                }}
+              >
+                刷新最新数据
+              </Button>
+            ) : null}
+          </Alert.Content>
+        </Alert>
+      ) : null}
+    </Card>
+  )
+}
+
+function TenantBudgetSettingsCard({
+  budgetSettings,
+  canEdit,
+  onSaved,
+}: {
+  budgetSettings: TenantAiBudgetSettingsItem | undefined
+  canEdit: boolean
+  onSaved: () => Promise<void>
+}) {
+  const updateBudgetMutation = useUpdateTenantAiBudgetSettings()
+  const serverCap = budgetSettings?.user_monthly_budget_cny ?? ''
+  const serverWarn = budgetSettings?.budget_warn_percent ?? 80
+  const serverVersion = budgetSettings?.version ?? 0
+  const sig = `${String(serverVersion)}:${serverCap}:${String(serverWarn)}`
+
+  const [syncedSig, setSyncedSig] = useState(sig)
+  const [capInput, setCapInput] = useState(serverCap)
+  const [warnInput, setWarnInput] = useState(String(serverWarn))
+  const [errorMessage, setErrorMessage] = useState<string | null>(null)
+  const [successMessage, setSuccessMessage] = useState<string | null>(null)
+  const [versionConflict, setVersionConflict] = useState(false)
+
+  if (syncedSig !== sig) {
+    setSyncedSig(sig)
+    setCapInput(serverCap)
+    setWarnInput(String(serverWarn))
+    setVersionConflict(false)
+  }
+
+  const handleSave = async () => {
+    const parsedCap = parsePositiveCnyInput(capInput)
+    if (!parsedCap.valid) {
+      setErrorMessage(parsedCap.error ?? '预算金额格式无效')
+      return
+    }
+    const parsedWarn = Number(warnInput.trim())
+    if (!Number.isInteger(parsedWarn) || parsedWarn < 50 || parsedWarn > 99) {
+      setErrorMessage('预警百分比须为 50 到 99 之间的整数')
+      return
+    }
+    setErrorMessage(null)
+    setSuccessMessage(null)
+    setVersionConflict(false)
+    try {
+      await updateBudgetMutation.mutateAsync({
+        data: {
+          user_monthly_budget_cny: parsedCap.value,
+          budget_warn_percent: parsedWarn,
+          expected_version: serverVersion,
+        },
+      })
+      setSuccessMessage('已保存单用户月度金额预算与预警阈值')
+      await onSaved()
+    } catch (err) {
+      if (isGloballyHandledClientError(err)) {
+        return
+      }
+      setVersionConflict(err instanceof ApiError && err.code === ErrorCode.OBJECT_VERSION_CONFLICT)
+      setErrorMessage(formatAiErrorMessage(err, '保存预算设置失败，请稍后重试'))
+    }
+  }
+
+  return (
+    <Card
+      data-testid="tenant-ai-budget-settings-card"
+      className="flex flex-col gap-3 rounded-lg border border-separator bg-surface p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex items-start gap-2">
+          <Wallet className="mt-0.5 size-4 shrink-0 text-accent" aria-hidden="true" />
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">单用户月度 AI 金额预算硬顶与主动预警</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              按 Asia/Shanghai 自然月限制租户内每位成员的月度 AI 消费上限（同时覆盖平台额度与租户自有密钥
+              BYOK）；项目级预算请在各分析项目的共享设置中配置。
+            </p>
+          </div>
+        </div>
+        <ProChip tone="default">
+          版本 v{formatNumber(serverVersion)}
+          {budgetSettings?.updated_at ? ` · ${formatDateTimeMinute(budgetSettings.updated_at)}` : ''}
+        </ProChip>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 @lg:grid-cols-2">
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="font-medium text-foreground">单用户月度预算上限（元，留空表示不限）</span>
+          <Input
+            type="text"
+            inputMode="decimal"
+            aria-label="单用户月度预算上限（元）"
+            data-testid="tenant-user-monthly-budget-input"
+            disabled={!canEdit || updateBudgetMutation.isPending}
+            placeholder="留空不限，例如 200.00"
+            value={capInput}
+            onChange={(e) => {
+              setCapInput(e.target.value)
+            }}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-xs">
+          <span className="font-medium text-foreground">主动预警通知阈值（50–99%）</span>
+          <Input
+            type="text"
+            inputMode="numeric"
+            aria-label="主动预警通知阈值百分比"
+            data-testid="tenant-budget-warn-percent-input"
+            disabled={!canEdit || updateBudgetMutation.isPending}
+            placeholder="默认 80"
+            value={warnInput}
+            onChange={(e) => {
+              setWarnInput(e.target.value)
+            }}
+          />
+        </label>
+      </div>
+
+      <p className="rounded-md border border-separator bg-surface-secondary/50 px-3 py-2 text-[11px] leading-relaxed text-muted">
+        计费与拦截边界：请求发出前按保守令牌估算原子预留额度，响应返回后按供应商实际返回的 Token
+        精确结算；若单次在途调用的真实费用超出估算，将全额入账并立即硬拦截后续调用。年中启用、调低或关闭再开启上限均保留当月已累计消费；达到预警阈值时自动推送站内通知。
+      </p>
+
+      {canEdit ? (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="primary"
+            data-testid="save-tenant-budget-settings-btn"
+            isPending={updateBudgetMutation.isPending}
+            onPress={() => {
+              void handleSave()
+            }}
+          >
+            保存预算设置
+          </Button>
+        </div>
+      ) : null}
+
+      {successMessage ? (
+        <Alert status="success" role="status" data-testid="tenant-budget-settings-success">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title className="text-xs">{successMessage}</Alert.Title>
+          </Alert.Content>
+        </Alert>
+      ) : null}
+
+      {errorMessage ? (
+        <Alert status="danger" role="alert" data-testid="tenant-budget-settings-error">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title className="text-xs">{errorMessage}</Alert.Title>
+            {versionConflict ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="mt-1.5"
+                onPress={() => {
+                  void onSaved()
+                }}
+              >
+                刷新最新数据
+              </Button>
+            ) : null}
+          </Alert.Content>
+        </Alert>
+      ) : null}
+    </Card>
+  )
+}
+
 export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPageProps) {
   const queryClient = useQueryClient()
   const tenantId = useStore(sessionManager.store, (state) => state.session?.tenant?.tenant_id ?? null)
@@ -700,7 +1120,7 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
           <div>
             <h1 className="text-base font-semibold text-foreground">AI 管理</h1>
             <p className="text-xs text-muted">
-              管理本单位核准供应商自有密钥、各场景模型路由、提示词版本查阅及月度额度与用量统计。
+              管理本单位核准供应商自有密钥、场景模型路由、逐模型数据访问授权、预算预警、提示词版本及月度额度与用量统计。
             </p>
           </div>
         </div>
@@ -727,10 +1147,10 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
           setActiveTab(String(key) as TenantAiTabId)
         }}
       >
-        <Tabs.ListContainer>
+        <Tabs.ListContainer className="overflow-x-auto">
           <Tabs.List
             aria-label="租户 AI 管理页签"
-            className="max-sm:[&_[role=tab]]:px-1.5 max-sm:[&_[role=tab]]:text-xs"
+            className="[&_[role=tab]]:whitespace-nowrap max-sm:[&_[role=tab]]:px-1.5 max-sm:[&_[role=tab]]:text-xs"
           >
             {canReadSettings ? (
               <Tabs.Tab id="keys">
@@ -741,6 +1161,18 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
             {canReadSettings ? (
               <Tabs.Tab id="routes">
                 场景模型路由
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            ) : null}
+            {canReadSettings ? (
+              <Tabs.Tab id="grants">
+                模型访问授权
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            ) : null}
+            {canReadSettings ? (
+              <Tabs.Tab id="budgets">
+                预算与预警
                 <Tabs.Indicator />
               </Tabs.Tab>
             ) : null}
@@ -827,6 +1259,62 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                   />
                 )
               })
+            ) : null}
+          </Tabs.Panel>
+        ) : null}
+
+        {canReadSettings ? (
+          <Tabs.Panel id="grants" className="mt-4 flex flex-col gap-3">
+            {settingsQuery.isLoading ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted">
+                <Spinner size="sm" />
+                <span>正在加载模型访问授权…</span>
+              </div>
+            ) : settingsQuery.isError ? (
+              <Alert status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title className="text-xs">
+                    {formatAiErrorMessage(settingsQuery.error, '加载模型访问授权失败')}
+                  </Alert.Title>
+                </Alert.Content>
+              </Alert>
+            ) : settings ? (
+              <TenantModelTierGrantsPanel
+                availableModels={settings.available_models}
+                allowedLevels={settings.allowed_model_access_levels ?? ['none', 'schema', 'summary']}
+                initialGrants={settings.model_tier_grants ?? {}}
+                corrupted={Boolean(settings.model_tier_grants_corrupted)}
+                configVersion={settings.config_version ?? 0}
+                canEdit={canEditSettings}
+                onSaved={invalidateSettings}
+              />
+            ) : null}
+          </Tabs.Panel>
+        ) : null}
+
+        {canReadSettings ? (
+          <Tabs.Panel id="budgets" className="mt-4 flex flex-col gap-3">
+            {settingsQuery.isLoading ? (
+              <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted">
+                <Spinner size="sm" />
+                <span>正在加载预算与预警设置…</span>
+              </div>
+            ) : settingsQuery.isError ? (
+              <Alert status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title className="text-xs">
+                    {formatAiErrorMessage(settingsQuery.error, '加载预算设置失败')}
+                  </Alert.Title>
+                </Alert.Content>
+              </Alert>
+            ) : settings ? (
+              <TenantBudgetSettingsCard
+                budgetSettings={settings.budget_settings}
+                canEdit={canEditSettings}
+                onSaved={invalidateSettings}
+              />
             ) : null}
           </Tabs.Panel>
         ) : null}
@@ -989,6 +1477,58 @@ export function TenantAiSettingsPage({ sessionManager }: TenantAiSettingsPagePro
                     </div>
                   </div>
                 </Card>
+
+                {/* 单用户月度金额预算使用卡片（BL-032D） */}
+                {(() => {
+                  const userUsedNum = Number(usage.user_monthly_used_cost_cny ?? '0')
+                  const userCapNum = usage.user_monthly_budget_cny ? Number(usage.user_monthly_budget_cny) : null
+                  const userWarnPct = usage.budget_warn_percent ?? 80
+                  const userBudgetPct =
+                    userCapNum && userCapNum > 0
+                      ? Math.min(100, Math.round((Math.max(0, userUsedNum) / userCapNum) * 100))
+                      : 0
+                  return (
+                    <Card
+                      data-testid="tenant-ai-user-budget-card"
+                      className="flex flex-col gap-2.5 rounded-lg border border-separator bg-surface p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Wallet className="size-4 text-accent" aria-hidden="true" />
+                          <h2 className="text-sm font-semibold text-foreground">我的本月 AI 费用与个人预算</h2>
+                        </div>
+                        <ProChip tone={userCapNum ? 'accent' : 'default'}>
+                          {userCapNum
+                            ? `上限 ${formatCnyAmount(usage.user_monthly_budget_cny ?? '0')} · 预警 ${formatNumber(userWarnPct)}%`
+                            : '未设单用户金额上限'}
+                        </ProChip>
+                      </div>
+                      {userCapNum && userCapNum > 0 ? (
+                        <ProgressBar
+                          value={userBudgetPct}
+                          color={resolveQuotaColor(userBudgetPct)}
+                          aria-label="本人本月 AI 金额预算使用进度"
+                        >
+                          <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <Label className="text-muted">自然月累计消费（含平台与自有密钥）</Label>
+                            <span className="font-medium text-foreground tabular-nums">
+                              已用 {formatCnyAmount(usage.user_monthly_used_cost_cny ?? '0')} / 上限{' '}
+                              {formatCnyAmount(usage.user_monthly_budget_cny ?? '0')}（{formatNumber(userBudgetPct)}%）
+                            </span>
+                          </div>
+                          <ProgressBar.Track>
+                            <ProgressBar.Fill />
+                          </ProgressBar.Track>
+                        </ProgressBar>
+                      ) : (
+                        <p className="text-xs text-muted tabular-nums">
+                          本人本月累计消费：{formatCnyAmount(usage.user_monthly_used_cost_cny ?? '0')}
+                          （当前未限制单用户上限，仍持续记录月度台账以便中途启用上限后立即生效）。
+                        </p>
+                      )}
+                    </Card>
+                  )
+                })()}
 
                 {/* 平台额度 vs 本租户密钥分列统计 */}
                 <div className="grid grid-cols-1 gap-4 @3xl:grid-cols-2">

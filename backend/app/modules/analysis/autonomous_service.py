@@ -32,7 +32,7 @@ from typing import Any, Final, Literal, NoReturn, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from pydantic import JsonValue
+from pydantic import JsonValue, ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -62,6 +62,7 @@ from app.ai.gateway import GatewayModel, InnerModelBuilder, ResolvedSceneRoute, 
 from app.ai.metering import classify_analysis_app_error, record_analysis_model_access
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import evaluate_dataset_access, evaluate_project_access
+from app.auth.analysis_shares import AssetCapabilities
 from app.auth.authorization import align_read_grants_to_snapshot, refresh_tenant_grants
 from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock, utc_now, verify_live_tenant_session
 from app.auth.permissions import (
@@ -164,6 +165,7 @@ from app.modules.analysis.validation import (
     analysis_limits,
     authorized_dependencies,
     canvas_access,
+    canvases_access_batch,
     collect_source_refs,
     dataset_versions,
     draft_owner,
@@ -634,16 +636,22 @@ async def _load_autonomous_canvas_context(
     platform: AsyncSession,
     canvas_id: UUID,
     *,
-    protected_summary_available: bool = False,
+    proven_protected_summary_sources: frozenset[str] = frozenset(),
     working_plan_json: dict[str, Any] | None = None,
+    prefetched_canvas: AnalysisCanvas | None = None,
+    prefetched_access: AssetCapabilities | None = None,
 ) -> _AutonomousCanvasContext:
     """实时核对画布读权、项目成员角色、实际工作副本与画布依赖数据集授权及四档上限；越权或非成员返回 404。"""
     require_permission(ctx, ANALYSIS_CANVAS_READ)
-    row = await db.get(AnalysisCanvas, canvas_id)
+    row = (
+        prefetched_canvas
+        if (prefetched_canvas is not None and prefetched_canvas.id == canvas_id)
+        else await db.get(AnalysisCanvas, canvas_id)
+    )
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
 
-    access = await canvas_access(ctx, db, row)
+    access = prefetched_access if prefetched_access is not None else await canvas_access(ctx, db, row)
     if (
         not access.can_view
         or await authorized_dependencies(ctx, db, row.dataset_ids, project_id=row.project_id) is None
@@ -663,9 +671,23 @@ async def _load_autonomous_canvas_context(
             raise AppError(ErrorCode.NOT_FOUND, _CANVAS_UNAVAILABLE_MESSAGE)
         project_archived = proj.archived
 
-    canvas_plan = stored_plan(row)
+    try:
+        canvas_plan = stored_plan(row)
+    except (ValidationError, ValueError, TypeError) as exc:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "画布结构定义已损坏，无法加载自主探索上下文",
+            detail={"reason": "autonomous_canvas_plan_corrupted"},
+        ) from exc
     if working_plan_json is not None:
-        effective_plan = Plan.model_validate(working_plan_json)
+        try:
+            effective_plan = Plan.model_validate(working_plan_json)
+        except (ValidationError, ValueError, TypeError) as exc:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "自主探索工作副本结构已损坏",
+                detail={"reason": "autonomous_working_plan_corrupted"},
+            ) from exc
         extra_working_ds_ids = effective_plan.dataset_ids - row.dataset_ids
         if (
             extra_working_ds_ids
@@ -763,15 +785,16 @@ async def _load_autonomous_canvas_context(
                     person_related=is_person,
                 )
             )
+            src_id = f"dataset:{ds_row.id}"
             source_access_inputs.append(
                 SourceAccessInput(
-                    source_id=f"dataset:{ds_row.id}",
+                    source_id=src_id,
                     source_kind=definition.kind,
                     policy_model_access_level=effective_policy_level,
                     has_explicit_policy=not policy_access.uses_legacy_object_grants,
                     uses_legacy_object_grants=policy_access.uses_legacy_object_grants,
                     person_related=is_person,
-                    protected_summary_available=protected_summary_available,
+                    protected_summary_available=(src_id in proven_protected_summary_sources),
                     has_masked_or_hidden_columns=bool(
                         policy_access.masked_columns
                         or policy_access.hidden_columns
@@ -839,15 +862,16 @@ async def _load_autonomous_canvas_context(
             extra_person = (
                 bool(extra_def.external.person_related) if extra_def.external else extra_def.kind == "employees"
             )
+            extra_src_id = f"dataset:{extra_row.id}"
             ceiling_inputs.append(
                 SourceAccessInput(
-                    source_id=f"dataset:{extra_row.id}",
+                    source_id=extra_src_id,
                     source_kind=extra_def.kind,
                     policy_model_access_level=extra_pa.model_access_level,
                     has_explicit_policy=not extra_pa.uses_legacy_object_grants,
                     uses_legacy_object_grants=extra_pa.uses_legacy_object_grants,
                     person_related=extra_person,
-                    protected_summary_available=protected_summary_available,
+                    protected_summary_available=(extra_src_id in proven_protected_summary_sources),
                     has_masked_or_hidden_columns=bool(
                         extra_pa.masked_columns or extra_pa.hidden_columns or extra_pa.partially_hidden_columns
                     ),
@@ -929,14 +953,28 @@ def _assert_model_ceiling_allows_exploration(
 
 
 def _parse_optional_uuid(raw: object) -> UUID | None:
+    """严格解析可选 UUID 字段：仅 None 或空串返回 None，格式损坏立即 Fail-Fast 报错（BL-041）。"""
+    if raw is None:
+        return None
     if isinstance(raw, UUID):
         return raw
-    if isinstance(raw, str) and raw.strip():
-        try:
-            return UUID(raw.strip())
-        except ValueError:
+    if isinstance(raw, str):
+        cleaned = raw.strip()
+        if not cleaned:
             return None
-    return None
+        try:
+            return UUID(cleaned)
+        except ValueError as exc:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "自主探索步骤证据中的编号格式已损坏",
+                detail={"reason": "autonomous_evidence_uuid_invalid"},
+            ) from exc
+    raise AppError(
+        ErrorCode.VALIDATION_FAILED,
+        "自主探索步骤证据中的编号类型无效",
+        detail={"reason": "autonomous_evidence_uuid_invalid"},
+    )
 
 
 def _parse_nonneg_int(raw: object) -> int:
@@ -3444,6 +3482,43 @@ _VALID_MODEL_ACTIONS: Final[frozenset[str]] = frozenset(
 )
 
 
+_NODE_TYPE_DISPLAY_ZH: Final[dict[str, str]] = {
+    "dataset": "数据表",
+    "excel": "临时表格",
+    "filter": "条件筛选",
+    "deduplicate": "去重",
+    "standardize": "业务标准化",
+    "org_match": "经办与部门匹配",
+    "aggregate": "分组汇总",
+    "post_calc": "计算比值",
+    "window_stats": "窗口统计",
+    "ts_forecast": "时间序列预测",
+    "cohort_retention": "留存队列分析",
+    "anomaly_detect": "异常检测",
+    "sort": "排序",
+    "output": "结果输出",
+    "chart": "图表",
+    "join": "跨表关联",
+    "union": "纵向追加",
+    "lookup": "查维",
+    "sql": "SQL 节点",
+    "python": "Python 节点",
+    "formula": "公式节点",
+    "subflow": "子流程",
+}
+
+
+def _node_readable_alias(node: Mapping[str, Any], nid: str) -> str:
+    raw_label = node.get("label")
+    if isinstance(raw_label, str) and raw_label.strip():
+        return raw_label.strip()
+    ntype = str(node.get("type") or "").strip()
+    type_zh = _NODE_TYPE_DISPLAY_ZH.get(ntype)
+    if type_zh:
+        return f"{type_zh}（{nid}）"
+    return nid
+
+
 @dataclass(frozen=True, slots=True)
 class _AutonomousCodebook:
     """服务端本地批准代号本（仅驻留服务端内存，绝不外发真实表头、列名、节点别名或筛选字面值）。"""
@@ -3452,6 +3527,7 @@ class _AutonomousCodebook:
     dataset_name_by_code: dict[str, str]
     node_id_to_code: dict[str, str]
     node_code_to_id: dict[str, str]
+    node_code_to_display: dict[str, str]
     col_name_to_code: dict[str, str]
     col_code_to_name: dict[str, str]
     value_code_to_literal: dict[str, str | int | float | bool]
@@ -3534,6 +3610,8 @@ def _render_codes_for_display(text: str, codebook: _AutonomousCodebook) -> str:
             return codebook.col_code_to_name[code]
         if code in codebook.value_code_to_literal:
             return str(codebook.value_code_to_literal[code])
+        if code in codebook.node_code_to_display:
+            return codebook.node_code_to_display[code]
         if code in codebook.node_code_to_id:
             return codebook.node_code_to_id[code]
         if code in codebook.dataset_name_by_code:
@@ -3614,6 +3692,7 @@ def _build_autonomous_decision_context(
     dataset_name_by_code: dict[str, str] = {}
     node_id_to_code: dict[str, str] = {}
     node_code_to_id: dict[str, str] = {}
+    node_code_to_display: dict[str, str] = {}
     col_name_to_code: dict[str, str] = {}
     col_code_to_name: dict[str, str] = {}
     value_code_to_literal: dict[str, str | int | float | bool] = {}
@@ -3638,6 +3717,7 @@ def _build_autonomous_decision_context(
         ncode = _next_approved_code("N", idx)
         node_id_to_code[nid] = ncode
         node_code_to_id[ncode] = nid
+        node_code_to_display[ncode] = _node_readable_alias(n, nid)
 
     field_seq = 0
     metric_seq = 0
@@ -4236,6 +4316,7 @@ def _build_autonomous_decision_context(
         dataset_name_by_code=dataset_name_by_code,
         node_id_to_code=node_id_to_code,
         node_code_to_id=node_code_to_id,
+        node_code_to_display=node_code_to_display,
         col_name_to_code=col_name_to_code,
         col_code_to_name=col_code_to_name,
         value_code_to_literal=value_code_to_literal,
@@ -4615,7 +4696,7 @@ async def _invoke_autonomous_model_decision(
     engine_pool: TenantEnginePool | None,
     clock: UtcClock,
     inner_model_builder: InnerModelBuilder | None,
-    protected_summary_available: bool = False,
+    proven_protected_summary_sources: frozenset[str] = frozenset(),
     working_plan_json: dict[str, Any] | None = None,
     expected_canvas_version: int | None = None,
     expected_evidence_freshness_sha256: str | None = None,
@@ -4691,7 +4772,7 @@ async def _invoke_autonomous_model_decision(
                 ts,
                 ps,
                 canvas_id,
-                protected_summary_available=protected_summary_available,
+                proven_protected_summary_sources=proven_protected_summary_sources,
                 working_plan_json=working_plan_json,
             )
             _verify_live_send_freshness(live_canvas_ctx, live_now)
@@ -4752,7 +4833,7 @@ async def _invoke_autonomous_model_decision(
                 ts,
                 ps,
                 canvas_id,
-                protected_summary_available=protected_summary_available,
+                proven_protected_summary_sources=proven_protected_summary_sources,
                 working_plan_json=working_plan_json,
             )
             _verify_live_send_freshness(live_canvas_ctx, live_now)
@@ -6004,31 +6085,92 @@ class _WorkingPlanExecutionOutcome:
     limitation_findings: tuple[p3.AutonomousFindingItem, ...] = ()
 
 
-def _has_executed_protected_summary(completed_steps: Sequence[AnalysisAutonomousStep]) -> bool:
-    """判断已完成步骤中是否已存在经隔离引擎真实执行且非纯结构的受保护汇总结果。"""
+_PROTECTED_SUMMARY_NODE_TYPES: Final[frozenset[str]] = frozenset({"aggregate", "window_stats", "ts_forecast"})
+
+
+def _proven_protected_summary_source_ids(
+    completed_steps: Sequence[AnalysisAutonomousStep],
+    working_plan: Mapping[str, Any] | None,
+) -> frozenset[str]:
+    """仅返回经真实执行（非 schema_only）且在工作副本血缘上确经保护汇总节点产出的 `dataset:<uuid>` 集合（BL-041）。
+
+    严禁仅凭裸 `output` 节点或画布上任意步骤已执行，就将不相关分支或未汇总涉人来源整体标记为已受保护汇总。
+    """
+    if not isinstance(working_plan, Mapping):
+        return frozenset()
+    raw_nodes = working_plan.get("nodes")
+    raw_edges = working_plan.get("edges")
+    if not isinstance(raw_nodes, list) or not isinstance(raw_edges, list):
+        return frozenset()
+    node_by_id: dict[str, Mapping[str, Any]] = {
+        str(n["id"]): n for n in raw_nodes if isinstance(n, Mapping) and isinstance(n.get("id"), str)
+    }
+    parents_by_target: dict[str, list[str]] = {}
+    for edge in raw_edges:
+        if isinstance(edge, Mapping) and isinstance(edge.get("source"), str) and isinstance(edge.get("target"), str):
+            parents_by_target.setdefault(str(edge["target"]), []).append(str(edge["source"]))
+
+    def _ancestor_datasets(start_node_id: str) -> set[str]:
+        visited: set[str] = set()
+        stack: list[str] = [start_node_id]
+        ds_ids: set[str] = set()
+        while stack:
+            cur = stack.pop()
+            if cur in visited:
+                continue
+            visited.add(cur)
+            node = node_by_id.get(cur)
+            if node is not None and node.get("type") == "dataset":
+                cfg = node.get("config")
+                raw_ds = cfg.get("dataset_id") if isinstance(cfg, Mapping) else None
+                if isinstance(raw_ds, str) and raw_ds:
+                    ds_ids.add(f"dataset:{raw_ds}")
+            stack.extend(p_id for p_id in parents_by_target.get(cur, ()) if p_id not in visited)
+        return ds_ids
+
+    proven: set[str] = set()
     for step in completed_steps:
         ev = step.evidence_json if isinstance(step.evidence_json, dict) else None
         if not ev or not bool(ev.get("nodes_executed", False)):
             continue
         ex = ev.get("execution_summary")
-        if not isinstance(ex, dict):
+        if not isinstance(ex, dict) or bool(ex.get("schema_only", False)):
             continue
-        if bool(ex.get("schema_only", False)):
+        node_type = ex.get("node_type")
+        target_nid = ex.get("node_id") if isinstance(ex.get("node_id"), str) else None
+        if target_nid is None:
             continue
-        if ex.get("node_type") in ("aggregate", "window_stats", "ts_forecast", "output"):
-            return True
-    return False
+        if node_type in _PROTECTED_SUMMARY_NODE_TYPES:
+            proven.update(_ancestor_datasets(target_nid))
+        elif node_type == "output":
+            # 仅当 output 的直接/间接祖先链上确实经过保护汇总节点时，才认可该汇总节点对应的来源数据集。
+            stack_out = list(parents_by_target.get(target_nid, ()))
+            seen_out: set[str] = set()
+            while stack_out:
+                cur = stack_out.pop()
+                if cur in seen_out:
+                    continue
+                seen_out.add(cur)
+                p_node = node_by_id.get(cur)
+                if p_node is not None and p_node.get("type") in _PROTECTED_SUMMARY_NODE_TYPES:
+                    proven.update(_ancestor_datasets(cur))
+                    continue
+                stack_out.extend(gp for gp in parents_by_target.get(cur, ()) if gp not in seen_out)
+    return frozenset(proven)
 
 
 def _with_protected_summary_sources(
     sources: Sequence[SourceAccessInput],
     *,
-    available: bool,
+    proven_source_ids: frozenset[str],
 ) -> tuple[SourceAccessInput, ...]:
-    if not available:
+    if not proven_source_ids:
         return tuple(sources)
     return tuple(
-        replace(src, protected_summary_available=True) if src.source_kind != "excel" else src for src in sources
+        replace(src, protected_summary_available=True)
+        if (src.source_kind != "excel" and src.source_id in proven_source_ids)
+        else src
+        for src in sources
     )
 
 
@@ -7284,14 +7426,17 @@ async def step_autonomous_task(
         allow_reuse=canvas_ctx.can_reuse_execution_evidence,
         now=now,
     )
-    has_protected_summary = _has_executed_protected_summary(fresh_executed_steps)
+    proven_protected_sources = _proven_protected_summary_source_ids(fresh_executed_steps, plan_snapshot)
     evidence_ceiling = effective_ceiling
-    if has_protected_summary and canvas_ctx.person_related:
+    if proven_protected_sources and canvas_ctx.person_related:
         prot_ceiling, _, _, _, _ = await _resolve_sources_model_access(
             db,
             platform,
             tenant_id=ctx.tenant_id,
-            sources=_with_protected_summary_sources(canvas_ctx.source_access_inputs, available=True),
+            sources=_with_protected_summary_sources(
+                canvas_ctx.source_access_inputs,
+                proven_source_ids=proven_protected_sources,
+            ),
         )
         evidence_ceiling = min_model_access_level(prot_ceiling, DatasetModelAccessLevel.SUMMARY)
 
@@ -7361,7 +7506,7 @@ async def step_autonomous_task(
         engine_pool=engine_pool,
         clock=clock,
         inner_model_builder=inner_model_builder,
-        protected_summary_available=has_protected_summary,
+        proven_protected_summary_sources=proven_protected_sources,
         working_plan_json=plan_snapshot,
         expected_canvas_version=expected_base_canvas_version,
         expected_evidence_freshness_sha256=phase1_freshness_sha256 if phase1_used_evidence else None,
@@ -8351,19 +8496,51 @@ async def list_autonomous_tasks(
 
     visible_rows: list[AnalysisAutonomousTask] = []
     checked_tasks: dict[UUID, _AutonomousCanvasContext] = {}
-    for row in rows:
-        try:
-            cctx = await _load_autonomous_canvas_context(
-                ctx,
-                db,
-                platform,
-                row.canvas_id,
-                working_plan_json=row.working_plan_json,
-            )
-        except AppError:
-            continue
-        checked_tasks[row.id] = cctx
-        visible_rows.append(row)
+    if rows:
+        distinct_canvas_ids = list(dict.fromkeys(row.canvas_id for row in rows))
+        prefetched_canvases = {
+            c.id: c
+            for c in (
+                await db.scalars(sa.select(AnalysisCanvas).where(AnalysisCanvas.id.in_(distinct_canvas_ids)))
+            ).all()
+        }
+        prefetched_access_map = await canvases_access_batch(ctx, db, list(prefetched_canvases.values()))
+        # 按 (canvas_id, working_plan_ds_ids) 复用同一快照内已核验画布上下文，消除列表 N+1 查询（BL-041）。
+        ctx_cache: dict[tuple[UUID, frozenset[UUID]], _AutonomousCanvasContext | None] = {}
+        for row in rows:
+            canvas_obj = prefetched_canvases.get(row.canvas_id)
+            if canvas_obj is None:
+                continue
+            try:
+                wp_plan = Plan.model_validate(row.working_plan_json) if row.working_plan_json is not None else None
+            except ValidationError, ValueError, TypeError:
+                # 隔离损坏的工作副本行，不因单条脏记录拖垮整个任务列表。
+                continue
+            extra_ds = frozenset(wp_plan.dataset_ids - canvas_obj.dataset_ids) if wp_plan is not None else frozenset()
+            cache_key = (row.canvas_id, extra_ds)
+            if cache_key in ctx_cache:
+                cached = ctx_cache[cache_key]
+                if cached is None:
+                    continue
+                checked_tasks[row.id] = cached
+                visible_rows.append(row)
+                continue
+            try:
+                cctx = await _load_autonomous_canvas_context(
+                    ctx,
+                    db,
+                    platform,
+                    row.canvas_id,
+                    working_plan_json=row.working_plan_json,
+                    prefetched_canvas=canvas_obj,
+                    prefetched_access=prefetched_access_map.get(row.canvas_id),
+                )
+            except AppError:
+                ctx_cache[cache_key] = None
+                continue
+            ctx_cache[cache_key] = cctx
+            checked_tasks[row.id] = cctx
+            visible_rows.append(row)
 
     step_map: dict[UUID, list[AnalysisAutonomousStep]] = {row.id: [] for row in visible_rows}
     if visible_rows:

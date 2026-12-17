@@ -16,7 +16,9 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app.auth.guard import get_clock
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -85,7 +87,9 @@ def test_analysis_history_permissions_projection_and_settlement(platform_admin_u
             )
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
 
@@ -299,7 +303,9 @@ def test_analysis_turn_retry_limit_across_tools_and_output(platform_admin_url: s
             return ModelResponse(parts=[replies.pop(0) if replies else TextPart("graph")])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 headers = _auth(
@@ -364,7 +370,9 @@ def test_department_evidence_expiry_and_personal_cleanup(platform_admin_url: str
 
         app = create_app(settings=settings)
         app.dependency_overrides[get_clock] = lambda: lambda: now
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             with local.begin() as db:

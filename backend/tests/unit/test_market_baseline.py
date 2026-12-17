@@ -14,7 +14,7 @@ from app.engine.analytics.isolation import Job
 from app.engine.analytics.nodes import ExcelNode
 from app.engine.analytics.plan import Plan
 from app.engine.analytics.sandbox import Limits, View
-from app.modules.analysis.market_baseline import (
+from tests.fixtures.market_baseline import (
     GoldenExpectation,
     compute_dual_branch_averages,
     golden_edge_case_tables,
@@ -219,7 +219,7 @@ def test_scale_benchmark_100k_and_cancellation_probe() -> None:
             "-c",
             (
                 "import dataclasses, json; "
-                "from app.modules.analysis.market_baseline import run_market_scale_benchmark; "
+                "from tests.fixtures.market_baseline import run_market_scale_benchmark; "
                 "print(json.dumps(dataclasses.asdict(run_market_scale_benchmark(100_000)), ensure_ascii=False))"
             ),
         ],

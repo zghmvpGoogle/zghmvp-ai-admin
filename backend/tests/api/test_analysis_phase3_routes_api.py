@@ -16,12 +16,14 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from app.ai.gateway import InnerModelBuilder
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.errors import ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.main import create_app
 from app.modules.data_sources.connector import InspectedColumn, InspectedTable, ProbeConnectionResult
 from app.tenancy import dispose_all_tenant_engines
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
@@ -404,7 +406,7 @@ def test_phase3_http_routes_end_to_end_ml_cache_schedules_autonomous_and_connect
                 assert (denied_start.json().get("detail") or {}).get("reason") == "model_not_authorized"
 
                 set_tenant_model_tier_grants(client, hdr, {real_model_id: "summary"})
-                app.state.ai_inner_model_builder = _build_phase3_autonomous_model_builder()
+                set_ai_override(app, get_ai_inner_model_builder, _build_phase3_autonomous_model_builder())
                 before_canvas = client.get(f"/api/v1/tenant/analysis/canvases/{canvas_id}", headers=hdr).json()
                 t_start = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",

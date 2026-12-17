@@ -7,8 +7,10 @@
 import type { AnalysisExportItem } from './analysisExportItem';
 
 /**
- * 当前用户可见的可复核分析导出清单。
+ * 当前用户可见的可复核分析导出清单（BL-046：显式标识受限扫描截断与是否有更多记录）。
  */
 export interface AnalysisExportList {
   items: AnalysisExportItem[];
+  has_more?: boolean;
+  truncated?: boolean;
 }

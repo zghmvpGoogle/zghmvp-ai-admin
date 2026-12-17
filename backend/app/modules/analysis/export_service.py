@@ -279,7 +279,7 @@ def _resolve_snapshot_extra_operations_by_source(ev: Mapping[str, Any]) -> dict[
     try:
         plan = Plan.model_validate(raw_plan)
         _, sub_graph = _extract_target_subplan(plan, node_id)
-    except ValueError, AppError:
+    except ValueError, AppError, KeyError, TypeError:
         return None
     by_source: dict[UUID, set[str]] = {
         ds_id: set(ops) for ds_id, ops in _required_extra_operations_by_source(sub_graph).items()
@@ -1158,15 +1158,16 @@ async def list_analysis_exports(
         stmt = stmt.where(AnalysisExport.project_id == project_id)
     clamped_limit = max(1, min(limit, 200))
     scan_limit = min(clamped_limit * 4, 500)
-    rows = (await db.scalars(stmt.limit(scan_limit))).all()
+    raw_rows = list((await db.scalars(stmt.limit(scan_limit + 1))).all())
+    scan_hit_cap = len(raw_rows) > scan_limit
+    rows = raw_rows[:scan_limit]
 
     canvas_cache: dict[UUID, tuple[bool, UUID | None]] = {}
     source_cache: dict[tuple[UUID, UUID | None, int | None], EvaluatedSource | None] = {}
     org_cache: dict[tuple[bool, bool], dict[str, Any]] = {}
     items: list[dto.AnalysisExportItem] = []
+    has_extra_authorized = False
     for row in rows:
-        if len(items) >= clamped_limit:
-            break
         if row.owner_account_id != actor_account_id:
             if row.canvas_id is None:
                 continue
@@ -1195,9 +1196,14 @@ async def list_analysis_exports(
                 org_cache=org_cache,
             ):
                 continue
+        if len(items) >= clamped_limit:
+            has_extra_authorized = True
+            break
         items.append(_to_export_item(row))
 
-    return dto.AnalysisExportList(items=items)
+    truncated = scan_hit_cap and not has_extra_authorized
+    has_more = has_extra_authorized or scan_hit_cap
+    return dto.AnalysisExportList(items=items, has_more=has_more, truncated=truncated)
 
 
 async def _commit_download_denial(

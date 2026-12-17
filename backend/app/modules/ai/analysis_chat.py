@@ -23,6 +23,7 @@ from app.ai.analysis import (
     NlPlanHints,
     detect_injection_or_unauthorized_code,
     detect_question_clarification,
+    explain_kind,
     parse_field_proposal_request,
     parse_question,
 )
@@ -612,6 +613,7 @@ class AnalysisChat:
     invalidated_context_reason: str | None = None
     prior_context: AnalysisConversationContextPayload | None = None
     lineage: CalculationEvidenceRef | None = None
+    project_id: UUID | None = None
 
     @property
     def question(self) -> str:
@@ -1649,7 +1651,13 @@ async def prepare_analysis_chat(
                 ):
                     raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "本轮已生成提案，请查看原提案")
                 try:
-                    catalog, anchor, vocabulary = await analysis_service.proposal_input(fresh, tenant, canvas_id, base)
+                    catalog, anchor, vocabulary = await analysis_service.proposal_input(
+                        fresh,
+                        tenant,
+                        canvas_id,
+                        base,
+                        allow_broken_anchor_code=(intent in ("sql_fix", "python_fix", "formula_fix")),
+                    )
                 except KeyError, ValueError:
                     raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
                 if prior_context is not None and ctx_row is not None and invalidated_context_reason is None:
@@ -1889,9 +1897,27 @@ async def prepare_analysis_chat(
             source_access_inputs = vocabulary.source_access_inputs
             purpose = "structure_proposal"
         else:
-            catalog, receipt, source_access_inputs = await analysis_service.analysis_snapshot_with_access(
-                fresh, tenant, canvas_id, token=token, box=secret_box, clock=deps.clock
-            )
+            explain_base: ProposalBase | None = None
+            explain_vocab: Vocabulary | None = None
+            if explain_kind(intent) is not None and canvas_id is None and request.proposal is not None:
+                explain_base = request.proposal
+                try:
+                    catalog, anchor, explain_vocab = await analysis_service.proposal_input(
+                        fresh,
+                        tenant,
+                        canvas_id,
+                        explain_base,
+                        allow_broken_anchor_code=True,
+                    )
+                except KeyError, ValueError:
+                    raise AppError(ErrorCode.VALIDATION_FAILED, "请检查当前草稿") from None
+                receipt = None
+                source_access_inputs = explain_vocab.source_access_inputs
+                purpose = "structure_proposal"
+            else:
+                catalog, receipt, source_access_inputs = await analysis_service.analysis_snapshot_with_access(
+                    fresh, tenant, canvas_id, token=token, box=secret_box, clock=deps.clock
+                )
             if intent == "facts":
                 if not has_permission_anywhere(fresh, ANALYSIS_CANVAS_EXECUTE):
                     raise AppError(ErrorCode.PERMISSION_DENIED, "读取汇总需要画布执行权限")
@@ -2026,6 +2052,9 @@ async def prepare_analysis_chat(
                         or dict(live_plan.source_versions) != confirmed_plan_source_versions
                     ):
                         changed = True
+            elif explain_kind(intent) is not None and canvas_id is None and request.proposal is not None:
+                latest_explain = await analysis_service.proposal_input(current, ts, canvas_id, request.proposal)
+                changed = latest_explain[0] != catalog or current.grants.policy_version != policy_version
             else:
                 snapshot = await analysis_service.analysis_snapshot(
                     current, ts, canvas_id, token=token, box=secret_box, clock=deps.clock
@@ -2069,6 +2098,9 @@ async def prepare_analysis_chat(
             current = await refresh_tenant_grants(ctx, ts, platform_session=ps, now=deps.clock())
             if base is not None:
                 _, _, live_vocab = await analysis_service.proposal_input(current, ts, canvas_id, base)
+                live_sources = live_vocab.source_access_inputs
+            elif explain_kind(intent) is not None and canvas_id is None and request.proposal is not None:
+                _, _, live_vocab = await analysis_service.proposal_input(current, ts, canvas_id, request.proposal)
                 live_sources = live_vocab.source_access_inputs
             else:
                 _, _, live_sources = await analysis_service.analysis_snapshot_with_access(
@@ -2119,6 +2151,17 @@ async def prepare_analysis_chat(
     )
     if base is not None:
         await analysis_service.node_input(fresh, tenant, platform, base, turn, secret_box, settings)
+    elif explain_kind(intent) is not None:
+        await analysis_service.explain_code_node(
+            fresh,
+            tenant,
+            platform,
+            canvas_id=canvas_id,
+            base=request.proposal,
+            turn=turn,
+            box=secret_box,
+            settings=settings,
+        )
     return AnalysisChat(
         turn=turn,
         base=base,
@@ -2135,4 +2178,9 @@ async def prepare_analysis_chat(
         invalidated_context_reason=invalidated_context_reason,
         prior_context=prior_context,
         lineage=receipt.lineage if receipt is not None else None,
+        project_id=(
+            base.project_id
+            if base is not None
+            else (request.proposal.project_id if request.proposal is not None else None)
+        ),
     )

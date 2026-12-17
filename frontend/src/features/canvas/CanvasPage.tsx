@@ -23,6 +23,7 @@ import type {
   CanvasItem,
   ChartConfig,
   DatasetItem,
+  Plan,
   Position,
   RunParameters,
   Scalar,
@@ -187,12 +188,46 @@ const EMPTY_COMMENT_COUNTS: NodeCommentCountsSummary = {
   unresolvedByNode: {},
 }
 
+// 一次性内存传递：403/404 失效画布路由从 $canvasId 切往 /analysis/canvas/new 重新挂载时，
+// 按租户与会话代次隔离保留提示，跨租户/跨会话自动失效，绝不写入 URL 或 localStorage。
+const pendingStaleCanvasNotice = new WeakMap<
+  typeof sessionManager,
+  { tenantId: string; sessionVersion: number; canvasId: string }
+>()
+
 function SourceEntryIcon({ entry }: { entry: Step }) {
   if (entry.type === 'excel')
     return <FileSpreadsheet size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
   if (isDatabaseInput(entry))
     return <TableProperties size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
   return <Database size={13} className="shrink-0 text-[var(--chart-1)]" aria-hidden />
+}
+
+export function resolveExpectedRunVersions(
+  plan: Plan,
+  datasets: readonly DatasetItem[],
+): {
+  expected_dataset_versions?: Record<string, number>
+  expected_input_versions?: Record<string, number>
+} {
+  const expectedDatasetVersions: Record<string, number> = {}
+  const expectedInputVersions: Record<string, number> = {}
+  for (const step of plan.nodes) {
+    if (step.type !== 'dataset' || !step.config.dataset_id) continue
+    const matchedDs = datasets.find((d) => d.id === step.config.dataset_id)
+    if (!matchedDs) {
+      // 目录缺少任意引用数据集时必须整组省略 expected_*，禁止提交不完整版本映射
+      return {}
+    }
+    expectedDatasetVersions[matchedDs.id] = matchedDs.version
+    if (matchedDs.input_version != null) {
+      expectedInputVersions[matchedDs.id] = matchedDs.input_version
+    }
+  }
+  return {
+    ...(Object.keys(expectedDatasetVersions).length > 0 ? { expected_dataset_versions: expectedDatasetVersions } : {}),
+    ...(Object.keys(expectedInputVersions).length > 0 ? { expected_input_versions: expectedInputVersions } : {}),
+  }
 }
 
 export function CanvasPage({
@@ -219,10 +254,20 @@ export function CanvasPage({
     () => resolveScopedCanvasId(sessionManager, tenant, initialCanvasId),
     [tenant, initialCanvasId],
   )
+  const [staleRejectedCanvasId, setStaleRejectedCanvasId] = useState<string | null>(() => {
+    if (effectiveCanvasId || !tenant) return null
+    const pendingNotice = pendingStaleCanvasNotice.get(sessionManager)
+    if (pendingNotice && pendingNotice.tenantId === tenant && pendingNotice.sessionVersion === sessionVersion) {
+      return pendingNotice.canvasId
+    }
+    return null
+  })
 
   const syncRouteCanvasId = useCallback(
     (id?: string) => {
       if (id && tenant) {
+        pendingStaleCanvasNotice.delete(sessionManager)
+        setStaleRejectedCanvasId(null)
         resolveScopedCanvasId(sessionManager, tenant, id)
       } else {
         clearScopedCanvasOwnership(sessionManager)
@@ -606,6 +651,8 @@ export function CanvasPage({
 
   useEffect(() => {
     return sessionManager.subscribeSessionReset(() => {
+      pendingStaleCanvasNotice.delete(sessionManager)
+      setStaleRejectedCanvasId(null)
       store.getState().clearRun()
       store.setState({ schema: {}, sqlPending: undefined })
       excel.clearAll()
@@ -680,6 +727,16 @@ export function CanvasPage({
     announce('数据集版本已更新，已中止在途运行并清理旧结果')
   }, [action, announce, execution, store])
 
+  const handleStaleCanvasRejected = useCallback(
+    (rejectedId: string) => {
+      if (tenant) {
+        pendingStaleCanvasNotice.set(sessionManager, { tenantId: tenant, sessionVersion, canvasId: rejectedId })
+      }
+      setStaleRejectedCanvasId(rejectedId)
+    },
+    [tenant, sessionVersion],
+  )
+
   const drafts = useDraftSession(
     store,
     !!tenant && canRead && Boolean(catalog),
@@ -689,7 +746,12 @@ export function CanvasPage({
     execute,
     syncRouteCanvasId,
     effectiveCanvasId,
-    { specs: catalog, onVersionsChanged: handleVersionsChanged, projectId: activeProjectId },
+    {
+      specs: catalog,
+      onVersionsChanged: handleVersionsChanged,
+      onStaleCanvasRejected: handleStaleCanvasRejected,
+      projectId: activeProjectId,
+    },
   )
 
   // 切换租户或工作区前立即落盘防抖中的个人草稿；失败时暂停切换并交由界面确认。
@@ -1013,22 +1075,7 @@ export function CanvasPage({
               values,
             })
           if (!item) throw new Error('请先保存画布')
-          const expectedDatasetVersions: Record<string, number> = {}
-          const expectedInputVersions: Record<string, number> = {}
-          let hasMissingDataset = false
-          for (const step of snapshot.current.plan.nodes) {
-            if (step.type !== 'dataset' || !step.config.dataset_id) continue
-            const matchedDs = datasets.find((d) => d.id === step.config.dataset_id)
-            if (!matchedDs) {
-              hasMissingDataset = true
-              break
-            }
-            expectedDatasetVersions[matchedDs.id] = matchedDs.version
-            if (matchedDs.input_version != null) {
-              expectedInputVersions[matchedDs.id] = matchedDs.input_version
-            }
-          }
-          const sendExpected = !hasMissingDataset
+          const expectedVersions = resolveExpectedRunVersions(snapshot.current.plan, datasets)
           return stream.execute(
             item.id,
             buildExecuteCanvasBody(
@@ -1039,12 +1086,7 @@ export function CanvasPage({
                 node_id: target,
                 port: output,
                 parameters: values,
-                ...(sendExpected && Object.keys(expectedDatasetVersions).length > 0
-                  ? { expected_dataset_versions: expectedDatasetVersions }
-                  : {}),
-                ...(sendExpected && Object.keys(expectedInputVersions).length > 0
-                  ? { expected_input_versions: expectedInputVersions }
-                  : {}),
+                ...expectedVersions,
               },
               useCache,
             ),
@@ -1118,8 +1160,9 @@ export function CanvasPage({
         return
       }
       excel.clearAll()
-      if (abandon) await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
-      else await drafts.open(undefined, false, true, undefined, { specs: catalog })
+      if (abandon)
+        await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog, projectId: activeProjectId })
+      else await drafts.open(undefined, false, true, undefined, { specs: catalog, projectId: activeProjectId })
       setToastMessage('')
       syncRouteCanvasId()
       show(null)
@@ -2004,6 +2047,27 @@ export function CanvasPage({
 
   const entryNotice = (() => {
     if (!draftReady || corruptedMessage || conflict || draftError || busy) return undefined
+    if (!effectiveCanvasId && staleRejectedCanvasId) {
+      const noticeKey = `stale-canvas:${staleRejectedCanvasId}`
+      if (dismissedEntryNotice !== noticeKey) {
+        return {
+          message: '原链接指向的画布不存在、已删除或访问权限已变更，已为您切换至空白画布。',
+          actionLabel: handleBackToHub ? '返回画布中心' : undefined,
+          onAction: handleBackToHub
+            ? () => {
+                pendingStaleCanvasNotice.delete(sessionManager)
+                setStaleRejectedCanvasId(null)
+                handleBackToHub()
+              }
+            : undefined,
+          onDismiss: () => {
+            pendingStaleCanvasNotice.delete(sessionManager)
+            setDismissedEntryNotice(noticeKey)
+            setStaleRejectedCanvasId(null)
+          },
+        }
+      }
+    }
     if (!effectiveCanvasId && initialDatasetId && !(canReadDatasets && query.isPending)) {
       const noticeKey = `seed:${initialDatasetId}`
       const matched = datasets.find((d) => d.id === initialDatasetId)
@@ -2358,9 +2422,14 @@ export function CanvasPage({
           }
           action.mutate(async () => {
             if (saved) await load(saved.id, false, false, { abandon: true })
-            else await drafts.abandonAndOpen(undefined, false, true, undefined, { specs: catalog })
+            else
+              await drafts.abandonAndOpen(undefined, false, true, undefined, {
+                specs: catalog,
+                projectId: activeProjectId,
+              })
           })
         }}
+        onBackToHub={handleBackToHub}
         onSaveAsNew={
           manage && planSafe && !corruptedMessage && Boolean(root) && !hasDatabaseInput
             ? () => {
@@ -3296,6 +3365,7 @@ export function CanvasPage({
           datasets={datasets}
           schema={known}
           results={visibleResults}
+          isStale={stale.has(modal.node.id)}
           close={close}
           pending={needsConfirmation(modal.node, saved)}
           readOnly={!editable || (modal.node.type === 'python' && !author)}

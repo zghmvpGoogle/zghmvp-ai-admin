@@ -16,11 +16,13 @@ from pydantic_ai.models.function import AgentInfo
 from sqlalchemy import select
 
 from app.ai.protocol import AdminVercelAIAdapter
+from app.core.ai_deps import get_ai_extra_tools, get_ai_inner_model_builder
 from app.core.errors import ErrorCode
 from app.db.ai_enums import AiConfirmationDecision, AiConfirmationOutcome, AiConfirmationState, AiRunStatus
 from app.db.tenant.ai import AiConfirmation, AiConversation, AiMessage, AiRun
 from app.main import create_app
 from app.tenancy import open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -84,8 +86,8 @@ def test_direct_resume_after_session_change(
             ]
         )
 
-    app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
-    app.state.ai_extra_tools = (_make_test_confirm_write_tool(executed),)
+    set_ai_override(app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None))
+    set_ai_override(app, get_ai_extra_tools, (_make_test_confirm_write_tool(executed),))
     with TestClient(app) as client:
         original = _login(client, tenant)
         base = _CONVERSATIONS

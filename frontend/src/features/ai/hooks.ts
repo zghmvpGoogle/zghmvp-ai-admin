@@ -32,7 +32,9 @@ import {
   useUpdatePlatformAiModel,
   useUpdatePlatformAiProvider,
   useUpdatePlatformAiSceneRoute,
+  useUpdateTenantAiBudgetSettings,
   useUpdateTenantAiKey,
+  useUpdateTenantAiModelTierGrants,
   useUpdateTenantAiSceneRoute,
 } from '@/api/generated/react-query/ai/ai'
 import { withTenantQueryKey } from '@/lib/query-client'
@@ -62,7 +64,9 @@ export {
   useUpdatePlatformAiModel,
   useUpdatePlatformAiProvider,
   useUpdatePlatformAiSceneRoute,
+  useUpdateTenantAiBudgetSettings,
   useUpdateTenantAiKey,
+  useUpdateTenantAiModelTierGrants,
   useUpdateTenantAiSceneRoute,
 }
 

@@ -1,6 +1,6 @@
-import { Button, Chip, Input, Modal, TextArea } from '@heroui/react'
+import { Button, Chip, Input, Label, Modal, ProgressBar, TextArea } from '@heroui/react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Archive, Building2, RefreshCw, RotateCcw, Shield, Trash2, UserPlus, Users } from 'lucide-react'
+import { Archive, Building2, RefreshCw, RotateCcw, Shield, Trash2, UserPlus, Users, Wallet } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 import type {
@@ -22,6 +22,7 @@ import { hasPermission } from '@/components/common/Can'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProStatusDot } from '@/components/common/ProChip'
 import { ProSelect } from '@/components/common/ProSelect'
+import { formatCnyAmount } from '@/features/ai/constants'
 import { useDepartmentTreeQuery } from '@/features/org/hooks'
 import { flattenDepartmentTree } from '@/features/org/utils/department-tree'
 import { useEmployeesListQuery } from '@/features/users/hooks'
@@ -61,6 +62,19 @@ function formatError(error: unknown, fallback: string): string {
   return fallback
 }
 
+function parseProjectBudgetInput(raw: string): { valid: boolean; value: string | null; error?: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { valid: true, value: null }
+  if (!/^\d+(?:\.\d{1,2})?$/.test(trimmed)) {
+    return { valid: false, value: null, error: '项目月度预算上限须为最多保留两位小数的正数（留空表示不限）' }
+  }
+  const num = Number(trimmed)
+  if (!Number.isFinite(num) || num <= 0 || num > 10_000_000) {
+    return { valid: false, value: null, error: '项目月度预算上限须大于 0 且不超过 10,000,000 元' }
+  }
+  return { valid: true, value: trimmed }
+}
+
 export interface ProjectSharingModalProps {
   project: AnalysisProjectItem
   tenant: string | null
@@ -96,7 +110,10 @@ export function ProjectSharingModal({
 
   const [lastDetailData, setLastDetailData] = useState(detailQuery.data)
   const [syncedVersion, setSyncedVersion] = useState<number>(project.version)
+  const [syncedBudget, setSyncedBudget] = useState<string>(project.monthly_budget_cny ?? '')
   const [members, setMembers] = useState<AnalysisProjectMemberItem[]>(() => project.members ?? [])
+  const [budgetInput, setBudgetInput] = useState<string>(() => project.monthly_budget_cny ?? '')
+  const [budgetLocalError, setBudgetLocalError] = useState('')
   const [granteeType, setGranteeType] = useState<ObjectGrantGranteeType>('employee')
   const [keyword, setKeyword] = useState('')
   const [selectedGranteeId, setSelectedGranteeId] = useState('')
@@ -110,6 +127,12 @@ export function ProjectSharingModal({
     if (detailQuery.data?.status === 200) {
       const latest = detailQuery.data.data
       setMembers(latest.members ?? [])
+      const nextBudget = latest.monthly_budget_cny ?? ''
+      if (latest.version !== syncedVersion || nextBudget !== syncedBudget) {
+        setBudgetInput(nextBudget)
+        setSyncedBudget(nextBudget)
+        setBudgetLocalError('')
+      }
       setSyncedVersion(latest.version)
     }
   }
@@ -208,9 +231,30 @@ export function ProjectSharingModal({
     },
   })
 
-  const busy = saveMembersMutation.isPending || toggleArchiveMutation.isPending
+  const saveBudgetMutation = useMutation({
+    mutationFn: async (nextCap: string | null) => {
+      const res = await updateAnalysisProject(project.id, {
+        monthly_budget_cny: nextCap,
+        version: syncedVersion,
+      })
+      if (res.status !== 200) throw new Error('更新项目月度预算失败')
+      return res.data
+    },
+    onSuccess: async () => {
+      await invalidateProjectQueries()
+      onUpdated?.(`已更新项目「${project.name}」的月度 AI 预算上限`)
+    },
+    onError: (err) => {
+      if (isRevokedError(err)) onRevoked?.()
+    },
+  })
+
+  const busy = saveMembersMutation.isPending || toggleArchiveMutation.isPending || saveBudgetMutation.isPending
   const activeError =
-    saveMembersMutation.error ?? toggleArchiveMutation.error ?? (detailQuery.isError ? detailQuery.error : null)
+    saveMembersMutation.error ??
+    toggleArchiveMutation.error ??
+    saveBudgetMutation.error ??
+    (detailQuery.isError ? detailQuery.error : null)
   const conflictError = isVersionConflict(activeError)
 
   const handleAddMember = () => {
@@ -303,6 +347,96 @@ export function ProjectSharingModal({
                 </p>
               </div>
 
+              {/* 项目月度 AI 金额预算与当月已用（BL-032D / Q54） */}
+              {(() => {
+                const usedStr = project.current_month_used_cost_cny ?? '0'
+                const usedNum = Number(usedStr)
+                const capNum = project.monthly_budget_cny ? Number(project.monthly_budget_cny) : null
+                const pct = capNum && capNum > 0 ? Math.min(100, Math.round((Math.max(0, usedNum) / capNum) * 100)) : 0
+                const barColor: 'accent' | 'warning' | 'danger' =
+                  pct >= 95 ? 'danger' : pct >= 80 ? 'warning' : 'accent'
+                return (
+                  <section
+                    aria-label="项目月度 AI 预算"
+                    data-testid="project-budget-section"
+                    className="grid gap-2.5 rounded-md border border-separator bg-surface p-3 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-1.5 font-semibold text-foreground">
+                        <Wallet size={14} className="text-link" aria-hidden />
+                        项目月度 AI 金额预算
+                      </h3>
+                      <Chip size="sm" variant="soft" color={capNum ? 'accent' : 'default'}>
+                        {capNum ? `上限 ${formatCnyAmount(project.monthly_budget_cny ?? '0')}` : '未设上限'}
+                      </Chip>
+                    </div>
+                    {capNum && capNum > 0 ? (
+                      <ProgressBar value={pct} color={barColor} aria-label="项目本月 AI 金额预算使用进度">
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <Label className="text-muted">本月累计消费（自然月）</Label>
+                          <span className="font-medium text-foreground tabular-nums">
+                            已用 {formatCnyAmount(usedStr)} / 上限 {formatCnyAmount(project.monthly_budget_cny ?? '0')}
+                            （{formatNumber(pct)}%）
+                          </span>
+                        </div>
+                        <ProgressBar.Track>
+                          <ProgressBar.Fill />
+                        </ProgressBar.Track>
+                      </ProgressBar>
+                    ) : (
+                      <p className="text-[11px] text-muted tabular-nums">
+                        本月累计消费：{formatCnyAmount(usedStr)}（当前不限额，但仍持续累计台账）。
+                      </p>
+                    )}
+                    {isOwner && project.status === 'active' ? (
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                        <label className="grid min-w-0 flex-1 gap-1 text-xs">
+                          <span className="text-[11px] text-muted">调整项目月度上限（元，留空不限）</span>
+                          <Input
+                            type="text"
+                            inputMode="decimal"
+                            aria-label="项目月度 AI 预算上限（元）"
+                            data-testid="project-monthly-budget-input"
+                            placeholder="留空不限，例如 500.00"
+                            disabled={busy}
+                            value={budgetInput}
+                            onChange={(e) => {
+                              setBudgetInput(e.target.value)
+                              setBudgetLocalError('')
+                            }}
+                          />
+                        </label>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          data-testid="project-monthly-budget-save-btn"
+                          isDisabled={busy || conflictError}
+                          isPending={saveBudgetMutation.isPending}
+                          onPress={() => {
+                            const parsed = parseProjectBudgetInput(budgetInput)
+                            if (!parsed.valid) {
+                              setBudgetLocalError(parsed.error ?? '预算格式无效')
+                              return
+                            }
+                            setBudgetLocalError('')
+                            saveMembersMutation.reset()
+                            toggleArchiveMutation.reset()
+                            saveBudgetMutation.mutate(parsed.value)
+                          }}
+                        >
+                          保存预算
+                        </Button>
+                      </div>
+                    ) : null}
+                    {budgetLocalError ? (
+                      <p role="alert" className="text-[11px] text-danger">
+                        {budgetLocalError}
+                      </p>
+                    ) : null}
+                  </section>
+                )
+              })()}
+
               {activeError && (
                 <div
                   role="alert"
@@ -316,6 +450,7 @@ export function ProjectSharingModal({
                       onPress={() => {
                         saveMembersMutation.reset()
                         toggleArchiveMutation.reset()
+                        saveBudgetMutation.reset()
                         void detailQuery.refetch()
                       }}
                     >
@@ -556,14 +691,17 @@ export function CreateProjectModal({ tenant, onClose, onCreated }: CreateProject
   const queryClient = useQueryClient()
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [monthlyBudgetInput, setMonthlyBudgetInput] = useState('')
+  const [budgetValidationError, setBudgetValidationError] = useState('')
 
   const createMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (monthlyBudgetCny: string | null) => {
       const cleanName = name.trim()
       const cleanDesc = description.trim()
       const res = await createAnalysisProject({
         name: cleanName,
         description: cleanDesc ? cleanDesc : null,
+        ...(monthlyBudgetCny !== null ? { monthly_budget_cny: monthlyBudgetCny } : {}),
         members: [],
       })
       if (res.status !== 200) throw new Error('创建分析项目失败')
@@ -628,9 +766,25 @@ export function CreateProjectModal({ tenant, onClose, onCreated }: CreateProject
                   }}
                 />
               </label>
-              {errorText && (
+              <label className="grid gap-1 text-xs">
+                <span className="font-medium text-foreground">项目月度 AI 预算上限（元，选填，留空不限）</span>
+                <Input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="项目月度 AI 预算上限（元）"
+                  data-testid="create-project-monthly-budget-input"
+                  placeholder="留空不限，例如 500.00"
+                  disabled={busy}
+                  value={monthlyBudgetInput}
+                  onChange={(e) => {
+                    setMonthlyBudgetInput(e.target.value)
+                    setBudgetValidationError('')
+                  }}
+                />
+              </label>
+              {(budgetValidationError || errorText) && (
                 <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-xs text-danger-soft-foreground">
-                  {errorText}
+                  {budgetValidationError || errorText}
                 </p>
               )}
             </div>
@@ -644,7 +798,13 @@ export function CreateProjectModal({ tenant, onClose, onCreated }: CreateProject
               isDisabled={busy || !name.trim()}
               isPending={busy}
               onPress={() => {
-                createMutation.mutate()
+                const parsed = parseProjectBudgetInput(monthlyBudgetInput)
+                if (!parsed.valid) {
+                  setBudgetValidationError(parsed.error ?? '预算格式无效')
+                  return
+                }
+                setBudgetValidationError('')
+                createMutation.mutate(parsed.value)
               }}
             >
               创建项目

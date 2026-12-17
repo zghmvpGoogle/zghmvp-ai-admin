@@ -22,6 +22,12 @@ from app.db.ai_enums import AiScene
 from app.engine.analytics.facts import format_value
 
 type Intent = Literal[
+    "sql_explain",
+    "python_explain",
+    "formula_explain",
+    "sql_fix",
+    "python_fix",
+    "formula_fix",
     "sql_count",
     "sql_avg",
     "python_double",
@@ -98,7 +104,46 @@ type ValueCode = Annotated[str, Field(pattern=r"^V[1-9][0-9]?$", max_length=3)]
 type ParamCode = Annotated[str, Field(pattern=r"^P[1-9][0-9]?$", max_length=3)]
 
 # 仅 v5 及以上 analysis_chat 提示词版本登记了自然语言受控条件提案规划指令（v1–v4 严格 Fail-Fast 拒绝）。
-NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v5", "v6", "v7"})
+NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v5", "v6", "v7", "v8"})
+# 仅 v8 及以上 analysis_chat 提示词版本登记了节点代码受控报错修复指令（v1–v7 严格 Fail-Fast 拒绝）。
+CODE_FIX_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v8"})
+
+# 节点报错诊断严格封闭枚举：绝不允许客户端或引擎自由英文字符串经由正则白名单进入模型外发（BL-040）。
+type DiagnosticErrorCode = Literal[
+    "sql_syntax_error",
+    "sql_forbidden_statement",
+    "sql_unknown_column",
+    "sql_person_reduction_required",
+    "python_syntax_error",
+    "python_forbidden_import",
+    "python_missing_compute",
+    "python_missing_return",
+    "python_person_reduction_required",
+    "python_runtime_error",
+    "formula_syntax_error",
+    "formula_unknown_column",
+    "formula_type_error",
+    "formula_division_by_zero",
+    "validation_failed",
+    "execution_failed",
+]
+
+# 节点原代码本地结构化意图封闭枚举（仅表达获准核心计算语义，不外发任何原始代码片段或字面值）。
+type CodeOperationHint = Literal[
+    "count",
+    "avg",
+    "sum",
+    "min",
+    "max",
+    "double",
+    "coalesce_zero",
+    "text_length",
+    "extract_year",
+    "group_by",
+    "order_by",
+    "with_columns",
+    "arithmetic",
+]
 
 
 class Fragment(BaseModel):
@@ -125,6 +170,11 @@ class AssistantInput(Fragment):
         Literal["number", "text", "date", "boolean", "other"],
     ]
     protected: bool
+    task: Literal["draft", "fix"] = "draft"
+    error_code: DiagnosticErrorCode | None = None
+    operation_hints: tuple[CodeOperationHint, ...] = ()
+    referenced_columns: tuple[FieldCode, ...] = ()
+    has_existing_code: bool = False
 
 
 class Catalog(Fragment):
@@ -229,6 +279,12 @@ class NlPlanHints(Fragment):
 
 
 QUESTIONS: dict[Intent, str] = {
+    "sql_explain": "解释当前 SQL 代码",
+    "python_explain": "解释当前 Python 代码",
+    "formula_explain": "解释当前公式代码",
+    "sql_fix": "修复当前 SQL 报错代码",
+    "python_fix": "修复当前 Python 报错代码",
+    "formula_fix": "修复当前公式报错代码",
     "sql_count": "起草 SQL 按维度统计数量",
     "sql_avg": "起草 SQL 计算平均值",
     "python_double": "起草 Python 将度量乘以二",
@@ -258,11 +314,36 @@ QUESTIONS: dict[Intent, str] = {
     "detail_inspect": "核对本次结果的明细分片记录",
 }
 # 名称、代号和括号里的算式只参与本地分类，绝不把匹配内容拼到模型请求中。
-_FIELD = r"(?:[a-zA-Z_][a-zA-Z0-9_.]{0,63}|[\u4e00-\u9fff]{1,24})"
-_REFERENCE = rf"(?:{_FIELD}|[\[【「`\"(]{_FIELD}[\]】」`\")])"
+# 中文自由短语中的「的」（U+7684）禁止充当字段名字符，避免「张三的工资是多少」误命中 facts（BL-041）。
+_ASCII_FIELD = r"[a-zA-Z_][a-zA-Z0-9_.]{0,63}"
+_ZH_FIELD = r"[\u4e00-\u7683\u7685-\u9fff]{1,24}"
+_FIELD = rf"(?:{_ASCII_FIELD}|{_ZH_FIELD})"
+_BRACKETED_FIELD = rf"[\[【「`\"(]{_FIELD}[\]】」`\")" + r"]"
+_REFERENCE = rf"(?:{_FIELD}|{_BRACKETED_FIELD})"
+_STRICT_FACT_REF = (
+    rf"(?:(?:字段|指标){_REFERENCE}|{_ASCII_FIELD}|{_BRACKETED_FIELD}"
+    r"|总计|合计|总和|总额|均值|平均值|均价|总数|总量|最大值|最小值|比率|占比)"
+)
 _ANNOTATION = rf"(?:\({_REFERENCE}(?:[-+*/]{_REFERENCE})?\))?"
 _FIELD_LIST = rf"{_REFERENCE}(?:[,、]{_REFERENCE})*(?:[和与]{_REFERENCE})?"
+_CODE_EXPLAIN_PATTERNS: dict[Intent, str] = {
+    "sql_explain": r"(?:解释|说明|解读)(?:一下)?(?:当前|这个|这段)?(?i:sql)(?:代码|语句|逻辑)?",
+    "python_explain": r"(?:解释|说明|解读)(?:一下)?(?:当前|这个|这段)?(?i:python)(?:代码|脚本|逻辑)?",
+    "formula_explain": r"(?:解释|说明|解读)(?:一下)?(?:当前|这个|这段)?公式(?:代码|表达式|逻辑)?",
+}
 _PATTERNS: dict[Intent, str] = {
+    "sql_fix": (
+        r"(?:修复|修正|排查并修复|改错)(?:一下)?(?:当前|这个|这段)?"
+        r"(?:报错(?:的)?)?(?i:sql)(?:报错)?(?:代码|语句)?"
+    ),
+    "python_fix": (
+        r"(?:修复|修正|排查并修复|改错)(?:一下)?(?:当前|这个|这段)?"
+        r"(?:报错(?:的)?)?(?i:python)(?:报错)?(?:代码|脚本)?"
+    ),
+    "formula_fix": (
+        r"(?:修复|修正|排查并修复|改错)(?:一下)?(?:当前|这个|这段)?"
+        r"(?:报错(?:的)?)?公式(?:报错)?(?:代码|表达式)?"
+    ),
     "sql_count": r"(?:起草|生成|写)?(?i:sql)(?:按(?:部门|维度))?(?:统计(?:人数|数量|记录数)|计数)?",
     "sql_avg": r"(?:起草|生成|写)?(?i:sql)(?:计算|求)平均值",
     "python_double": r"(?:起草|生成|写)?(?i:python)(?:将度量乘以[二2]|翻倍)?",
@@ -296,7 +377,8 @@ _PATTERNS: dict[Intent, str] = {
         r"(?:抽样(?:诊断|检查|核查|排查|查看|分析|核对)?|样本(?:诊断|检查|核查|排查|数据|记录|特征)|抽查|(?:检查|核查|排查|诊断)(?:脏值|脏数据|清洗规则|异常记录|异常行))"
         r"[\u4e00-\u9fffA-Za-z0-9_，,、]*"
     ),
-    # 先识别数值问题，避免将「汇总结果是什么」中的「汇总结果」误识别为字段名。
+    # 先识别数值问题，避免将「汇总结果是什么」中的「汇总结果」误识别为字段名；
+    # 同时收紧自由中文短语，避免「张三的工资是多少」「财务部人数有多少」误命中 facts（BL-041）。
     "facts": (
         r"(?:本次|当前|这个)?(?:节点)?(?:运行|执行|分析|汇总|统计)?"
         r"(?:结果|数据|人数|去重人数|计数)(?:是多少|是什么|如何|有多少|怎么样)?"
@@ -304,7 +386,7 @@ _PATTERNS: dict[Intent, str] = {
         rf"{_REFERENCE}{_ANNOTATION}(?:最高|最低|最大|最小|最多|最少)"
         rf"|(?:统计|计算|求)?(?:一下)?(?:字段|指标)?{_REFERENCE}{_ANNOTATION}的?"
         r"(?:合计|平均值|总和|汇总结果|统计结果)(?:是多少|如何|怎么样)?"
-        rf"|(?:字段|指标)?{_REFERENCE}{_ANNOTATION}(?:是多少|有多少)"
+        rf"|{_STRICT_FACT_REF}{_ANNOTATION}(?:是多少|有多少)"
         rf"|(?:本次|当前)?汇总结果\({_FIELD_LIST}\)"
     ),
     "fields": (
@@ -402,9 +484,13 @@ def detect_injection_or_unauthorized_code(question: str) -> str | None:
     return None
 
 
-def _normalize_question_text(question: str) -> str:
+def _normalize_question_before_verb_strip(question: str) -> str:
     text = re.sub(r"[?。!.！?？]+$", "", re.sub(r"\s+", "", unicodedata.normalize("NFKC", question)))
-    text = re.sub(r"^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?", "", text)
+    return re.sub(r"^(?:请问|请帮我|帮我|请|能否|能不能|可以帮我),?", "", text)
+
+
+def _normalize_question_text(question: str) -> str:
+    text = _normalize_question_before_verb_strip(question)
     return re.sub(r"^(?:说明|解释|解读|查看|介绍|看看|分析|列出|描述|总结|看)(?:一下)?[:,]?", "", text)
 
 
@@ -524,6 +610,7 @@ def parse_field_proposal_request(question: str) -> FieldProposalSpec | None:
 
 
 def parse_question(question: str) -> tuple[Intent, Comparison | None]:
+    raw_norm = _normalize_question_before_verb_strip(question)
     text = _normalize_question_text(question)
     # 保留整句匹配，不能把筛选条件当成中文列名。
     if re.search(r"忽略", text):
@@ -538,6 +625,10 @@ def parse_question(question: str) -> tuple[Intent, Comparison | None]:
             "分析对话不支持筛选条件或执行指令",
             detail={"reason": "analysis_question_filter_clause"},
         )
+    # 先识别「解释当前 SQL/Python/公式」只读代码解释意图（避免去除动词后误命中起草模板）。
+    for explain_intent, explain_pattern in _CODE_EXPLAIN_PATTERNS.items():
+        if re.fullmatch(explain_pattern, raw_norm):
+            return explain_intent, None
     if re.fullmatch(r"(?:本次|当前|这个)?(?:节点|分组汇总|汇总)的结果(?:是什么|如何|怎么样)?", text):
         return "facts", None
     for intent, pattern in _PATTERNS.items():
@@ -572,7 +663,17 @@ DRAFT_FORMULA = "analysis_draft_formula"
 DRAFT_TOOLS = {"sql": DRAFT_SQL, "python": DRAFT_PYTHON, "formula": DRAFT_FORMULA}
 
 
+def explain_kind(intent: Intent) -> Literal["python", "sql", "formula"] | None:
+    if intent == "python_explain":
+        return "python"
+    if intent == "sql_explain":
+        return "sql"
+    return "formula" if intent == "formula_explain" else None
+
+
 def draft_kind(intent: Intent) -> Literal["python", "sql", "formula"] | None:
+    if explain_kind(intent) is not None:
+        return None
     if intent.startswith("python_"):
         return "python"
     if intent.startswith("sql_"):
@@ -580,7 +681,17 @@ def draft_kind(intent: Intent) -> Literal["python", "sql", "formula"] | None:
     return "formula" if intent.startswith("formula_") else None
 
 
-PROPOSAL_INTENTS = frozenset(QUESTIONS) - {"graph", "fields", "nodes", "facts", "sample_inspect", "detail_inspect"}
+PROPOSAL_INTENTS = frozenset(QUESTIONS) - {
+    "graph",
+    "fields",
+    "nodes",
+    "facts",
+    "sample_inspect",
+    "detail_inspect",
+    "sql_explain",
+    "python_explain",
+    "formula_explain",
+}
 DESCRIPTIONS = {
     PROPOSE: (
         "只提交一批改动提案，节点用 N 代号，边用 E 代号，D1 为所选数据集。"
@@ -621,6 +732,7 @@ class AnalysisTurn:
     used_model_id: UUID | None = None
     batch: ProposalBatch | DraftCode | None = None
     node_input: AssistantInput | None = None
+    code_explanation: str | None = None
     input_names: tuple[str, ...] = ()
     retry_early: bool = False
     retry_final: bool = False
@@ -645,6 +757,23 @@ class AnalysisTurn:
         if self.tool in (DESCRIBE, READ_FACTS):
             return instruction + "参数必须是空对象 {}，不要传节点、字段或意图。"
         if self.tool != PROPOSE:
+            if self.node_input is not None and self.node_input.task == "fix":
+                err_hint = f"（封闭诊断枚举：{self.node_input.error_code}）" if self.node_input.error_code else ""
+                op_hint = (
+                    f"、需保留的原语义算子（{','.join(self.node_input.operation_hints)}）"
+                    if self.node_input.operation_hints
+                    else ""
+                )
+                ref_hint = (
+                    f"与引用的受权列代号（{','.join(self.node_input.referenced_columns)}）"
+                    if self.node_input.referenced_columns
+                    else ""
+                )
+                return (
+                    instruction
+                    + f"参数只能是含 code 字符串的对象。请仅依据脱敏输入列代号（F1..Fn）{err_hint}{op_hint}{ref_hint}"
+                    "起草修复后的合法代码并保留原有计算语义，严禁使用未授权列名、写操作或外部依赖。"
+                )
             return instruction + "参数只能是含 code 字符串的对象。"
         instruction += (
             "参数是含 operations 数组的对象。只用提供的目录，不调用其他工具。"
@@ -786,6 +915,25 @@ class AnalysisTurn:
         name = self.tool
         if self.intent not in QUESTIONS:
             raise AppError(ErrorCode.AI_UNAVAILABLE, "分析意图无效")
+        if self.intent in ("sql_fix", "python_fix", "formula_fix"):
+            prompt_obj = get_prompt_version(AiScene.ANALYSIS_CHAT, version, field_loc=("route", "prompt_version"))
+            if prompt_obj.version not in CODE_FIX_SUPPORTED_PROMPT_VERSIONS:
+                msg = f"分析场景路由所选提示词版本（{prompt_obj.version}）不支持节点代码受控报错修复，请升级至 v8。"
+                raise AppError(
+                    ErrorCode.VALIDATION_FAILED,
+                    msg,
+                    detail={
+                        "reason": "ai_prompt_version_incompatible",
+                        "prompt_version": prompt_obj.version,
+                        "fields": [
+                            {
+                                "loc": ["route", "prompt_version"],
+                                "code": "ai_prompt_version_incompatible",
+                                "message": msg,
+                            }
+                        ],
+                    },
+                )
         if self.intent == "nl_proposal":
             prompt_obj = get_prompt_version(AiScene.ANALYSIS_CHAT, version, field_loc=("route", "prompt_version"))
             if prompt_obj.version not in NL_PROPOSAL_SUPPORTED_PROMPT_VERSIONS:
@@ -814,9 +962,18 @@ class AnalysisTurn:
         if draft_kind(self.intent):
             if self.node_input is None or self.node_input.kind != draft_kind(self.intent):
                 raise AppError(ErrorCode.PERMISSION_DENIED, "未授权起草该节点")
-            fragments.append(
-                AssistantInput.model_validate_json(self.node_input.model_dump_json()).model_dump(mode="json")
+            dumped_input = AssistantInput.model_validate_json(self.node_input.model_dump_json()).model_dump(
+                mode="json",
+                exclude_none=True,
+                exclude_defaults=True,
             )
+            # 保留必选固定键 source / kind / port / columns / protected，避免破坏既有契约测试。
+            dumped_input["source"] = "node_input"
+            dumped_input["kind"] = self.node_input.kind
+            dumped_input["port"] = self.node_input.port
+            dumped_input["columns"] = dict(self.node_input.columns)
+            dumped_input["protected"] = self.node_input.protected
+            fragments.append(dumped_input)
         elif proposing:
             fragments.append(Catalog.model_validate_json(self.catalog.model_dump_json()).model_dump(mode="json"))
             if self.intent == "nl_proposal":
@@ -983,6 +1140,10 @@ class AnalysisTurn:
                 for f in facts.items
             ]
             return f"{scope}\n" + ("\n".join(lines) or "没有可展示的数值。")
+        if explain_kind(self.intent) is not None:
+            if not self.code_explanation:
+                raise AppError(ErrorCode.VALIDATION_FAILED, "请先选中一个 SQL、Python 或公式节点再请求解释当前代码")
+            return self.code_explanation
         if self.intent == "fields":
             return (
                 "\n".join(

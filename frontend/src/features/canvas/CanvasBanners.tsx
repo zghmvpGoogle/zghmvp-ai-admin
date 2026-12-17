@@ -36,6 +36,7 @@ interface CanvasBannersProps {
   specs: Catalogue
   onRetrySync: () => void
   onReopen: () => void
+  onBackToHub?: () => void
   onSaveAsNew?: () => void
   onDiscard: () => void
   onRestorePendingDraft: () => void
@@ -67,6 +68,7 @@ export function CanvasBanners({
   specs,
   onRetrySync,
   onReopen,
+  onBackToHub,
   onSaveAsNew,
   onDiscard,
   onRestorePendingDraft,
@@ -139,6 +141,17 @@ export function CanvasBanners({
           <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onReopen}>
             重新打开
           </Button>
+          {draftError && !draftReady && onBackToHub && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="h-6 px-2 text-xs"
+              data-testid="stale-canvas-back-to-hub-btn"
+              onPress={onBackToHub}
+            >
+              返回画布中心
+            </Button>
+          )}
           {(conflict || draftConflictError) && onSaveAsNew && (
             <Button size="sm" variant="secondary" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onSaveAsNew}>
               另存为新画布
@@ -180,13 +193,21 @@ export function CanvasBanners({
       {showDraftUnavailable && (
         <div
           role="alert"
+          data-testid="residual-draft-unavailable-banner"
           className="flex flex-wrap items-center gap-2 rounded-sm bg-warning-soft px-2.5 py-1 text-warning-soft-foreground"
         >
           <span>
-            个人草稿依赖的数据集或权限已不可用。
+            个人草稿依赖的数据集或权限已不可用（含降权前残留个人草稿）。
             {saved ? '当前显示正式版本。丢弃草稿不会修改正式版本。' : '丢弃草稿后可重新创建画布。'}
           </span>
-          <Button size="sm" variant="outline" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onDiscard}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 px-2 text-xs"
+            data-testid="discard-residual-draft-btn"
+            isDisabled={busy}
+            onPress={onDiscard}
+          >
             {!saved ? '丢弃草稿并重新开始' : '丢弃个人草稿'}
           </Button>
         </div>

@@ -202,12 +202,17 @@ from app.modules.analysis.model_access import (
     min_model_access_level,
     model_access_label_zh,
     parse_model_access_level,
-    read_tenant_allowed_model_access_levels,
     required_level_for_purpose,
     resolve_effective_model_access,
     select_allowed_tier_within_ceiling,
     select_qualified_model_candidate,
     source_purpose_ceiling,
+)
+from app.modules.analysis.model_access import (
+    inspect_tenant_model_tier_grants as inspect_tenant_model_tier_grants,
+)
+from app.modules.analysis.model_access import (
+    read_tenant_allowed_model_access_levels as read_tenant_allowed_model_access_levels,
 )
 from app.modules.analysis.model_access_records_service import list_model_access_records
 from app.modules.analysis.model_payloads import (
@@ -240,6 +245,7 @@ from app.modules.analysis.projects_service import (
 )
 from app.modules.analysis.proposal import Vocabulary, resolve_requested_field_bindings
 from app.modules.analysis.proposal_service import (
+    explain_code_node,
     known_drafts,
     link_save,
     lock_for_save,
@@ -492,6 +498,7 @@ __all__ = [
     "evaluate_public_share_embed_policy",
     "execute_queued_schedule_run",
     "execute_schedule_run",
+    "explain_code_node",
     "explain_rule_impact",
     "export_report_snapshot",
     "generate_proactive_insights",
@@ -1729,7 +1736,7 @@ async def save_canvas(
         settings=settings,
     )
     if payload.draft_revision:
-        await _remove_draft(ctx, db, payload.id, payload.draft_revision)
+        await _remove_draft(ctx, db, payload.id, payload.draft_revision, project_id=payload.project_id)
     row.name = payload.name
     row.dependencies = [CanvasDataset(dataset_id=k) for k in sorted(plan.dataset_ids)]
     row.definition = plan.model_dump(mode="json")
@@ -1805,10 +1812,15 @@ async def _snapshot(
 
 
 async def get_draft(
-    ctx: TenantContext, db: AsyncSession, platform: AsyncSession, canvas_id: UUID | None
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    canvas_id: UUID | None,
+    *,
+    project_id: UUID | None = None,
 ) -> dto.DraftResponse:
     ctx = await _snapshot(ctx, db, platform)
-    draft = await db.scalar(sa.select(AnalysisDraft).where(*draft_owner(ctx, canvas_id)))
+    draft = await db.scalar(sa.select(AnalysisDraft).where(*draft_owner(ctx, canvas_id, project_id=project_id)))
     if draft is None:
         return dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)
     unavailable = dto.DraftResponse(draft=None, revision=draft.revision, conflict=False, unavailable=True)
@@ -1902,10 +1914,14 @@ async def save_draft(
     )
     revision = uuid4()
     content = payload.model_dump(mode="json", exclude={"revision"})
+    draft_slot_project_id = None if payload.canvas_id is not None else target_project_id
     if payload.revision:
         written = await db.scalar(
             sa.update(AnalysisDraft)
-            .where(*draft_owner(ctx, payload.canvas_id), AnalysisDraft.revision == payload.revision)
+            .where(
+                *draft_owner(ctx, payload.canvas_id, project_id=draft_slot_project_id),
+                AnalysisDraft.revision == payload.revision,
+            )
             .values(content=content, revision=revision)
             .returning(AnalysisDraft.revision)
         )
@@ -1916,6 +1932,7 @@ async def save_draft(
                 account_id=ctx.require_human_account_id(),
                 employee_id=ctx.employee_id,
                 canvas_id=payload.canvas_id,
+                project_id=draft_slot_project_id,
                 content=content,
                 revision=revision,
             )
@@ -1933,10 +1950,17 @@ async def save_draft(
     )
 
 
-async def _remove_draft(ctx: TenantContext, db: AsyncSession, canvas_id: UUID | None, revision: UUID) -> None:
+async def _remove_draft(
+    ctx: TenantContext,
+    db: AsyncSession,
+    canvas_id: UUID | None,
+    revision: UUID,
+    *,
+    project_id: UUID | None = None,
+) -> None:
     removed = await db.scalar(
         sa.delete(AnalysisDraft)
-        .where(*draft_owner(ctx, canvas_id), AnalysisDraft.revision == revision)
+        .where(*draft_owner(ctx, canvas_id, project_id=project_id), AnalysisDraft.revision == revision)
         .returning(AnalysisDraft.revision)
     )
     if not removed:
@@ -1950,9 +1974,11 @@ async def discard_draft(
     clock: UtcClock,
     canvas_id: UUID | None,
     revision: UUID,
+    *,
+    project_id: UUID | None = None,
 ) -> dto.DraftResponse:
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=ANALYSIS_CANVAS_READ, clock=clock)).ctx
-    await _remove_draft(ctx, db, canvas_id, revision)
+    await _remove_draft(ctx, db, canvas_id, revision, project_id=project_id)
     await _audit_draft(ctx, db, TenantAuditAction.ANALYSIS_DRAFT_DISCARD, canvas_id)
     await db.commit()
     return dto.DraftResponse(draft=None, revision=None, conflict=False, unavailable=False)

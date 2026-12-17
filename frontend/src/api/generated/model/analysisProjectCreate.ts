@@ -13,6 +13,7 @@ export interface AnalysisProjectCreate {
      */
   name: string;
   description?: string | null;
+  monthly_budget_cny?: number | string | null;
   /** @maxItems 200 */
   members?: AnalysisProjectMemberInput[];
 }

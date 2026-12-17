@@ -4,12 +4,15 @@
 """
 
 from collections.abc import Sequence
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.budget import read_month_budget_usage_map, reset_project_budget_warning_if_raised
+from app.ai.quota import shanghai_month_start
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
     evaluate_project_access,
@@ -163,6 +166,12 @@ async def list_projects(
                 .order_by(AnalysisProject.updated_at.desc(), AnalysisProject.id.asc())
             )
         ).all()
+        usage_map = await read_month_budget_usage_map(
+            db,
+            scope_type="project",
+            scope_ids=[proj.id for proj in rows],
+            month_start=shanghai_month_start(),
+        )
         for proj in rows:
             access = await evaluate_project_access(db, ctx=ctx, project_id=proj.id)
             if not access.can_read or access.role is None:
@@ -174,6 +183,8 @@ async def list_projects(
                     name=proj.name,
                     description=proj.description,
                     status=AnalysisProjectStatus(proj.status),
+                    monthly_budget_cny=proj.monthly_budget_cny,
+                    current_month_used_cost_cny=usage_map.get(proj.id, Decimal("0")),
                     version=proj.version,
                     my_role=access.role,
                     can_edit=access.can_edit_assets,
@@ -202,11 +213,19 @@ async def get_project(
     if not access.can_read or access.role is None:
         raise AppError(ErrorCode.NOT_FOUND, "分析项目不存在")
     members = await _project_members_items(ctx, db, proj.id)
+    usage_map = await read_month_budget_usage_map(
+        db,
+        scope_type="project",
+        scope_ids=[proj.id],
+        month_start=shanghai_month_start(),
+    )
     return dto.AnalysisProjectItem(
         id=proj.id,
         name=proj.name,
         description=proj.description,
         status=AnalysisProjectStatus(proj.status),
+        monthly_budget_cny=proj.monthly_budget_cny,
+        current_month_used_cost_cny=usage_map.get(proj.id, Decimal("0")),
         version=proj.version,
         my_role=access.role,
         can_edit=access.can_edit_assets,
@@ -240,6 +259,7 @@ async def create_project(
         description=payload.description.strip() if payload.description else None,
         owner_employee_id=ctx.employee_id,
         status=AnalysisProjectStatus.ACTIVE.value,
+        monthly_budget_cny=payload.monthly_budget_cny,
         version=1,
         created_at=now,
         updated_at=now,
@@ -319,6 +339,7 @@ async def update_project(
     if project.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "分析项目已变更，请刷新后重试")
 
+    now = read_clock(clock)
     if payload.name is not None:
         project.name = payload.name.strip()
     if payload.description is not None:
@@ -327,8 +348,18 @@ async def update_project(
         if project.status != AnalysisProjectStatus.ACTIVE.value and payload.status is AnalysisProjectStatus.ACTIVE:
             await quotas_service.enforce_analysis_project_quota(db, platform, ctx.tenant_id)
         project.status = payload.status.value
+    if "monthly_budget_cny" in payload.model_fields_set:
+        old_budget = project.monthly_budget_cny
+        project.monthly_budget_cny = payload.monthly_budget_cny
+        await reset_project_budget_warning_if_raised(
+            db,
+            project_id=project.id,
+            old_cap=old_budget,
+            new_cap=payload.monthly_budget_cny,
+            now=now,
+        )
     project.version += 1
-    project.updated_at = read_clock(clock)
+    project.updated_at = now
     await db.flush()
 
     await write_tenant_audit(

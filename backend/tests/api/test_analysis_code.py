@@ -13,9 +13,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.engine.analytics.plan import digest
 from app.main import create_app
 from app.modules.analysis import proposal_service
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -47,7 +49,9 @@ def test_code_drafts_and_authorization(platform_admin_url: str, tmp_path: Path) 
             return ModelResponse(parts=[TextPart(intent)])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         local = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             with local.begin() as db:

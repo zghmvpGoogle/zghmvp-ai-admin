@@ -125,7 +125,9 @@ from app.modules.ai.admin_service import (
     update_platform_ai_model,
     update_platform_ai_provider,
     update_platform_ai_scene_route,
+    update_tenant_ai_budget_settings,
     update_tenant_ai_key,
+    update_tenant_ai_model_tier_grants,
     update_tenant_ai_scene_route,
 )
 from app.modules.ai.analysis_chat import (
@@ -1806,6 +1808,7 @@ async def stream_ai_chat(
             run_id=run_id,
             conversation_id=conversation_id,
             canvas_id=conv_canvas_id if analysis is not None else None,
+            project_id=analysis.project_id if analysis is not None else None,
             task_id=None,
             access_scope="analysis_chat" if analysis is not None else None,
             source_ids=[s.source_id for s in analysis.source_access_inputs] if analysis is not None else (),
@@ -2538,6 +2541,8 @@ __all__ = [
     "update_platform_ai_model",
     "update_platform_ai_provider",
     "update_platform_ai_scene_route",
+    "update_tenant_ai_budget_settings",
     "update_tenant_ai_key",
+    "update_tenant_ai_model_tier_grants",
     "update_tenant_ai_scene_route",
 ]

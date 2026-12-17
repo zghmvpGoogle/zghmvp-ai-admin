@@ -74,7 +74,7 @@ type AutonomousModelFindingCategory = Literal["fact", "hypothesis", "recommendat
 type AutonomousModelConfidence = Literal["high", "medium", "low"]
 
 # 仅 v4 及以上 analysis_chat 提示词版本登记了自主探索规划指令（v1/v2/v3 严格 Fail-Fast 拒绝）。
-AUTONOMOUS_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v4", "v5", "v6", "v7"})
+AUTONOMOUS_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v4", "v5", "v6", "v7", "v8"})
 
 
 class _StrictOutboundFragment(BaseModel):

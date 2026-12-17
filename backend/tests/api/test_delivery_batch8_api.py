@@ -53,6 +53,7 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_READ,
 )
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, Settings
@@ -70,6 +71,7 @@ from app.db.tenant.analysis import (
 from app.main import create_app
 from app.modules.analysis import report_templates_service
 from app.tenancy import dispose_all_tenant_engines
+from tests.ai_overrides import set_ai_override
 from tests.api.test_analysis_chat import ANALYSIS, set_tenant_model_tier_grants
 from tests.api.test_analysis_phase4_shares import (
     _find_platform_admin_username,
@@ -905,7 +907,7 @@ def test_bl009c_structured_branch_anchor_and_server_authoritative_append_finding
 
                     return FunctionModel(_respond), None
 
-                app.state.ai_inner_model_builder = _mock_autonomous_model
+                set_ai_override(app, get_ai_inner_model_builder, _mock_autonomous_model)
 
                 # 1. 启动基于 branch_a_filter 的结构化锚点分支任务
                 start_r = client.post(
@@ -1244,7 +1246,7 @@ def test_bl028_ai_dashboard_propose_and_bl029_multivalue_linkage(
 
                     return FunctionModel(_respond), None
 
-                app.state.ai_inner_model_builder = _mock_propose_model
+                set_ai_override(app, get_ai_inner_model_builder, _mock_propose_model)
 
                 # 1. 成功生成 AI 仪表盘提案：外发零真实名称与数据行、auto_saved=False、不建库表记录
                 prop_r = client.post(

@@ -1764,6 +1764,7 @@ async def recommend_rule_mappings(
         run_id=run_id,
         conversation_id=None,
         canvas_id=None,
+        project_id=payload.project_id,
         task_id=None,
         access_scope="rule_recommend",
         source_ids=source_ids,

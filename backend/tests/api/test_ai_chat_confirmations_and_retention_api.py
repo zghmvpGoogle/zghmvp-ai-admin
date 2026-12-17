@@ -41,6 +41,7 @@ from app.ai.protocol import AdminVercelAIAdapter, AiConfirmationCardField
 from app.ai.tools.registry import RegisteredAiTool, TargetPrecheckResult, ToolCardDescription, ToolRisk
 from app.auth.permissions import ANNOUNCEMENT_DRAFT_EDIT
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.ai_deps import get_ai_extra_tools, get_ai_inner_model_builder
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.security import hash_password
@@ -66,6 +67,7 @@ from app.modules.announcements import service as announcements_service
 from app.modules.announcements.schemas import AnnouncementPublishPayload
 from app.modules.audit.retention import run_tenant_retention_sweep
 from app.tenancy import TenantEnginePool, open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.conftest import require_test_pg_admin_url, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -311,7 +313,9 @@ def test_b2_runtime_v7_protocol_permission_toolset_and_history_isolation(tmp_pat
                 return ModelResponse(parts=[TextPart(content="收到，已按权限完成处理。")])
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_model_fn), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_model_fn), None)
+            )
 
             with TestClient(app) as client:
                 # 1) 李华（无 announcement:draft:edit）只能看到员工只读工具，看不到公告草稿写入工具
@@ -453,8 +457,10 @@ def test_b3_adr0008_full_confirmation_state_machine_and_concurrency(tmp_path: Pa
                 )
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_model_fn), None)
-            app.state.ai_extra_tools = (extra_tool,)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_model_fn), None)
+            )
+            set_ai_override(app, get_ai_extra_tools, (extra_tool,))
 
             with TestClient(app) as client:
                 admin_token = _login_tenant(
@@ -949,8 +955,10 @@ def test_b4_announcement_gate_http_and_mid_run_recheck(tmp_path: Path) -> None:
                 return ModelResponse(parts=[TextPart(content="不应到达此分支")])
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_mid_run_model), None)
-            app.state.ai_extra_tools = (probe_reg,)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_mid_run_model), None)
+            )
+            set_ai_override(app, get_ai_extra_tools, (probe_reg,))
 
             with TestClient(app) as client:
                 adm_token = _login_tenant(
@@ -1065,8 +1073,10 @@ def test_b5_conversation_isolation_busy_delete_and_retention_sweep(tmp_path: Pat
                 return ModelResponse(parts=[TextPart(content="普通回复")])
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_model_fn), None)
-            app.state.ai_extra_tools = (extra_tool,)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_model_fn), None)
+            )
+            set_ai_override(app, get_ai_extra_tools, (extra_tool,))
 
             with TestClient(app) as client:
                 adm_token = _login_tenant(
@@ -1340,7 +1350,9 @@ def test_chat_response_send_failure_releases_lease(chat_db_url: str, tmp_path: P
             calls.append(messages)
             return ModelResponse(parts=[TextPart(content="正常回复")])
 
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         with TestClient(app) as client:
             headers = _auth(
                 _login_tenant(
@@ -1418,7 +1430,9 @@ def test_chat_setup_error_releases_lease_and_finishes_run(chat_db_url: str, tmp_
         def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             return ModelResponse(parts=[TextPart(content="正常回复")])
 
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         with TestClient(app) as client:
             token = _login_tenant(
                 client, username=sample.accounts["李华"].username, password=GOLDEN_ACCOUNT_PASSWORD, tenant_id=tenant_id
@@ -1501,8 +1515,10 @@ def test_chat_resume_failure_respects_persisted_child_run(chat_db_url: str, tmp_
                 ]
             )
 
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
-        app.state.ai_extra_tools = (_make_test_confirm_write_tool(executed),)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
+        set_ai_override(app, get_ai_extra_tools, (_make_test_confirm_write_tool(executed),))
         with TestClient(app) as client:
             token = _login_tenant(
                 client,
@@ -1611,7 +1627,9 @@ def test_chat_stream_cancellation_reaps_tasks_and_releases_lease(
         def respond(messages: list[ModelMessage], info: AgentInfo) -> ModelResponse:
             return ModelResponse(parts=[TextPart(content="正常回复")])
 
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         delivered = asyncio.Event()
         cleaning = asyncio.Event()
         proceed = asyncio.Event()
@@ -1837,7 +1855,9 @@ def test_confirmed_draft_outcome_follows_transaction(chat_db_url: str, tmp_path:
                     ]
                 )
 
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+            )
             base = "/api/v1/tenant/ai/conversations"
             cid = UUID(client.post(base, headers=headers).json()["conversation_id"])
             path = f"{base}/{cid}/chat"
@@ -2149,8 +2169,10 @@ def test_read_tool_audit_survives_interruption(chat_db_url: str, tmp_path: Path,
         asyncio.run(_seed_ai_chat_route(chat_db_url, enc_key=settings.config_encryption_key.get_secret_value()))
         tenant = sample.tenants["A"]
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
-        app.state.ai_extra_tools = (tool,)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
+        set_ai_override(app, get_ai_extra_tools, (tool,))
         with TestClient(app) as client:
             headers = _auth(
                 _login_tenant(

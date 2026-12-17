@@ -21,6 +21,7 @@ from pydantic_ai.usage import RequestUsage
 
 from app.ai.gateway import ResolvedModelTarget
 from app.ai.providers import build_provider_key_aad
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, Settings
@@ -31,6 +32,7 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.db.tenant.analysis import AnalysisModelAccessRecord, AnalysisRuleVersion
 from app.main import create_app
 from app.tenancy import dispose_all_tenant_engines, open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.api.test_q2_01_autonomous_model_decision_api import _headers, _login_tenant
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
@@ -320,7 +322,7 @@ def test_bl017_rule_recommend_egress_isolation_failover_narrowing_and_zero_auto_
 
                     return FunctionModel(_respond), None
 
-                app.state.ai_inner_model_builder = _builder
+                set_ai_override(app, get_ai_inner_model_builder, _builder)
 
                 # 4. 正常推荐：校验代号外发、PII 过滤、read∩run 交集、旧规则文案零外发、无 summary 不发频次、零落盘
                 rec_r = client.post(

@@ -514,6 +514,17 @@ export const getTenantAiSettings200ResponseKeysItemVersionMin = 0;
 
 export const getTenantAiSettings200ResponseSceneRoutesItemVersionMin = 0;
 
+export const getTenantAiSettings200ResponseModelTierGrantsCorruptedDefault = false;
+export const getTenantAiSettings200ResponseConfigVersionDefault = 0;
+export const getTenantAiSettings200ResponseConfigVersionMin = 0;
+
+export const getTenantAiSettings200ResponseBudgetSettingsBudgetWarnPercentDefault = 80;
+export const getTenantAiSettings200ResponseBudgetSettingsBudgetWarnPercentMin = 50;
+export const getTenantAiSettings200ResponseBudgetSettingsBudgetWarnPercentMax = 99;
+
+export const getTenantAiSettings200ResponseBudgetSettingsVersionDefault = 0;
+export const getTenantAiSettings200ResponseBudgetSettingsVersionMin = 0;
+
 
 
 export const GetTenantAiSettings200Response = zod.object({
@@ -557,10 +568,115 @@ export const GetTenantAiSettings200Response = zod.object({
   "released_at": zod.string().describe('版本发布日期（YYYY-MM-DD）'),
   "instructions": zod.string().describe('提示词全文内容'),
   "is_default": zod.boolean().describe('是否为该场景代码默认版本')
-}).describe('已登记提示词版本只读展示项（不可在页面编辑或发布）。')).describe('各场景提示词版本只读清单（含全文）')
+}).describe('已登记提示词版本只读展示项（不可在页面编辑或发布）。')).describe('各场景提示词版本只读清单（含全文）'),
+  "allowed_model_access_levels": zod.array(zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。')).optional().describe('当前租户允许开启的分析模型数据访问档位集合'),
+  "model_tier_grants": zod.record(zod.string(), zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。')).optional().describe('当前生效的逐模型分析数据访问档位授权（模型 UUID -> 档位上限；损坏时为空并置 corrupted=true）'),
+  "model_tier_grants_corrupted": zod.boolean().default(getTenantAiSettings200ResponseModelTierGrantsCorruptedDefault).describe('租户模型逐项授权配置是否损坏（为 true 时外发已 Fail-Fast 拦截，须管理员重新保存修复）'),
+  "config_version": zod.int().min(getTenantAiSettings200ResponseConfigVersionMin).default(getTenantAiSettings200ResponseConfigVersionDefault).describe('租户系统参数版本号（供模型逐项授权乐观锁使用）'),
+  "budget_settings": zod.object({
+  "user_monthly_budget_cny": zod.union([zod.string(),zod.null()]).optional().describe('单用户自然月 CNY 预算硬顶（留空表示不设单用户金额上限）'),
+  "budget_warn_percent": zod.int().min(getTenantAiSettings200ResponseBudgetSettingsBudgetWarnPercentMin).max(getTenantAiSettings200ResponseBudgetSettingsBudgetWarnPercentMax).default(getTenantAiSettings200ResponseBudgetSettingsBudgetWarnPercentDefault).describe('达到项目/个人月度预算该百分比时主动发送站内预警通知（默认 80%）'),
+  "version": zod.int().min(getTenantAiSettings200ResponseBudgetSettingsVersionMin).default(getTenantAiSettings200ResponseBudgetSettingsVersionDefault).describe('乐观锁版本号（首次配置前为 0）'),
+  "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近修改时间')
+}).optional().describe('租户单用户月度 AI 金额预算与预警阈值配置')
 }).describe('租户 AI 管理页全量配置响应。')
 
 export const GetTenantAiSettingsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 更新本租户单用户月度 AI 金额预算硬顶与预警阈值（BL-032D）
+ */
+export const updateTenantAiBudgetSettingsBodyUserMonthlyBudgetCnyOneExclusiveMin = 0;
+export const updateTenantAiBudgetSettingsBodyUserMonthlyBudgetCnyOneMax = 10000000;
+
+export const updateTenantAiBudgetSettingsBodyBudgetWarnPercentDefault = 80;
+export const updateTenantAiBudgetSettingsBodyBudgetWarnPercentMin = 50;
+export const updateTenantAiBudgetSettingsBodyBudgetWarnPercentMax = 99;
+
+export const updateTenantAiBudgetSettingsBodyExpectedVersionMin = 0;
+
+
+
+export const UpdateTenantAiBudgetSettingsBody = zod.object({
+  "user_monthly_budget_cny": zod.union([zod.number().gt(updateTenantAiBudgetSettingsBodyUserMonthlyBudgetCnyOneExclusiveMin).max(updateTenantAiBudgetSettingsBodyUserMonthlyBudgetCnyOneMax),zod.string(),zod.null()]).optional().describe('单用户自然月 CNY 预算硬顶（元，传 null 表示不限）'),
+  "budget_warn_percent": zod.int().min(updateTenantAiBudgetSettingsBodyBudgetWarnPercentMin).max(updateTenantAiBudgetSettingsBodyBudgetWarnPercentMax).default(updateTenantAiBudgetSettingsBodyBudgetWarnPercentDefault).describe('预算预警百分比（50–99，默认 80）'),
+  "expected_version": zod.int().min(updateTenantAiBudgetSettingsBodyExpectedVersionMin).describe('乐观锁版本号（首次配置为 0）')
+}).describe('更新租户单用户月度 AI 金额预算与预警阈值请求（BL-032D / Q54）。')
+
+export const updateTenantAiBudgetSettings200ResponseBudgetWarnPercentDefault = 80;
+export const updateTenantAiBudgetSettings200ResponseBudgetWarnPercentMin = 50;
+export const updateTenantAiBudgetSettings200ResponseBudgetWarnPercentMax = 99;
+
+export const updateTenantAiBudgetSettings200ResponseVersionDefault = 0;
+export const updateTenantAiBudgetSettings200ResponseVersionMin = 0;
+
+
+
+export const UpdateTenantAiBudgetSettings200Response = zod.object({
+  "user_monthly_budget_cny": zod.union([zod.string(),zod.null()]).optional().describe('单用户自然月 CNY 预算硬顶（留空表示不设单用户金额上限）'),
+  "budget_warn_percent": zod.int().min(updateTenantAiBudgetSettings200ResponseBudgetWarnPercentMin).max(updateTenantAiBudgetSettings200ResponseBudgetWarnPercentMax).default(updateTenantAiBudgetSettings200ResponseBudgetWarnPercentDefault).describe('达到项目/个人月度预算该百分比时主动发送站内预警通知（默认 80%）'),
+  "version": zod.int().min(updateTenantAiBudgetSettings200ResponseVersionMin).default(updateTenantAiBudgetSettings200ResponseVersionDefault).describe('乐观锁版本号（首次配置前为 0）'),
+  "updated_at": zod.union([zod.iso.datetime({"offset":true}),zod.null()]).optional().describe('最近修改时间')
+}).describe('租户单用户月度 AI 金额预算与预警阈值配置项（BL-032D / Q54）。')
+
+export const UpdateTenantAiBudgetSettings409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateTenantAiBudgetSettings422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateTenantAiBudgetSettingsDefaultResponse = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+/**
+ * @summary 可视化更新本租户逐模型分析数据访问四档授权（BL-039）
+ */
+export const updateTenantAiModelTierGrantsBodyExpectedConfigVersionMin = 0;
+
+
+
+export const UpdateTenantAiModelTierGrantsBody = zod.object({
+  "grants": zod.record(zod.string(), zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。')).optional().describe('模型 UUID -> 获准数据访问档位上限映射（未列出的模型默认 none 禁止外发，禁止通配符 *）'),
+  "expected_config_version": zod.int().min(updateTenantAiModelTierGrantsBodyExpectedConfigVersionMin).describe('租户系统参数乐观锁版本号')
+}).describe('可视化更新租户逐模型四档数据访问授权请求（BL-039 / Q16）。')
+
+export const updateTenantAiModelTierGrants200ResponseConfigVersionMin = 0;
+
+export const updateTenantAiModelTierGrants200ResponseCorruptedDefault = false;
+
+export const UpdateTenantAiModelTierGrants200Response = zod.object({
+  "config_version": zod.int().min(updateTenantAiModelTierGrants200ResponseConfigVersionMin).describe('最新租户系统参数版本号'),
+  "allowed_model_access_levels": zod.array(zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。')).describe('当前租户允许的模型数据访问档位集合（受平台上限收紧）'),
+  "grants": zod.record(zod.string(), zod.enum(['none', 'schema', 'summary', 'sample', 'detail']).describe('模型数据访问四档（Q16；默认 none，已授权内生效，主备重验）。')).describe('当前生效的模型 UUID -> 档位上限映射'),
+  "corrupted": zod.boolean().default(updateTenantAiModelTierGrants200ResponseCorruptedDefault).describe('原有模型授权配置是否曾损坏（修复保存后为 false）')
+}).describe('租户逐模型四档数据访问授权保存结果响应（BL-039 / Q16）。')
+
+export const UpdateTenantAiModelTierGrants409Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateTenantAiModelTierGrants422Response = zod.object({
+  "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
+  "message": zod.string().describe('中文提示，可直接展示给用户'),
+  "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
+})
+
+export const UpdateTenantAiModelTierGrantsDefaultResponse = zod.object({
   "code": zod.enum(['AUTH_REQUIRED', 'AUTH_INVALID_CREDENTIALS', 'AUTH_TOKEN_EXPIRED', 'AUTH_SESSION_REVOKED', 'AUTH_SESSION_STALE', 'AUTH_ACCOUNT_BANNED', 'PASSWORD_CHANGE_REQUIRED', 'TENANT_SELECTION_REQUIRED', 'TENANT_UNAVAILABLE', 'TENANT_MAINTENANCE', 'SYSTEM_MAINTENANCE', 'PERMISSION_DENIED', 'GRANT_EXCEEDS_OPERATOR', 'PLAN_LIMIT_EXCEEDED', 'APPROVAL_REQUIRED', 'APPROVAL_SELF_REVIEW', 'ANNOUNCEMENT_ACK_REQUIRED', 'NOT_FOUND', 'METHOD_NOT_ALLOWED', 'AI_CONFIRMATION_INVALID', 'AI_CONVERSATION_BUSY', 'AI_UNAVAILABLE', 'OBJECT_VERSION_CONFLICT', 'LAST_PLATFORM_ADMIN', 'OBJECT_IN_USE', 'LAST_TENANT_ADMIN', 'SOD_CONFLICT', 'APPROVAL_STATE_CONFLICT', 'APPROVAL_NO_SECOND_APPROVER', 'TENANT_STATE_CONFLICT', 'EXPORT_NOT_READY', 'EXPORT_STALE', 'TASK_NOT_RETRYABLE', 'ANNOUNCEMENT_STATE_CONFLICT', 'ANNOUNCEMENT_MIN_READ_NOT_MET', 'SERVICE_ACCOUNT_STATE_CONFLICT', 'ACCESS_REVIEW_STATE_CONFLICT', 'MULTIPART_UPLOAD_STATE_CONFLICT', 'VALIDATION_FAILED', 'ANALYSIS_TIMEOUT', 'ANALYSIS_CANCELLED', 'ANALYSIS_ISOLATION', 'ANALYSIS_LIMIT', 'ANALYSIS_USER_BUSY', 'ANALYSIS_TENANT_BUSY', 'EXPORT_ROW_LIMIT_EXCEEDED', 'RATE_LIMITED', 'INTERNAL_ERROR']).describe('稳定的机器码，前端只按它分支处理'),
   "message": zod.string().describe('中文提示，可直接展示给用户'),
   "detail": zod.union([zod.record(zod.string(), zod.unknown()),zod.null()]).optional().describe('附加信息，如 VALIDATION_FAILED 的 fields')
@@ -823,6 +939,11 @@ export const getTenantAiUsage200ResponseByDayItemFallbackCountMin = 0;
 
 export const getTenantAiUsage200ResponseByDayItemFailedCountMin = 0;
 
+export const getTenantAiUsage200ResponseUserMonthlyUsedCostCnyDefault = `0`;
+export const getTenantAiUsage200ResponseBudgetWarnPercentDefault = 80;
+export const getTenantAiUsage200ResponseBudgetWarnPercentMin = 50;
+export const getTenantAiUsage200ResponseBudgetWarnPercentMax = 99;
+
 
 
 export const GetTenantAiUsage200Response = zod.object({
@@ -875,7 +996,10 @@ export const GetTenantAiUsage200Response = zod.object({
   "call_count": zod.int().min(getTenantAiUsage200ResponseByDayItemCallCountMin).describe('当日调用次数'),
   "fallback_count": zod.int().min(getTenantAiUsage200ResponseByDayItemFallbackCountMin).describe('当日备切次数'),
   "failed_count": zod.int().min(getTenantAiUsage200ResponseByDayItemFailedCountMin).describe('当日失败次数')
-}).describe('按日聚合的租户用量明细项。')).describe('按日期与密钥来源分布')
+}).describe('按日聚合的租户用量明细项。')).describe('按日期与密钥来源分布'),
+  "user_monthly_budget_cny": zod.union([zod.string(),zod.null()]).optional().describe('当前租户配置的单用户自然月 CNY 预算上限（null 表示不限）'),
+  "user_monthly_used_cost_cny": zod.string().default(getTenantAiUsage200ResponseUserMonthlyUsedCostCnyDefault).describe('当前账号在所查自然月累计已用 AI 费用（元，含平台与自有密钥实际调用）'),
+  "budget_warn_percent": zod.int().min(getTenantAiUsage200ResponseBudgetWarnPercentMin).max(getTenantAiUsage200ResponseBudgetWarnPercentMax).default(getTenantAiUsage200ResponseBudgetWarnPercentDefault).describe('当前租户配置的预算预警百分比（50–99）')
 }).describe('租户按月 AI 用量与额度响应（平台额度与租户自有密钥分列）。')
 
 export const GetTenantAiUsage422Response = zod.object({
@@ -1086,11 +1210,13 @@ export const StreamAnalysisChatBody = zod.object({
   "workspace_id": zod.uuid(),
   "revision": zod.uuid(),
   "draft_revision": zod.union([zod.uuid(),zod.null()]).optional(),
+  "project_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "dataset_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "source_node_id": zod.union([zod.string().regex(streamAnalysisChatBodyProposalOneSourceNodeIdOneRegExp),zod.null()]).optional(),
   "initial_version": zod.union([zod.int().min(streamAnalysisChatBodyProposalOneInitialVersionOneMin),zod.null()]).optional().describe('仅空画布预选数据集的版本'),
   "anchor": zod.union([zod.string().regex(streamAnalysisChatBodyProposalOneAnchorOneRegExp),zod.null()]).optional(),
   "anchor_port": zod.union([zod.enum(['output', 'matched', 'unmatched']),zod.null()]).optional(),
+  "diagnostic_error_code": zod.union([zod.enum(['sql_syntax_error', 'sql_forbidden_statement', 'sql_unknown_column', 'sql_person_reduction_required', 'python_syntax_error', 'python_forbidden_import', 'python_missing_compute', 'python_missing_return', 'python_person_reduction_required', 'python_runtime_error', 'formula_syntax_error', 'formula_unknown_column', 'formula_type_error', 'formula_division_by_zero', 'validation_failed', 'execution_failed']),zod.null()]).optional(),
   "draft": zod.object({
   "canvas_id": zod.union([zod.uuid(),zod.null()]).optional(),
   "version": zod.union([zod.int().min(streamAnalysisChatBodyProposalOneDraftVersionOneMin),zod.null()]).optional(),
