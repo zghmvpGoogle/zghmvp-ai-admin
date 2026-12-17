@@ -1161,11 +1161,6 @@ async def update_role(
         role.version = role.version + 1
         role.updated_at = now
 
-        await delete_shares_for_grantee(
-            tenant_session,
-            grantee_type=AnalysisShareGranteeType.ROLE,
-            grantee_id=role.id,
-        )
         await tenant_session.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
         await tenant_session.execute(delete(RoleScopeDepartment).where(RoleScopeDepartment.role_id == role.id))
         await tenant_session.execute(delete(RoleFieldPolicy).where(RoleFieldPolicy.role_id == role.id))

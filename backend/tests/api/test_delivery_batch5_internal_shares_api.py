@@ -2003,3 +2003,239 @@ def test_bl020_dashboard_report_publish_external_shares_and_project_ceiling_cons
         finally:
             asyncio.run(dispose_all_tenant_engines())
             asyncio.run(cleanup_golden_sample(sample))
+
+
+# ---------------------------------------------------------------------------
+# 4. 角色生命周期：真实更新（改名/改描述/改权限）保留三类资产分享，仅删除角色时清理
+# ---------------------------------------------------------------------------
+
+
+def test_bl020_role_update_preserves_asset_shares_and_role_delete_cleans_up(
+    platform_admin_url: str,
+    tmp_path: Path,
+) -> None:
+    """经真实角色 CRUD 接口验证：更新角色不得误删画布/仪表盘/报告分享且受权人可见性不变，仅删除角色时清理。"""
+    storage_root = tmp_path / "batch5_role_lifecycle_shares"
+    storage_root.mkdir()
+    with temporary_platform_database(platform_admin_url) as (_db_name, platform_url):
+        sample = asyncio.run(build_golden_sample(platform_url))
+        tenant_a = sample.tenants["A"]
+        tenant_a_db_url = (
+            make_url(platform_url).set(database=tenant_a.database_name).render_as_string(hide_password=False)
+        )
+
+        admin_emp = _resolve_employee_id(tenant_a_db_url, tenant_a.initial_admin_account_id)
+        wang_emp = sample.accounts["王芳"].employee_ids_by_tenant["A"]
+        dept_east = tenant_a.departments["east"]
+
+        _grant_role_perms(
+            tenant_a_db_url,
+            tenant_a.roles["dept_manager"],
+            (ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_READ, ANALYSIS_CANVAS_EXECUTE),
+        )
+
+        settings = Settings(
+            app_env=AppEnv.TEST,
+            platform_database_url=SecretStr(platform_url),
+            migration_database_url=SecretStr(platform_url),
+            token_signing_key=SecretStr(secrets.token_hex(32)),
+            config_encryption_key=SecretStr(generate_encryption_key()),
+            file_storage_root=storage_root,
+            file_delivery_mode=FileDeliveryMode.DIRECT,
+        )
+        app = create_app(settings=settings)
+
+        try:
+            with TestClient(app) as client:
+                admin_h = _login(client, username=tenant_a.initial_admin_username, tenant_id=str(tenant_a.tenant_id))
+                wang_h = _login(client, username=sample.accounts["王芳"].username, tenant_id=str(tenant_a.tenant_id))
+
+                ds_id = _create_csv_dataset(
+                    client,
+                    admin_h,
+                    name="角色生命周期测试营收表",
+                    policies=[_full_policy(admin_emp), _full_policy(wang_emp)],
+                )
+
+                # 1. 创建自定义角色并分配给王芳
+                role_create = client.post(
+                    "/api/v1/tenant/roles",
+                    headers=admin_h,
+                    json={
+                        "code": f"share_life_{uuid4().hex[:6]}",
+                        "name": "区域分析专员",
+                        "description": "初始角色说明",
+                        "permission_codes": [ANALYSIS_CANVAS_READ, ANALYSIS_DATASET_READ],
+                        "data_scope": {"type": "all", "department_ids": []},
+                    },
+                )
+                assert role_create.status_code == 201, role_create.text
+                role_data = role_create.json()
+                role_id = str(role_data["role_id"])
+                role_ver = int(role_data["version"])
+
+                assign_r = client.post(
+                    "/api/v1/tenant/roles/assignments",
+                    headers=admin_h,
+                    json={
+                        "employee_id": str(wang_emp),
+                        "role_id": role_id,
+                        "department_id": str(dept_east),
+                    },
+                )
+                assert assign_r.status_code == 201, assign_r.text
+                assignment_id = str(assign_r.json()["assignment_id"])
+
+                # 2. 创建独立画布 / 仪表盘 / 报告并全部按角色分享给该角色
+                cv_r = client.post(
+                    f"{ANALYSIS}/canvases",
+                    headers=admin_h,
+                    json={"name": "角色分享画布", "definition": _agg_canvas_def(ds_id)},
+                )
+                assert cv_r.status_code == 200, cv_r.text
+                cv_id = str(cv_r.json()["id"])
+
+                dash_r = client.post(
+                    f"{ANALYSIS}/dashboards",
+                    headers=admin_h,
+                    json={
+                        "name": "角色分享仪表盘",
+                        "layout": {
+                            "columns": 12,
+                            "widgets": [
+                                {
+                                    "widget_id": "w1",
+                                    "title": "营收汇总",
+                                    "widget_type": "table",
+                                    "canvas_id": cv_id,
+                                    "node_id": "agg",
+                                    "port": "output",
+                                    "position": {"x": 0, "y": 0, "w": 6, "h": 4},
+                                }
+                            ],
+                        },
+                    },
+                )
+                assert dash_r.status_code == 200, dash_r.text
+                dash_id = str(dash_r.json()["id"])
+
+                rep_r = client.post(
+                    f"{ANALYSIS}/reports",
+                    headers=admin_h,
+                    json={
+                        "title": "角色分享报告",
+                        "mode": "dynamic",
+                        "blocks": [
+                            {
+                                "block_id": "b1",
+                                "block_type": "canvas_table",
+                                "title": "营收表块",
+                                "canvas_id": cv_id,
+                                "node_id": "agg",
+                                "port": "output",
+                            }
+                        ],
+                    },
+                )
+                assert rep_r.status_code == 200, rep_r.text
+                rep_id = str(rep_r.json()["id"])
+
+                for asset_type, asset_id in (("canvas", cv_id), ("dashboard", dash_id), ("report", rep_id)):
+                    sh = client.put(
+                        f"{ANALYSIS}/internal-shares/{asset_type}/{asset_id}",
+                        headers=admin_h,
+                        json={
+                            "expected_version": 1,
+                            "items": [
+                                {
+                                    "grantee_type": "role",
+                                    "grantee_id": role_id,
+                                    "can_view": True,
+                                    "can_interact": True,
+                                    "can_run": True,
+                                }
+                            ],
+                        },
+                    )
+                    assert sh.status_code == 200, f"{asset_type}: {sh.text}"
+
+                # 改名前：王芳对三类资产全部可见
+                assert client.get(f"{ANALYSIS}/canvases/{cv_id}", headers=wang_h).status_code == 200
+                assert client.get(f"{ANALYSIS}/dashboards/{dash_id}", headers=wang_h).status_code == 200
+                assert client.get(f"{ANALYSIS}/reports/{rep_id}", headers=wang_h).status_code == 200
+
+                # 3. 经真实 PUT /api/v1/tenant/roles/{role_id} 改名、改描述并增配权限
+                upd_r = client.put(
+                    f"/api/v1/tenant/roles/{role_id}",
+                    headers=admin_h,
+                    json={
+                        "name": "区域分析高级专员",
+                        "description": "改名后角色说明",
+                        "parent_role_id": None,
+                        "permission_codes": [ANALYSIS_CANVAS_READ, ANALYSIS_DATASET_READ, ANALYSIS_CANVAS_EXECUTE],
+                        "data_scope": {"type": "all", "department_ids": []},
+                        "field_policies": [],
+                        "deny_permission_codes": [],
+                        "field_denies": [],
+                        "version": role_ver,
+                    },
+                )
+                assert upd_r.status_code == 200, upd_r.text
+
+                # 改名后：三类资产的分享记录必须完整保留（且展示新角色名），王芳对三类资产均保持可见
+                eng = create_engine(tenant_a_db_url, poolclass=NullPool)
+                try:
+                    with eng.connect() as conn:
+                        cnt_after_update = int(
+                            conn.execute(
+                                sa.select(sa.func.count(AnalysisAssetShare.id)).where(
+                                    AnalysisAssetShare.grantee_type == "role",
+                                    AnalysisAssetShare.grantee_id == UUID(role_id),
+                                )
+                            ).scalar_one()
+                        )
+                    assert cnt_after_update == 3, f"普通角色更新绝不得删除分享记录，当前剩余 {cnt_after_update}"
+
+                    for asset_type, asset_id in (("canvas", cv_id), ("dashboard", dash_id), ("report", rep_id)):
+                        sh_get = client.get(f"{ANALYSIS}/internal-shares/{asset_type}/{asset_id}", headers=admin_h)
+                        assert sh_get.status_code == 200, sh_get.text
+                        items = sh_get.json()["items"]
+                        assert len(items) == 1, f"{asset_type} 改名后分享不应丢失：{items}"
+                        assert items[0]["grantee_id"] == role_id
+                        assert items[0]["display_name"] == "区域分析高级专员"
+
+                    assert client.get(f"{ANALYSIS}/canvases/{cv_id}", headers=wang_h).status_code == 200
+                    assert client.get(f"{ANALYSIS}/dashboards/{dash_id}", headers=wang_h).status_code == 200
+                    assert client.get(f"{ANALYSIS}/reports/{rep_id}", headers=wang_h).status_code == 200
+
+                    # 4. 解除分配并经真实 DELETE /api/v1/tenant/roles/{role_id} 删除角色 -> 清理三类资产全部分享记录
+                    del_assign = client.delete(f"/api/v1/tenant/roles/assignments/{assignment_id}", headers=admin_h)
+                    assert del_assign.status_code == 204, del_assign.text
+
+                    del_role = client.delete(f"/api/v1/tenant/roles/{role_id}", headers=admin_h)
+                    assert del_role.status_code == 204, del_role.text
+
+                    with eng.connect() as conn:
+                        cnt_after_delete = int(
+                            conn.execute(
+                                sa.select(sa.func.count(AnalysisAssetShare.id)).where(
+                                    AnalysisAssetShare.grantee_type == "role",
+                                    AnalysisAssetShare.grantee_id == UUID(role_id),
+                                )
+                            ).scalar_one()
+                        )
+                    assert cnt_after_delete == 0, f"删除角色必须清理其全部分享记录，当前残余 {cnt_after_delete}"
+
+                    for asset_type, asset_id in (("canvas", cv_id), ("dashboard", dash_id), ("report", rep_id)):
+                        sh_after = client.get(f"{ANALYSIS}/internal-shares/{asset_type}/{asset_id}", headers=admin_h)
+                        assert sh_after.status_code == 200, sh_after.text
+                        assert sh_after.json()["items"] == []
+
+                    assert client.get(f"{ANALYSIS}/canvases/{cv_id}", headers=wang_h).status_code == 404
+                    assert client.get(f"{ANALYSIS}/dashboards/{dash_id}", headers=wang_h).status_code == 404
+                    assert client.get(f"{ANALYSIS}/reports/{rep_id}", headers=wang_h).status_code == 404
+                finally:
+                    eng.dispose()
+        finally:
+            asyncio.run(dispose_all_tenant_engines())
+            asyncio.run(cleanup_golden_sample(sample))
