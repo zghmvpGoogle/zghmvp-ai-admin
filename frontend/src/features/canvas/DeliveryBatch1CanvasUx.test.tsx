@@ -154,6 +154,7 @@ describe('BL-023 缩放自动密度与手动优先保持', () => {
       previewNode: makeCmd('previewNode'),
       configureNode: makeCmd('configureNode'),
       duplicateNode: makeCmd('duplicateNode'),
+      cloneComparisonBranch: makeCmd('cloneComparisonBranch'),
       deleteNode: makeCmd('deleteNode'),
       deleteBranch: makeCmd('deleteBranch'),
       locateNode: makeCmd('locateNode'),

@@ -297,6 +297,122 @@ function stripNodeLabel(node: Step): Step {
   return copy
 }
 
+export interface ChartAvailableSchema {
+  dimensions?: readonly string[]
+  measures?: readonly string[]
+}
+
+/**
+ * 严格对齐后端 backend/app/engine/analytics/plan.py:820-872 的图表配置合法性校验：
+ * - 非法度量基数、残留 secondary_axis、漏斗无轴、无维度单度量热力图、有上游维度却缺 axis 等情形一律返回 false。
+ */
+export function isValidChartConfig(
+  config: {
+    chart_type?: string | null
+    axis?: string | null
+    secondary_axis?: string | null
+    measures?: readonly string[]
+  },
+  available?: ChartAvailableSchema,
+): boolean {
+  const measures = config.measures ?? []
+  if (measures.length < 1 || new Set(measures).size !== measures.length) return false
+  if (available?.measures && !measures.every((m) => available.measures?.includes(m))) {
+    return false
+  }
+  const axis = config.axis ?? null
+  const secondaryAxis = config.secondary_axis ?? null
+  const hasDimsKnown = available?.dimensions !== undefined
+  const dims = available?.dimensions ?? []
+  const axisAllowed = (a: string | null) =>
+    !hasDimsKnown ? true : dims.length > 0 ? a !== null && dims.includes(a) : a === null
+  const chartType = config.chart_type ?? 'bar'
+
+  switch (chartType) {
+    case 'bar':
+    case 'line':
+    case 'pie':
+    case 'table':
+      if (secondaryAxis !== null) return false
+      if (!axisAllowed(axis)) return false
+      if (chartType === 'pie' && measures.length !== 1) return false
+      return true
+    case 'scatter':
+      if (secondaryAxis !== null) return false
+      if (axis !== null && hasDimsKnown && !dims.includes(axis)) return false
+      return measures.length >= 2
+    case 'heatmap':
+      if (secondaryAxis !== null) {
+        if (axis === null || secondaryAxis === axis) return false
+        if (hasDimsKnown && (!dims.includes(axis) || !dims.includes(secondaryAxis))) return false
+        return measures.length === 1
+      }
+      if (!axisAllowed(axis)) return false
+      if (axis === null && measures.length < 2) return false
+      return true
+    case 'funnel':
+      if (secondaryAxis !== null) return false
+      if (axis === null) return false
+      if (hasDimsKnown && !dims.includes(axis)) return false
+      return measures.length === 1
+    case 'boxplot':
+    case 'kpi':
+      if (secondaryAxis !== null) return false
+      if (axis !== null && hasDimsKnown && !dims.includes(axis)) return false
+      return true
+    default:
+      return false
+  }
+}
+
+function resolveChartAvailableSchema(
+  plan: Plan,
+  chartNodeId: string,
+  results?: Results,
+  schema?: Results,
+): ChartAvailableSchema | undefined {
+  if (!results && !schema) return undefined
+  const upEdge = incoming(plan, chartNodeId)[0]
+  const upKey = upEdge ? address(upEdge.source, upEdge.source_port) : ''
+  const ref =
+    (upKey ? (results?.[upKey] ?? schema?.[upKey]) : undefined) ??
+    results?.[address(chartNodeId, 'output')] ??
+    schema?.[address(chartNodeId, 'output')]
+  if (!ref) return undefined
+  const colNames = Object.keys(ref.columns)
+  return {
+    dimensions: ref.dimensions,
+    measures: colNames.filter((c) => !ref.dimensions.includes(c)),
+  }
+}
+
+function stripPureChartDisplay(node: Step, available?: ChartAvailableSchema): Step {
+  const base = stripNodeLabel(node)
+  if (base.type !== 'chart' || !isValidChartConfig(base.config, available)) {
+    return base
+  }
+  return {
+    ...base,
+    config: {
+      axis: base.config.axis ?? null,
+      secondary_axis: base.config.secondary_axis ?? null,
+      measures: base.config.measures,
+    },
+  }
+}
+
+function executionFingerprint(plan: Plan, id: string, results?: Results, schema?: Results) {
+  return JSON.stringify(
+    safeAncestors(plan, id).map((n) => [
+      n.type === 'chart'
+        ? stripPureChartDisplay(n, resolveChartAvailableSchema(plan, n.id, results, schema))
+        : stripNodeLabel(n),
+      incoming(plan, n.id),
+    ]),
+    canonical,
+  )
+}
+
 function normalizeNodeForCompare(node: Step): Step {
   const trimmed = typeof node.label === 'string' ? node.label.trim() : ''
   if (trimmed) return { ...node, label: trimmed }
@@ -869,6 +985,152 @@ export function duplicateNodes(
     draft: {
       ...draft,
       selected: pastedIds[pastedIds.length - 1] ?? draft.selected,
+      plan: nextPlan,
+    },
+  }
+}
+
+/**
+ * 一键将目标节点的上游处理分支复制为独立对比分支（BL-014B）：
+ * - 共享原始数据来源节点（不重复复制涉人或外部表入口），仅复制分叉后的全部中间处理/聚合节点与连线；
+ * - 若目标节点本身为非涉人来源节点，则回退复制该来源节点本身；
+ * - 保留原分支节点与配置完整不动，新分支末端自动附加「（对比）」标签并向下错开布局。
+ */
+export function cloneBranchAsComparison(
+  draft: Draft,
+  targetNodeId: string,
+  ctx: Context,
+):
+  | {
+      draft: Draft
+      originalTerminalId: string
+      clonedTerminalId: string
+      clonedIds: string[]
+    }
+  | { error: string } {
+  const targetNode = draft.plan.nodes.find((n) => n.id === targetNodeId)
+  if (!targetNode) return { error: '请先选择要复制为对比分支的节点' }
+
+  const ancestors = safeAncestors(draft.plan, targetNodeId)
+  const ancestorIds = new Set(ancestors.map((n) => n.id))
+  const nonSourceAncestors = ancestors.filter((n) => !isSource(n))
+
+  // 若选中节点本身即为数据来源（尚无下游处理步骤），仅对非涉人来源执行单节点对比复制
+  const nodesToClone = nonSourceAncestors.length > 0 ? nonSourceAncestors : [targetNode]
+  if (draft.plan.nodes.length + nodesToClone.length > 64) {
+    return { error: '复制对比分支后将超出画布 64 个节点上限' }
+  }
+
+  for (const node of nodesToClone) {
+    const spec = ctx.specs[node.type]
+    if (!spec?.can_add) {
+      return { error: `该分支包含当前权限不可新增的节点（${nodeDisplayName(draft.plan, node.id, ctx.specs)}）` }
+    }
+  }
+
+  const existingPersonCount = draft.plan.nodes.filter(
+    (n) => n.type === 'dataset' && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+  ).length
+  const copiedPersonCount = nodesToClone.filter(
+    (n) => n.type === 'dataset' && ctx.datasets.some((d) => d.id === n.config.dataset_id && d.person_related),
+  ).length
+  if (existingPersonCount + copiedPersonCount > 1) {
+    return { error: '全图最多只能包含一个涉人数据入口，请从涉人来源的下游步骤复制对比分支' }
+  }
+
+  const cloneIdSet = new Set(nodesToClone.map((n) => n.id))
+  const existingIds = new Set(draft.plan.nodes.map((n) => n.id))
+  const idMap = new Map<string, string>()
+  const nextNodes: Step[] = [...draft.plan.nodes]
+  const nextPositions: Record<string, unknown> = { ...(draft.plan.positions ?? {}) }
+  const clonedIds: string[] = []
+
+  const allYs = draft.plan.nodes.map((n) => locate(draft.plan, n.id).y)
+  const cloneYs = nodesToClone.map((n) => locate(draft.plan, n.id).y)
+  const minCloneY = cloneYs.length > 0 ? Math.min(...cloneYs) : 0
+  const maxCanvasY = allYs.length > 0 ? Math.max(...allYs) : 0
+  const offsetY = Math.max(150, maxCanvasY - minCloneY + 140)
+
+  for (const orig of nodesToClone) {
+    const isSrc = isSource(orig)
+    let seq = isSrc ? 1 : nextNodes.length + 1
+    const makeId = () => (isSrc ? (seq === 1 ? 'root' : `root_${String(seq)}`) : `step_${String(seq)}`)
+    while (existingIds.has(makeId())) seq += 1
+    const clonedId = makeId()
+    existingIds.add(clonedId)
+    idMap.set(orig.id, clonedId)
+    clonedIds.push(clonedId)
+
+    const clonedConfig = structuredClone(orig.config)
+    const isTerminal = orig.id === targetNodeId
+    const baseName = orig.label?.trim() || nodeDisplayName(draft.plan, orig.id, ctx.specs)
+    const comparisonLabel = isTerminal
+      ? baseName.endsWith('（对比）')
+        ? baseName
+        : `${baseName.slice(0, 34)}（对比）`
+      : orig.label
+
+    const clonedNode = {
+      ...orig,
+      id: clonedId,
+      ...(comparisonLabel ? { label: comparisonLabel } : {}),
+      config: clonedConfig,
+    } as Step
+    nextNodes.push(clonedNode)
+
+    const basePos = locate(draft.plan, orig.id)
+    nextPositions[clonedId] = { x: Math.round(basePos.x), y: Math.round(basePos.y + offsetY) }
+  }
+
+  let nextPlan: Plan = {
+    ...draft.plan,
+    nodes: nextNodes,
+    positions: nextPositions,
+  }
+
+  // 预先按拓扑顺序与 (target_port, ordinal) 排序收集待复制连线，先校验边数上限与全部可连性，绝不落半截分支
+  const topoRank = new Map<string, number>(ancestors.map((n, idx) => [n.id, idx]))
+  const relevantEdges = draft.plan.edges
+    .filter((e) => ancestorIds.has(e.source) && cloneIdSet.has(e.target))
+    .sort((a, b) => {
+      const rankDiff = (topoRank.get(a.target) ?? 0) - (topoRank.get(b.target) ?? 0)
+      if (rankDiff !== 0) return rankDiff
+      const portDiff = a.target_port.localeCompare(b.target_port)
+      if (portDiff !== 0) return portDiff
+      return a.ordinal - b.ordinal
+    })
+
+  if (draft.plan.edges.length + relevantEdges.length > 128) {
+    return { error: '复制对比分支后将超出画布 128 条连线上限' }
+  }
+
+  for (const edge of relevantEdges) {
+    const mappedSource = idMap.get(edge.source) ?? edge.source
+    const mappedTarget = idMap.get(edge.target)
+    if (!mappedTarget) {
+      return { error: '对比分支目标节点映射缺失，已中止复制' }
+    }
+    const link: Link = {
+      source: mappedSource,
+      sourceHandle: edge.source_port,
+      target: mappedTarget,
+      targetHandle: edge.target_port,
+    }
+    const reason = canConnectReason(nextPlan, link, ctx)
+    if (reason) {
+      return { error: `无法完整复制对比分支连线：${reason}` }
+    }
+    nextPlan = connect(nextPlan, link)
+  }
+
+  const clonedTerminalId = idMap.get(targetNodeId) ?? clonedIds[clonedIds.length - 1] ?? draft.selected
+  return {
+    originalTerminalId: targetNodeId,
+    clonedTerminalId,
+    clonedIds,
+    draft: {
+      ...draft,
+      selected: clonedTerminalId,
       plan: nextPlan,
     },
   }
@@ -1588,7 +1850,10 @@ function invalidate(s: Workspace, current: Draft) {
   const signature = (draft: Draft, id: string) => {
     const path = safeAncestors(draft.plan, id)
     return JSON.stringify(
-      [fingerprint(draft.plan, id), draft.parameters.filter((p) => usesParameter(path, p.name))],
+      [
+        executionFingerprint(draft.plan, id, s.results, s.schema),
+        draft.parameters.filter((p) => usesParameter(path, p.name)),
+      ],
       canonical,
     )
   }

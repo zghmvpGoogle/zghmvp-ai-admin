@@ -1126,7 +1126,8 @@ export const StreamAnalysisChatBody = zod.object({
 }),
   "parameters": zod.array(zod.object({
   "name": zod.string().regex(streamAnalysisChatBodyProposalOneDraftParametersItemNameRegExp),
-  "kind": zod.enum(['department', 'dimension', 'number'])
+  "kind": zod.enum(['department', 'dimension', 'number']),
+  "default_value": zod.union([zod.union([zod.string(),zod.number(),zod.int(),zod.boolean()]),zod.null()]).optional()
 })).max(streamAnalysisChatBodyProposalOneDraftParametersMax).optional()
 })
 }),zod.null()]).optional(),

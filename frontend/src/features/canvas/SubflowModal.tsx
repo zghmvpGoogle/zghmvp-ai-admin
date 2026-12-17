@@ -1,10 +1,10 @@
 /**
- * 可复用参数化子流程管理与插入弹窗（P2-05 / #340，ADR 0024 Q23）。
+ * 可复用参数化子流程管理与插入弹窗（P2-05 / #340，#413 / BL-011，ADR 0024 Q23）。
  *
  * 对接 listAnalysisSubflows / getAnalysisSubflow / createAnalysisSubflow / deleteAnalysisSubflow：
- * - 浏览、搜索并查看租户/项目内可复用子流程的端口、参数与内部步骤拓扑
- * - 一键将选中子流程作为 SubflowNode 插入当前画布（或替换当前 SubflowNode 引用）
- * - 支持从当前画布选取非数据源处理步骤保存为新的参数化子流程（严格排除临时 Excel 节点）
+ * - 浏览、搜索并查看租户/项目内可复用子流程的端口、参数与内部步骤拓扑；
+ * - 插入前支持配置声明参数取值（自动带出 default_value）与输入列映射，生成绑定该参数的 SubflowNode；
+ * - 支持从当前画布选取非数据源处理步骤并声明参数定义（名称/类型/默认值，自动探测步骤引用的 $参数）保存为可复用子流程；
  * - 支持对可编辑子流程执行带确认步骤的删除。
  */
 
@@ -16,7 +16,9 @@ import {
   ErrorCode,
   type DeleteAnalysisSubflowParams,
   type ListAnalysisSubflowsParams,
+  type Parameter,
   type Plan,
+  type Scalar,
   type SubflowChange,
   type SubflowConfig,
   type SubflowCreate,
@@ -30,10 +32,16 @@ import {
   listAnalysisSubflows as listAnalysisSubflowsRaw,
 } from '@/api/generated/react-query/analysis/analysis'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
+import { ProSelect } from '@/components/common/ProSelect'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
-import { isSource, nodeDisplayName, type Step } from './model'
+import { isSource, keyPattern, nodeDisplayName, parameterLabels, type Step } from './model'
 import type { Catalogue } from './schema'
+
+export interface SubflowInsertOptions {
+  parameter_values?: Record<string, Scalar>
+  input_column_map?: Record<string, string>
+}
 
 export interface SubflowModalApi {
   listSubflows: (params?: ListAnalysisSubflowsParams, options?: { signal?: AbortSignal }) => Promise<SubflowList>
@@ -68,14 +76,26 @@ const DEFAULT_API: SubflowModalApi = {
   },
 }
 
-/** 将服务端 SubflowItem 转换为画布 SubflowNode 所需的标准 SubflowConfig。 */
-export function buildSubflowConfigFromItem(item: SubflowItem): SubflowConfig {
+/**
+ * 将服务端 SubflowItem 转换为画布 SubflowNode 所需的标准 SubflowConfig：
+ * - 当调用方传入 options.parameter_values（含全部绑定画布上游参数时的空对象 `{}`）时，严格按已解析实参落盘，绝不回填默认值覆盖上游；
+ * - 仅当未传 options.parameter_values 时，才自动带出声明参数的 default_value。
+ */
+export function buildSubflowConfigFromItem(item: SubflowItem, options?: SubflowInsertOptions): SubflowConfig {
+  const resolvedParameterValues: Record<string, Scalar> =
+    options?.parameter_values !== undefined
+      ? { ...options.parameter_values }
+      : Object.fromEntries(
+          item.parameters
+            .filter((param) => param.default_value !== null && param.default_value !== undefined)
+            .map((param) => [param.name, param.default_value as Scalar]),
+        )
   return {
     subflow_id: item.id,
     subflow_version: item.version,
     subflow_name: item.name,
-    input_column_map: {},
-    parameter_values: {},
+    input_column_map: { ...(options?.input_column_map ?? {}) },
+    parameter_values: resolvedParameterValues,
     steps: item.definition.nodes.map((node) => ({
       id: node.id,
       type: node.type,
@@ -93,6 +113,50 @@ export function buildSubflowConfigFromItem(item: SubflowItem): SubflowConfig {
   }
 }
 
+interface DraftSubflowParamRow {
+  id: string
+  name: string
+  kind: Parameter['kind']
+  defaultRaw: string
+}
+
+function parseParameterScalar(kind: Parameter['kind'], raw: string): { value?: Scalar; error?: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { value: undefined }
+  if (kind === 'number') {
+    const num = Number(trimmed)
+    if (!Number.isFinite(num)) {
+      return { error: `数值参数必须填写合法数字（当前输入：${trimmed}）` }
+    }
+    return { value: num }
+  }
+  return { value: trimmed }
+}
+
+function inferInitialCreateParams(
+  candidateSteps: readonly Step[],
+  planParameters?: readonly Parameter[],
+): DraftSubflowParamRow[] {
+  const seen = new Set<string>()
+  const rows: DraftSubflowParamRow[] = []
+  const byName = new Map((planParameters ?? []).map((p) => [p.name, p]))
+  for (const step of candidateSteps) {
+    if ('parameter' in step.config && typeof step.config.parameter === 'string' && step.config.parameter) {
+      const pname = step.config.parameter
+      if (seen.has(pname)) continue
+      seen.add(pname)
+      const known = byName.get(pname)
+      rows.push({
+        id: `init-${pname}`,
+        name: pname,
+        kind: known?.kind ?? 'dimension',
+        defaultRaw: known?.default_value != null ? String(known.default_value) : '',
+      })
+    }
+  }
+  return rows
+}
+
 function resolveSubflowError(error: unknown, context: 'list' | 'get' | 'create' | 'delete'): string | null {
   if (isGloballyHandledClientError(error)) return null
   if (error instanceof ApiError) {
@@ -104,7 +168,7 @@ function resolveSubflowError(error: unknown, context: 'list' | 'get' | 'create' 
       case ErrorCode.OBJECT_VERSION_CONFLICT:
         return '子流程版本已更新，请先刷新列表后再试。'
       case ErrorCode.VALIDATION_FAILED:
-        return '子流程定义校验未通过（例如存在循环嵌套、临时 Excel 节点或端口未绑定），请检查后重试。'
+        return '子流程定义或参数校验未通过（例如存在循环嵌套、参数名重复/默认值类型不符、临时 Excel 节点或端口未绑定），请检查后重试。'
       case ErrorCode.NOT_FOUND:
         return '目标子流程不存在或已被删除。'
       default:
@@ -114,16 +178,21 @@ function resolveSubflowError(error: unknown, context: 'list' | 'get' | 'create' 
   return '网络异常，操作未能完成，请重试。'
 }
 
+const PARAM_KIND_OPTIONS = (Object.entries(parameterLabels) as Array<[Parameter['kind'], string]>).map(
+  ([value, label]) => ({ value, label }),
+)
+
 export interface SubflowModalProps {
   isOpen: boolean
   onClose: () => void
   projectId?: string | null
   plan?: Plan
+  planParameters?: readonly Parameter[]
   specs?: Catalogue
   canInsert?: boolean
   insertButtonLabel?: string
   api?: SubflowModalApi
-  onInsertSubflow: (item: SubflowItem) => void
+  onInsertSubflow: (item: SubflowItem, options?: SubflowInsertOptions) => void
 }
 
 export function SubflowModal(props: SubflowModalProps) {
@@ -135,6 +204,7 @@ function SubflowModalContent({
   onClose,
   projectId,
   plan,
+  planParameters,
   specs,
   canInsert = true,
   insertButtonLabel = '插入画布',
@@ -154,11 +224,22 @@ function SubflowModalContent({
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [successMessage, setSuccessMessage] = useState<string | null>(null)
 
+  // 插入期参数取值与列映射状态（按 detail.id:detail.version 隔离，避免跨子流程残留）
+  const [insertConfigScope, setInsertConfigScope] = useState('')
+  const [insertParamRaw, setInsertParamRaw] = useState<Record<string, string>>({})
+  const [bindUpstreamParams, setBindUpstreamParams] = useState<Record<string, boolean>>({})
+  const [insertColMap, setInsertColMap] = useState<Record<string, string>>({})
+  const [newMapSrc, setNewMapSrc] = useState('')
+  const [newMapDst, setNewMapDst] = useState('')
+
   // 创建子流程表单状态
   const candidateSteps = useMemo<Step[]>(() => (plan?.nodes ?? []).filter((node) => !isSource(node)), [plan?.nodes])
   const [createName, setCreateName] = useState('')
   const [createDesc, setCreateDesc] = useState('')
   const [pickedNodeIds, setPickedNodeIds] = useState<string[]>(() => candidateSteps.map((n) => n.id))
+  const [createParams, setCreateParams] = useState<DraftSubflowParamRow[]>(() =>
+    inferInitialCreateParams(candidateSteps, planParameters),
+  )
   const [creating, setCreating] = useState(false)
 
   const loadingList = loadedListTick !== listTick
@@ -168,6 +249,20 @@ function SubflowModalContent({
       ? (detailState.item ?? items.find((i) => i.id === selectedId) ?? null)
       : (items.find((i) => i.id === selectedId) ?? null)
     : null
+
+  const detailScope = detail ? `${detail.id}:${String(detail.version)}` : ''
+  if (detail && detailScope !== insertConfigScope) {
+    setInsertConfigScope(detailScope)
+    const defaults: Record<string, string> = {}
+    for (const p of detail.parameters) {
+      defaults[p.name] = p.default_value != null ? String(p.default_value) : ''
+    }
+    setInsertParamRaw(defaults)
+    setBindUpstreamParams({})
+    setInsertColMap({})
+    setNewMapSrc('')
+    setNewMapDst('')
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -243,6 +338,62 @@ function SubflowModalContent({
     }
   }
 
+  const handleInsert = () => {
+    if (!detail || busy) return
+    setErrorMessage(null)
+    const parsedValues: Record<string, Scalar> = {}
+    const parentParamByName = new Map((planParameters ?? []).map((p) => [p.name, p]))
+    for (const param of detail.parameters) {
+      const explicitUpstreamBind = Boolean(bindUpstreamParams[param.name])
+      const matchingParent = parentParamByName.get(param.name)
+      if (explicitUpstreamBind) {
+        if (!matchingParent || matchingParent.kind !== param.kind) {
+          setErrorMessage(`参数「${param.name}」无法绑定画布上游参数：当前画布未声明同名且同类型的参数。`)
+          return
+        }
+        // 显式选择继承画布同名参数时，刻意不写入 parameter_values
+        continue
+      }
+      const raw = insertParamRaw[param.name] ?? ''
+      if (!raw.trim()) {
+        if (param.default_value == null) {
+          setErrorMessage(
+            `参数「${param.name}」无默认值且未显式绑定上游参数，请填写参数值后再插入（避免意外继承画布同名参数）。`,
+          )
+          return
+        }
+        setErrorMessage(
+          `参数「${param.name}」取值不能为空，请填写参数值、保留默认值（${String(param.default_value)}）或显式勾选绑定上游参数。`,
+        )
+        return
+      }
+      const parsed = parseParameterScalar(param.kind, raw)
+      if (parsed.error) {
+        setErrorMessage(`参数「${param.name}」：${parsed.error}`)
+        return
+      }
+      if (parsed.value !== undefined) {
+        parsedValues[param.name] = parsed.value
+      }
+    }
+    const dstValues = Object.values(insertColMap)
+    if (new Set(dstValues).size !== dstValues.length) {
+      setErrorMessage('输入列映射中存在重复的子流程目标列名，请修改后再插入。')
+      return
+    }
+    const hasDeclaredParams = detail.parameters.length > 0
+    const hasCustomCols = Object.keys(insertColMap).length > 0
+    if (hasDeclaredParams || hasCustomCols) {
+      onInsertSubflow(detail, {
+        ...(hasDeclaredParams ? { parameter_values: parsedValues } : {}),
+        ...(hasCustomCols ? { input_column_map: { ...insertColMap } } : {}),
+      })
+    } else {
+      onInsertSubflow(detail)
+    }
+    onClose()
+  }
+
   const handleCreate = async () => {
     if (creating || !createName.trim() || pickedNodeIds.length === 0 || !plan) return
     const selectedSet = new Set(pickedNodeIds)
@@ -255,6 +406,36 @@ function SubflowModalContent({
       selectedNodes[selectedNodes.length - 1]
     if (!entryNode || !exitNode) return
 
+    // 校验并构建声明参数列表（含可选 default_value）
+    const parsedParameters: Parameter[] = []
+    const seenParamNames = new Set<string>()
+    for (const row of createParams) {
+      const name = row.name.trim()
+      if (!name) {
+        setErrorMessage('存在未填写名称的声明参数，请补充参数名或移除空行。')
+        return
+      }
+      if (!keyPattern.test(name)) {
+        setErrorMessage(`参数名「${name}」格式不合法：须以小写字母开头，仅含小写字母、数字和下划线。`)
+        return
+      }
+      if (seenParamNames.has(name)) {
+        setErrorMessage(`声明参数名称「${name}」重复，请去重后再保存。`)
+        return
+      }
+      seenParamNames.add(name)
+      const parsedDefault = parseParameterScalar(row.kind, row.defaultRaw)
+      if (parsedDefault.error) {
+        setErrorMessage(`参数「${name}」默认值错误：${parsedDefault.error}`)
+        return
+      }
+      parsedParameters.push({
+        name,
+        kind: row.kind,
+        ...(parsedDefault.value !== undefined ? { default_value: parsedDefault.value } : {}),
+      })
+    }
+
     setCreating(true)
     setErrorMessage(null)
     setSuccessMessage(null)
@@ -265,7 +446,7 @@ function SubflowModalContent({
         project_id: projectId ?? null,
         input_ports: [{ name: 'main', label: '主输入', node_id: entryNode.id, port: 'main', required: true }],
         output_ports: [{ name: 'output', label: '主输出', node_id: exitNode.id, port: 'output', required: false }],
-        parameters: [],
+        parameters: parsedParameters,
         definition: {
           schema_version: 2,
           nodes: selectedNodes.map((n) => ({
@@ -280,6 +461,7 @@ function SubflowModalContent({
       })
       setCreateName('')
       setCreateDesc('')
+      setCreateParams(inferInitialCreateParams(candidateSteps, planParameters))
       setSuccessMessage(`已创建子流程（版本 v${formatNumber(created.version)}）`)
       setTab('browse')
       setSelectedId(created.id)
@@ -316,7 +498,7 @@ function SubflowModalContent({
                 <div className="min-w-0">
                   <Modal.Heading>参数化子流程管理</Modal.Heading>
                   <p className="mt-0.5 text-xs text-muted">
-                    浏览并复用已封装的标准化分析子流程，或将当前画布的处理步骤保存为可复用子流程（严格继承上游授权与隐私保护）。
+                    浏览并复用已封装的标准化分析子流程，或将当前画布的处理步骤连同参数定义保存为可复用子流程（严格继承上游授权与隐私保护）。
                   </p>
                 </div>
               </div>
@@ -448,7 +630,8 @@ function SubflowModalContent({
                                   </Chip>
                                 </div>
                                 <span className="truncate text-[11px] text-muted tabular-nums">
-                                  {formatNumber(item.definition.nodes.length)} 步 ·{' '}
+                                  {formatNumber(item.definition.nodes.length)} 步
+                                  {item.parameters.length > 0 ? ` · ${formatNumber(item.parameters.length)} 参` : ''} ·{' '}
                                   {formatDateTimeMinute(item.updated_at)}
                                 </span>
                               </button>
@@ -459,7 +642,7 @@ function SubflowModalContent({
                     )}
                   </div>
 
-                  {/* 右侧：子流程详情与操作 */}
+                  {/* 右侧：子流程详情、参数值配置与操作 */}
                   <div
                     className="flex min-w-0 flex-col gap-3 rounded-lg border border-separator bg-surface p-3.5 text-xs"
                     data-testid="subflow-detail-panel"
@@ -490,10 +673,7 @@ function SubflowModalContent({
                                 variant="primary"
                                 isDisabled={busy}
                                 data-testid="insert-subflow-btn"
-                                onPress={() => {
-                                  onInsertSubflow(detail)
-                                  onClose()
-                                }}
+                                onPress={handleInsert}
                               >
                                 <Plus className="size-3.5" aria-hidden="true" />
                                 {insertButtonLabel}
@@ -607,14 +787,158 @@ function SubflowModalContent({
                         </div>
 
                         {detail.parameters.length > 0 && (
-                          <div className="grid gap-1">
-                            <div className="font-medium text-muted">声明参数</div>
-                            <div className="flex flex-wrap gap-1">
-                              {detail.parameters.map((param) => (
-                                <Chip key={param.name} size="sm" variant="soft">
-                                  {param.name} · {param.kind}
-                                </Chip>
-                              ))}
+                          <div
+                            className="grid gap-2 rounded-md border border-separator bg-surface-secondary/40 p-2.5"
+                            data-testid="subflow-insert-params-section"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-foreground">
+                                声明参数取值（{formatNumber(detail.parameters.length)} 项）
+                              </span>
+                              <span className="text-[11px] text-muted">
+                                无默认值参数须填写取值或显式绑定画布同名参数
+                              </span>
+                            </div>
+                            <div className="grid gap-2">
+                              {detail.parameters.map((param) => {
+                                const matchingParent = (planParameters ?? []).find(
+                                  (p) => p.name === param.name && p.kind === param.kind,
+                                )
+                                const boundUpstream = Boolean(bindUpstreamParams[param.name])
+                                const isRequiredMissing =
+                                  !boundUpstream &&
+                                  param.default_value == null &&
+                                  !(insertParamRaw[param.name] ?? '').trim()
+                                return (
+                                  <div key={param.name} className="grid gap-1">
+                                    <label className="grid gap-1">
+                                      <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="font-mono font-medium text-foreground">${param.name}</span>
+                                          {param.default_value == null && !boundUpstream && (
+                                            <Chip size="sm" variant="soft" color="warning">
+                                              必填
+                                            </Chip>
+                                          )}
+                                        </div>
+                                        <div className="flex items-center gap-1">
+                                          <Chip size="sm" variant="soft">
+                                            {parameterLabels[param.kind]}
+                                          </Chip>
+                                          {param.default_value != null && (
+                                            <span className="text-[11px] text-muted">
+                                              默认：{String(param.default_value)}
+                                            </span>
+                                          )}
+                                        </div>
+                                      </div>
+                                      <Input
+                                        aria-label={`子流程参数 ${param.name}`}
+                                        data-testid={`subflow-insert-param-${param.name}`}
+                                        disabled={!canInsert || busy || boundUpstream}
+                                        placeholder={
+                                          boundUpstream
+                                            ? `已显式绑定画布上游参数 $${param.name}`
+                                            : param.kind === 'number'
+                                              ? '输入数值（例如 500）'
+                                              : `输入${parameterLabels[param.kind]}值`
+                                        }
+                                        value={boundUpstream ? '' : (insertParamRaw[param.name] ?? '')}
+                                        onChange={(e) => {
+                                          setInsertParamRaw((prev) => ({ ...prev, [param.name]: e.target.value }))
+                                        }}
+                                      />
+                                    </label>
+                                    {matchingParent && canInsert && (
+                                      <ProCheckbox
+                                        data-testid={`subflow-bind-upstream-${param.name}`}
+                                        label={`显式绑定当前画布同名参数 $${param.name}`}
+                                        checked={boundUpstream}
+                                        disabled={busy}
+                                        onChange={(checked) => {
+                                          setBindUpstreamParams((prev) => ({ ...prev, [param.name]: checked }))
+                                        }}
+                                      />
+                                    )}
+                                    {isRequiredMissing && (
+                                      <span className="text-[11px] text-warning-soft-foreground">
+                                        该参数无默认值，插入前必须填写取值
+                                        {matchingParent ? '或显式勾选绑定画布同名参数' : ''}。
+                                      </span>
+                                    )}
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          </div>
+                        )}
+
+                        {canInsert && (
+                          <div className="grid gap-2 rounded-md border border-separator bg-surface-secondary/30 p-2.5">
+                            <span className="font-medium text-foreground">
+                              可选输入列映射（上游列名 → 子流程内部期望列名）
+                            </span>
+                            {Object.entries(insertColMap).length > 0 && (
+                              <ul className="grid gap-1">
+                                {Object.entries(insertColMap).map(([src, dst]) => (
+                                  <li
+                                    key={src}
+                                    className="flex items-center justify-between gap-2 rounded-sm border border-separator bg-surface px-2 py-1"
+                                  >
+                                    <span className="font-mono text-foreground">
+                                      {src} → {dst}
+                                    </span>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      isIconOnly
+                                      className="size-5 min-w-5 text-danger"
+                                      aria-label={`移除插入列映射 ${src}`}
+                                      onPress={() => {
+                                        setInsertColMap((prev) =>
+                                          Object.fromEntries(Object.entries(prev).filter(([k]) => k !== src)),
+                                        )
+                                      }}
+                                    >
+                                      <Trash2 className="size-3" aria-hidden="true" />
+                                    </Button>
+                                  </li>
+                                ))}
+                              </ul>
+                            )}
+                            <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
+                              <Input
+                                aria-label="插入映射上游列名"
+                                placeholder="上游列名（如 unit_price）"
+                                value={newMapSrc}
+                                onChange={(e) => {
+                                  setNewMapSrc(e.target.value)
+                                }}
+                              />
+                              <Input
+                                aria-label="插入映射子流程列名"
+                                placeholder="子流程内部列名（如 price）"
+                                value={newMapDst}
+                                onChange={(e) => {
+                                  setNewMapDst(e.target.value)
+                                }}
+                              />
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="subflow-insert-add-colmap-btn"
+                                isDisabled={!newMapSrc.trim() || !newMapDst.trim()}
+                                onPress={() => {
+                                  const src = newMapSrc.trim()
+                                  const dst = newMapDst.trim()
+                                  if (!src || !dst) return
+                                  setInsertColMap((prev) => ({ ...prev, [src]: dst }))
+                                  setNewMapSrc('')
+                                  setNewMapDst('')
+                                }}
+                              >
+                                添加映射
+                              </Button>
                             </div>
                           </div>
                         )}
@@ -676,7 +1000,7 @@ function SubflowModalContent({
                           选择要封装的处理步骤（已选 {formatNumber(pickedNodeIds.length)} /{' '}
                           {formatNumber(candidateSteps.length)}）
                         </span>
-                        <div className="grid max-h-48 gap-1.5 overflow-y-auto rounded-md border border-separator bg-surface-secondary/40 p-2.5">
+                        <div className="grid max-h-40 gap-1.5 overflow-y-auto rounded-md border border-separator bg-surface-secondary/40 p-2.5">
                           {candidateSteps.map((step) => (
                             <ProCheckbox
                               key={step.id}
@@ -692,6 +1016,117 @@ function SubflowModalContent({
                           ))}
                         </div>
                       </div>
+
+                      {/* 声明可复用参数与默认值 */}
+                      <div
+                        className="grid gap-2 rounded-md border border-separator bg-surface-secondary/40 p-2.5"
+                        data-testid="subflow-create-params-section"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-medium text-foreground">
+                            声明可复用参数（{formatNumber(createParams.length)} 项，可选）
+                          </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-6 gap-1 px-2 text-xs"
+                            isDisabled={creating || createParams.length >= 32}
+                            data-testid="subflow-add-param-btn"
+                            onPress={() => {
+                              setCreateParams((prev) => [
+                                ...prev,
+                                {
+                                  id: `param-${String(Date.now())}-${String(prev.length)}`,
+                                  name: '',
+                                  kind: 'dimension',
+                                  defaultRaw: '',
+                                },
+                              ])
+                            }}
+                          >
+                            <Plus className="size-3" aria-hidden="true" />
+                            添加参数
+                          </Button>
+                        </div>
+                        {createParams.length === 0 ? (
+                          <p className="text-[11px] text-muted">
+                            未声明参数；若封装步骤包含参数化筛选/分流，可在此声明参数名、类型与默认值，供复用插入时填值。
+                          </p>
+                        ) : (
+                          <div className="grid gap-2">
+                            {createParams.map((row, idx) => (
+                              <div
+                                key={row.id}
+                                className="grid grid-cols-1 gap-1.5 rounded-md border border-separator bg-surface p-2 sm:grid-cols-[minmax(0,1fr)_130px_minmax(0,1fr)_auto] sm:items-end"
+                              >
+                                <label className="grid gap-1">
+                                  <span className="text-[11px] text-muted">参数名（如 min_price）</span>
+                                  <Input
+                                    aria-label={`声明参数 ${formatNumber(idx + 1)} 名称`}
+                                    data-testid={`subflow-param-name-${String(idx)}`}
+                                    maxLength={63}
+                                    disabled={creating}
+                                    placeholder="小写字母开头"
+                                    value={row.name}
+                                    onChange={(e) => {
+                                      setCreateParams((prev) =>
+                                        prev.map((item) =>
+                                          item.id === row.id ? { ...item, name: e.target.value } : item,
+                                        ),
+                                      )
+                                    }}
+                                  />
+                                </label>
+                                <ProSelect
+                                  label="参数类型"
+                                  disabled={creating}
+                                  value={row.kind}
+                                  options={PARAM_KIND_OPTIONS}
+                                  data-testid={`subflow-param-kind-${String(idx)}`}
+                                  onChange={(val) => {
+                                    setCreateParams((prev) =>
+                                      prev.map((item) =>
+                                        item.id === row.id ? { ...item, kind: val as Parameter['kind'] } : item,
+                                      ),
+                                    )
+                                  }}
+                                />
+                                <label className="grid gap-1">
+                                  <span className="text-[11px] text-muted">默认值（可选）</span>
+                                  <Input
+                                    aria-label={`声明参数 ${formatNumber(idx + 1)} 默认值`}
+                                    data-testid={`subflow-param-default-${String(idx)}`}
+                                    disabled={creating}
+                                    placeholder={row.kind === 'number' ? '如 500' : '如 华东区'}
+                                    value={row.defaultRaw}
+                                    onChange={(e) => {
+                                      setCreateParams((prev) =>
+                                        prev.map((item) =>
+                                          item.id === row.id ? { ...item, defaultRaw: e.target.value } : item,
+                                        ),
+                                      )
+                                    }}
+                                  />
+                                </label>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  isIconOnly
+                                  className="size-8 min-w-8 text-danger"
+                                  isDisabled={creating}
+                                  aria-label={`移除声明参数 ${formatNumber(idx + 1)}`}
+                                  onPress={() => {
+                                    setCreateParams((prev) => prev.filter((item) => item.id !== row.id))
+                                  }}
+                                >
+                                  <Trash2 className="size-3.5" aria-hidden="true" />
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
                       <div className="flex justify-end">
                         <Button
                           size="sm"

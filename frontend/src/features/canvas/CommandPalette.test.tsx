@@ -27,6 +27,7 @@ function makeCommands(overrides: Partial<CanvasCommandMap> = {}): CanvasCommandM
     previewNode: base('previewNode', '预览当前节点', false, '⌘↵'),
     configureNode: base('configureNode', '配置节点', false),
     duplicateNode: base('duplicateNode', '复制选中节点', false, '⌘C/V'),
+    cloneComparisonBranch: base('cloneComparisonBranch', '复制为对比分支', false),
     deleteNode: base('deleteNode', '删除节点', false, 'Delete'),
     deleteBranch: base('deleteBranch', '删除分支', false, '⇧Delete'),
     locateNode: base('locateNode', '定位节点', false),

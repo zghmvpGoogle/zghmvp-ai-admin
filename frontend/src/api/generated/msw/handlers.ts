@@ -3087,6 +3087,8 @@ export const responseExamples = {
       "modified_edges": [],
       "parameter_changes": [],
       "rule_version_changes": [],
+      "data_versions_comparable": true,
+      "dataset_version_changes": [],
       "summary": "新增 0 个节点、移除 0 个节点、变更 1 个节点，规则版本变化 1 项"
     }
   },
@@ -6216,6 +6218,46 @@ export const responseExamples = {
       "rows": [],
       "count": 0,
       "ticket": null
+    }
+  },
+  "inspectAnalysisNodeDiff": {
+    "200": {
+      "run_id": "00000000-0000-4000-8000-000000000009",
+      "node_id": "dedup_1",
+      "node_type": "deduplicate",
+      "supported": true,
+      "protected_blocked": false,
+      "protected_reason": null,
+      "available_categories": [
+        "removed"
+      ],
+      "active_category": "removed",
+      "counts": {
+        "removed": 1
+      },
+      "columns": {
+        "order_id": "string",
+        "brand": "string"
+      },
+      "highlight_columns": [
+        "order_id"
+      ],
+      "page": 1,
+      "page_size": 20,
+      "total": 1,
+      "snapshot_token": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "rows": [
+        {
+          "row_index": 2,
+          "category": "removed",
+          "reason": "重复键 order_id 已被去重剔除",
+          "values": {
+            "order_id": "ORD-001",
+            "brand": "华为"
+          },
+          "changes": []
+        }
+      ]
     }
   },
   "inspectDataSourceTables": {
@@ -9780,6 +9822,47 @@ export const responseExamples = {
                 "x-port": "main",
                 "x-role": "measures",
                 "x-widget": "columns"
+              },
+              "title": {
+                "anyOf": [
+                  {
+                    "maxLength": 80,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "图表标题（纯展示）",
+                "x-pure-style": true
+              },
+              "show_legend": {
+                "default": true,
+                "title": "显示图例",
+                "type": "boolean",
+                "x-pure-style": true
+              },
+              "stacked": {
+                "default": false,
+                "title": "堆叠展示",
+                "type": "boolean",
+                "x-pure-style": true,
+                "x-visible-if": {
+                  "chart_type": [
+                    "bar",
+                    "line"
+                  ]
+                }
+              },
+              "smooth": {
+                "default": false,
+                "title": "平滑曲线",
+                "type": "boolean",
+                "x-pure-style": true,
+                "x-visible-if": {
+                  "chart_type": "line"
+                }
               }
             },
             "required": [
@@ -10161,13 +10244,19 @@ export const responseExamples = {
               2
             ]
           },
+          "dataset_versions": null,
+          "file_input_versions": null,
+          "data_versions_recorded": false,
           "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "restored_from_version": null,
           "created_by": "00000000-0000-0000-0000-000000000003",
           "created_at": "2026-12-28T09:00:00Z",
           "is_current": true
         }
-      ]
+      ],
+      "live_dataset_versions": {},
+      "live_file_input_versions": {},
+      "dataset_names": {}
     }
   },
   "listDataSources": {
@@ -12909,6 +12998,34 @@ export const responseExamples = {
       "executed_at": "2026-12-28T09:00:00Z",
       "applied_filters": {},
       "widgets": []
+    }
+  },
+  "recommendAnalysisRuleMappings": {
+    "200": {
+      "run_id": "00000000-0000-0000-0000-000000000016",
+      "dataset_id": "00000000-0000-0000-0000-000000000002",
+      "column": "brand",
+      "requires_human_review": true,
+      "effective_model_access_level": "sample",
+      "used_model_name": "qwen-plus",
+      "used_attempt": "primary",
+      "sampled_distinct_count": 3,
+      "truncated": false,
+      "sample_limitation": "仅基于获准脱敏唯一列值样本（3 项 / 全部 3 项）生成候选映射；所有推荐结果仅供人工核对勾选，确认保存或发布前不会自动生效。",
+      "candidates": [
+        {
+          "candidate_id": "cand_1",
+          "sources": [
+            "HUAWEI",
+            "华为技术"
+          ],
+          "target": "华为",
+          "case_sensitive": false,
+          "confidence": "high",
+          "rationale": "同品牌中英文及全称变体统一为简称",
+          "sample_count": 12
+        }
+      ]
     }
   },
   "recordMyAnnouncementView": {
@@ -17971,10 +18088,12 @@ export const handlers = [
   http.get("*/api/v1/tenant/analysis/autonomous/tasks", () => HttpResponse.json(responseExamples["listAnalysisAutonomousTasks"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks", () => HttpResponse.json(responseExamples["startAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/cache/cleanup", () => HttpResponse.json(responseExamples["cleanupExpiredAnalysisCache"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/inspect-node-diff", () => HttpResponse.json(responseExamples["inspectAnalysisNodeDiff"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/datasets/file", () => HttpResponse.json(responseExamples["createAnalysisFileDataset"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/excel/inspect", () => HttpResponse.json(responseExamples["inspectAnalysisExcel"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/rules/recommend-mappings", () => HttpResponse.json(responseExamples["recommendAnalysisRuleMappings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/diff", () => HttpResponse.json(responseExamples["diffCanvasVersions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/rollback", () => HttpResponse.json(responseExamples["rollbackCanvasVersion"]["200"], { status: 200 })),

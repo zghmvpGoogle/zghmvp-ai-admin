@@ -239,6 +239,13 @@ def _build_minimal_payload(
         },
         "grantAnalysisCanvas": {"version": 1, "grants": []},
         "executeAnalysisCanvas": {"version": 1},
+        "inspectAnalysisNodeDiff": {
+            "canvas_id": tenant_b_ids["canvas_id"],
+            "version": 1,
+            "candidate": False,
+            "node_id": "root",
+            "port": "output",
+        },
         "createAnalysisExport": {"version": 1, "node_id": "root", "port": "output", "export_format": "xlsx"},
         "verifyAnalysisExport": {},
         "heartbeatCanvasPresence": {"base_version": 1, "action": "heartbeat", "focused_node_id": "root"},
@@ -300,6 +307,10 @@ def _build_minimal_payload(
         "publishAnalysisRuleVersion": {
             "expected_version": 1,
             "rules": [{"source": "A", "target": "C"}],
+        },
+        "recommendAnalysisRuleMappings": {
+            "dataset_id": tenant_b_ids["dataset_id"],
+            "column": "name",
         },
         "createAnalysisSubflow": {
             "name": "跨租户探测子流程",
@@ -1236,6 +1247,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "deleteAnalysisCanvas",
                             "deriveAnalysisSchema",
                             "executeAnalysisCanvas",
+                            "inspectAnalysisNodeDiff",
                             "createAnalysisExport",
                             "downloadAnalysisExport",
                             "verifyAnalysisExport",
@@ -1253,6 +1265,7 @@ def test_c2_full_route_cross_tenant_isolation_scanner(
                             "diffAnalysisRuleVersions",
                             "explainAnalysisRuleImpact",
                             "deleteAnalysisRuleSet",
+                            "recommendAnalysisRuleMappings",
                             "getAnalysisSubflow",
                             "updateAnalysisSubflow",
                             "deleteAnalysisSubflow",

@@ -234,6 +234,34 @@ test('第二阶段专业成果全链路 · 画布专业化、派生血缘、版�
     })
     expect(c2Res.ok()).toBe(true)
 
+    // 准备一个带真实参数化筛选步骤（revenue >= $min_rev）的配方画布，用于 BL-011 端到端验证参数化子流程创建→插入→改参联动结果变化
+    const paramSeedRes = await page.request.post(`${api}/analysis/canvases`, {
+      headers,
+      data: {
+        name: '高营收阈值参数子流程源画布',
+        is_recipe: true,
+        parameters: [{ name: 'min_rev', kind: 'number', default_value: 150 }],
+        definition: {
+          schema_version: 2,
+          nodes: [
+            { id: 'src_p', type: 'dataset', config_version: 1, config: { dataset_id: dsId } },
+            {
+              id: 'flt_rev',
+              type: 'filter',
+              config_version: 1,
+              label: '营收阈值筛选',
+              config: { column: 'revenue', op: 'ge', parameter: 'min_rev' },
+            },
+          ],
+          edges: [
+            { id: 'ep1', source: 'src_p', source_port: 'output', target: 'flt_rev', target_port: 'main', ordinal: 0 },
+          ],
+        },
+      },
+    })
+    expect(paramSeedRes.ok()).toBe(true)
+    const paramSeedCanvasId = ((await paramSeedRes.json()) as { id: string }).id
+
     const derivedRes = await page.request.post(`${api}/analysis/derived-datasets`, {
       headers,
       data: {
@@ -318,21 +346,81 @@ test('第二阶段专业成果全链路 · 画布专业化、派生血缘、版�
     })
     expect(repRes.ok()).toBe(true)
 
-    // 2. 访问画布专业化工作台：验证三档密度切换、版本历史抽屉、与扩展 7 格式导出弹窗
+    // 2. 访问画布专业化工作台：验证运行、BL-013 逐行差异核查、BL-015 版本历史数据快照、BL-014B 一键对比分支与 BL-011 参数化子流程创建→插入→运行
     await page.goto(`/analysis/canvas/${canvasId}`)
     await expect(page.getByRole('heading', { name: '华东渠道专业分析画布' })).toBeVisible({ timeout: 15000 })
     await page.getByRole('button', { name: '运行画布' }).click()
     await expect(page.getByText('天猫').first()).toBeVisible({ timeout: 20000 })
     await shot('p2-canvas-pro-light')
 
-    await page.getByRole('button', { name: '版本历史' }).click()
+    // BL-013：选中「渠道标准化」节点并切换「差异核查」标签页，验证实时重算返回修改前后对照
+    await page.getByTestId('canvas-node-card-std1').getByRole('button', { name: '渠道标准化', exact: true }).click()
+    await page.getByRole('tab', { name: '差异核查', exact: true }).click()
+    await expect(page.getByTestId('node-diff-live-badge')).toBeVisible({ timeout: 15000 })
+    await expect(page.getByTestId('node-diff-panel')).toContainText('TMall', { timeout: 15000 })
+    await expect(page.getByTestId('node-diff-panel')).toContainText('天猫', { timeout: 15000 })
+    await shot('p2-canvas-node-diff-light')
+    await page.getByRole('tab', { name: '数据', exact: true }).click()
+
+    // BL-015：版本历史展示保存时固化的输入数据集与文件批次快照
+    await page.getByRole('button', { name: '版本历史', exact: true }).click()
     const versionDialog = page.getByRole('dialog')
     await expect(versionDialog).toBeVisible({ timeout: 10000 })
     await expect(versionDialog.getByText('v2 升级至规则 v2').first()).toBeVisible({ timeout: 10000 })
     await expect(versionDialog.getByText('v1 初始规则基线').first()).toBeVisible({ timeout: 10000 })
+    await expect(versionDialog.getByTestId('version-data-snapshot-v2')).toContainText('华东渠道营收样本')
     await shot('p2-canvas-versions-light')
     await versionDialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(versionDialog).toBeHidden({ timeout: 10000 })
+
+    // BL-014B：一键复制「按渠道汇总」分支为对比分支（共享数据源、保留原分支）
+    await page.getByTestId('canvas-node-card-agg1').getByRole('button', { name: '按渠道汇总', exact: true }).click()
+    await page.getByTestId('node-toolbar-clone-comparison-branch').click()
+    await expect(page.getByText('按渠道汇总（对比）').first()).toBeVisible({ timeout: 10000 })
+
+    // BL-011：真实参数驱动筛选的参数化子流程创建 → 插入画布（min_rev=150，3 行）→ 改参（min_rev=220，1 行）联动验证
+    await page.goto(`/analysis/canvas/${paramSeedCanvasId}`)
+    await expect(page.getByRole('heading', { name: '高营收阈值参数子流程源画布' })).toBeVisible({ timeout: 15000 })
+    await page.getByRole('button', { name: '管理子流程', exact: true }).click()
+    const createSfDialog = page.getByRole('dialog')
+    await expect(createSfDialog).toBeVisible({ timeout: 10000 })
+    await createSfDialog.getByRole('tab', { name: '从当前画布保存为子流程', exact: true }).click()
+    await createSfDialog.getByLabel('子流程名称').fill('高营收阈值筛选子流程')
+    // 自动探测筛选步骤引用的 $min_rev 及默认值 150
+    await expect(createSfDialog.getByTestId('subflow-param-name-0')).toHaveValue('min_rev')
+    await expect(createSfDialog.getByTestId('subflow-param-default-0')).toHaveValue('150')
+    await createSfDialog.getByTestId('submit-create-subflow-btn').click()
+    await expect(createSfDialog.getByTestId('subflow-insert-param-min_rev')).toHaveValue('150', { timeout: 10000 })
+    await createSfDialog.getByRole('button', { name: '关闭', exact: true }).click()
+    await expect(createSfDialog).toBeHidden({ timeout: 10000 })
+
+    // 回到主分析画布，将参数化子流程插入到数据源节点 src 下游，验证 min_rev=150（保留 160/200/240 共 3 行）→ 改为 220（仅保留 240 共 1 行）
+    await page.goto(`/analysis/canvas/${canvasId}`)
+    await expect(page.getByRole('heading', { name: '华东渠道专业分析画布' })).toBeVisible({ timeout: 15000 })
+    await page.getByTestId('canvas-node-card-src').locator('button').first().click()
+    await page.getByRole('button', { name: '管理子流程', exact: true }).click()
+    const insertSfDialog = page.getByRole('dialog')
+    await expect(insertSfDialog).toBeVisible({ timeout: 10000 })
+    await insertSfDialog.getByRole('button', { name: /高营收阈值筛选子流程/ }).click()
+    await expect(insertSfDialog.getByTestId('subflow-insert-param-min_rev')).toHaveValue('150', { timeout: 10000 })
+    await insertSfDialog.getByTestId('insert-subflow-btn').click()
+    await expect(insertSfDialog).toBeHidden({ timeout: 10000 })
+
+    const resultSection = page.locator('section[aria-label="节点结果"]')
+    await expect(page.getByTestId('subflow-inspector-param-min_rev')).toHaveValue('150', { timeout: 10000 })
+    await resultSection.getByRole('button', { name: '预览节点', exact: true }).click()
+    await expect(resultSection).toContainText('共 3 行', { timeout: 20000 })
+    await expect(resultSection).toContainText('160', { timeout: 10000 })
+    await expect(resultSection).toContainText('240', { timeout: 10000 })
+
+    // 在属性面板将 min_rev 从 150 调整为 220 后重跑预览，断言 160 被过滤、仅剩 240（共 1 行）
+    await page.getByTestId('subflow-inspector-param-min_rev').fill('220')
+    await expect(page.getByTestId('subflow-inspector-param-min_rev')).toHaveValue('220')
+    await resultSection.getByRole('button', { name: '预览节点', exact: true }).click()
+    await expect(resultSection).toContainText('共 1 行', { timeout: 20000 })
+    await expect(resultSection).toContainText('240', { timeout: 10000 })
+    await expect(resultSection).not.toContainText('160')
+    await shot('p2-canvas-subflow-param-light')
 
     // 3. 访问数据集页面：验证派生数据集徽章与「查看血缘」抽屉
     await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '数据集')
@@ -346,12 +434,18 @@ test('第二阶段专业成果全链路 · 画布专业化、派生血缘、版�
     await lineageDialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(lineageDialog).toBeHidden({ timeout: 10000 })
 
-    // 4. 访问版本化规则库页面（/analysis/rules）：验证 v1->v2 差异、影响面与亮暗模式截图
+    // 4. 访问版本化规则库页面（/analysis/rules）：验证 v1->v2 差异、AI 推荐映射弹窗入口与亮暗模式截图
     await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', '标准化规则库')
     await expect(page.getByRole('heading', { name: '标准化规则库' })).toBeVisible({ timeout: 15000 })
     await expect(page.getByText('渠道品牌标准名规则').first()).toBeVisible({ timeout: 10000 })
     await page.getByText('渠道品牌标准名规则').first().click()
     await expect(page.getByText('v2 合并 Tmall_VIP 与京东标准名').first()).toBeVisible({ timeout: 10000 })
+    await page.getByRole('button', { name: 'AI 推荐映射' }).click()
+    const recDialog = page.getByRole('dialog')
+    await expect(recDialog.getByText('AI 辅助推荐业务值映射')).toBeVisible({ timeout: 10000 })
+    await shot('p2-rules-recommend-modal-light')
+    await recDialog.getByRole('button', { name: '取消', exact: true }).click()
+    await expect(recDialog).toBeHidden({ timeout: 10000 })
     await shot('p2-rules-light')
 
     // 5. 访问多画布仪表盘页面（/analysis/dashboards）：验证真实实时数据渲染、亮暗模式与窄视口

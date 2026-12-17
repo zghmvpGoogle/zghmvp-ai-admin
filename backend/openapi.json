@@ -33033,6 +33033,47 @@
                             "x-port": "main",
                             "x-role": "measures",
                             "x-widget": "columns"
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "maxLength": 80,
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "default": null,
+                            "title": "图表标题（纯展示）",
+                            "x-pure-style": true
+                          },
+                          "show_legend": {
+                            "default": true,
+                            "title": "显示图例",
+                            "type": "boolean",
+                            "x-pure-style": true
+                          },
+                          "stacked": {
+                            "default": false,
+                            "title": "堆叠展示",
+                            "type": "boolean",
+                            "x-pure-style": true,
+                            "x-visible-if": {
+                              "chart_type": [
+                                "bar",
+                                "line"
+                              ]
+                            }
+                          },
+                          "smooth": {
+                            "default": false,
+                            "title": "平滑曲线",
+                            "type": "boolean",
+                            "x-pure-style": true,
+                            "x-visible-if": {
+                              "chart_type": "line"
+                            }
                           }
                         },
                         "required": [
@@ -34599,6 +34640,92 @@
         "x-permission": "analysis:canvas:execute"
       }
     },
+    "/api/v1/tenant/analysis/canvases/inspect-node-diff": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "对正式画布或个人草稿节点执行同次受控隔离逐行差异核查（分页快照一致校验，涉人零行外泄）",
+        "operationId": "inspectAnalysisNodeDiff",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeDiffInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeDiffInspectResponse"
+                },
+                "example": {
+                  "run_id": "00000000-0000-4000-8000-000000000009",
+                  "node_id": "dedup_1",
+                  "node_type": "deduplicate",
+                  "supported": true,
+                  "protected_blocked": false,
+                  "protected_reason": null,
+                  "available_categories": [
+                    "removed"
+                  ],
+                  "active_category": "removed",
+                  "counts": {
+                    "removed": 1
+                  },
+                  "columns": {
+                    "order_id": "string",
+                    "brand": "string"
+                  },
+                  "highlight_columns": [
+                    "order_id"
+                  ],
+                  "page": 1,
+                  "page_size": 20,
+                  "total": 1,
+                  "snapshot_token": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                  "rows": [
+                    {
+                      "row_index": 2,
+                      "category": "removed",
+                      "reason": "重复键 order_id 已被去重剔除",
+                      "values": {
+                        "order_id": "ORD-001",
+                        "brand": "华为"
+                      },
+                      "changes": []
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:execute"
+      }
+    },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/exports": {
       "post": {
         "tags": [
@@ -35084,13 +35211,19 @@
                           2
                         ]
                       },
+                      "dataset_versions": null,
+                      "file_input_versions": null,
+                      "data_versions_recorded": false,
                       "plan_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "restored_from_version": null,
                       "created_by": "00000000-0000-0000-0000-000000000003",
                       "created_at": "2026-12-28T09:00:00Z",
                       "is_current": true
                     }
-                  ]
+                  ],
+                  "live_dataset_versions": {},
+                  "live_file_input_versions": {},
+                  "dataset_names": {}
                 }
               }
             }
@@ -35181,6 +35314,8 @@
                   "modified_edges": [],
                   "parameter_changes": [],
                   "rule_version_changes": [],
+                  "data_versions_comparable": true,
+                  "dataset_version_changes": [],
                   "summary": "新增 0 个节点、移除 0 个节点、变更 1 个节点，规则版本变化 1 项"
                 }
               }
@@ -35421,6 +35556,80 @@
         },
         "x-route-category": "tenant",
         "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/rules/recommend-mappings": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "基于获准脱敏列值样本经核准模型网关推荐业务值映射候选（仅供人工审核勾选，绝不自动保存）",
+        "operationId": "recommendAnalysisRuleMappings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RuleMappingRecommendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleMappingRecommendResponse"
+                },
+                "example": {
+                  "run_id": "00000000-0000-0000-0000-000000000016",
+                  "dataset_id": "00000000-0000-0000-0000-000000000002",
+                  "column": "brand",
+                  "requires_human_review": true,
+                  "effective_model_access_level": "sample",
+                  "used_model_name": "qwen-plus",
+                  "used_attempt": "primary",
+                  "sampled_distinct_count": 3,
+                  "truncated": false,
+                  "sample_limitation": "仅基于获准脱敏唯一列值样本（3 项 / 全部 3 项）生成候选映射；所有推荐结果仅供人工核对勾选，确认保存或发布前不会自动生效。",
+                  "candidates": [
+                    {
+                      "candidate_id": "cand_1",
+                      "sources": [
+                        "HUAWEI",
+                        "华为技术"
+                      ],
+                      "target": "华为",
+                      "case_sensitive": false,
+                      "confidence": "high",
+                      "rationale": "同品牌中英文及全称变体统一为简称",
+                      "sample_count": 12
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:assistant:use"
       }
     },
     "/api/v1/tenant/analysis/rules/{rule_set_id}": {
@@ -40414,7 +40623,8 @@
                   "enum": [
                     "analysis_chat",
                     "autonomous_explore",
-                    "proactive_insight"
+                    "proactive_insight",
+                    "rule_recommend"
                   ],
                   "type": "string"
                 },
@@ -53016,6 +53226,87 @@
         "title": "CanvasCollaboratorPresenceItem",
         "description": "单个在线协作者的实时状态与节点软锁信息。"
       },
+      "CanvasDataVersionDiffEntry": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "dataset_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Name"
+          },
+          "change_type": {
+            "type": "string",
+            "enum": [
+              "added",
+              "removed",
+              "modified",
+              "unknown"
+            ],
+            "title": "Change Type"
+          },
+          "from_dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Dataset Version"
+          },
+          "to_dataset_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To Dataset Version"
+          },
+          "from_file_input_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From File Input Version"
+          },
+          "to_file_input_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "To File Input Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "change_type"
+        ],
+        "title": "CanvasDataVersionDiffEntry",
+        "description": "画布两版快照之间的数据集版本与文件批次输入版本差异条目。"
+      },
       "CanvasEdgeDiffEntry": {
         "properties": {
           "edge_id": {
@@ -54180,6 +54471,18 @@
             "type": "array",
             "title": "Rule Version Changes"
           },
+          "data_versions_comparable": {
+            "type": "boolean",
+            "title": "Data Versions Comparable",
+            "default": true
+          },
+          "dataset_version_changes": {
+            "items": {
+              "$ref": "#/components/schemas/CanvasDataVersionDiffEntry"
+            },
+            "type": "array",
+            "title": "Dataset Version Changes"
+          },
           "summary": {
             "type": "string",
             "title": "Summary"
@@ -54266,6 +54569,42 @@
             "type": "object",
             "title": "Rule Versions"
           },
+          "dataset_versions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Versions",
+            "description": "快照落盘时依赖数据集的版本号映射；历史未记录版本为空（未知）"
+          },
+          "file_input_versions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Input Versions",
+            "description": "快照落盘时依赖文件数据集的输入批次版本号映射；历史未记录版本为空（未知）"
+          },
+          "data_versions_recorded": {
+            "type": "boolean",
+            "title": "Data Versions Recorded",
+            "description": "该历史快照是否记录了输入数据集与文件批次版本号（老快照为 False 表示未知）",
+            "default": false
+          },
           "plan_sha256": {
             "type": "string",
             "title": "Plan Sha256"
@@ -54329,6 +54668,27 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "live_dataset_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Live Dataset Versions"
+          },
+          "live_file_input_versions": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Live File Input Versions"
+          },
+          "dataset_names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Dataset Names"
           }
         },
         "additionalProperties": false,
@@ -54513,6 +54873,46 @@
             "x-port": "main",
             "x-role": "measures",
             "x-widget": "columns"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "图表标题（纯展示）",
+            "x-pure-style": true
+          },
+          "show_legend": {
+            "type": "boolean",
+            "title": "显示图例",
+            "default": true,
+            "x-pure-style": true
+          },
+          "stacked": {
+            "type": "boolean",
+            "title": "堆叠展示",
+            "default": false,
+            "x-pure-style": true,
+            "x-visible-if": {
+              "chart_type": [
+                "bar",
+                "line"
+              ]
+            }
+          },
+          "smooth": {
+            "type": "boolean",
+            "title": "平滑曲线",
+            "default": false,
+            "x-pure-style": true,
+            "x-visible-if": {
+              "chart_type": "line"
+            }
           }
         },
         "additionalProperties": false,
@@ -65936,7 +66336,8 @@
             "enum": [
               "analysis_chat",
               "autonomous_explore",
-              "proactive_insight"
+              "proactive_insight",
+              "rule_recommend"
             ],
             "title": "Access Scope"
           },
@@ -67388,6 +67789,358 @@
         "title": "NodeCacheEntryItem",
         "description": "单条画布节点增量缓存条目摘要（不含任何原始业务数据行）。"
       },
+      "NodeDiffCellChange": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scalar"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scalar"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "column"
+        ],
+        "title": "NodeDiffCellChange",
+        "description": "单格修改前后对照值。"
+      },
+      "NodeDiffInspectRequest": {
+        "properties": {
+          "canvas_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canvas Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "candidate": {
+            "type": "boolean",
+            "title": "Candidate",
+            "default": false
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DraftContent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Node Id"
+          },
+          "port": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,62}$",
+            "title": "Port",
+            "default": "output"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "removed",
+              "modified",
+              "unmatched",
+              "anomalous"
+            ],
+            "title": "Category",
+            "default": "auto"
+          },
+          "page": {
+            "type": "integer",
+            "maximum": 2000.0,
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Page Size",
+            "default": 20
+          },
+          "expected_snapshot_token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Snapshot Token",
+            "description": "可选：翻页或切换差异类别时回传第 1 页签发的不可逆分页快照令牌，用于检测输入批次/顺序/参数变更"
+          },
+          "parameters": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "$ref": "#/components/schemas/Scalar"
+              }
+            },
+            "type": "object",
+            "maxProperties": 32,
+            "title": "Parameters"
+          },
+          "excel_inputs": {
+            "patternProperties": {
+              "^[a-z][a-z0-9_]{0,62}$": {
+                "type": "string",
+                "maxLength": 3000000,
+                "minLength": 1
+              }
+            },
+            "type": "object",
+            "maxProperties": 64,
+            "title": "Excel Inputs"
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "node_id"
+        ],
+        "title": "NodeDiffInspectRequest",
+        "description": "节点逐行差异核查请求（支持正式画布或个人草稿候选；涉人受保护来源零行外泄）。"
+      },
+      "NodeDiffInspectResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "node_id": {
+            "type": "string",
+            "title": "Node Id"
+          },
+          "node_type": {
+            "type": "string",
+            "title": "Node Type"
+          },
+          "supported": {
+            "type": "boolean",
+            "title": "Supported"
+          },
+          "protected_blocked": {
+            "type": "boolean",
+            "title": "Protected Blocked",
+            "default": false
+          },
+          "protected_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Protected Reason"
+          },
+          "available_categories": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "removed",
+                "modified",
+                "unmatched",
+                "anomalous"
+              ]
+            },
+            "type": "array",
+            "title": "Available Categories"
+          },
+          "active_category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "removed",
+                  "modified",
+                  "unmatched",
+                  "anomalous"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Category"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
+          },
+          "columns": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Columns"
+          },
+          "highlight_columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Highlight Columns"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page",
+            "default": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 1.0,
+            "title": "Page Size",
+            "default": 20
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total",
+            "default": 0
+          },
+          "snapshot_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Token",
+            "description": "本次授权输入、批次版本、行顺序与参数的不可逆 HMAC 分页校验令牌（涉人阻断时不签发）"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/NodeDiffRowItem"
+            },
+            "type": "array",
+            "title": "Rows"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "node_id",
+          "node_type",
+          "supported"
+        ],
+        "title": "NodeDiffInspectResponse",
+        "description": "节点逐行差异核查分页响应。"
+      },
+      "NodeDiffRowItem": {
+        "properties": {
+          "row_index": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Row Index"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "removed",
+              "modified",
+              "unmatched",
+              "anomalous"
+            ],
+            "title": "Category"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "values": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Scalar"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Values"
+          },
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/NodeDiffCellChange"
+            },
+            "type": "array",
+            "title": "Changes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "row_index",
+          "category",
+          "reason",
+          "values"
+        ],
+        "title": "NodeDiffRowItem",
+        "description": "单条节点差异核查行（带同次执行 1-based 行身份序号，不丢失重复行）。"
+      },
       "NodeEvidence": {
         "properties": {
           "run_id": {
@@ -68562,6 +69315,16 @@
               "number"
             ],
             "title": "Kind"
+          },
+          "default_value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Scalar"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -74109,6 +74872,220 @@
         ],
         "title": "RuleImpactReport",
         "description": "规则集影响面分析报告（严格按实时权限过滤，绝不泄露无权查看的私有项目资产）。"
+      },
+      "RuleMappingCandidate": {
+        "properties": {
+          "candidate_id": {
+            "type": "string",
+            "title": "Candidate Id"
+          },
+          "sources": {
+            "items": {
+              "type": "string",
+              "maxLength": 256,
+              "minLength": 1
+            },
+            "type": "array",
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Sources"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Target"
+          },
+          "case_sensitive": {
+            "type": "boolean",
+            "title": "Case Sensitive",
+            "default": false
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "title": "Confidence",
+            "default": "medium"
+          },
+          "rationale": {
+            "type": "string",
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Rationale"
+          },
+          "sample_count": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Count"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "candidate_id",
+          "sources",
+          "target",
+          "rationale"
+        ],
+        "title": "RuleMappingCandidate",
+        "description": "单条待人工审核勾选的 AI 推荐值映射候选。"
+      },
+      "RuleMappingRecommendRequest": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "column": {
+            "type": "string",
+            "maxLength": 63,
+            "minLength": 1,
+            "title": "Column"
+          },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
+          "rule_set_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Set Id"
+          },
+          "mapping_style": {
+            "type": "string",
+            "enum": [
+              "merge_synonyms",
+              "canonical_short",
+              "official_full"
+            ],
+            "title": "Mapping Style",
+            "default": "merge_synonyms"
+          },
+          "max_distinct_values": {
+            "type": "integer",
+            "maximum": 60.0,
+            "minimum": 2.0,
+            "title": "Max Distinct Values",
+            "default": 40
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "column"
+        ],
+        "title": "RuleMappingRecommendRequest",
+        "description": "基于获准脱敏列值样本请求 AI 推荐标准化值映射候选（绝不自动落盘或发布规则）。"
+      },
+      "RuleMappingRecommendResponse": {
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Run Id"
+          },
+          "dataset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Dataset Id"
+          },
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "requires_human_review": {
+            "type": "boolean",
+            "const": true,
+            "title": "Requires Human Review",
+            "default": true
+          },
+          "effective_model_access_level": {
+            "$ref": "#/components/schemas/DatasetModelAccessLevel"
+          },
+          "used_model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Model Name"
+          },
+          "used_attempt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Used Attempt"
+          },
+          "sampled_distinct_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sampled Distinct Count"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
+          },
+          "sample_limitation": {
+            "type": "string",
+            "title": "Sample Limitation"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/RuleMappingCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "run_id",
+          "dataset_id",
+          "column",
+          "effective_model_access_level",
+          "sampled_distinct_count",
+          "sample_limitation"
+        ],
+        "title": "RuleMappingRecommendResponse",
+        "description": "AI 推荐标准化映射响应（显式标记需人工审核勾选，服务端绝不自动保存规则）。"
       },
       "RuleSetChange": {
         "properties": {

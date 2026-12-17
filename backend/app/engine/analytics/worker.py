@@ -21,6 +21,8 @@ def main() -> None:
     elif sys.argv[1] == "plan_ooc":
         from app.engine.analytics.isolated_plan import worker_ooc as worker
         from app.engine.analytics.out_of_core import OutOfCoreError as ooc_error_type
+    elif sys.argv[1] == "node_diff":
+        from app.engine.analytics.isolated_plan import worker_node_diff as worker
     else:
         raise ValueError("未知计算类型")
     pipe = restrict()

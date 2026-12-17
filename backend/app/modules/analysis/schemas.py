@@ -675,6 +675,87 @@ class DraftResult(AnalysisResult):
     candidate: Literal[True] = True
 
 
+NodeDiffCategory = Literal["removed", "modified", "unmatched", "anomalous"]
+NodeDiffRequestedCategory = Literal["auto", "removed", "modified", "unmatched", "anomalous"]
+
+
+class NodeDiffInspectRequest(Strict):
+    """节点逐行差异核查请求（支持正式画布或个人草稿候选；涉人受保护来源零行外泄）。"""
+
+    canvas_id: UUID | None = None
+    version: int | None = Field(default=None, ge=1)
+    candidate: bool = False
+    draft: DraftContent | None = None
+    node_id: Identifier
+    port: Identifier = "output"
+    category: NodeDiffRequestedCategory = "auto"
+    page: int = Field(default=1, ge=1, le=2000)
+    page_size: int = Field(default=20, ge=1, le=50)
+    expected_snapshot_token: Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")] | None = Field(
+        default=None,
+        description="可选：翻页或切换差异类别时回传第 1 页签发的不可逆分页快照令牌，用于检测输入批次/顺序/参数变更",
+    )
+    parameters: dict[Identifier, Scalar] = Field(default_factory=dict, max_length=32)
+    excel_inputs: ExcelInputs = Field(default_factory=dict, repr=False)
+    run_id: UUID = Field(default_factory=uuid4)
+
+    @model_validator(mode="after")
+    def _validate_mode(self) -> Self:
+        if self.candidate:
+            if self.draft is None:
+                raise ValueError("草稿模式逐行核查必须提供草稿定义")
+            if self.canvas_id is not None and self.draft.canvas_id != self.canvas_id:
+                raise ValueError("画布编号与草稿所属画布不一致")
+        else:
+            if self.draft is not None:
+                raise ValueError("正式画布模式逐行核查不应传递草稿定义")
+            if self.canvas_id is None or self.version is None:
+                raise ValueError("正式画布模式逐行核查必须指定画布编号与版本号")
+        return self
+
+
+class NodeDiffCellChange(Strict):
+    """单格修改前后对照值。"""
+
+    column: str
+    before: Scalar | None = None
+    after: Scalar | None = None
+
+
+class NodeDiffRowItem(Strict):
+    """单条节点差异核查行（带同次执行 1-based 行身份序号，不丢失重复行）。"""
+
+    row_index: int = Field(ge=1)
+    category: NodeDiffCategory
+    reason: str
+    values: dict[str, Scalar | None]
+    changes: list[NodeDiffCellChange] = Field(default_factory=list)
+
+
+class NodeDiffInspectResponse(Strict):
+    """节点逐行差异核查分页响应。"""
+
+    run_id: UUID
+    node_id: str
+    node_type: str
+    supported: bool
+    protected_blocked: bool = False
+    protected_reason: str | None = None
+    available_categories: list[NodeDiffCategory] = Field(default_factory=list)
+    active_category: NodeDiffCategory | None = None
+    counts: dict[str, int] = Field(default_factory=dict)
+    columns: dict[str, str] = Field(default_factory=dict)
+    highlight_columns: list[str] = Field(default_factory=list)
+    page: int = Field(default=1, ge=1)
+    page_size: int = Field(default=20, ge=1, le=50)
+    total: int = Field(default=0, ge=0)
+    snapshot_token: str | None = Field(
+        default=None,
+        description="本次授权输入、批次版本、行顺序与参数的不可逆 HMAC 分页校验令牌（涉人阻断时不签发）",
+    )
+    rows: list[NodeDiffRowItem] = Field(default_factory=list)
+
+
 class CanvasRunRecord(Strict):
     """画布单次运行历史元数据（严格不含行数、业务数据或共享结果缓存）。"""
 

@@ -107,6 +107,7 @@ function makeCommandMap(): CanvasCommandMap {
     previewNode: makeCommand('previewNode'),
     configureNode: makeCommand('configureNode'),
     duplicateNode: makeCommand('duplicateNode'),
+    cloneComparisonBranch: makeCommand('cloneComparisonBranch'),
     deleteNode: makeCommand('deleteNode'),
     deleteBranch: makeCommand('deleteBranch'),
     locateNode: makeCommand('locateNode'),

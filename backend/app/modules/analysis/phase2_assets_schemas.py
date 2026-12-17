@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from pydantic import Field, JsonValue, field_validator, model_validator
 
-from app.db.tenant.analysis import AnalysisDerivedRefreshMode, AnalysisRuleKind
+from app.db.tenant.analysis import AnalysisDerivedRefreshMode, AnalysisRuleKind, DatasetModelAccessLevel
 from app.engine.analytics.nodes import Scalar
 from app.engine.analytics.plan import Edge, Parameter, Position
 from app.engine.analytics.registry import NodeLabel, Strict
@@ -37,6 +37,18 @@ class CanvasVersionItem(Strict):
     is_recipe: bool = False
     dataset_ids: list[UUID] = Field(default_factory=list)
     rule_versions: dict[str, list[int]] = Field(default_factory=dict)
+    dataset_versions: dict[str, int] | None = Field(
+        default=None,
+        description="快照落盘时依赖数据集的版本号映射；历史未记录版本为空（未知）",
+    )
+    file_input_versions: dict[str, int] | None = Field(
+        default=None,
+        description="快照落盘时依赖文件数据集的输入批次版本号映射；历史未记录版本为空（未知）",
+    )
+    data_versions_recorded: bool = Field(
+        default=False,
+        description="该历史快照是否记录了输入数据集与文件批次版本号（老快照为 False 表示未知）",
+    )
     plan_sha256: str
     restored_from_version: int | None = Field(default=None, ge=1)
     created_by: UUID
@@ -50,6 +62,9 @@ class CanvasVersionList(Strict):
     canvas_id: UUID
     current_version: int = Field(ge=1)
     items: list[CanvasVersionItem]
+    live_dataset_versions: dict[str, int] = Field(default_factory=dict)
+    live_file_input_versions: dict[str, int] = Field(default_factory=dict)
+    dataset_names: dict[str, str] = Field(default_factory=dict)
 
 
 class CanvasNodeFieldChange(Strict):
@@ -102,6 +117,18 @@ class CanvasRuleVersionDiffEntry(Strict):
     to_versions: list[int] = Field(default_factory=list)
 
 
+class CanvasDataVersionDiffEntry(Strict):
+    """画布两版快照之间的数据集版本与文件批次输入版本差异条目。"""
+
+    dataset_id: str
+    dataset_name: str | None = None
+    change_type: Literal["added", "removed", "modified", "unknown"]
+    from_dataset_version: int | None = None
+    to_dataset_version: int | None = None
+    from_file_input_version: int | None = None
+    to_file_input_version: int | None = None
+
+
 class CanvasVersionDiff(Strict):
     """两个画布历史版本之间的结构化差异报告。"""
 
@@ -123,6 +150,8 @@ class CanvasVersionDiff(Strict):
     modified_edges: list[CanvasEdgeDiffEntry] = Field(default_factory=list)
     parameter_changes: list[CanvasParameterDiffEntry] = Field(default_factory=list)
     rule_version_changes: list[CanvasRuleVersionDiffEntry] = Field(default_factory=list)
+    data_versions_comparable: bool = True
+    dataset_version_changes: list[CanvasDataVersionDiffEntry] = Field(default_factory=list)
     summary: str
 
 
@@ -358,6 +387,53 @@ class RuleImpactReport(Strict):
     derived_datasets: list[RuleImpactAssetRef] = Field(default_factory=list)
     reports: list[RuleImpactAssetRef] = Field(default_factory=list)
     total_visible_affected: int = Field(ge=0)
+
+
+RuleMappingStyle = Literal["merge_synonyms", "canonical_short", "official_full"]
+
+
+class RuleMappingRecommendRequest(Strict):
+    """基于获准脱敏列值样本请求 AI 推荐标准化值映射候选（绝不自动落盘或发布规则）。"""
+
+    dataset_id: UUID
+    column: Annotated[str, Field(min_length=1, max_length=63)]
+    project_id: UUID | None = None
+    rule_set_id: UUID | None = None
+    mapping_style: RuleMappingStyle = "merge_synonyms"
+    max_distinct_values: int = Field(default=40, ge=2, le=60, strict=True)
+
+    @field_validator("column", mode="before")
+    @classmethod
+    def _strip_column(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
+
+
+class RuleMappingCandidate(Strict):
+    """单条待人工审核勾选的 AI 推荐值映射候选。"""
+
+    candidate_id: str
+    sources: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(min_length=1, max_length=64)
+    target: Annotated[str, Field(min_length=1, max_length=256)]
+    case_sensitive: bool = False
+    confidence: Literal["high", "medium", "low"] = "medium"
+    rationale: Annotated[str, Field(min_length=1, max_length=300)]
+    sample_count: int | None = Field(default=None, ge=0)
+
+
+class RuleMappingRecommendResponse(Strict):
+    """AI 推荐标准化映射响应（显式标记需人工审核勾选，服务端绝不自动保存规则）。"""
+
+    run_id: UUID
+    dataset_id: UUID
+    column: str
+    requires_human_review: Literal[True] = True
+    effective_model_access_level: DatasetModelAccessLevel
+    used_model_name: str | None = None
+    used_attempt: str | None = None
+    sampled_distinct_count: int = Field(ge=0)
+    truncated: bool = False
+    sample_limitation: str
+    candidates: list[RuleMappingCandidate] = Field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------

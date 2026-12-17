@@ -925,6 +925,52 @@ async def execute_canvas(
     return await stream.open(work) if stream else await work
 
 
+_SAMPLE_NODE_DIFF_INSPECT = dto.NodeDiffInspectResponse(
+    run_id=UUID(int=9, version=4),
+    node_id="dedup_1",
+    node_type="deduplicate",
+    supported=True,
+    protected_blocked=False,
+    available_categories=["removed"],
+    active_category="removed",
+    counts={"removed": 1},
+    columns={"order_id": "string", "brand": "string"},
+    highlight_columns=["order_id"],
+    page=1,
+    page_size=20,
+    total=1,
+    snapshot_token="c" * 64,
+    rows=[
+        dto.NodeDiffRowItem(
+            row_index=2,
+            category="removed",
+            reason="重复键 order_id 已被去重剔除",
+            values={"order_id": "ORD-001", "brand": "华为"},
+            changes=[],
+        )
+    ],
+)
+
+
+@router.post(
+    "/canvases/inspect-node-diff",
+    operation_id="inspectAnalysisNodeDiff",
+    summary="对正式画布或个人草稿节点执行同次受控隔离逐行差异核查（分页快照一致校验，涉人零行外泄）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
+    responses=contract_examples(_SAMPLE_NODE_DIFF_INSPECT),
+)
+async def inspect_node_diff(
+    payload: dto.NodeDiffInspectRequest,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> dto.NodeDiffInspectResponse:
+    return await service.inspect_node_diff(ctx, db, platform, payload, box, settings, clock)
+
+
 _SAMPLE_EXPORT_ITEM = dto.AnalysisExportItem.model_validate(
     {
         "id": UUID(int=1, version=4),
@@ -1217,6 +1263,32 @@ _SAMPLE_RULE_IMPACT = p2.RuleImpactReport(
     reports=[],
     total_visible_affected=0,
 )
+_SAMPLE_RULE_RECOMMEND = p2.RuleMappingRecommendResponse(
+    run_id=UUID(int=22),
+    dataset_id=UUID(int=2),
+    column="brand",
+    requires_human_review=True,
+    effective_model_access_level=dto.DatasetModelAccessLevel.SAMPLE,
+    used_model_name="qwen-plus",
+    used_attempt="primary",
+    sampled_distinct_count=3,
+    truncated=False,
+    sample_limitation=(
+        "仅基于获准脱敏唯一列值样本（3 项 / 全部 3 项）生成候选映射；"
+        "所有推荐结果仅供人工核对勾选，确认保存或发布前不会自动生效。"
+    ),
+    candidates=[
+        p2.RuleMappingCandidate(
+            candidate_id="cand_1",
+            sources=["HUAWEI", "华为技术"],
+            target="华为",
+            case_sensitive=False,
+            confidence="high",
+            rationale="同品牌中英文及全称变体统一为简称",
+            sample_count=12,
+        )
+    ],
+)
 
 _SAMPLE_SUBFLOW_ITEM = p2.SubflowItem(
     id=UUID(int=31),
@@ -1367,6 +1439,37 @@ async def create_rule_set(
     clock: ClockDep,
 ) -> p2.RuleSetChange:
     return await service.create_rule_set(ctx, db, platform, payload=payload, clock=clock)
+
+
+@router.post(
+    "/rules/recommend-mappings",
+    operation_id="recommendAnalysisRuleMappings",
+    summary="基于获准脱敏列值样本经核准模型网关推荐业务值映射候选（仅供人工审核勾选，绝不自动保存）",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_ASSISTANT_USE),
+    responses=contract_examples(_SAMPLE_RULE_RECOMMEND),
+)
+async def recommend_rule_mappings(
+    payload: p2.RuleMappingRecommendRequest,
+    request: Request,
+    box: SecretBoxDep,
+    settings: SettingsDep,
+    clock: ClockDep,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+) -> p2.RuleMappingRecommendResponse:
+    return await service.recommend_rule_mappings(
+        ctx,
+        db,
+        platform,
+        payload=payload,
+        box=box,
+        settings=settings,
+        clock=clock,
+        platform_session_factory=request.app.state.platform_session_factory,
+        engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
+        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+    )
 
 
 @router.get(

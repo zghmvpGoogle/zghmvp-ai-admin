@@ -10,11 +10,12 @@ import { Alert, Button, Chip, Modal } from '@heroui/react'
 import { ArrowLeftRight, GitCompareArrows, Minus, ShieldAlert, TrendingDown, TrendingUp } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
-import type { Scalar } from '@/api/generated/model'
+import type { DatasetItem, Plan, Scalar } from '@/api/generated/model'
 import { ProSelect } from '@/components/common/ProSelect'
 import { EMPTY_DISPLAY, formatNumber, formatPercent } from '@/lib/format'
+import { computeBranchAttribution } from './branchAttribution'
 import { formatRunParametersSummary, type PortResult, type PortRunSnapshot } from './model'
-import { formatDataType } from './schema'
+import { formatDataType, type Catalogue } from './schema'
 
 export interface BranchCompareOption {
   key: string
@@ -305,6 +306,10 @@ export interface BranchCompareDrawerProps {
   options: readonly BranchCompareOption[]
   initialLeftKey?: string
   initialRightKey?: string
+  /** 可选：传入当前画布定义与元数据，自动比对上游配置并生成差异归因说明。 */
+  plan?: Plan
+  specs?: Catalogue
+  datasets?: readonly DatasetItem[]
 }
 
 export function BranchCompareDrawer(props: BranchCompareDrawerProps) {
@@ -313,7 +318,15 @@ export function BranchCompareDrawer(props: BranchCompareDrawerProps) {
   return <BranchCompareContent key={mountKey} {...props} />
 }
 
-function BranchCompareContent({ onClose, options, initialLeftKey, initialRightKey }: BranchCompareDrawerProps) {
+function BranchCompareContent({
+  onClose,
+  options,
+  initialLeftKey,
+  initialRightKey,
+  plan,
+  specs,
+  datasets,
+}: BranchCompareDrawerProps) {
   const [leftKey, setLeftKey] = useState<string>(() => {
     if (initialLeftKey && options.some((o) => o.key === initialLeftKey)) return initialLeftKey
     return options[0]?.key ?? ''
@@ -336,6 +349,20 @@ function BranchCompareContent({ onClose, options, initialLeftKey, initialRightKe
     if (!leftOption || !rightOption || parameterMismatch) return null
     return computeBranchComparison(leftOption.result, rightOption.result)
   }, [leftOption, rightOption, parameterMismatch])
+
+  const attribution = useMemo(() => {
+    if (!plan || !leftOption || !rightOption || parameterMismatch) return null
+    return computeBranchAttribution({
+      plan,
+      leftNodeId: leftOption.nodeId,
+      leftPort: leftOption.port,
+      rightNodeId: rightOption.nodeId,
+      rightPort: rightOption.port,
+      report,
+      specs,
+      datasets,
+    })
+  }, [plan, leftOption, rightOption, parameterMismatch, report, specs, datasets])
 
   const selectOptions = useMemo(
     () =>
@@ -456,6 +483,98 @@ function BranchCompareContent({ onClose, options, initialLeftKey, initialRightKe
                           </Alert.Description>
                         </Alert.Content>
                       </Alert>
+                    )}
+
+                    {/* 0. 分支口径差异归因（严格区分已证实的结构/配置差异与待验证可能成因） */}
+                    {attribution && (
+                      <section
+                        aria-label="分支口径差异归因"
+                        data-testid="branch-attribution-panel"
+                        className="grid gap-3 rounded-lg border border-separator bg-surface p-3.5 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <h3 className="font-semibold text-foreground">口径差异归因分析</h3>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Chip size="sm" variant="soft" color={attribution.sharedSources ? 'success' : 'warning'}>
+                              {attribution.sharedSources ? '共享同一上游数据源' : '上游数据源不同'}
+                            </Chip>
+                            <Chip size="sm" variant="soft" color="accent">
+                              已证实配置差异 {formatNumber(attribution.confirmedDiffs.length)} 项
+                            </Chip>
+                          </div>
+                        </div>
+
+                        {/* 已证实的结构与配置差异 */}
+                        <div className="grid gap-1.5" data-testid="branch-attribution-confirmed">
+                          <div className="font-medium text-foreground">已证实的结构与配置差异（确定性核对）</div>
+                          {attribution.confirmedDiffs.length === 0 ? (
+                            <p className="rounded-md bg-surface-secondary px-2.5 py-2 text-muted">
+                              未发现上游节点结构或配置差异（两条分支路径与参数配置一致）。
+                            </p>
+                          ) : (
+                            <ul className="grid gap-1.5">
+                              {attribution.confirmedDiffs.map((diff) => (
+                                <li
+                                  key={diff.id}
+                                  className="grid gap-1 rounded-md border border-separator bg-surface-secondary/50 p-2.5"
+                                >
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Chip size="sm" variant="soft" color="accent">
+                                      已证实配置差异
+                                    </Chip>
+                                    <span className="font-semibold text-foreground">{diff.title}</span>
+                                  </div>
+                                  <div className="grid grid-cols-1 gap-1 text-[11px] sm:grid-cols-2">
+                                    <div className="rounded bg-surface px-2 py-1">
+                                      <span className="text-muted">基准 A：</span>
+                                      <span className="text-foreground">{diff.leftSummary}</span>
+                                    </div>
+                                    <div className="rounded bg-surface px-2 py-1">
+                                      <span className="text-muted">对比 B：</span>
+                                      <span className="text-foreground">{diff.rightSummary}</span>
+                                    </div>
+                                  </div>
+                                  <p className="text-[11px] text-muted">{diff.detail}</p>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+
+                        {/* 待验证的可能成因（明确非已证实因果） */}
+                        {attribution.unverifiedHypotheses.length > 0 && (
+                          <div className="grid gap-1.5" data-testid="branch-attribution-hypotheses">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-medium text-foreground">待验证的可能成因</span>
+                              <Chip size="sm" variant="soft" color="warning">
+                                非已证实因果 · 需结合明细核查
+                              </Chip>
+                            </div>
+                            <ul className="grid gap-1.5">
+                              {attribution.unverifiedHypotheses.map((hyp) => (
+                                <li
+                                  key={hyp.id}
+                                  className="grid gap-0.5 rounded-md border border-warning-border/60 bg-warning-soft/40 p-2.5"
+                                >
+                                  <span className="font-medium text-foreground">{hyp.title}</span>
+                                  <p className="text-[11px] text-muted">{hyp.explanation}</p>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        {attribution.caveats.length > 0 && (
+                          <div
+                            className="grid gap-1 rounded-md border border-separator bg-surface-secondary/70 px-2.5 py-2 text-[11px] text-muted"
+                            data-testid="branch-attribution-caveats"
+                          >
+                            {attribution.caveats.map((note, idx) => (
+                              <p key={String(idx)}>注：{note}</p>
+                            ))}
+                          </div>
+                        )}
+                      </section>
                     )}
 
                     {/* 1. 行数与列结构总览 */}

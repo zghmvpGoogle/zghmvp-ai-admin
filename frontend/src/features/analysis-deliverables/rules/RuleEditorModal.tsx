@@ -10,6 +10,7 @@ import {
   type RuleSetCreate,
   type RuleSetItem,
   type RuleVersionPublish,
+  type StandardizationRuleEntry,
 } from '@/api/generated/model'
 import { ProCheckbox } from '@/components/common/ProCheckbox'
 import { ProNumberInput } from '@/components/common/ProNumberInput'
@@ -30,6 +31,9 @@ export interface RuleEditorModalProps {
   mode: 'create' | 'publish'
   isOpen: boolean
   initialRuleSet?: RuleSetItem | null
+  /** 可选：来自人工勾选后的 AI 推荐值映射候选（新建时预填，发布新版本时追加在既有规则后）。 */
+  prefilledEntries?: readonly StandardizationRuleEntry[]
+  prefilledChangeNote?: string
   projects: readonly AnalysisProjectItem[]
   isSubmitting: boolean
   submitError: string | null
@@ -116,6 +120,8 @@ export function RuleEditorModal({
   mode,
   isOpen,
   initialRuleSet,
+  prefilledEntries,
+  prefilledChangeNote,
   projects,
   isSubmitting,
   submitError,
@@ -133,12 +139,19 @@ export function RuleEditorModal({
   const [ruleKind, setRuleKind] = useState<AnalysisRuleKind>(() =>
     isPublish ? initialRuleSet.rule_kind : AnalysisRuleKind.value_mapping,
   )
-  const [changeNote, setChangeNote] = useState('')
+  const [changeNote, setChangeNote] = useState(() => prefilledChangeNote ?? '')
   const [entries, setEntries] = useState<DraftRuleEntry[]>(() => {
-    if (isPublish && initialRuleSet.latest_rules?.length) {
-      return initialRuleSet.latest_rules.map((entry) => entryToDraft(entry, initialRuleSet.rule_kind))
+    const extraDrafts = (prefilledEntries ?? []).map((entry) =>
+      entryToDraft(entry, isPublish ? initialRuleSet.rule_kind : AnalysisRuleKind.value_mapping),
+    )
+    if (isPublish) {
+      const existingDrafts = (initialRuleSet.latest_rules ?? []).map((entry) =>
+        entryToDraft(entry, initialRuleSet.rule_kind),
+      )
+      const combined = [...existingDrafts, ...extraDrafts]
+      return combined.length > 0 ? combined : [createEmptyDraftRuleEntry(initialRuleSet.rule_kind)]
     }
-    return [createEmptyDraftRuleEntry(AnalysisRuleKind.value_mapping)]
+    return extraDrafts.length > 0 ? extraDrafts : [createEmptyDraftRuleEntry(AnalysisRuleKind.value_mapping)]
   })
   const [localError, setLocalError] = useState<string | null>(null)
 

@@ -1397,6 +1397,7 @@ async def apply_canvas_three_way_merge(
             actor_employee_id=canvas.created_by,
             note="三方合并前自动补录基线快照",
             created_at=raw_updated or now,
+            record_data_versions=False,
         )
 
     old_python_nodes = {n.id: n for n in server_plan.nodes if isinstance(n, PythonNode)}

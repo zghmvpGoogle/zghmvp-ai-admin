@@ -19,6 +19,7 @@ import {
   Eye,
   Folder,
   FolderPlus,
+  GitCompareArrows,
   Grid2x2,
   LayoutDashboard,
   Loader2,
@@ -322,6 +323,7 @@ interface Props {
   preview?: (id: string, port: string) => void
   edit: (draft: Draft) => void
   configure: (step: Step) => void
+  onCloneComparisonBranch?: (nodeId: string) => void
   onDeleteNode?: (nodeId: string, forceBranchDialog?: boolean) => void
   onAutoLayout?: () => void
   onUndo?: () => void
@@ -1223,6 +1225,7 @@ const Flow = lazy(async () => {
     edit,
     disabled,
     configure,
+    onCloneComparisonBranch,
     onDeleteNode,
     onAutoLayout,
     onUndo,
@@ -2414,6 +2417,21 @@ const Flow = lazy(async () => {
                   <SlidersHorizontal size={12} aria-hidden />
                   <span>{disabled ? '查看' : '配置'}</span>
                 </Button>
+                {!disabled && onCloneComparisonBranch && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                    data-testid="node-toolbar-clone-comparison-branch"
+                    aria-label={`将「${activeNodeName}」复制为对比分支`}
+                    onPress={() => {
+                      onCloneComparisonBranch(activeNode.id)
+                    }}
+                  >
+                    <GitCompareArrows size={12} aria-hidden />
+                    <span>复制为对比分支</span>
+                  </Button>
+                )}
                 {!disabled && (
                   <Button
                     size="sm"
@@ -2619,6 +2637,21 @@ const Flow = lazy(async () => {
                       <span className="flex-1">创建副本</span>
                       <span className="text-[11px] text-muted">{formatShortcut('⌘C/V')}</span>
                     </button>
+                    {onCloneComparisonBranch && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        data-testid="context-menu-clone-comparison-branch"
+                        className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-start text-foreground hover:bg-surface-secondary"
+                        onClick={() => {
+                          setContextMenu(null)
+                          onCloneComparisonBranch(menuNode.id)
+                        }}
+                      >
+                        <GitCompareArrows size={13} className="shrink-0 text-muted" aria-hidden />
+                        <span className="flex-1">复制为对比分支</span>
+                      </button>
+                    )}
                   </>
                 )}
                 {!disabled && onDeleteNode && (

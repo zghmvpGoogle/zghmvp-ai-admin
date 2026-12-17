@@ -256,15 +256,15 @@ def _fuzzy_lookup_frame(
     )
 
 
-def apply_standardization_with_stats(
+def apply_standardization_with_row_flags(
     frame: pl.DataFrame,
     column: str,
     rules: Sequence[StandardizationRuleItem],
     *,
     output_column: str | None = None,
     include_confidence: bool = False,
-) -> tuple[pl.DataFrame, StandardizationStats]:
-    """按顺序执行版本化标准化规则并返回结果帧与聚合变更统计（纯 Polars 向量化）。"""
+) -> tuple[pl.DataFrame, StandardizationStats, pl.Series, pl.Series]:
+    """按顺序执行版本化标准化规则并返回结果帧、聚合变更统计以及逐行变更/未命中布尔掩码（纯 Polars 向量化）。"""
     if not rules:
         raise ValueError("标准化规则列表不能为空")
     if column not in frame.columns:
@@ -421,7 +421,38 @@ def apply_standardization_with_stats(
         cand_expr = pl.when(non_null).then(pl.col(work_cand)).otherwise(pl.lit(None, dtype=pl.String)).alias(cand_col)
         extra_exprs.extend([conf_expr, cand_expr])
 
+    flags_df = (
+        current.lazy()
+        .select(
+            changed_expr.fill_null(False).alias("__changed__"),
+            (
+                (non_null & ~pl.col(work_matched)).fill_null(False)
+                if has_lookup_rule
+                else pl.lit(False, dtype=pl.Boolean)
+            ).alias("__unmatched__"),
+        )
+        .collect()
+    )
     result = current.lazy().with_columns(extra_exprs).drop([work_col, work_conf, work_cand, work_matched]).collect()
+    return result, stats, flags_df["__changed__"], flags_df["__unmatched__"]
+
+
+def apply_standardization_with_stats(
+    frame: pl.DataFrame,
+    column: str,
+    rules: Sequence[StandardizationRuleItem],
+    *,
+    output_column: str | None = None,
+    include_confidence: bool = False,
+) -> tuple[pl.DataFrame, StandardizationStats]:
+    """按顺序执行版本化标准化规则并返回结果帧与聚合变更统计（纯 Polars 向量化）。"""
+    result, stats, _, _ = apply_standardization_with_row_flags(
+        frame,
+        column,
+        rules,
+        output_column=output_column,
+        include_confidence=include_confidence,
+    )
     return result, stats
 
 

@@ -82,8 +82,9 @@ from app.engine.analytics.combine import CombinationError
 from app.engine.analytics.execution import Execution, lineage
 from app.engine.analytics.graph import Address as _Address
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
-from app.engine.analytics.isolated_plan import Progress, run
+from app.engine.analytics.isolated_plan import Progress, run, run_node_diff
 from app.engine.analytics.isolation import Cancelled, IsolationError, Job, LimitExceeded, WorkerCrashed
+from app.engine.analytics.node_diff import NodeDiffRequestedCategory, NodeDiffResultPayload
 from app.engine.analytics.nodes import (
     LOCAL_EXCEL_DEPARTMENT,
     LOCAL_EXCEL_DOMAIN,
@@ -2463,7 +2464,13 @@ def check_constants(
 ) -> None:
     raw = plan.model_dump(mode="json")
     definition = str(_strip_validated_uuid_refs(raw, verified_ref_ids=verified_ref_ids or set()))
-    if any(re.search(r"[0-9]{7,}|@", value) for value in (name, definition, *(p.name for p in parameters))):
+    values_to_check = [
+        name,
+        definition,
+        *(p.name for p in parameters),
+        *(str(p.default_value) for p in parameters if p.default_value is not None),
+    ]
+    if any(re.search(r"[0-9]{7,}|@", value) for value in values_to_check):
         raise AppError(ErrorCode.VALIDATION_FAILED, "画布不得嵌入个人信息常量")
 
 
@@ -2796,6 +2803,70 @@ async def evaluate(
         raise AppError(ErrorCode.ANALYSIS_LIMIT, "分析超过资源上限，请缩小范围") from exc
     except TimeoutError as exc:
         raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "分析运行超时，请缩小范围或单独预览节点") from exc
+    except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数或列结构不符合要求") from exc
+
+
+async def evaluate_node_diff(
+    graph: PlanGraph,
+    parameters: list[Parameter],
+    request: dto.Run,
+    views: dict[UUID, View],
+    limits: Limits,
+    *,
+    execution: Execution,
+    tracker: runs.RunTracker | None = None,
+    other_sources: dict[UUID, bool] | None = None,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
+    category: NodeDiffRequestedCategory = "auto",
+    page: int = 1,
+    page_size: int = 20,
+) -> NodeDiffResultPayload:
+    """在独立隔离进程中执行目标节点同次上下游逐行差异核查，统一处理超时、资源上限与安全映射。"""
+    deadline = monotonic() + limits.timeout_seconds
+    try:
+        await asyncio.to_thread(
+            graph.validate,
+            views,
+            parameters,
+            request.parameters,
+            limits,
+            other_sources=other_sources,
+            org_lookups=org_lookups,
+        )
+        if graph.issues:
+            raise invalid_plan(graph.issues)
+        job = Job(limits, deadline=deadline)
+
+        def work(_progress: Progress) -> NodeDiffResultPayload:
+            return run_node_diff(
+                job,
+                graph,
+                views,
+                execution.scope,
+                request.port,
+                category=category,
+                page=page,
+                page_size=page_size,
+                org_lookups=org_lookups,
+            )
+
+        if tracker:
+            diff_payload = await tracker.supervise(job, work)
+        else:
+            diff_payload = await asyncio.to_thread(work, lambda *_: None)
+        job.check()
+        return diff_payload
+    except (CombinationError, ProcessingError, OrgMatchError) as exc:
+        raise invalid_plan([Issue(code=exc.code, node_id=exc.node_id, field=exc.field)]) from exc
+    except WorkerCrashed as exc:
+        raise AppError(ErrorCode.INTERNAL_ERROR, "分析进程异常退出，请联系管理员") from exc
+    except IsolationError as exc:
+        raise AppError(ErrorCode.ANALYSIS_ISOLATION, "无法建立分析进程隔离，请联系管理员检查运行环境") from exc
+    except LimitExceeded as exc:
+        raise AppError(ErrorCode.ANALYSIS_LIMIT, "逐行差异核查超过资源上限，请缩小范围或减小每页行数") from exc
+    except TimeoutError as exc:
+        raise AppError(ErrorCode.ANALYSIS_TIMEOUT, "逐行差异核查超时，请缩小数据范围后重试") from exc
     except (ValueError, TypeError, pl.exceptions.PolarsError, OverflowError) as exc:
         raise AppError(ErrorCode.VALIDATION_FAILED, "分析节点参数或列结构不符合要求") from exc
 

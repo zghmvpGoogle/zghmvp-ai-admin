@@ -5,6 +5,9 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { CanvasVersionItem } from './canvasVersionItem';
+import type { CanvasVersionListDatasetNames } from './canvasVersionListDatasetNames';
+import type { CanvasVersionListLiveDatasetVersions } from './canvasVersionListLiveDatasetVersions';
+import type { CanvasVersionListLiveFileInputVersions } from './canvasVersionListLiveFileInputVersions';
 
 /**
  * 画布历史版本清单（按版本号降序）。
@@ -14,4 +17,7 @@ export interface CanvasVersionList {
   /** @minimum 1 */
   current_version: number;
   items: CanvasVersionItem[];
+  live_dataset_versions?: CanvasVersionListLiveDatasetVersions;
+  live_file_input_versions?: CanvasVersionListLiveFileInputVersions;
+  dataset_names?: CanvasVersionListDatasetNames;
 }

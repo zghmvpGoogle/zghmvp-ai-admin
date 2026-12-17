@@ -650,6 +650,14 @@ class AnalysisCanvasVersion(TenantBase):
             "restored_from_version IS NULL OR restored_from_version >= 1",
             name="restored_from_version_positive",
         ),
+        CheckConstraint(
+            "dataset_versions IS NULL OR jsonb_typeof(dataset_versions) = 'object'",
+            name="dataset_versions_object",
+        ),
+        CheckConstraint(
+            "file_input_versions IS NULL OR jsonb_typeof(file_input_versions) = 'object'",
+            name="file_input_versions_object",
+        ),
         Index("ix_analysis_canvas_versions_canvas_created", "canvas_id", "created_at"),
     )
 
@@ -682,6 +690,8 @@ class AnalysisCanvasVersion(TenantBase):
         default=dict,
         server_default=text("'{}'::jsonb"),
     )
+    dataset_versions: Mapped[dict[str, int] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
+    file_input_versions: Mapped[dict[str, int] | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
     plan_sha256: Mapped[str] = mapped_column(String(64), nullable=False)
     restored_from_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_by: Mapped[UUID] = mapped_column(
@@ -1661,7 +1671,7 @@ class AnalysisModelAccessRecord(TenantBase):
     __tablename__ = "analysis_model_access_records"
     __table_args__ = (
         CheckConstraint(
-            "access_scope IN ('analysis_chat', 'autonomous_explore', 'proactive_insight')",
+            "access_scope IN ('analysis_chat', 'autonomous_explore', 'proactive_insight', 'rule_recommend')",
             name="access_scope",
         ),
         CheckConstraint(

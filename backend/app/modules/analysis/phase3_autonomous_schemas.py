@@ -484,7 +484,7 @@ class AutonomousStreamErrorFrame(_StrictAutonomousSchema):
     task: AutonomousTaskItem | None = None
 
 
-ModelAccessScope = Literal["analysis_chat", "autonomous_explore", "proactive_insight"]
+ModelAccessScope = Literal["analysis_chat", "autonomous_explore", "proactive_insight", "rule_recommend"]
 ModelAccessAttempt = Literal["primary", "fallback", "preflight"]
 ModelAccessOutcome = Literal[
     "ok",

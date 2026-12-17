@@ -16,6 +16,11 @@ from app.engine.analytics.execution import PortCache
 from app.engine.analytics.graph import Address, PlanGraph, PortState
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, Pipe
 from app.engine.analytics.ml_ops import MlNode
+from app.engine.analytics.node_diff import (
+    NodeDiffRequestedCategory,
+    NodeDiffResultPayload,
+    compute_node_diff,
+)
 from app.engine.analytics.nodes import (
     ExcelNode,
     FilterNode,
@@ -152,6 +157,9 @@ class Checked(Strict):
     cached_port_meta: dict[str, dict[str, Any]] = Field(default_factory=dict)
     staged_sources: dict[UUID, StagedSourceWire] = Field(default_factory=dict)
     ooc_max_temp_mb: int = Field(default=2048, ge=16, le=32768)
+    diff_category: NodeDiffRequestedCategory = "auto"
+    diff_page: int = Field(default=1, ge=1, le=2000)
+    diff_page_size: int = Field(default=20, ge=1, le=50)
 
 
 def _ports(node: Node, graph: PlanGraph, selected: str | None) -> Iterator[str]:
@@ -355,6 +363,130 @@ def worker(pipe: Pipe) -> None:
                 pipe.write_frame(graph.states[node.id, port.name].shape.visible(True), 0)
         return
     execute(request, views, pipe, PortCache(request.scope), lookups, preloaded_states=preloaded_states)
+
+
+def worker_node_diff(pipe: Pipe) -> None:
+    """隔离进程内执行目标节点逐行差异核查：同次执行上下游并仅回传受控分页结果，零涉人明细外泄。"""
+    request = Checked.model_validate_json(pipe.receive())
+    if not request.target:
+        raise ValueError("逐行差异核查必须指定目标节点")
+    rows = request.limits.source_max_rows
+    views = {key: View(frame=pipe.read_frame(rows), **source.model_dump()) for key, source in request.sources.items()}
+    lookups = {node_id: pipe.read_frame(rows) for node_id in request.org_lookups}
+    graph = PlanGraph(request.plan, request.target)
+    if graph.issues or request.plan.sources.keys() != views.keys():
+        raise ValueError("受检计划无效")
+    if any(v.person_key is not None for v in views.values()):
+        target_node = next((n for n in graph.order if n.id == request.target), None)
+        payload = NodeDiffResultPayload(
+            node_id=request.target,
+            node_type=target_node.type if target_node else "unknown",
+            supported=True,
+            protected_blocked=True,
+            protected_reason="涉人或受保护来源禁止查看逐行明细与行级差异，仅允许查看保护汇总与列结构。",
+            page=request.diff_page,
+            page_size=request.diff_page_size,
+        )
+        pipe.send(b"ok")
+        pipe.send(payload.model_dump_json().encode())
+        return
+
+    limits = request.limits
+    cache = PortCache(request.scope)
+
+    def python_step(
+        _code: str, frame: pl.DataFrame, _groups: list[str], _measures: set[str], person: bool, _limits: Limits
+    ) -> pl.DataFrame:
+        pipe.send(b"python")
+        pipe.write_frame(frame, limits.source_max_rows)
+        return pipe.read_frame(limits.max_rows if person else limits.source_max_rows)
+
+    target_node = next((n for n in graph.order if n.id == request.target), None)
+    if target_node is None:
+        raise ValueError("目标节点不存在")
+
+    for node in graph.order:
+        if node.id == request.target:
+            break
+        pipe.send(node.id.encode())
+        for port in _ports(node, graph, request.port):
+            key = cache.key(graph, node, port)
+            if key not in cache.states:
+                if isinstance(node, SourceNode):
+                    state = State(views[node.source_id])
+                elif isinstance(node, JoinNode | UnionNode | LookupNode):
+                    inputs = [cache.states[cache.keys[e.source, e.source_port]] for e in graph.inputs[node.id]]
+                    try:
+                        state = combine(node, inputs, limits)
+                    except CombinationError as exc:
+                        code = exc.code.encode()
+                        if code in _COMBINATION_ERRORS:
+                            pipe.send(code)
+                        raise
+                elif isinstance(node, OrgMatchNode):
+                    (edge,) = graph.inputs[node.id]
+                    upstream = cache.states[cache.keys[edge.source, edge.source_port]]
+                    if node.id not in lookups:
+                        raise ValueError("缺少经办/部门匹配查找表")
+                    try:
+                        state = apply_org_match(node, upstream, lookups[node.id])
+                    except OrgMatchError as exc:
+                        code = exc.code.encode()
+                        if code in ORG_MATCH_ERRORS:
+                            pipe.send(code)
+                        raise
+                else:
+                    (edge,) = graph.inputs[node.id]
+                    upstream = cache.states[cache.keys[edge.source, edge.source_port]]
+                    try:
+                        state = step(node, upstream, request.params, limits, port=port, python_step=python_step)
+                    except ProcessingError as exc:
+                        if exc.code.encode() in DATA_ERRORS:
+                            pipe.send(exc.code.encode())
+                        raise
+                    except CombinationError as exc:
+                        code = exc.code.encode()
+                        if isinstance(node, SubflowNode) and code in _COMBINATION_ERRORS:
+                            pipe.send(code)
+                        raise
+                    except SubflowError as exc:
+                        code = exc.code.encode()
+                        if code in SUBFLOW_ERRORS:
+                            pipe.send(code)
+                        raise
+                cache.states[key] = state
+        pipe.send(b"node_ok")
+
+    pipe.send(target_node.id.encode())
+    upstream_states = [cache.states[cache.keys[e.source, e.source_port]] for e in graph.inputs[target_node.id]]
+    try:
+        diff_payload = compute_node_diff(
+            target_node,
+            upstream_states,
+            params=request.params,
+            limits=limits,
+            org_lookups=lookups,
+            category=request.diff_category,
+            page=request.diff_page,
+            page_size=request.diff_page_size,
+            port=request.port or target_node.info.outputs[0].name,
+        )
+    except CombinationError as exc:
+        code = exc.code.encode()
+        if code in _COMBINATION_ERRORS:
+            pipe.send(code)
+        raise
+    except OrgMatchError as exc:
+        code = exc.code.encode()
+        if code in ORG_MATCH_ERRORS:
+            pipe.send(code)
+        raise
+    except ProcessingError as exc:
+        if exc.code.encode() in DATA_ERRORS:
+            pipe.send(exc.code.encode())
+        raise
+    pipe.send(b"ok")
+    pipe.send(diff_payload.model_dump_json().encode())
 
 
 def worker_ooc(pipe: Pipe) -> None:
@@ -990,3 +1122,121 @@ def _run(
                 on_port(node, port, outputs[node.id, port])
         progress(node.id, True, count, hidden)
     return outputs
+
+
+def run_node_diff(
+    job: Job,
+    graph: PlanGraph,
+    views: dict[UUID, View],
+    scope: str,
+    selected: str | None,
+    *,
+    category: NodeDiffRequestedCategory = "auto",
+    page: int = 1,
+    page_size: int = 20,
+    org_lookups: dict[str, pl.DataFrame] | None = None,
+) -> NodeDiffResultPayload:
+    """在独立隔离进程中对目标节点执行同次上下游逐行差异核查并分页返回结果。"""
+    if not graph.target:
+        raise ValueError("逐行差异核查必须指定目标节点")
+    target_node = next((n for n in graph.order if n.id == graph.target), None)
+    if target_node is None:
+        raise ValueError("目标节点不存在")
+    resolved_port = selected or target_node.info.outputs[0].name
+    checked_target = graph.states.get((target_node.id, resolved_port))
+    if (
+        isinstance(target_node, LookupNode)
+        or any(views[key].person_key is not None for key in graph.input_ids)
+        or (checked_target is not None and (checked_target.person_related or checked_target.shape.hidden))
+    ):
+        return NodeDiffResultPayload(
+            node_id=target_node.id,
+            node_type=target_node.type,
+            supported=True,
+            protected_blocked=True,
+            protected_reason="涉人或受保护来源禁止查看逐行明细与行级差异，仅允许查看保护汇总与列结构。",
+            page=page,
+            page_size=page_size,
+        )
+
+    limits = job.limits
+    lookups = org_lookups or {}
+    needed_org_ids = sorted(n.id for n in graph.order if isinstance(n, OrgMatchNode))
+    if any(node_id not in lookups for node_id in needed_org_ids):
+        raise ValueError("缺少经办/部门匹配授权查找表")
+
+    request = Checked(
+        plan=Plan(
+            schema_version=graph.plan.schema_version,
+            nodes=graph.order,
+            edges=[e for n in graph.order for e in graph.inputs[n.id]],
+        ),
+        target=graph.target,
+        port=resolved_port,
+        params=graph.params,
+        limits=limits,
+        scope=scope,
+        sources={key: Source.model_validate(views[key], from_attributes=True) for key in sorted(graph.input_ids)},
+        org_lookups=needed_org_ids,
+        diff_category=category,
+        diff_page=page,
+        diff_page_size=page_size,
+    )
+
+    with job.process("node_diff") as pipe:
+        pipe.send(request.model_dump_json().encode())
+        for key in request.sources:
+            pipe.write_frame(views[key].frame, limits.source_max_rows)
+        for node_id in request.org_lookups:
+            pipe.write_frame(lookups[node_id], limits.source_max_rows)
+
+        for node in graph.order:
+            if node.id == target_node.id:
+                break
+            if pipe.receive() != node.id.encode():
+                raise ValueError("逐行差异核查节点顺序无效")
+            event = pipe.receive()
+            if isinstance(node, PythonNode) and event == b"python":
+                (edge,) = graph.inputs[node.id]
+                _python(job, pipe, node, graph.states[edge.source, edge.source_port].shape, None)
+                event = pipe.receive()
+            if isinstance(node, SubflowNode):
+                py_steps = iter(graph.subflow_python_steps.get(node.id, ()))
+                while event == b"python":
+                    py_node, py_upstream = next(py_steps, (None, None))
+                    if py_node is None or py_upstream is None:
+                        raise ValueError("子流程未声明的 Python 执行请求")
+                    _python(job, pipe, py_node, py_upstream, None)
+                    event = pipe.receive()
+            if event == b"node_ok":
+                continue
+            if isinstance(node, JoinNode | UnionNode | LookupNode) and event in _COMBINATION_ERRORS:
+                raise CombinationError(event.decode(), _COMBINATION_ERRORS[event], node_id=node.id)
+            if isinstance(node, OrgMatchNode) and event in ORG_MATCH_ERRORS:
+                raise OrgMatchError(event.decode(), ORG_MATCH_ERRORS[event], node_id=node.id)
+            if isinstance(node, ProcessingNode) and event in DATA_ERRORS:
+                raise ProcessingError(event.decode(), DATA_ERRORS[event], node_id=node.id)
+            if isinstance(node, SubflowNode):
+                if event in _COMBINATION_ERRORS:
+                    raise CombinationError(event.decode(), _COMBINATION_ERRORS[event], node_id=node.id)
+                if event in DATA_ERRORS:
+                    raise ProcessingError(event.decode(), DATA_ERRORS[event], node_id=node.id)
+                if event in SUBFLOW_ERRORS:
+                    raise SubflowError(event.decode(), SUBFLOW_ERRORS[event], node_id=node.id)
+            raise ValueError("逐行差异核查上游节点执行异常")
+
+        if pipe.receive() != target_node.id.encode():
+            raise ValueError("逐行差异核查目标节点顺序无效")
+        status = pipe.receive()
+        if status != b"ok":
+            if isinstance(target_node, JoinNode | LookupNode) and status in _COMBINATION_ERRORS:
+                raise CombinationError(status.decode(), _COMBINATION_ERRORS[status], node_id=target_node.id)
+            if isinstance(target_node, OrgMatchNode) and status in ORG_MATCH_ERRORS:
+                raise OrgMatchError(status.decode(), ORG_MATCH_ERRORS[status], node_id=target_node.id)
+            if isinstance(target_node, ProcessingNode) and status in DATA_ERRORS:
+                raise ProcessingError(status.decode(), DATA_ERRORS[status], node_id=target_node.id)
+            raise ValueError("逐行差异核查执行异常")
+        raw_payload = pipe.receive()
+        if len(raw_payload) > limits.output_bytes:
+            raise LimitExceeded("逐行差异响应超过字节上限，请减小每页行数")
+        return NodeDiffResultPayload.model_validate_json(raw_payload)

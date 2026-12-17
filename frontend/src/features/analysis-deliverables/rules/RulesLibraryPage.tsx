@@ -10,12 +10,19 @@ import {
   ListChecks,
   Network,
   Plus,
+  Sparkles,
   Trash2,
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
-import type { RuleImpactAssetRef, RuleSetCreate, RuleSetItem, RuleVersionPublish } from '@/api/generated/model'
+import type {
+  RuleImpactAssetRef,
+  RuleSetCreate,
+  RuleSetItem,
+  RuleVersionPublish,
+  StandardizationRuleEntry,
+} from '@/api/generated/model'
 import {
   getExplainAnalysisRuleImpactQueryKey,
   getGetAnalysisRuleSetQueryKey,
@@ -42,6 +49,7 @@ import {
   RULE_KIND_TONES,
 } from '@/features/analysis-deliverables/rules/rule-helpers'
 import { RuleEditorModal } from '@/features/analysis-deliverables/rules/RuleEditorModal'
+import { RuleRecommendModal } from '@/features/analysis-deliverables/rules/RuleRecommendModal'
 import { formatDeliverableError } from '@/features/analysis-deliverables/utils/errors'
 import {
   buildScopeFilterOptions,
@@ -71,9 +79,14 @@ export function RulesLibraryPage({ onOpenCanvas, onOpenReports }: RulesLibraryPa
   const [selectedVersionNo, setSelectedVersionNo] = useState<number | null>(null)
   const [diffFromVersion, setDiffFromVersion] = useState<number | null>(null)
   const [diffToVersion, setDiffToVersion] = useState<number | null>(null)
-  const [editorState, setEditorState] = useState<{ mode: 'create' | 'publish'; target: RuleSetItem | null } | null>(
-    null,
-  )
+  const [editorState, setEditorState] = useState<{
+    mode: 'create' | 'publish'
+    target: RuleSetItem | null
+    prefilledEntries?: StandardizationRuleEntry[]
+    prefilledChangeNote?: string
+    nonce?: number
+  } | null>(null)
+  const [recommendOpen, setRecommendOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<RuleSetItem | null>(null)
   const [feedback, setFeedback] = useState<{ tone: 'success' | 'danger'; message: string } | null>(null)
 
@@ -312,6 +325,19 @@ export function RulesLibraryPage({ onOpenCanvas, onOpenReports }: RulesLibraryPa
         </div>
         <div className="flex items-center gap-2 text-xs text-muted tabular-nums">
           <span>可见规则集 {formatNumber(rawItems.length)} 个</span>
+          {(canCreate || activeRuleSet?.can_edit) && (
+            <Button
+              size="sm"
+              variant="secondary"
+              data-testid="rules-ai-recommend-btn"
+              onPress={() => {
+                setRecommendOpen(true)
+              }}
+            >
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              AI 推荐映射
+            </Button>
+          )}
         </div>
       </div>
 
@@ -850,13 +876,47 @@ export function RulesLibraryPage({ onOpenCanvas, onOpenReports }: RulesLibraryPa
         </Card>
       </div>
 
+      {/* AI 推荐业务值映射弹窗（勾选后载入规则编辑器，绝不自动保存） */}
+      <RuleRecommendModal
+        isOpen={recommendOpen}
+        onClose={() => {
+          setRecommendOpen(false)
+        }}
+        projectId={scopeParams.project_id ?? null}
+        activeRuleSet={activeRuleSet}
+        onApplySelected={(entries, targetMode) => {
+          setRecommendOpen(false)
+          if (targetMode === 'publish' && activeRuleSet) {
+            publishMutation.reset()
+            setEditorState({
+              mode: 'publish',
+              target: activeRuleSet,
+              prefilledEntries: entries,
+              prefilledChangeNote: `引入 ${String(entries.length)} 条人工勾选的 AI 推荐值映射`,
+              nonce: Date.now(),
+            })
+          } else {
+            createMutation.reset()
+            setEditorState({
+              mode: 'create',
+              target: null,
+              prefilledEntries: entries,
+              prefilledChangeNote: `基于 ${String(entries.length)} 条人工勾选的 AI 推荐值映射创建 v1`,
+              nonce: Date.now(),
+            })
+          }
+        }}
+      />
+
       {/* 新建 / 发布新版本弹窗 */}
       {editorState ? (
         <RuleEditorModal
-          key={`${editorState.mode}-${editorState.target?.id ?? 'new'}-${String(editorState.target?.version ?? 0)}`}
+          key={`${editorState.mode}-${editorState.target?.id ?? 'new'}-${String(editorState.target?.version ?? 0)}-${String(editorState.nonce ?? 0)}`}
           mode={editorState.mode}
           isOpen
           initialRuleSet={editorState.target}
+          prefilledEntries={editorState.prefilledEntries}
+          prefilledChangeNote={editorState.prefilledChangeNote}
           projects={projects}
           isSubmitting={createMutation.isPending || publishMutation.isPending}
           submitError={editorSubmitError}
