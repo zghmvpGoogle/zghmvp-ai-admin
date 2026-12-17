@@ -197,6 +197,7 @@ async function pendingExcelRun(candidate = false, { datasetRead = true } = {}) {
   vi.spyOn(excel, 'useExcelPreflight').mockReturnValue({
     prepare,
     configureNode: vi.fn().mockResolvedValue(null),
+    bindManualTable: vi.fn(),
     clearNode: vi.fn(),
     clearAll: vi.fn(),
     cachedFiles: {},

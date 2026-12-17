@@ -671,8 +671,9 @@ def _check_missing_keys(
         raise ProcessingError("missing_key", "keys", node_id=node_id)
 
 
-def _join_right_names(left: _PortMeta, right: _PortMeta, rk: str, *, node_id: str) -> dict[str, str]:
-    extras = [c for c in right.schema if c != rk and (c in right.dimensions or c in right.measures)]
+def _join_right_names(left: _PortMeta, right: _PortMeta, rk: str | Sequence[str], *, node_id: str) -> dict[str, str]:
+    excluded = {rk} if isinstance(rk, str) else set(rk)
+    extras = [c for c in right.schema if c not in excluded and (c in right.dimensions or c in right.measures)]
     names = {c: f"right_{c}" if c in left.schema else c for c in extras}
     if (
         len(set(names.values())) != len(names)
@@ -786,6 +787,12 @@ def _execute_combine_ooc(
     code_allowed = all(m.code_allowed for m in inputs)
     restricted = any(m.restricted for m in inputs)
 
+    if isinstance(node, JoinNode) and node.config.match_mode != "exact":
+        raise OutOfCoreError(
+            "unsupported_join_mode",
+            "模糊关联与时间区间（As-Of）关联仅支持内存模式执行，禁止按精确等值外存路径执行",
+            node_id=node.id,
+        )
     if isinstance(node, JoinNode) and node.config.allow_many_to_many and not combine_allowed:
         raise CombinationError("combine_forbidden", node_id=node.id)
 
@@ -800,20 +807,23 @@ def _execute_combine_ooc(
         common = frozenset.intersection(*scopes)
         if isinstance(node, JoinNode):
             right_raw = inputs[1]
-            rk = node.config.right_key
+            r_keys = [rk for _, rk in node.config.resolved_key_pairs()]
             if ROW_DEPARTMENT not in right_raw.schema:
                 raise CombinationError("missing_department", node_id=node.id)
-            if rk not in right_raw.dimensions and rk not in right_raw.measures:
+            right_public = set(right_raw.dimensions) | right_raw.measures
+            if any(k not in right_public for k in r_keys):
                 raise CombinationError("join_key", "right_key", node_id=node.id)
             if not node.config.allow_many_to_many:
+                null_pred = " OR ".join(f"{_quote_ident(k)} IS NULL" for k in r_keys)
                 null_rk = _fetch_one(
                     con,
-                    f"SELECT 1 FROM {_quote_ident(right_raw.view_name)} WHERE {_quote_ident(rk)} IS NULL LIMIT 1",
+                    f"SELECT 1 FROM {_quote_ident(right_raw.view_name)} WHERE {null_pred} LIMIT 1",
                 )
+                grp_cols = ", ".join(_quote_ident(k) for k in (ROW_DEPARTMENT, *r_keys))
                 dup_rk = _fetch_one(
                     con,
                     f"SELECT 1 FROM {_quote_ident(right_raw.view_name)} "
-                    f"GROUP BY {_quote_ident(ROW_DEPARTMENT)}, {_quote_ident(rk)} HAVING count(*) > 1 LIMIT 1",
+                    f"GROUP BY {grp_cols} HAVING count(*) > 1 LIMIT 1",
                 )
                 if null_rk is not None or dup_rk is not None:
                     raise CombinationError("duplicate_right_key", "right_key", node_id=node.id)
@@ -998,21 +1008,32 @@ def _execute_join_ooc(
     code_allowed: bool,
     restricted: bool,
 ) -> _PortMeta:
-    lk, rk = node.config.left_key, node.config.right_key
-    if lk not in left.dimensions and lk not in left.measures:
-        raise CombinationError("join_key", "left_key", node_id=node.id)
-    if rk not in right.dimensions and rk not in right.measures:
-        raise CombinationError("join_key", "right_key", node_id=node.id)
-    if left.schema[lk] != right.schema[rk]:
-        raise CombinationError("join_type", "right_key", node_id=node.id)
+    if node.config.match_mode != "exact":
+        raise OutOfCoreError(
+            "unsupported_join_mode",
+            "模糊关联与时间区间（As-Of）关联仅支持内存模式执行，禁止按精确等值外存路径执行",
+            node_id=node.id,
+        )
+    pairs = node.config.resolved_key_pairs()
+    l_keys_raw = [lk for lk, _ in pairs]
+    r_keys_raw = [rk for _, rk in pairs]
+    left_pub_set = set(left.dimensions) | left.measures
+    right_pub_set = set(right.dimensions) | right.measures
+    for lk, rk in pairs:
+        if lk not in left_pub_set:
+            raise CombinationError("join_key", "left_key", node_id=node.id)
+        if rk not in right_pub_set:
+            raise CombinationError("join_key", "right_key", node_id=node.id)
+        if left.schema[lk] != right.schema[rk]:
+            raise CombinationError("join_type", "right_key", node_id=node.id)
 
     how = node.config.how
     many_to_many = node.config.allow_many_to_many
     effective_m2m_limit = min(max_output_rows, node.config.max_output_rows or max_output_rows)
 
     if many_to_many:
-        l_keys = [ROW_DEPARTMENT, lk] if use_dept_key else [lk]
-        r_keys = [ROW_DEPARTMENT, rk] if use_dept_key else [rk]
+        l_keys = [ROW_DEPARTMENT, *l_keys_raw] if use_dept_key else l_keys_raw
+        r_keys = [ROW_DEPARTMENT, *r_keys_raw] if use_dept_key else r_keys_raw
         estimated = _estimate_join_rows_duckdb(
             con,
             left_view=left.view_name,
@@ -1024,35 +1045,41 @@ def _execute_join_ooc(
         if estimated > effective_m2m_limit:
             raise CombinationError("join_cardinality", node_id=node.id)
     elif not use_dept_key:
-        # 业务范围关联默认严检右表键非空且唯一
+        # 业务范围关联默认严检右表复合键非空且唯一
+        null_pred = " OR ".join(f"{_quote_ident(k)} IS NULL" for k in r_keys_raw)
         null_rk = _fetch_one(
             con,
-            f"SELECT 1 FROM {_quote_ident(right.view_name)} WHERE {_quote_ident(rk)} IS NULL LIMIT 1",
+            f"SELECT 1 FROM {_quote_ident(right.view_name)} WHERE {null_pred} LIMIT 1",
         )
+        grp_cols = ", ".join(_quote_ident(k) for k in r_keys_raw)
         dup_rk = _fetch_one(
             con,
-            f"SELECT 1 FROM {_quote_ident(right.view_name)} GROUP BY {_quote_ident(rk)} HAVING count(*) > 1 LIMIT 1",
+            f"SELECT 1 FROM {_quote_ident(right.view_name)} GROUP BY {grp_cols} HAVING count(*) > 1 LIMIT 1",
         )
         if null_rk is not None or dup_rk is not None:
             raise CombinationError("duplicate_right_key", "right_key", node_id=node.id)
 
-    names = _join_right_names(left, right, rk, node_id=node.id)
+    names = _join_right_names(left, right, r_keys_raw, node_id=node.id)
     join_kw = {"inner": "INNER JOIN", "left": "LEFT JOIN", "right": "RIGHT JOIN", "full": "FULL OUTER JOIN"}[how]
-    on_parts = [f"l.{_quote_ident(lk)} = r.{_quote_ident(rk)}"]
+    on_parts = [f"l.{_quote_ident(lk)} = r.{_quote_ident(rk)}" for lk, rk in pairs]
     if use_dept_key:
         on_parts.insert(0, f"l.{_quote_ident(ROW_DEPARTMENT)} = r.{_quote_ident(ROW_DEPARTMENT)}")
 
-    # 按 combine.py 精确构造左列、合并键列、右附加列与部门标记列
+    # 按 combine.py 精确构造左列、合并复合键列、右附加列与部门标记列
+    lk_to_rk = dict(pairs)
     select_exprs: list[str] = []
     left_public = left.public_columns
     for col in left_public:
-        if col == lk:
+        if col in lk_to_rk:
+            rk_match = lk_to_rk[col]
             if how == "right":
-                select_exprs.append(f"r.{_quote_ident(rk)} AS {_quote_ident(lk)}")
+                select_exprs.append(f"r.{_quote_ident(rk_match)} AS {_quote_ident(col)}")
             elif how == "full":
-                select_exprs.append(f"COALESCE(l.{_quote_ident(lk)}, r.{_quote_ident(rk)}) AS {_quote_ident(lk)}")
+                select_exprs.append(
+                    f"COALESCE(l.{_quote_ident(col)}, r.{_quote_ident(rk_match)}) AS {_quote_ident(col)}"
+                )
             else:
-                select_exprs.append(f"l.{_quote_ident(lk)} AS {_quote_ident(lk)}")
+                select_exprs.append(f"l.{_quote_ident(col)} AS {_quote_ident(col)}")
         else:
             select_exprs.append(f"l.{_quote_ident(col)} AS {_quote_ident(col)}")
     for src_col, dst_col in names.items():
@@ -1269,8 +1296,10 @@ def is_re2_extract_equivalent_to_rust_regex(pattern: str, group_index: int) -> b
 
 
 def node_config_supports_out_of_core(node: Node) -> bool:
-    """结合算子白名单与 DuckDB RE2/Polars 等价正则子集检查单节点是否可安全走受控外存引擎。"""
+    """结合算子白名单、关联模式与 DuckDB RE2/Polars 等价正则子集检查单节点是否可安全走受控外存引擎。"""
     if isinstance(node, ExcelNode) or not isinstance(node, OOC_SUPPORTED_NODE_TYPES):
+        return False
+    if isinstance(node, JoinNode) and node.config.match_mode != "exact":
         return False
     if isinstance(node, CleanNode):
         if node.config.action == "regex_replace":

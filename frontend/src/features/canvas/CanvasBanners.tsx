@@ -248,7 +248,12 @@ export function CanvasBanners({
         >
           <span>内存模式提示：以下节点仅支持内存执行，大数据集运行时将自动回落内存模式</span>
           {oocFallbacks.slice(0, 3).map((item) => {
-            const display = item.reason === 'regex' ? `${item.label}（Unicode/扩展正则）` : item.label
+            const display =
+              item.reason === 'regex'
+                ? `${item.label}（Unicode/扩展正则）`
+                : item.reason === 'join_mode'
+                  ? `${item.label}（模糊/时间邻近关联）`
+                  : item.label
             return (
               <Button
                 key={item.id}

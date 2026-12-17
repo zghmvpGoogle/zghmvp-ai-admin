@@ -437,6 +437,7 @@ export function FileBatchesModal({
 
   const data = batchesQuery.data?.status === 200 ? batchesQuery.data.data : null
   const activeCount = (data?.items ?? []).filter((b) => b.status === 'active').length
+  const nextBatchNo = Math.max(0, ...(data?.items ?? []).map((b) => b.batch_no)) + 1
 
   const appendMutation = useMutation({
     mutationFn: async (forceDuplicate: boolean) => {
@@ -447,7 +448,7 @@ export function FileBatchesModal({
       await appendAnalysisDatasetBatch(dataset.id, {
         expected_version: data.dataset_version,
         original_filename: parsed.filename,
-        batch_label: batchLabel.trim() || `批次 ${String((data.items.length || 0) + 1)}`,
+        batch_label: batchLabel.trim() || null,
         xlsx: parsed.base64,
         sheet: parsed.sheet,
         file_format: parsed.fileFormat,
@@ -485,9 +486,6 @@ export function FileBatchesModal({
     try {
       const next = await inspectLocalTable(file, dataset.columns)
       setParsed(next)
-      if (!batchLabel.trim()) {
-        setBatchLabel(`批次 ${String((data?.items.length ?? 0) + 1)}`)
-      }
     } catch (err) {
       setInspectError(err instanceof Error ? err.message : '批次文件解析失败')
       setParsed(null)
@@ -620,9 +618,10 @@ export function FileBatchesModal({
                 {parsed && (
                   <div className="flex flex-wrap items-end gap-2">
                     <label className="grid min-w-[180px] flex-1 gap-1 text-xs">
-                      <span className="font-medium text-foreground">批次标签</span>
+                      <span className="font-medium text-foreground">批次标签（可选）</span>
                       <Input
                         maxLength={80}
+                        placeholder={`留空自动生成「批次 ${String(nextBatchNo)}」`}
                         value={batchLabel}
                         onChange={(e) => {
                           setBatchLabel(e.target.value)
@@ -632,7 +631,7 @@ export function FileBatchesModal({
                     <Button
                       size="sm"
                       variant="primary"
-                      isDisabled={appendMutation.isPending || !batchLabel.trim()}
+                      isDisabled={appendMutation.isPending}
                       onPress={() => {
                         appendMutation.mutate(allowDuplicate)
                       }}

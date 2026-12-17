@@ -7,6 +7,40 @@ from uuid import UUID, uuid5
 
 from pydantic import Field, field_validator, model_validator
 
+from app.engine.analytics.advanced_stats import (
+    ADVANCED_STATS_MODELS,
+    AdvancedStatsNode,
+)
+from app.engine.analytics.advanced_stats import (
+    AnovaTestConfig as AnovaTestConfig,
+)
+from app.engine.analytics.advanced_stats import (
+    AnovaTestNode as AnovaTestNode,
+)
+from app.engine.analytics.advanced_stats import (
+    CohortRetentionConfig as CohortRetentionConfig,
+)
+from app.engine.analytics.advanced_stats import (
+    CohortRetentionNode as CohortRetentionNode,
+)
+from app.engine.analytics.advanced_stats import (
+    CrosstabAnalysisConfig as CrosstabAnalysisConfig,
+)
+from app.engine.analytics.advanced_stats import (
+    CrosstabAnalysisNode as CrosstabAnalysisNode,
+)
+from app.engine.analytics.advanced_stats import (
+    HypothesisTestConfig as HypothesisTestConfig,
+)
+from app.engine.analytics.advanced_stats import (
+    HypothesisTestNode as HypothesisTestNode,
+)
+from app.engine.analytics.advanced_stats import (
+    WeightedStatsConfig as WeightedStatsConfig,
+)
+from app.engine.analytics.advanced_stats import (
+    WeightedStatsNode as WeightedStatsNode,
+)
 from app.engine.analytics.ml_ops import (
     ML_NODE_MODELS,
     MlNode,
@@ -110,12 +144,97 @@ class LookupConfig(Strict):
     right_key: FieldName = Field(title="右表唯一键", json_schema_extra=column(**{"x-port": "right"}))
 
 
+class JoinKeyPair(Strict):
+    """附加复合关联键对（与主键组合实现多字段复合关联、模糊分块或 As-Of 分组）。"""
+
+    left_key: FieldName = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
+    right_key: FieldName = Field(title="右表匹配列", json_schema_extra=column(**{"x-port": "right"}))
+
+
 class JoinConfig(LookupConfig):
     left_key: FieldName = Field(title="左表匹配列", json_schema_extra=column(**{"x-port": "left"}))
     how: Literal["inner", "left", "right", "full"] = Field(
         "inner",
         title="关联方式",
         json_schema_extra={"x-labels": {"inner": "内连接", "left": "左连接", "right": "右连接", "full": "全连接"}},
+    )
+    match_mode: Literal["exact", "fuzzy", "asof"] = Field(
+        "exact",
+        title="匹配模式",
+        description=(
+            "支持精确等值（单键/多字段复合键）、文本相似度模糊关联与时间区间（As-Of）关联；依 Q32 排除空间/地理关联。"
+        ),
+        json_schema_extra={
+            "x-labels": {
+                "exact": "精确等值关联",
+                "fuzzy": "模糊相似度关联（文本）",
+                "asof": "时间区间（As-Of）关联",
+            }
+        },
+    )
+    extra_keys: list[JoinKeyPair] = Field(
+        default_factory=list,
+        max_length=7,
+        title="附加复合键 / 分组键对（最多 7 对）",
+        description="精确关联作为附加复合键；模糊关联作为精确分块键（如先按城市分块再模糊匹配店名）；时间区间关联作为精确分组键（by）。",
+        json_schema_extra={"x-widget": "table"},
+    )
+    fuzzy_algorithm: Literal["jaro_winkler", "normalized_levenshtein"] = Field(
+        "jaro_winkler",
+        title="模糊相似度算法",
+        json_schema_extra={
+            "x-visible-if": {"match_mode": "fuzzy"},
+            "x-labels": {
+                "jaro_winkler": "Jaro-Winkler 相似度",
+                "normalized_levenshtein": "归一化编辑距离相似度",
+            },
+        },
+    )
+    fuzzy_threshold: float = Field(
+        0.8,
+        ge=0.5,
+        le=1.0,
+        title="模糊相似度阈值（0.5–1.0）",
+        json_schema_extra={"x-visible-if": {"match_mode": "fuzzy"}},
+    )
+    fuzzy_max_candidates_per_row: int = Field(
+        1,
+        ge=1,
+        le=5,
+        title="每行最多保留候选数（1 表示仅取最高分）",
+        json_schema_extra={"x-visible-if": {"match_mode": "fuzzy"}},
+    )
+    confidence_column: FieldName = Field(
+        "join_similarity",
+        title="匹配置信度输出列名",
+        json_schema_extra={"x-visible-if": {"match_mode": "fuzzy"}},
+    )
+    asof_strategy: Literal["backward", "forward", "nearest"] = Field(
+        "backward",
+        title="时间区间匹配方向",
+        json_schema_extra={
+            "x-visible-if": {"match_mode": "asof"},
+            "x-labels": {
+                "backward": "向前匹配（右表时间 <= 左表最近一条）",
+                "forward": "向后匹配（右表时间 >= 左表最近一条）",
+                "nearest": "双向最近匹配",
+            },
+        },
+    )
+    asof_tolerance_value: int | None = Field(
+        default=None,
+        ge=0,
+        le=36500,
+        title="最大时间/数值容差（留空不限）",
+        json_schema_extra={"x-visible-if": {"match_mode": "asof"}},
+    )
+    asof_tolerance_unit: Literal["s", "m", "h", "d"] = Field(
+        "d",
+        title="时间容差单位（日期/时间列生效）",
+        json_schema_extra={
+            "x-visible-if": {"match_mode": "asof"},
+            "x-labels": {"s": "秒", "m": "分钟", "h": "小时", "d": "天"},
+        },
     )
     allow_many_to_many: bool = Field(
         False,
@@ -129,6 +248,28 @@ class JoinConfig(LookupConfig):
         title="最大输出行数上限",
         description="可选自定义行数防爆上限，实际取引擎上限与该值的较小者。",
     )
+
+    def resolved_key_pairs(self) -> list[tuple[str, str]]:
+        """返回完整键对列表（精确模式下为复合键，模糊/As-Of 模式下首项为匹配主列、其余为精确分组/分块键）。"""
+        return [(self.left_key, self.right_key), *((pair.left_key, pair.right_key) for pair in self.extra_keys)]
+
+    @model_validator(mode="after")
+    def _validate_join_config(self) -> Self:
+        pairs = self.resolved_key_pairs()
+        left_keys = [lk for lk, _ in pairs]
+        right_keys = [rk for _, rk in pairs]
+        if len(set(left_keys)) != len(left_keys) or len(set(right_keys)) != len(right_keys):
+            raise ValueError("关联键对中存在重复的左表列或右表列")
+        if self.match_mode == "fuzzy":
+            if self.how not in {"inner", "left"}:
+                raise ValueError("模糊相似度关联仅支持内连接或左连接")
+            if self.confidence_column == "suppressed":
+                raise ValueError("匹配置信度输出列名不能使用保留字")
+            if self.fuzzy_max_candidates_per_row > 1 and not self.allow_many_to_many:
+                raise ValueError("每行保留多个模糊候选时必须显式开启「允许多对多关联」")
+        elif self.match_mode == "asof" and self.how not in {"inner", "left"}:
+            raise ValueError("时间区间（As-Of）关联仅支持内连接或左连接")
+        return self
 
 
 class UnionConfig(Strict):
@@ -513,7 +654,7 @@ class JoinNode(BaseNode):
     info = NodeInfo(
         label="关联",
         category="组合数据",
-        description="按等值键关联两张非涉人表，默认要求右表键唯一；多对多关联需显式开启并经防爆预估检查",
+        description="支持单键/多字段复合键精确关联、文本相似度模糊关联与时间区间（As-Of）关联；严守行数防爆并排除空间关联",
         icon="join",
         privacy="combine",
         transform="join",
@@ -621,6 +762,9 @@ for processing_model in PROCESSING_MODELS:
 
 for ml_model in ML_NODE_MODELS:
     registry.register(ml_model)
+
+for adv_stats_model in ADVANCED_STATS_MODELS:
+    registry.register(adv_stats_model)
 
 
 @registry.register
@@ -744,6 +888,7 @@ if TYPE_CHECKING:
         | ProcessingNode
         | StandardizeNode
         | WindowStatsNode
+        | AdvancedStatsNode
         | MlNode
         | SubflowNode
         | FormulaNode

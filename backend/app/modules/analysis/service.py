@@ -74,6 +74,7 @@ from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
 from app.db.tenant.object_grants import ObjectGrantObjectType
 from app.engine.analytics.execution import Execution, node_upstream_plan_sha256
+from app.engine.analytics.formula import formula_function_specs
 from app.engine.analytics.graph import Issue, PlanGraph, _subflow_has_code_node
 from app.engine.analytics.nodes import (
     DatasetNode,
@@ -1424,7 +1425,10 @@ async def read_analysis_facts(turn: AnalysisTurn | None) -> Facts:
     raise AppError(ErrorCode.PERMISSION_DENIED, "当前问题不可读取汇总或明细切片")
 
 
-NODE_TYPES_EXAMPLE = dto.NodeTypes(items=registry.specs(manage=True, author=True))
+NODE_TYPES_EXAMPLE = dto.NodeTypes(
+    items=registry.specs(manage=True, author=True),
+    formula_functions=formula_function_specs(),
+)
 
 
 async def canvases(

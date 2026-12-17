@@ -7095,7 +7095,7 @@ export const responseExamples = {
         {
           "label": "关联",
           "category": "组合数据",
-          "description": "按等值键关联两张非涉人表，默认要求右表键唯一；多对多关联需显式开启并经防爆预估检查",
+          "description": "支持单键/多字段复合键精确关联、文本相似度模糊关联与时间区间（As-Of）关联；严守行数防爆并排除空间关联",
           "icon": "join",
           "privacy": "combine",
           "transform": "join",
@@ -7133,6 +7133,36 @@ export const responseExamples = {
           "replaced_by": null,
           "type": "join",
           "config_schema": {
+            "$defs": {
+              "JoinKeyPair": {
+                "additionalProperties": false,
+                "description": "附加复合关联键对（与主键组合实现多字段复合关联、模糊分块或 As-Of 分组）。",
+                "properties": {
+                  "left_key": {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "title": "左表匹配列",
+                    "type": "string",
+                    "x-port": "left",
+                    "x-role": "columns",
+                    "x-widget": "column"
+                  },
+                  "right_key": {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "title": "右表匹配列",
+                    "type": "string",
+                    "x-port": "right",
+                    "x-role": "columns",
+                    "x-widget": "column"
+                  }
+                },
+                "required": [
+                  "left_key",
+                  "right_key"
+                ],
+                "title": "JoinKeyPair",
+                "type": "object"
+              }
+            },
             "additionalProperties": false,
             "properties": {
               "left_key": {
@@ -7166,6 +7196,132 @@ export const responseExamples = {
                   "inner": "内连接",
                   "left": "左连接",
                   "right": "右连接"
+                }
+              },
+              "match_mode": {
+                "default": "exact",
+                "description": "支持精确等值（单键/多字段复合键）、文本相似度模糊关联与时间区间（As-Of）关联；依 Q32 排除空间/地理关联。",
+                "enum": [
+                  "exact",
+                  "fuzzy",
+                  "asof"
+                ],
+                "title": "匹配模式",
+                "type": "string",
+                "x-labels": {
+                  "asof": "时间区间（As-Of）关联",
+                  "exact": "精确等值关联",
+                  "fuzzy": "模糊相似度关联（文本）"
+                }
+              },
+              "extra_keys": {
+                "description": "精确关联作为附加复合键；模糊关联作为精确分块键（如先按城市分块再模糊匹配店名）；时间区间关联作为精确分组键（by）。",
+                "items": {
+                  "$ref": "#/$defs/JoinKeyPair"
+                },
+                "maxItems": 7,
+                "title": "附加复合键 / 分组键对（最多 7 对）",
+                "type": "array",
+                "x-widget": "table"
+              },
+              "fuzzy_algorithm": {
+                "default": "jaro_winkler",
+                "enum": [
+                  "jaro_winkler",
+                  "normalized_levenshtein"
+                ],
+                "title": "模糊相似度算法",
+                "type": "string",
+                "x-labels": {
+                  "jaro_winkler": "Jaro-Winkler 相似度",
+                  "normalized_levenshtein": "归一化编辑距离相似度"
+                },
+                "x-visible-if": {
+                  "match_mode": "fuzzy"
+                }
+              },
+              "fuzzy_threshold": {
+                "default": 0.8,
+                "maximum": 1,
+                "minimum": 0.5,
+                "title": "模糊相似度阈值（0.5–1.0）",
+                "type": "number",
+                "x-visible-if": {
+                  "match_mode": "fuzzy"
+                }
+              },
+              "fuzzy_max_candidates_per_row": {
+                "default": 1,
+                "maximum": 5,
+                "minimum": 1,
+                "title": "每行最多保留候选数（1 表示仅取最高分）",
+                "type": "integer",
+                "x-visible-if": {
+                  "match_mode": "fuzzy"
+                }
+              },
+              "confidence_column": {
+                "default": "join_similarity",
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "匹配置信度输出列名",
+                "type": "string",
+                "x-visible-if": {
+                  "match_mode": "fuzzy"
+                }
+              },
+              "asof_strategy": {
+                "default": "backward",
+                "enum": [
+                  "backward",
+                  "forward",
+                  "nearest"
+                ],
+                "title": "时间区间匹配方向",
+                "type": "string",
+                "x-labels": {
+                  "backward": "向前匹配（右表时间 <= 左表最近一条）",
+                  "forward": "向后匹配（右表时间 >= 左表最近一条）",
+                  "nearest": "双向最近匹配"
+                },
+                "x-visible-if": {
+                  "match_mode": "asof"
+                }
+              },
+              "asof_tolerance_value": {
+                "anyOf": [
+                  {
+                    "maximum": 36500,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "最大时间/数值容差（留空不限）",
+                "x-visible-if": {
+                  "match_mode": "asof"
+                }
+              },
+              "asof_tolerance_unit": {
+                "default": "d",
+                "enum": [
+                  "s",
+                  "m",
+                  "h",
+                  "d"
+                ],
+                "title": "时间容差单位（日期/时间列生效）",
+                "type": "string",
+                "x-labels": {
+                  "d": "天",
+                  "h": "小时",
+                  "m": "分钟",
+                  "s": "秒"
+                },
+                "x-visible-if": {
+                  "match_mode": "asof"
                 }
               },
               "allow_many_to_many": {
@@ -8315,6 +8471,338 @@ export const responseExamples = {
           "out_of_core_supported": true
         },
         {
+          "label": "一键清理空行列",
+          "category": "整理数据",
+          "description": "纯 Polars 向量化批量移除全空行与空值率达阈值的空列，支持空白判定与强制保留列",
+          "icon": "funnel",
+          "privacy": "row_filter",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "drop_empty",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "一键整表空行空列批清理配置（Q27，纯 Polars 向量化）。",
+            "properties": {
+              "scope": {
+                "default": "both",
+                "enum": [
+                  "both",
+                  "rows_only",
+                  "columns_only"
+                ],
+                "title": "清理范围",
+                "type": "string",
+                "x-labels": {
+                  "both": "空行与空列",
+                  "columns_only": "仅清理空列",
+                  "rows_only": "仅清理空行"
+                }
+              },
+              "treat_whitespace_as_empty": {
+                "default": true,
+                "description": "开启后仅含空格、制表符或换行的文本单元格也视为空。",
+                "title": "将纯空白文本视为空值",
+                "type": "boolean"
+              },
+              "column_null_threshold": {
+                "default": 1,
+                "description": "当某列空值比例达到或超过该阈值时移除该列；默认 1.0 仅移除 100% 全空列。",
+                "exclusiveMinimum": 0,
+                "maximum": 1,
+                "title": "列空值率移除阈值（1.0 为仅移除全空列）",
+                "type": "number",
+                "x-visible-if": {
+                  "scope": [
+                    "both",
+                    "columns_only"
+                  ]
+                }
+              },
+              "keep_columns": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 64,
+                "title": "强制保留列（即使为空也不移除）",
+                "type": "array",
+                "x-port": "main",
+                "x-visible-if": {
+                  "scope": [
+                    "both",
+                    "columns_only"
+                  ]
+                },
+                "x-widget": "columns"
+              }
+            },
+            "title": "DropEmptyConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
+          "label": "多列拆分与合并",
+          "category": "整理数据",
+          "description": "按分隔符或安全正则将单列拆分为多列，或按分隔符将多列合并为单列",
+          "icon": "columns",
+          "privacy": "row_filter",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "split_merge_columns",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "多列拆分与合并专用清洗配置（Q27，纯 Polars 向量化）。",
+            "properties": {
+              "mode": {
+                "default": "split",
+                "enum": [
+                  "split",
+                  "merge"
+                ],
+                "title": "操作方式",
+                "type": "string",
+                "x-labels": {
+                  "merge": "多列合并为单列",
+                  "split": "单列拆分为多列"
+                }
+              },
+              "source_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "待拆分文本列",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-visible-if": {
+                  "mode": "split"
+                },
+                "x-widget": "column"
+              },
+              "split_by": {
+                "default": "delimiter",
+                "enum": [
+                  "delimiter",
+                  "regex"
+                ],
+                "title": "拆分方式",
+                "type": "string",
+                "x-labels": {
+                  "delimiter": "按固定分隔符",
+                  "regex": "按安全正则"
+                },
+                "x-visible-if": {
+                  "mode": "split"
+                }
+              },
+              "delimiter": {
+                "default": ",",
+                "maxLength": 32,
+                "minLength": 1,
+                "title": "拆分分隔符",
+                "type": "string",
+                "x-visible-if": {
+                  "mode": "split",
+                  "split_by": "delimiter"
+                }
+              },
+              "regex_pattern": {
+                "anyOf": [
+                  {
+                    "maxLength": 256,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "拆分正则表达式",
+                "x-visible-if": {
+                  "mode": "split",
+                  "split_by": "regex"
+                }
+              },
+              "split_count": {
+                "default": 2,
+                "description": "超出列数的剩余部分保留在最后一列，不足部分填空值。",
+                "maximum": 16,
+                "minimum": 2,
+                "title": "拆分输出列数（2–16）",
+                "type": "integer",
+                "x-visible-if": {
+                  "mode": "split"
+                }
+              },
+              "output_prefix": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "输出列名前缀（留空默认 原列名_part）",
+                "x-visible-if": {
+                  "mode": "split"
+                }
+              },
+              "output_names": {
+                "anyOf": [
+                  {
+                    "maxLength": 512,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "留空按「前缀_1、前缀_2…」命名；填写时数量须等于拆分输出列数。",
+                "title": "自定义输出列名（逗号分隔，可选）",
+                "x-visible-if": {
+                  "mode": "split"
+                }
+              },
+              "trim_parts": {
+                "default": true,
+                "title": "自动去除拆分后首尾空白",
+                "type": "boolean",
+                "x-visible-if": {
+                  "mode": "split"
+                }
+              },
+              "max_input_length": {
+                "default": 4096,
+                "maximum": 16384,
+                "minimum": 1,
+                "title": "正则单值最大字符数",
+                "type": "integer",
+                "x-visible-if": {
+                  "mode": "split",
+                  "split_by": "regex"
+                }
+              },
+              "source_columns": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 16,
+                "title": "待合并列（至少 2 列）",
+                "type": "array",
+                "x-port": "main",
+                "x-visible-if": {
+                  "mode": "merge"
+                },
+                "x-widget": "columns"
+              },
+              "merge_separator": {
+                "default": "-",
+                "maxLength": 32,
+                "title": "合并连接符",
+                "type": "string",
+                "x-visible-if": {
+                  "mode": "merge"
+                }
+              },
+              "output_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "合并后新列名",
+                "x-visible-if": {
+                  "mode": "merge"
+                }
+              },
+              "ignore_nulls": {
+                "default": true,
+                "title": "跳过空值列（全空行仍保留空值）",
+                "type": "boolean",
+                "x-visible-if": {
+                  "mode": "merge"
+                }
+              },
+              "drop_source": {
+                "default": false,
+                "title": "移除原列",
+                "type": "boolean"
+              }
+            },
+            "title": "SplitMergeColumnsConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
           "label": "聚类分析",
           "category": "高级分析",
           "description": "确定性 K-Means++ 数值特征聚类，输出聚类编号、到质心特征偏差及轮廓系数评估摘要",
@@ -8841,6 +9329,558 @@ export const responseExamples = {
               "item_column"
             ],
             "title": "AssociationRulesConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
+          "label": "留存队列分析",
+          "category": "统计计算",
+          "description": "按主体首次出现周期构建留存队列，输出各期留存数、留存率与小队列样本提示",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "cohort_retention",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "留存队列分析配置（按主体首次出现期划定队列并追踪后续各期留存率）。",
+            "properties": {
+              "entity_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "主体标识列（如门店/客户编码）",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "period_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "时间或期数列（日期/日期时间/整数期号）",
+                "type": "string",
+                "x-port": "main",
+                "x-widget": "column"
+              },
+              "granularity": {
+                "default": "month",
+                "enum": [
+                  "day",
+                  "week",
+                  "month",
+                  "period"
+                ],
+                "title": "留存周期粒度",
+                "type": "string",
+                "x-labels": {
+                  "day": "按日（日期列）",
+                  "month": "按月（日期列）",
+                  "period": "按整数期号（0, 1, 2…）",
+                  "week": "按周（日期列）"
+                }
+              },
+              "max_periods": {
+                "default": 12,
+                "maximum": 36,
+                "minimum": 1,
+                "title": "最大追踪期数（不含第 0 期，1–36）",
+                "type": "integer"
+              },
+              "segment_by": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 2,
+                "title": "可选分组维度（最多 2 列，如城市/渠道）",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              }
+            },
+            "required": [
+              "entity_column",
+              "period_column"
+            ],
+            "title": "CohortRetentionConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
+          "label": "假设检验",
+          "category": "统计计算",
+          "description": "执行双样本 Welch/Student t 检验、配对 t 检验或卡方独立性检验，输出统计量、p 值、置信区间与效应量",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "hypothesis_test",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "假设检验配置（双样本 Welch/Student t 检验、配对 t 检验、卡方独立性检验）。",
+            "properties": {
+              "test_kind": {
+                "default": "welch_t",
+                "enum": [
+                  "welch_t",
+                  "student_t",
+                  "paired_t",
+                  "chi_square"
+                ],
+                "title": "检验类型",
+                "type": "string",
+                "x-labels": {
+                  "chi_square": "卡方独立性检验（两分类变量）",
+                  "paired_t": "配对样本 t 检验（前后测差值）",
+                  "student_t": "双样本 Student t 检验（等方差）",
+                  "welch_t": "双样本 Welch t 检验（不等方差，推荐）"
+                }
+              },
+              "group_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "分组/行分类列",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-visible-if": {
+                  "test_kind": [
+                    "welch_t",
+                    "student_t",
+                    "chi_square"
+                  ]
+                },
+                "x-widget": "column"
+              },
+              "value_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "数值度量列（配对检验为前测列）",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-visible-if": {
+                  "test_kind": [
+                    "welch_t",
+                    "student_t",
+                    "paired_t"
+                  ]
+                },
+                "x-widget": "column"
+              },
+              "second_value_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "配对后测数值列",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-visible-if": {
+                  "test_kind": "paired_t"
+                },
+                "x-widget": "column"
+              },
+              "target_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "对比分类列（列变量）",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-visible-if": {
+                  "test_kind": "chi_square"
+                },
+                "x-widget": "column"
+              },
+              "group_a": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "基准组 A 标签（留空要求数据恰好 2 组）",
+                "x-visible-if": {
+                  "test_kind": [
+                    "welch_t",
+                    "student_t"
+                  ]
+                }
+              },
+              "group_b": {
+                "anyOf": [
+                  {
+                    "maxLength": 128,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "对比组 B 标签（留空要求数据恰好 2 组）",
+                "x-visible-if": {
+                  "test_kind": [
+                    "welch_t",
+                    "student_t"
+                  ]
+                }
+              },
+              "alpha": {
+                "default": 0.05,
+                "maximum": 0.2,
+                "minimum": 0.001,
+                "title": "显著性水平 α（默认 0.05）",
+                "type": "number"
+              }
+            },
+            "title": "HypothesisTestConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
+          "label": "单因素方差分析（ANOVA）",
+          "category": "统计计算",
+          "description": "比较 2 个及以上分组均值是否存在显著差异，输出 F 统计量、p 值、η² 与方差齐性/小样本提示",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "anova_test",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "单因素方差分析（One-way ANOVA）配置。",
+            "properties": {
+              "group_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "分组因子列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "value_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "数值度量列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "alpha": {
+                "default": 0.05,
+                "maximum": 0.2,
+                "minimum": 0.001,
+                "title": "显著性水平 α（默认 0.05）",
+                "type": "number"
+              }
+            },
+            "required": [
+              "group_column",
+              "value_column"
+            ],
+            "title": "AnovaTestConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
+          "label": "抽样加权统计",
+          "category": "统计计算",
+          "description": "按抽样权重计算加权均值、加权标准差、Kish 有效样本量、设计效应与置信区间",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "weighted_stats",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "抽样加权统计配置（计算加权均值、加权标准差、Kish 有效样本量与置信区间）。",
+            "properties": {
+              "value_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "目标数值列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "weight_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "抽样权重列（须为非负数）",
+                "type": "string",
+                "x-index": 1,
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "group_by": {
+                "items": {
+                  "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                  "type": "string"
+                },
+                "maxItems": 6,
+                "title": "分组维度（留空汇总全表）",
+                "type": "array",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "columns"
+              },
+              "confidence_level": {
+                "default": 0.95,
+                "maximum": 0.999,
+                "minimum": 0.5,
+                "title": "置信水平（默认 0.95）",
+                "type": "number"
+              }
+            },
+            "required": [
+              "value_column",
+              "weight_column"
+            ],
+            "title": "WeightedStatsConfig",
+            "type": "object"
+          },
+          "can_add": true,
+          "out_of_core_supported": false
+        },
+        {
+          "label": "问卷交叉分析",
+          "category": "统计计算",
+          "description": "生成单选/多选题交叉列联表，输出计数、行/列/总占比与单选卡方独立性检验（支持抽样加权）",
+          "icon": "sigma",
+          "privacy": "post",
+          "transform": "identity",
+          "inputs": [
+            {
+              "name": "main",
+              "label": "输入",
+              "kind": "table",
+              "required": true,
+              "multiple": false
+            }
+          ],
+          "outputs": [
+            {
+              "name": "output",
+              "label": "输出",
+              "kind": "table",
+              "required": false,
+              "multiple": true
+            }
+          ],
+          "min_measures": 0,
+          "requires_grouped": false,
+          "author_only": false,
+          "config_version": 1,
+          "deprecated": false,
+          "deprecated_message": null,
+          "replaced_by": null,
+          "type": "crosstab_analysis",
+          "config_schema": {
+            "additionalProperties": false,
+            "description": "问卷交叉分析配置（支持单选题/多选题列联表、行/列占比、权重与卡方独立性检验）。",
+            "properties": {
+              "row_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "行题 / 人群维度列",
+                "type": "string",
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "col_column": {
+                "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                "title": "列题 / 选项维度列",
+                "type": "string",
+                "x-index": 1,
+                "x-port": "main",
+                "x-role": "dimensions",
+                "x-widget": "column"
+              },
+              "multi_select_delimiter": {
+                "anyOf": [
+                  {
+                    "maxLength": 8,
+                    "minLength": 1,
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "description": "填写后按分隔符拆分多选选项并按受访者去重，行占比表示各人群渗透率。",
+                "title": "列题多选分隔符（单选留空，多选题如 , 或 ;）"
+              },
+              "weight_column": {
+                "anyOf": [
+                  {
+                    "pattern": "^[a-zA-Z\\u4e00-\\u9fff][a-zA-Z0-9_\\u4e00-\\u9fff]{0,62}$",
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "default": null,
+                "title": "可选抽样权重列（留空为等权计数）",
+                "x-port": "main",
+                "x-role": "measures",
+                "x-widget": "column"
+              },
+              "include_chi_square": {
+                "default": true,
+                "title": "附带卡方独立性检验（仅单选题生效）",
+                "type": "boolean"
+              },
+              "max_categories": {
+                "default": 30,
+                "maximum": 50,
+                "minimum": 2,
+                "title": "单维度最大类别数上限（2–50）",
+                "type": "integer"
+              }
+            },
+            "required": [
+              "row_column",
+              "col_column"
+            ],
+            "title": "CrosstabAnalysisConfig",
             "type": "object"
           },
           "can_add": true,
@@ -9933,6 +10973,177 @@ export const responseExamples = {
           },
           "can_add": true,
           "out_of_core_supported": true
+        }
+      ],
+      "formula_functions": [
+        {
+          "name": "if",
+          "category": "逻辑判断",
+          "signature": "if(条件, 成立返回值, 不成立返回值)",
+          "return_type": "数值 / 文本",
+          "summary": "按条件分支返回不同数值或表达式结果（与 case 等价）",
+          "params": [
+            {
+              "name": "条件",
+              "type_label": "比较表达式",
+              "description": "例如 价格 > 100 或 is_null(折扣)"
+            },
+            {
+              "name": "成立返回值",
+              "type_label": "表达式",
+              "description": "条件为真时返回的列或算式"
+            },
+            {
+              "name": "不成立返回值",
+              "type_label": "表达式",
+              "description": "条件为假或空时返回的列或算式"
+            }
+          ],
+          "example": "if(price > 100, price * 0.9, price)",
+          "example_result": "价格大于 100 时返回九折价，否则保留原价"
+        },
+        {
+          "name": "case",
+          "category": "逻辑判断",
+          "signature": "case(条件, 成立返回值, 不成立返回值)",
+          "return_type": "数值 / 文本",
+          "summary": "条件分支求值，适合在嵌套多条件判断时使用",
+          "params": [
+            {
+              "name": "条件",
+              "type_label": "比较表达式",
+              "description": "支持 ==、!=、>、>=、<、<= 及 is_null"
+            },
+            {
+              "name": "成立返回值",
+              "type_label": "表达式",
+              "description": "条件满足时的返回值"
+            },
+            {
+              "name": "不成立返回值",
+              "type_label": "表达式",
+              "description": "条件不满足时的回退值，可继续嵌套 case"
+            }
+          ],
+          "example": "case(score >= 90, 1, case(score >= 60, 0.5, 0))",
+          "example_result": "90 及以上记 1，60–89 记 0.5，其余记 0"
+        },
+        {
+          "name": "coalesce",
+          "category": "空值处理",
+          "signature": "coalesce(主值, 备选值)",
+          "return_type": "与输入一致",
+          "summary": "主值为空（NULL）时返回备选值，否则返回主值",
+          "params": [
+            {
+              "name": "主值",
+              "type_label": "列或表达式",
+              "description": "优先采用的列或计算结果"
+            },
+            {
+              "name": "备选值",
+              "type_label": "列或常量",
+              "description": "主值缺失时使用的默认值或替代列"
+            }
+          ],
+          "example": "coalesce(discount_price, list_price)",
+          "example_result": "优先取促销价，缺失时回退为标价"
+        },
+        {
+          "name": "is_null",
+          "category": "空值处理",
+          "signature": "is_null(值)",
+          "return_type": "布尔",
+          "summary": "判断列值是否为空（NULL），常与 if / case 搭配使用",
+          "params": [
+            {
+              "name": "值",
+              "type_label": "列或表达式",
+              "description": "待检测是否缺失的字段或表达式"
+            }
+          ],
+          "example": "if(is_null(bonus), 0, bonus)",
+          "example_result": "奖金缺失时按 0 处理，否则保留原值"
+        },
+        {
+          "name": "upper",
+          "category": "文本处理",
+          "signature": "upper(文本列)",
+          "return_type": "文本",
+          "summary": "将英文字母统一转换为大写，用于规范编码与品牌名",
+          "params": [
+            {
+              "name": "文本列",
+              "type_label": "文本",
+              "description": "待转大写的文本维度列"
+            }
+          ],
+          "example": "upper(brand_code)",
+          "example_result": "将 'ab01' 转为 'AB01'"
+        },
+        {
+          "name": "lower",
+          "category": "文本处理",
+          "signature": "lower(文本列)",
+          "return_type": "文本",
+          "summary": "将英文字母统一转换为小写，减少大小写口径分叉",
+          "params": [
+            {
+              "name": "文本列",
+              "type_label": "文本",
+              "description": "待转小写的文本维度列"
+            }
+          ],
+          "example": "lower(channel)",
+          "example_result": "将 'Online' 转为 'online'"
+        },
+        {
+          "name": "length",
+          "category": "文本处理",
+          "signature": "length(文本列)",
+          "return_type": "整数",
+          "summary": "计算文本的字符个数（按 Unicode 字符计数，中文计 1）",
+          "params": [
+            {
+              "name": "文本列",
+              "type_label": "文本",
+              "description": "待统计长度的文本维度列"
+            }
+          ],
+          "example": "length(store_code)",
+          "example_result": "返回门店编码字符长度，便于核查异常编码"
+        },
+        {
+          "name": "year",
+          "category": "日期提取",
+          "signature": "year(日期列)",
+          "return_type": "整数",
+          "summary": "从日期或日期时间列中提取 4 位公历年份",
+          "params": [
+            {
+              "name": "日期列",
+              "type_label": "日期 / 日期时间",
+              "description": "需先为日期类型（可用类型转换节点转换）"
+            }
+          ],
+          "example": "year(biz_date)",
+          "example_result": "从 2026-04-15 提取年份 2026"
+        },
+        {
+          "name": "month",
+          "category": "日期提取",
+          "signature": "month(日期列)",
+          "return_type": "整数",
+          "summary": "从日期或日期时间列中提取月份（1–12）",
+          "params": [
+            {
+              "name": "日期列",
+              "type_label": "日期 / 日期时间",
+              "description": "需先为日期类型（可用类型转换节点转换）"
+            }
+          ],
+          "example": "month(biz_date)",
+          "example_result": "从 2026-04-15 提取月份 4"
         }
       ]
     }

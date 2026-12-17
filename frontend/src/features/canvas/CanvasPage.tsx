@@ -12,6 +12,7 @@ import {
   Play,
   RotateCcw,
   Square,
+  Table2,
   TableProperties,
   X,
 } from 'lucide-react'
@@ -132,6 +133,9 @@ const ModelAccessRecordsModal = lazy(() => import('./ModelAccessRecordsModal'))
 const CollabPresenceBar = lazy(() => import('./CollabPresenceBar').then((m) => ({ default: m.CollabPresenceBar })))
 const CanvasConflictMergeModal = lazy(() => import('./CanvasConflictMergeModal'))
 const DeliverableReviewsDrawer = lazy(() => import('@/features/analysis-deliverables/DeliverableReviewsDrawer'))
+const ManualTableBuilderModal = lazy(() =>
+  import('./ManualTableBuilderModal').then((m) => ({ default: m.ManualTableBuilderModal })),
+)
 
 type ModalState =
   | {
@@ -148,6 +152,7 @@ type ModalState =
     }
   | { type: 'branch_compare'; initialLeftKey?: string }
   | { type: 'subflow'; replaceNodeId?: string }
+  | { type: 'manual_table'; targetNodeId?: string }
   | { type: 'save'; saveAsNew?: boolean; runAfterSave?: boolean }
   | { type: 'remove'; nodeId: string }
   | { type: 'edit'; node: Step }
@@ -261,10 +266,14 @@ export function CanvasPage({
     query: {
       queryKey: withTenantQueryKey(getListAnalysisNodeTypesQueryKey(), tenant),
       enabled: !!tenant && canRead,
-      select: (response) => catalogue(response.status === 200 ? response.data.items : []),
+      select: (response) => ({
+        catalog: catalogue(response.status === 200 ? response.data.items : []),
+        formulaFunctions: response.status === 200 ? (response.data.formula_functions ?? []) : [],
+      }),
     },
   })
-  const catalog = types.data
+  const catalog = types.data?.catalog
+  const formulaFunctions = types.data?.formulaFunctions
   const specs = useMemo(() => catalog ?? {}, [catalog])
   const source = specs.dataset
 
@@ -759,7 +768,13 @@ export function CanvasPage({
 
   const diff = comparison && difference(plan, comparison.draft.plan)
   const ready = planSafe && plan.nodes.every((n) => Boolean(specs[n.type]))
-  const info = connectedRoot && dataset && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
+  const hasResolvedSource = Boolean(
+    connectedRoot &&
+    (connectedRoot.type === 'excel'
+      ? Object.keys((connectedRoot.config as { columns?: Record<string, unknown> }).columns ?? {}).length > 0
+      : dataset),
+  )
+  const info = hasResolvedSource && ready ? structure(plan, selected, datasets, known, specs, port) : undefined
   const problems = useMemo(() => (ready ? draftIssues(plan, specs, issues) : issues), [ready, issues, plan, specs])
   const selectedProblem = problems.find((i) => i.node_id === selected)
   const busy = action.isPending || (manage && Boolean(catalog) && !draftReady && !draftError)
@@ -1778,6 +1793,20 @@ export function CanvasPage({
             if (d) add(source, undefined, d)
           }}
         />
+      )}
+      {editable && ((execute && Boolean(specs.excel)) || can('analysis:dataset:manage')) && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-7 w-full justify-start gap-1.5 px-2 text-xs"
+          isDisabled={busy || plan.nodes.length >= 64}
+          onPress={() => {
+            show({ type: 'manual_table' })
+          }}
+        >
+          <Table2 size={13} aria-hidden />
+          手工建表 / 粘贴数据
+        </Button>
       )}
       {roots.length > 0 && (
         <div className="grid gap-0.5">
@@ -2874,6 +2903,7 @@ export function CanvasPage({
                     panelWidth={effectivePanels.right}
                     saved={saved}
                     specs={specs}
+                    formulaFunctions={formulaFunctions}
                     draft={current}
                     datasets={datasets}
                     schema={known}
@@ -2917,6 +2947,11 @@ export function CanvasPage({
                                 announce(message)
                               }
                             },
+                            onOpenManualTable: editable
+                              ? (nodeId) => {
+                                  show({ type: 'manual_table', targetNodeId: nodeId })
+                                }
+                              : undefined,
                             onClear: (nodeId) => {
                               excel.clearNode(nodeId)
                               showToast('已清除本页表格文件引用')
@@ -3007,9 +3042,97 @@ export function CanvasPage({
         />
       )}
 
+      {modal?.type === 'manual_table' && (
+        <Suspense fallback={null}>
+          <ManualTableBuilderModal
+            key={`${tenant}:${String(sessionVersion)}:${saved?.id ?? 'new'}:${modal.targetNodeId ?? ''}`}
+            open
+            scopeKey={`${tenant}:${String(sessionVersion)}:${saved?.id ?? 'new'}`}
+            allowTemp={editable && execute && Boolean(specs.excel)}
+            allowPersistent={can('analysis:dataset:manage')}
+            defaultDestination={modal.targetNodeId ? 'temp' : undefined}
+            targetNodeLabel={modal.targetNodeId ? nodeDisplayName(plan, modal.targetNodeId, specs) : undefined}
+            projects={projects}
+            defaultProjectId={activeProjectId ?? null}
+            onClose={close}
+            onBindTemp={(binding, columns) => {
+              const liveSession = sessionManager.store.getState()
+              if (liveSession.session?.tenant?.tenant_id !== tenant || liveSession.sessionVersion !== sessionVersion) {
+                return
+              }
+              const latestState = store.getState()
+              if ((latestState.saved?.id ?? 'new') !== (saved?.id ?? 'new')) return
+              const latestDraft = latestState.current
+              const targetId = modal.targetNodeId
+              const existing = targetId ? latestDraft.plan.nodes.find((n) => n.id === targetId) : undefined
+              if (existing && existing.type === 'excel') {
+                // 仅将列结构写入画布节点配置，临时单元格数据留在页内内存 excel.cachedFiles，绝不落盘或写入持久草稿
+                excel.bindManualTable(existing.id, { ...binding, nodeId: existing.id })
+                edit({
+                  ...updateNode(latestDraft, { ...existing, config: { columns } }),
+                  port: specs.excel?.primary ?? 'output',
+                })
+                const label = nodeDisplayName(latestDraft.plan, existing.id, specs)
+                const notice = `已将手工表格绑定到临时节点「${label}」（零落盘 · ${formatNumber(Object.keys(columns).length)} 列）`
+                showToast(notice)
+                announce(notice)
+                return
+              }
+              const excelSpec = specs.excel
+              if (!excelSpec || latestDraft.plan.nodes.length >= 64) return
+              const placed = placeNode({ ...latestDraft, port: undefined }, excelSpec)
+              const createdNode = placed.plan.nodes.find((n) => n.id === placed.selected)
+              if (createdNode && createdNode.type === 'excel') {
+                excel.bindManualTable(createdNode.id, { ...binding, nodeId: createdNode.id })
+                edit({
+                  ...updateNode(placed, { ...createdNode, config: { columns } }),
+                  port: excelSpec.primary,
+                })
+                requestFit((n) => n + 1)
+                const notice = `已新增手工临时表格节点（零落盘 · ${formatNumber(Object.keys(columns).length)} 列），可直接连线分析`
+                showToast(notice)
+                announce(notice)
+              }
+            }}
+            onCreatedDataset={(created) => {
+              const liveSession = sessionManager.store.getState()
+              if (liveSession.session?.tenant?.tenant_id !== tenant || liveSession.sessionVersion !== sessionVersion) {
+                return
+              }
+              const latestState = store.getState()
+              if ((latestState.saved?.id ?? 'new') !== (saved?.id ?? 'new')) return
+              void queryClient.invalidateQueries({
+                queryKey: withTenantQueryKey(getListAnalysisDatasetsQueryKey(datasetParams), tenant),
+              })
+              void query.refetch()
+              const latestDraft = latestState.current
+              if (editable && source && latestDraft.plan.nodes.length < 64) {
+                const placed = placeNode({ ...latestDraft, port: undefined }, source)
+                const createdNode = placed.plan.nodes.find((n) => n.id === placed.selected)
+                if (createdNode && createdNode.type === 'dataset') {
+                  edit({
+                    ...updateNode(placed, {
+                      ...createdNode,
+                      label: created.name,
+                      config: { dataset_id: created.id },
+                    }),
+                    port: source.primary,
+                  })
+                  requestFit((n) => n + 1)
+                }
+              }
+              const notice = `已将手工表格保存为持久文件数据集「${created.name}」`
+              showToast(notice)
+              announce(notice)
+            }}
+          />
+        </Suspense>
+      )}
+
       {modal?.type === 'edit' && planSafe && (
         <NodeEditor
           specs={specs}
+          formulaFunctions={formulaFunctions}
           draft={current}
           initial={modal.node}
           assistant={

@@ -4,7 +4,12 @@
  * 数据分析后台
  * OpenAPI spec version: 0.1.0
  */
+import type { JoinConfigAsofStrategy } from './joinConfigAsofStrategy';
+import type { JoinConfigAsofToleranceUnit } from './joinConfigAsofToleranceUnit';
+import type { JoinConfigFuzzyAlgorithm } from './joinConfigFuzzyAlgorithm';
 import type { JoinConfigHow } from './joinConfigHow';
+import type { JoinConfigMatchMode } from './joinConfigMatchMode';
+import type { JoinKeyPair } from './joinKeyPair';
 
 export interface JoinConfig {
   /** @pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$ */
@@ -12,6 +17,29 @@ export interface JoinConfig {
   /** @pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$ */
   right_key: string;
   how?: JoinConfigHow;
+  /** 支持精确等值（单键/多字段复合键）、文本相似度模糊关联与时间区间（As-Of）关联；依 Q32 排除空间/地理关联。 */
+  match_mode?: JoinConfigMatchMode;
+  /**
+     * 精确关联作为附加复合键；模糊关联作为精确分块键（如先按城市分块再模糊匹配店名）；时间区间关联作为精确分组键（by）。
+     * @maxItems 7
+     */
+  extra_keys?: JoinKeyPair[];
+  fuzzy_algorithm?: JoinConfigFuzzyAlgorithm;
+  /**
+     * @minimum 0.5
+     * @maximum 1
+     */
+  fuzzy_threshold?: number;
+  /**
+     * @minimum 1
+     * @maximum 5
+     */
+  fuzzy_max_candidates_per_row?: number;
+  /** @pattern ^[a-zA-Z\u4e00-\u9fff][a-zA-Z0-9_\u4e00-\u9fff]{0,62}$ */
+  confidence_column?: string;
+  asof_strategy?: JoinConfigAsofStrategy;
+  asof_tolerance_value?: number | null;
+  asof_tolerance_unit?: JoinConfigAsofToleranceUnit;
   /** 默认强制右表键唯一（多对一）；显式开启且获准组合时，关联前预估输出行数并防爆拦截。 */
   allow_many_to_many?: boolean;
   /** 可选自定义行数防爆上限，实际取引擎上限与该值的较小者。 */

@@ -15,6 +15,7 @@ import polars as pl
 from pydantic import Field, TypeAdapter, model_validator
 from pydantic_core import to_json
 
+from app.engine.analytics.advanced_stats import AdvancedStatsNode, apply_advanced_stats
 from app.engine.analytics.formula import derive
 from app.engine.analytics.ml_ops import MlNode, apply_ml_op
 from app.engine.analytics.nodes import (
@@ -45,7 +46,7 @@ from app.engine.analytics.nodes import (
     WindowStatsNode,
     registry,
 )
-from app.engine.analytics.processing import ProcessingNode, process
+from app.engine.analytics.processing import ProcessingNode, process_with_notes
 from app.engine.analytics.python_sandbox import compute, expressions
 from app.engine.analytics.registry import NodeLabel, Strict
 from app.engine.analytics.rules import apply_standardization_with_stats
@@ -887,7 +888,8 @@ def step(
     if isinstance(node, ProcessingNode):
         if state.person_aggregate:
             raise ValueError("保护汇总结果不允许逐行整理")
-        return replace(state, view=process(node, v))
+        out_view, proc_notes = process_with_notes(node, v, schema_only=schema_only)
+        return replace(state, view=out_view, notes=proc_notes)
     if isinstance(node, StandardizeNode):
         if v.person_key is not None or state.person_aggregate:
             raise ValueError("涉人数据在保护汇总前不允许标准化逐行变换")
@@ -942,6 +944,22 @@ def step(
             person_aggregate=state.person_aggregate,
             label_sources=state.label_sources,
             notes=out.notes,
+        )
+    if isinstance(node, AdvancedStatsNode):
+        adv_out = apply_advanced_stats(
+            node,
+            v,
+            person_aggregate=state.person_aggregate,
+            schema_only=schema_only,
+        )
+        return State(
+            adv_out.view,
+            grouped=adv_out.grouped,
+            small_groups=state.small_groups,
+            person_aggregate=state.person_aggregate,
+            label_sources=state.label_sources,
+            notes=adv_out.notes,
+            evaluation=adv_out.evaluation,
         )
     if isinstance(node, MlNode):
         ml_out = apply_ml_op(

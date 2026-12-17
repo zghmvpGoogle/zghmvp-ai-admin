@@ -533,8 +533,15 @@ async def append_dataset_batch(
     active_batches = [b for b in existing_batches if b.status == AnalysisFileBatchStatus.ACTIVE.value]
     next_batch_no = (max((b.batch_no for b in existing_batches), default=0)) + 1
 
-    # 2. 重复批次标签与重复内容（SHA-256）冲突提示
-    clean_label = payload.batch_label.strip()
+    # 2. 重复批次标签与重复内容（SHA-256）冲突提示（BL-044：未指定标签时按现有最大批次数自动递增）
+    if payload.batch_label is not None:
+        clean_label = payload.batch_label.strip()
+    else:
+        active_labels = {b.batch_label for b in active_batches}
+        label_seq = next_batch_no
+        while f"批次 {label_seq}" in active_labels:
+            label_seq += 1
+        clean_label = f"批次 {label_seq}"
     for active in active_batches:
         if active.batch_label == clean_label:
             raise AppError(

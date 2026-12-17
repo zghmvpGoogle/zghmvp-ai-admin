@@ -35,6 +35,7 @@ from app.db.tenant.analysis import (
 )
 from app.db.tenant.object_grants import ObjectGrantAccessLevel, ObjectGrantGranteeType
 from app.engine.analytics.facts import RunFacts, Sentence
+from app.engine.analytics.formula import FormulaFunctionSpec
 from app.engine.analytics.graph import Issue, PortState
 from app.engine.analytics.nodes import ExcelConfig, Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
@@ -62,6 +63,7 @@ from app.modules.analysis.schemas_common import (
 
 class NodeTypes(Strict):
     items: list[NodeSpec]
+    formula_functions: list[FormulaFunctionSpec] = Field(default_factory=list)
 
 
 Kind = Literal["employees", "departments", "external", "file", "derived"]
@@ -905,7 +907,6 @@ class FileDatasetUploadBase(Strict):
     """持久文件上传共享参数（与临时 ExcelInspection 使用同一隔离无网解析器）。"""
 
     original_filename: Annotated[str, Field(min_length=1, max_length=255)]
-    batch_label: Name = Field(default="批次 1", description="本批次业务标签，如 2026-04-A批")
     xlsx: str = Field(min_length=1, max_length=2796204, repr=False, description="Base64 编码的 .xlsx/.csv/.tsv 文件")
     sheet: str = Field(min_length=1, max_length=31)
     header: int = Field(1, ge=1, le=100)
@@ -933,6 +934,7 @@ class FileDatasetCreate(FileDatasetUploadBase):
     """用户显式选择「保存为可复用文件数据集」时的请求体。"""
 
     name: Name
+    batch_label: Name = Field(default="批次 1", description="本批次业务标签，如 2026-04-A批")
     project_id: UUID | None = None
     policies: list[DatasetPolicyInput] = Field(default_factory=list, max_length=200)
 
@@ -940,6 +942,10 @@ class FileDatasetCreate(FileDatasetUploadBase):
 class FileBatchAppend(FileDatasetUploadBase):
     """向已有持久文件数据集追加新批次（含乐观锁与重复内容冲突开关）。"""
 
+    batch_label: Name | None = Field(
+        default=None,
+        description="本批次业务标签，留空时按现有最大批次数自动递增生成「批次 N」",
+    )
     expected_version: int = Field(ge=1)
     allow_duplicate_content: bool = Field(
         default=False,

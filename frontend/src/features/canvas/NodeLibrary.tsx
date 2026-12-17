@@ -30,7 +30,7 @@ type LibraryGroup = (typeof LIBRARY_GROUPS)[number]
 
 const FILTER_ORGANIZE_TYPES = new Set(['filter', 'split', 'select', 'sort'])
 const COMBINE_TYPES = new Set(['join', 'union', 'lookup', 'org_match'])
-const CLEAN_STANDARDIZE_TYPES = new Set(['clean', 'standardize'])
+const CLEAN_STANDARDIZE_TYPES = new Set(['clean', 'standardize', 'drop_empty', 'split_merge_columns'])
 const DEFAULT_COLLAPSED_GROUPS = new Set<string>(['数据清洗'])
 
 function libraryGroupOf(spec: Spec): LibraryGroup {
