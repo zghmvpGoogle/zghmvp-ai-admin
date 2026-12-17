@@ -9,7 +9,7 @@ import type {
   DatasetModelAccessLevel,
   ProposalBase,
 } from '@/api/generated/model'
-import { ShieldCheck } from 'lucide-react'
+import { Crosshair, ShieldCheck } from 'lucide-react'
 import { CalculationEvidenceDetail } from '@/features/canvas/CalculationEvidenceDetail'
 import { contentOf } from '@/features/canvas/drafts'
 import { createWorkspace, type Draft } from '@/features/canvas/model'
@@ -59,10 +59,15 @@ import { analysisBinding } from '@/features/ai/analysis-context'
 import { AiMarkdown } from './AiMarkdown'
 import { AiSender } from './AiSender'
 
+export type AnalysisWorkMode = 'manual' | 'collaborative'
+
 interface Props {
   sessionManager: SessionManager
   tenant: string
   embedded?: boolean
+  workMode?: AnalysisWorkMode
+  onChangeWorkMode?: (mode: AnalysisWorkMode) => void
+  onSwitchToAutonomous?: () => void
 }
 
 interface SlashCommandItem {
@@ -85,6 +90,9 @@ interface AnswerMetadata {
   dataScopeKind?: AnalysisAnswerDataScopeKind | null
   sampleLimitation?: string | null
   calculationEvidence?: CalculationEvidenceRef | null
+  nodeId?: string | null
+  nodeSource?: 'selected' | 'suggested_start'
+  nodeLabel?: string | null
   citations: FactCitationSummary[]
 }
 
@@ -148,7 +156,14 @@ function failureMessage(error: Error | undefined) {
   return '分析问答未完成，请稍后重试。若问题持续，请联系管理员检查模型配置。'
 }
 
-export default function AnalysisChatPanel({ sessionManager, tenant, embedded = false }: Props) {
+export default function AnalysisChatPanel({
+  sessionManager,
+  tenant,
+  embedded = false,
+  workMode,
+  onChangeWorkMode,
+  onSwitchToAutonomous,
+}: Props) {
   const binding = useStore(analysisBinding)
   if (binding.tenant !== tenant) return null
   return (
@@ -158,6 +173,9 @@ export default function AnalysisChatPanel({ sessionManager, tenant, embedded = f
       tenant={tenant}
       sessionManager={sessionManager}
       embedded={embedded}
+      workMode={workMode}
+      onChangeWorkMode={onChangeWorkMode}
+      onSwitchToAutonomous={onSwitchToAutonomous}
     />
   )
 }
@@ -265,6 +283,9 @@ function Conversation({
   onOpenModelAccessRecords,
   sessionManager,
   embedded = false,
+  workMode,
+  onChangeWorkMode,
+  onSwitchToAutonomous,
 }: Props & {
   canvasId?: string
   context?: AssistantContext
@@ -280,6 +301,15 @@ function Conversation({
 }) {
   const answers = useAnalysisAnswers(evidence)
   const client = useQueryClient()
+  const [internalWorkMode, setInternalWorkMode] = useState<AnalysisWorkMode>('collaborative')
+  const activeWorkMode: AnalysisWorkMode = target ? 'collaborative' : (workMode ?? internalWorkMode)
+  const isManualMode = !target && activeWorkMode === 'manual'
+  const workModeRef = useRef<AnalysisWorkMode>(activeWorkMode)
+  const isCurrentlyManual = () => workModeRef.current === 'manual'
+  const manualSelectedNodeAtSend = useRef<{ id: string; label?: string } | null>(null)
+  useEffect(() => {
+    workModeRef.current = activeWorkMode
+  }, [activeWorkMode])
   const currentDraft = useStore(editor?.store ?? EMPTY_WORKSPACE, (s) => s.current)
   const hasNodes = currentDraft.plan.nodes.length > 0
   const pureFileSource = useMemo(
@@ -333,6 +363,7 @@ function Conversation({
             api: getStreamAnalysisChatUrl(body.conversationId),
             body: {
               question: text.text,
+              work_mode: body.workMode === 'manual' ? 'manual' : 'collaborative',
               evidence: typeof body.evidence === 'string' ? body.evidence : null,
               proposal: body.proposal as unknown,
               ...(typeof body.confirmedPlanId === 'string' ? { confirmed_plan_id: body.confirmedPlanId } : {}),
@@ -363,6 +394,7 @@ function Conversation({
         return
       }
       if (part.type === 'data-analysis-plan-outline') {
+        if (workModeRef.current === 'manual') return
         const parsed = parsePlanOutlineData(part.data)
         if (parsed && sending.current) {
           planned.current = true
@@ -380,6 +412,7 @@ function Conversation({
       }
       if (
         part.type === 'data-analysis-proposal' &&
+        workModeRef.current !== 'manual' &&
         part.data &&
         typeof part.data === 'object' &&
         'turn_id' in part.data &&
@@ -437,9 +470,46 @@ function Conversation({
           const calculationEvidence =
             parseCalculationEvidenceRef(data.calculation_evidence) ??
             parseCalculationEvidenceRef(citations[0]?.calculation_evidence)
+          const serverNodeId = typeof data.node_id === 'string' && data.node_id.trim() ? data.node_id.trim() : null
+          const latestNodes = editor?.store.getState().current.plan.nodes
+          let resolvedNodeId: string | null = serverNodeId
+          let resolvedNodeSource: 'selected' | 'suggested_start' | undefined = serverNodeId
+            ? 'suggested_start'
+            : undefined
+          let resolvedNodeLabel: string | null = null
+          if (workModeRef.current === 'manual') {
+            const captured = manualSelectedNodeAtSend.current
+            const capturedValid = Boolean(captured && (!latestNodes || latestNodes.some((n) => n.id === captured.id)))
+            if (capturedValid && captured) {
+              resolvedNodeId = captured.id
+              resolvedNodeSource = 'selected'
+              resolvedNodeLabel =
+                captured.label ?? latestNodes?.find((n) => n.id === captured.id)?.label?.trim() ?? null
+            } else if (serverNodeId) {
+              resolvedNodeId = serverNodeId
+              resolvedNodeSource = 'suggested_start'
+              resolvedNodeLabel = latestNodes?.find((n) => n.id === serverNodeId)?.label?.trim() ?? null
+            }
+          } else if (serverNodeId) {
+            resolvedNodeLabel = latestNodes?.find((n) => n.id === serverNodeId)?.label?.trim() ?? null
+          }
           setAnswerMeta(
-            accessLevel || dataScopeKind || sampleLimitation || calculationEvidence || citations.length
-              ? { accessLevel, dataScopeKind, sampleLimitation, calculationEvidence, citations }
+            accessLevel ||
+              dataScopeKind ||
+              sampleLimitation ||
+              calculationEvidence ||
+              resolvedNodeId ||
+              citations.length
+              ? {
+                  accessLevel,
+                  dataScopeKind,
+                  sampleLimitation,
+                  calculationEvidence,
+                  nodeId: resolvedNodeId,
+                  nodeSource: resolvedNodeSource,
+                  nodeLabel: resolvedNodeLabel,
+                  citations,
+                }
               : undefined,
           )
         }
@@ -467,6 +537,7 @@ function Conversation({
       if (isDisconnect && !received.current && !answered.current && !clarified.current && !planned.current) {
         setFailure('分析对话连接已中断，请重试。')
       } else if (
+        workModeRef.current !== 'manual' &&
         active &&
         !clarified.current &&
         !planned.current &&
@@ -479,6 +550,26 @@ function Conversation({
     },
   })
   const streaming = status === 'streaming' || status === 'submitted'
+  const setWorkMode = (nextMode: AnalysisWorkMode) => {
+    if (pending || streaming || planBusy || nextMode === activeWorkMode) return
+    workModeRef.current = nextMode
+    if (workMode === undefined) setInternalWorkMode(nextMode)
+    onChangeWorkMode?.(nextMode)
+    if (nextMode === 'manual') {
+      setTicket(undefined)
+      setPendingPlan(undefined)
+      setClarification(undefined)
+      setFailure('')
+      editor?.store.setState({ comparison: undefined })
+    }
+  }
+  const visibleTicket = isManualMode ? undefined : ticket
+  const visiblePendingPlan = isManualMode ? undefined : pendingPlan
+  const visibleClarification = isManualMode ? undefined : clarification
+  useEffect(() => {
+    if (!isManualMode) return
+    editor?.store.setState({ comparison: undefined })
+  }, [isManualMode, editor])
   useEffect(() => {
     const current = new AbortController()
     controller.current = current
@@ -510,40 +601,42 @@ function Conversation({
 
   const slashCommands = useMemo<SlashCommandItem[]>(() => {
     const list: SlashCommandItem[] = []
-    if (dataset && hasDepartmentDimension) {
-      list.push(
-        dataset.person_related
-          ? { command: '/按部门统计人数', label: '按部门统计人数并画柱状图', prompt: '按部门统计人数并画柱状图' }
-          : { command: '/按部门统计数量', label: '按部门统计数量并画柱状图', prompt: '按部门统计数量并画柱状图' },
-      )
-    } else if (firstBusinessDim) {
-      const prompt = firstBusinessMeasure
-        ? `按 ${firstBusinessDim} 统计 ${firstBusinessMeasure} 平均值并画柱状图`
-        : `按 ${firstBusinessDim} 统计数量并画柱状图`
-      list.push({
-        command: `/按${firstBusinessDim}汇总`,
-        label: prompt,
-        prompt,
-      })
-    }
-    if (hasEditorDataset) {
-      list.push(
-        { command: '/改折线图', label: '把当前图表改为折线图', prompt: '把当前图表改为折线图' },
-        { command: '/降序排序', label: '按第一个汇总值从高到低排序', prompt: '按第一个汇总值从高到低排序' },
-        { command: '/添加输出', label: '在当前节点后添加一个输出节点', prompt: '在当前节点后添加一个输出节点' },
-        { command: '/分支输出', label: '从当前节点新建分支添加输出节点', prompt: '从当前节点新建分支添加输出节点' },
-        { command: '/起草SQL', label: '起草 SQL 按维度统计数量', prompt: '起草 SQL 按维度统计数量' },
-        ...(canAddPython
-          ? [{ command: '/起草Python', label: '起草 Python 将度量乘以二', prompt: '起草 Python 将度量乘以二' }]
-          : []),
-        { command: '/起草公式', label: '起草公式将度量乘以二', prompt: '起草公式将度量乘以二' },
-      )
-    } else if (pureFileSource) {
-      list.push({
-        command: '/添加输出',
-        label: '在当前文件节点后添加一个输出节点',
-        prompt: '在当前节点后添加一个输出节点',
-      })
+    if (!isManualMode) {
+      if (dataset && hasDepartmentDimension) {
+        list.push(
+          dataset.person_related
+            ? { command: '/按部门统计人数', label: '按部门统计人数并画柱状图', prompt: '按部门统计人数并画柱状图' }
+            : { command: '/按部门统计数量', label: '按部门统计数量并画柱状图', prompt: '按部门统计数量并画柱状图' },
+        )
+      } else if (firstBusinessDim) {
+        const prompt = firstBusinessMeasure
+          ? `按 ${firstBusinessDim} 统计 ${firstBusinessMeasure} 平均值并画柱状图`
+          : `按 ${firstBusinessDim} 统计数量并画柱状图`
+        list.push({
+          command: `/按${firstBusinessDim}汇总`,
+          label: prompt,
+          prompt,
+        })
+      }
+      if (hasEditorDataset) {
+        list.push(
+          { command: '/改折线图', label: '把当前图表改为折线图', prompt: '把当前图表改为折线图' },
+          { command: '/降序排序', label: '按第一个汇总值从高到低排序', prompt: '按第一个汇总值从高到低排序' },
+          { command: '/添加输出', label: '在当前节点后添加一个输出节点', prompt: '在当前节点后添加一个输出节点' },
+          { command: '/分支输出', label: '从当前节点新建分支添加输出节点', prompt: '从当前节点新建分支添加输出节点' },
+          { command: '/起草SQL', label: '起草 SQL 按维度统计数量', prompt: '起草 SQL 按维度统计数量' },
+          ...(canAddPython
+            ? [{ command: '/起草Python', label: '起草 Python 将度量乘以二', prompt: '起草 Python 将度量乘以二' }]
+            : []),
+          { command: '/起草公式', label: '起草公式将度量乘以二', prompt: '起草公式将度量乘以二' },
+        )
+      } else if (pureFileSource) {
+        list.push({
+          command: '/添加输出',
+          label: '在当前文件节点后添加一个输出节点',
+          prompt: '在当前节点后添加一个输出节点',
+        })
+      }
     }
     list.push(
       { command: '/字段', label: '查看有哪些可用字段', prompt: '有哪些可用字段' },
@@ -551,6 +644,9 @@ function Conversation({
     )
     if (canvasId) {
       list.push({ command: '/结构', label: '解释当前画布结构', prompt: '解释当前画布结构' })
+    }
+    if (isManualMode) {
+      list.push({ command: '/操作建议', label: '获取手动拆解分析步骤建议', prompt: '如何按维度汇总并排查异常' })
     }
     if (evidence && context?.rowEvidenceApproved) {
       list.push(
@@ -562,6 +658,7 @@ function Conversation({
     }
     return list
   }, [
+    isManualMode,
     canvasId,
     dataset,
     hasDepartmentDimension,
@@ -631,32 +728,35 @@ function Conversation({
       }
       return
     }
-    const wantsClarification = !target && isClarificationCandidateQuestion(text)
+    const wantsClarification = !target && !isManualMode && isClarificationCandidateQuestion(text)
     const hasActiveFollowupContext =
-      !target && Boolean(clarification || (analysisContext && !analysisContext.context_invalidated_reason))
+      !target &&
+      !isManualMode &&
+      Boolean(clarification || (analysisContext && !analysisContext.context_invalidated_reason))
     const wantsProposal =
-      Boolean(target) ||
-      isProposalQuestion(text) ||
-      (hasActiveFollowupContext && !wantsClarification && !isReadOnlyAnalysisQuestion(text))
+      !isManualMode &&
+      (Boolean(target) ||
+        isProposalQuestion(text) ||
+        (hasActiveFollowupContext && !wantsClarification && !isReadOnlyAnalysisQuestion(text)))
     if (wantsProposal && editor?.blocked) {
       clearError()
       setFailure('草稿同步未完成或页面正在处理操作，暂不能发起改图提案，但可继续只读问答。')
       return
     }
     // 纯文件画布禁止走「按部门」提案且绝不挂靠后台无关数据集；仅允许使用当前画布文件列结构发起业务字段提案。
-    if (!target && pureFileSource && isDepartmentProposalQuestion(text)) {
+    if (!target && !isManualMode && pureFileSource && isDepartmentProposalQuestion(text)) {
       clearError()
       setFailure(
         '纯文件画布未绑定组织部门数据集，禁止误选后台无关数据集。请改按当前文件的实际字段提问，例如「按维度名统计数量并画柱状图」。',
       )
       return
     }
-    if (!target && wantsProposal && hasNodes && !dataset && !pureFileSource) {
+    if (!target && !isManualMode && wantsProposal && hasNodes && !dataset && !pureFileSource) {
       clearError()
       setFailure('当前画布未绑定可用数据库数据集或本地文件列结构，暂不能发起改图提案，请在画布中先配置输入节点。')
       return
     }
-    if (!target && dataset && !hasDepartmentDimension && isDepartmentProposalQuestion(text)) {
+    if (!target && !isManualMode && dataset && !hasDepartmentDimension && isDepartmentProposalQuestion(text)) {
       clearError()
       setFailure(
         '当前数据集没有可确认的部门维度，请改在画布中按实际业务维度手动添加分组汇总，或选择包含部门维度的数据集。',
@@ -684,7 +784,11 @@ function Conversation({
         if (!target) void history.refetch()
       }
       const canCaptureProposal =
-        (wantsProposal || wantsClarification) && editor && !editor.blocked && (dataset || pureFileSource)
+        !isManualMode &&
+        (wantsProposal || wantsClarification) &&
+        editor &&
+        !editor.blocked &&
+        (dataset || pureFileSource)
       const proposal = canCaptureProposal ? await captureBase(editor, dataset) : undefined
       if (controller.current.signal.aborted) return
       if (target && proposal && dataset && editor) {
@@ -703,6 +807,16 @@ function Conversation({
           return
         }
       }
+      if (isManualMode) {
+        const latestDraft = editor?.store.getState().current ?? currentDraft
+        const selectedId = latestDraft.selected.trim()
+        const selectedNode = selectedId ? latestDraft.plan.nodes.find((n) => n.id === selectedId) : undefined
+        manualSelectedNodeAtSend.current = selectedNode
+          ? { id: selectedNode.id, label: selectedNode.label?.trim() || undefined }
+          : null
+      } else {
+        manualSelectedNodeAtSend.current = null
+      }
       answers.begin()
       received.current = false
       answered.current = false
@@ -710,7 +824,7 @@ function Conversation({
       planned.current = false
       confirmingPlanId.current = undefined
       sending.current =
-        proposal && wantsProposal && editor
+        !isManualMode && proposal && wantsProposal && editor
           ? {
               base: proposal,
               conversation: conversationId,
@@ -719,7 +833,17 @@ function Conversation({
             }
           : undefined
       setInput('')
-      await sendMessage({ text }, { body: { conversationId, evidence, proposal } })
+      await sendMessage(
+        { text },
+        {
+          body: {
+            conversationId,
+            workMode: isManualMode ? 'manual' : 'collaborative',
+            evidence,
+            proposal,
+          },
+        },
+      )
     } catch (err) {
       setFailure(err instanceof ApiError ? failureMessage(err) : '未能发送问题，请检查草稿同步状态后重试。')
     } finally {
@@ -728,7 +852,16 @@ function Conversation({
   }
 
   async function confirmPlan(plan: PendingPlanState) {
-    if (!editor || pending || streaming || planBusy || plan.status !== 'pending') return
+    if (
+      isManualMode ||
+      workModeRef.current === 'manual' ||
+      !editor ||
+      pending ||
+      streaming ||
+      planBusy ||
+      plan.status !== 'pending'
+    )
+      return
     if (editor.blocked) {
       setFailure('草稿同步未完成或页面正在处理操作，暂不能确认分析方案。')
       return
@@ -757,13 +890,14 @@ function Conversation({
         ? (editor.datasets.find((d) => d.id === plan.base.dataset_id) ?? dataset)
         : undefined
       const proposal = await captureBase(editor, targetDataset)
-      if (controller.current.signal.aborted) return
+      if (controller.current.signal.aborted || isCurrentlyManual()) return
       if (proposal.revision !== plan.base.revision || proposal.workspace_id !== plan.base.workspace_id) {
         const msg = '画布草稿或工作区已变更，待确认分析方案已失效，请重新规划。'
         setPendingPlan({ ...plan, status: 'expired', conflictMessage: msg })
         setFailure(msg)
         return
       }
+      manualSelectedNodeAtSend.current = null
       answers.begin()
       received.current = false
       answered.current = false
@@ -945,14 +1079,65 @@ function Conversation({
           />
         )}
       </div>
-      <p className="text-xs leading-relaxed text-muted">
-        {editor
-          ? pureFileSource
-            ? '纯文件协作模式：仅使用当前本地文件已批准的列结构，不触碰后台无关库表。可预览差异并撤销。'
-            : '先预览差异，再应用到工作副本。可一键撤销，绝不自动覆盖正式版。'
-          : canvasId
-            ? '只读已保存的画布。'
-            : '打开或保存画布后可询问结构。'}
+      <div
+        role="group"
+        aria-label="分析工作模式"
+        data-testid="ai-work-mode-switcher"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator bg-surface-secondary/50 px-2 py-1 text-xs"
+      >
+        <span className="shrink-0 font-medium text-muted">工作模式</span>
+        <div className="grid grid-cols-3 gap-1 rounded-sm border border-separator bg-surface p-0.5">
+          <Button
+            size="sm"
+            variant={isManualMode ? 'secondary' : 'ghost'}
+            data-testid="ai-mode-manual"
+            aria-pressed={isManualMode}
+            isDisabled={pending || streaming || planBusy}
+            className="h-6 min-w-0 px-2 text-xs"
+            onPress={() => {
+              setWorkMode('manual')
+            }}
+          >
+            手动
+          </Button>
+          <Button
+            size="sm"
+            variant={!isManualMode ? 'secondary' : 'ghost'}
+            data-testid="ai-mode-collaborative"
+            aria-pressed={!isManualMode}
+            isDisabled={pending || streaming || planBusy}
+            className="h-6 min-w-0 px-2 text-xs"
+            onPress={() => {
+              setWorkMode('collaborative')
+            }}
+          >
+            协作
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            data-testid="ai-mode-autonomous"
+            aria-pressed={false}
+            isDisabled={!onSwitchToAutonomous || pending || streaming || planBusy}
+            className="h-6 min-w-0 px-2 text-xs"
+            onPress={() => {
+              onSwitchToAutonomous?.()
+            }}
+          >
+            自主
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs leading-relaxed text-muted" data-testid="ai-work-mode-hint">
+        {isManualMode
+          ? '手动模式（仅建议）：仅输出只读问答、分析步骤建议与节点定位，绝不生成改图提案或自动修改画布。'
+          : editor
+            ? pureFileSource
+              ? '纯文件协作模式：仅使用当前本地文件已批准的列结构，不触碰后台无关库表。可预览差异并撤销。'
+              : '先预览差异，再应用到工作副本。可一键撤销，绝不自动覆盖正式版。'
+            : canvasId
+              ? '只读已保存的画布。'
+              : '打开或保存画布后可询问结构。'}
         模型仅在已授权档位内按最小必要原则访问数据。
       </p>
       {editor && !hasNodes && !editor.dataset && editor.datasets.length > 1 && (
@@ -1039,22 +1224,23 @@ function Conversation({
         {!messages.length && (
           <div className="flex flex-col items-start gap-2">
             {[
-              ...(dataset && hasDepartmentDimension && !context
+              ...(!isManualMode && dataset && hasDepartmentDimension && !context
                 ? [dataset.person_related ? '按部门统计人数并画柱状图' : '按部门统计数量并画柱状图']
                 : []),
-              ...(firstBusinessDim && !context
+              ...(!isManualMode && firstBusinessDim && !context
                 ? [
                     firstBusinessMeasure
                       ? `按 ${firstBusinessDim} 统计 ${firstBusinessMeasure} 平均值并画柱状图`
                       : `按 ${firstBusinessDim} 统计数量并画柱状图`,
                   ]
                 : []),
-              ...(editor?.dataset
+              ...(!isManualMode && editor?.dataset
                 ? ['起草 SQL 按维度统计数量', ...(editor.specs.python?.can_add ? ['起草 Python 将度量乘以二'] : [])]
                 : []),
               '有哪些可用字段',
               '支持哪些节点类型',
               ...(canvasId ? ['解释当前画布结构'] : []),
+              ...(isManualMode ? ['如何按维度汇总并排查异常'] : []),
               ...(evidence && context?.rowEvidenceApproved ? ['抽样检查异常记录和脏值', '核对明细分片记录'] : []),
               ...(evidence && !context ? ['解读本次汇总结果'] : []),
             ].map((question) => (
@@ -1092,7 +1278,7 @@ function Conversation({
             )
           })
         })()}
-        {clarification && (
+        {visibleClarification && (
           <section
             aria-label="口径澄清"
             className="flex flex-col gap-2 rounded-lg border border-separator bg-surface-secondary p-3 text-xs leading-relaxed"
@@ -1102,28 +1288,28 @@ function Conversation({
               <span className="rounded-sm bg-surface px-1.5 py-0.5 text-[11px] text-muted">未猜测字段</span>
             </div>
             <ol className="list-decimal space-y-1 pl-4 text-foreground">
-              {clarification.clarification_questions.map((item) => (
+              {visibleClarification.clarification_questions.map((item) => (
                 <li key={item}>{item}</li>
               ))}
             </ol>
-            {clarification.missing_items.length > 0 && (
+            {visibleClarification.missing_items.length > 0 && (
               <p className="text-[11px] text-muted">
-                待确认项：{clarification.missing_items.join('、')}
+                待确认项：{visibleClarification.missing_items.join('、')}
                 。可直接回复补充缺失口径，本会话将自动承接上轮问题继续规划。
               </p>
             )}
-            {clarification.available_dimensions.length > 0 && (
+            {visibleClarification.available_dimensions.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 pt-1">
                 <span className="text-muted">可选维度：</span>
-                {clarification.available_dimensions.map((dim) => (
+                {visibleClarification.available_dimensions.map((dim) => (
                   <Button
                     key={`${dim.source_node_id ?? dim.dataset_id ?? ''}-${dim.field_id}`}
                     size="sm"
                     variant="outline"
                     onPress={() => {
                       if (
-                        clarification.reason_code === 'missing_denominator' &&
-                        clarification.available_measures.length > 0
+                        visibleClarification.reason_code === 'missing_denominator' &&
+                        visibleClarification.available_measures.length > 0
                       ) {
                         setInput((prev) => {
                           const trimmed = prev.trim()
@@ -1142,18 +1328,18 @@ function Conversation({
                 ))}
               </div>
             )}
-            {clarification.available_measures.length > 0 && (
+            {visibleClarification.available_measures.length > 0 && (
               <div className="flex flex-wrap items-center gap-1 pt-1">
                 <span className="text-muted">
-                  {clarification.reason_code === 'missing_denominator' ? '可选分母度量：' : '可选度量：'}
+                  {visibleClarification.reason_code === 'missing_denominator' ? '可选分母度量：' : '可选度量：'}
                 </span>
-                {clarification.available_measures.map((measure) => (
+                {visibleClarification.available_measures.map((measure) => (
                   <Button
                     key={`${measure.source_node_id ?? measure.dataset_id ?? ''}-${measure.field_id}`}
                     size="sm"
                     variant="outline"
                     onPress={() => {
-                      if (clarification.reason_code === 'missing_denominator') {
+                      if (visibleClarification.reason_code === 'missing_denominator') {
                         setInput((prev) => {
                           const trimmed = prev.trim()
                           if (!trimmed) return `分母用 ${measure.column}`
@@ -1174,7 +1360,7 @@ function Conversation({
             )}
           </section>
         )}
-        {answerMeta && !clarification && !pendingPlan && (
+        {answerMeta && !visibleClarification && !visiblePendingPlan && (
           <section
             aria-label="回答依据与模型档位"
             className="grid gap-1.5 rounded-md border border-separator bg-surface-secondary/70 p-2 text-xs text-muted"
@@ -1215,6 +1401,29 @@ function Conversation({
                 ))}
               </ul>
             )}
+            {answerMeta.nodeId &&
+              !answerMeta.calculationEvidence &&
+              locateNode &&
+              (!canvasNodeIds || canvasNodeIds.has(answerMeta.nodeId)) && (
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="min-w-0 text-[11px] break-words text-foreground" data-testid="chat-answer-node-hint">
+                    {answerMeta.nodeSource === 'selected'
+                      ? `参考节点（提问时选中）：${answerMeta.nodeLabel || answerMeta.nodeId}`
+                      : `建议起点（未选中目标节点）：${answerMeta.nodeLabel || answerMeta.nodeId}`}
+                  </span>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    data-testid="chat-answer-locate-node-btn"
+                    onPress={() => {
+                      if (answerMeta.nodeId) locateNode(answerMeta.nodeId)
+                    }}
+                  >
+                    <Crosshair className="size-3.5" aria-hidden="true" />
+                    {answerMeta.nodeSource === 'selected' ? '定位选中节点' : '定位建议起点'}
+                  </Button>
+                </div>
+              )}
             {answerMeta.calculationEvidence && (
               <CalculationEvidenceDetail
                 evidence={answerMeta.calculationEvidence}
@@ -1228,10 +1437,10 @@ function Conversation({
             )}
           </section>
         )}
-        {pendingPlan && editor && (
+        {visiblePendingPlan && editor && (
           <AnalysisPlanOutlineCard
-            key={pendingPlan.outline.plan_id}
-            plan={pendingPlan}
+            key={visiblePendingPlan.outline.plan_id}
+            plan={visiblePendingPlan}
             editor={editor}
             busy={planBusy || pending}
             streaming={streaming}
@@ -1246,7 +1455,9 @@ function Conversation({
             }}
           />
         )}
-        {ticket && editor && <ProposalCard key={ticket.base.turn_id} ticket={ticket} editor={editor} />}
+        {visibleTicket && editor && (
+          <ProposalCard key={visibleTicket.base.turn_id} ticket={visibleTicket} editor={editor} />
+        )}
         {streaming && (
           <p role="status" className="text-xs text-muted">
             正在核对分析依据…

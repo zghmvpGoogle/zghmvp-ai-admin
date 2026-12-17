@@ -709,6 +709,7 @@ export function CanvasPage({
   const key = port ? address(selected, port) : ''
   const [autonomousLive, setAutonomousLive] = useState<AutonomousLivePreviewState | null>(null)
   const [autonomousPreviewDismissedForTask, setAutonomousPreviewDismissedForTask] = useState<string | null>(null)
+  const [aiWorkMode, setAiWorkMode] = useState<'manual' | 'collaborative'>('collaborative')
   const autonomousWorkbenchOpen = modal?.type === 'autonomous_explore' && Boolean(saved)
   const autonomousPreviewDismissed = Boolean(
     autonomousLive && autonomousPreviewDismissedForTask === autonomousLive.task.id,
@@ -1855,7 +1856,7 @@ export function CanvasPage({
         !corruptedMessage &&
         planSafe &&
         inspectorOpen &&
-        (containerWidth === 0 || containerWidth >= 1024)),
+        (containerWidth === 0 || containerWidth >= 640)),
     desiredLeft: panelWidths.left,
     desiredRight: panelWidths.right,
   })
@@ -2408,7 +2409,7 @@ export function CanvasPage({
                               size="sm"
                               variant="outline"
                               data-testid="canvas-preview-pause-btn"
-                              isDisabled={!autonomousLive.canExecute}
+                              isDisabled={!autonomousLive.canExecute || autonomousLive.mutating}
                               onPress={autonomousLive.controls.pause}
                             >
                               <Pause className="size-3.5" aria-hidden="true" />
@@ -2432,7 +2433,7 @@ export function CanvasPage({
                               size="sm"
                               variant="danger-soft"
                               data-testid="canvas-preview-stop-btn"
-                              isDisabled={!autonomousLive.canExecute}
+                              isDisabled={!autonomousLive.canExecute || autonomousLive.mutating}
                               onPress={autonomousLive.controls.stop}
                             >
                               <Square className="size-3" aria-hidden="true" />
@@ -2517,7 +2518,8 @@ export function CanvasPage({
                               <Button
                                 size="sm"
                                 variant="outline"
-                                isDisabled={!autonomousLive.canExecute}
+                                data-testid="canvas-live-pill-pause-btn"
+                                isDisabled={!autonomousLive.canExecute || autonomousLive.mutating}
                                 onPress={autonomousLive.controls.pause}
                               >
                                 暂停
@@ -2525,7 +2527,8 @@ export function CanvasPage({
                               <Button
                                 size="sm"
                                 variant="danger-soft"
-                                isDisabled={!autonomousLive.canExecute}
+                                data-testid="canvas-live-pill-stop-btn"
+                                isDisabled={!autonomousLive.canExecute || autonomousLive.mutating}
                                 onPress={autonomousLive.controls.stop}
                               >
                                 终止
@@ -2720,6 +2723,14 @@ export function CanvasPage({
                     previewTaskId={showAutonomousCanvasPreview ? (autonomousLive?.task.id ?? null) : null}
                     previewWorkingPlanJson={showAutonomousCanvasPreview ? autonomousLive?.task.working_plan_json : null}
                     onOpenModelAccessRecords={openModelAccessRecords}
+                    onSwitchToChatMode={(nextMode) => {
+                      setAiWorkMode(nextMode)
+                      setAutonomousLive(null)
+                      setAutonomousPreviewDismissedForTask(null)
+                      show(null)
+                      setInspectorOpen(true)
+                      setInspectorTab('ai')
+                    }}
                     onPreviewStateChange={setAutonomousLive}
                     onAppliedDraft={async () => {
                       await load(saved.id, false, false, { readDraft: true })
@@ -2743,7 +2754,7 @@ export function CanvasPage({
                       defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
                       label="调整右侧属性面板宽度"
                       testId="canvas-right-resize-handle"
-                      className="hidden @min-[1024px]:flex"
+                      className="hidden @min-[640px]:flex"
                       onChange={updateRightPanelWidth}
                       onCommit={commitRightPanelWidth}
                     />
@@ -2812,7 +2823,21 @@ export function CanvasPage({
                     aiPanel={
                       !session?.support && tenant && can('ai:assistant:use') && can('analysis:dataset:read') ? (
                         <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
-                          <AnalysisChatPanel sessionManager={sessionManager} tenant={tenant} embedded />
+                          <AnalysisChatPanel
+                            sessionManager={sessionManager}
+                            tenant={tenant}
+                            embedded
+                            workMode={aiWorkMode}
+                            onChangeWorkMode={setAiWorkMode}
+                            onSwitchToAutonomous={
+                              saved && !comparison && !session?.support
+                                ? () => {
+                                    if (libraryVisible) commands.toggleLibrary.run()
+                                    show({ type: 'autonomous_explore' })
+                                  }
+                                : undefined
+                            }
+                          />
                         </Suspense>
                       ) : (
                         <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>

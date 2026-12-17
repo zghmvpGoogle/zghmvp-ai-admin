@@ -8,7 +8,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from collections.abc import AsyncGenerator, AsyncIterator, Callable, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Coroutine, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -36,6 +36,7 @@ from app.ai.metering import (
     calculate_cost_cny,
     classify_analysis_app_error,
     record_analysis_model_access,
+    record_autonomous_task_usage_in_tx,
     record_model_call_and_daily_usage,
     sanitize_denied_reason,
     sanitize_source_ids,
@@ -208,6 +209,20 @@ def _classify_provider_error(exc: BaseException) -> tuple[AiModelCallOutcome, bo
 
 def _unavailable_error(reason: str = "upstream_failed", message: str = "AI 服务暂时不可用，请稍后重试") -> AppError:
     return AppError(ErrorCode.AI_UNAVAILABLE, message, detail={"reason": reason})
+
+
+async def _await_shielded_settlement(coro: Coroutine[Any, Any, None]) -> None:
+    """保护已获取真实模型响应后的账务结算短事务：即使外层收到 CancelledError 也确保完整落账一次，再向上传递取消。"""
+    settlement_task = asyncio.ensure_future(coro)
+    cancelled_exc: asyncio.CancelledError | None = None
+    while not settlement_task.done():
+        try:
+            await asyncio.shield(settlement_task)
+        except asyncio.CancelledError as exc:
+            cancelled_exc = exc
+    settlement_task.result()
+    if cancelled_exc is not None:
+        raise cancelled_exc
 
 
 async def resolve_scene_route(
@@ -779,6 +794,26 @@ class GatewayModel(Model):
                             denied_reason=safe_denied,
                             now=now,
                         )
+                        if (
+                            self._task_id is not None
+                            and actual_dispatched
+                            and access_scope in {"autonomous_explore", "proactive_insight"}
+                            and (input_tokens + output_tokens > 0 or cost > Decimal("0"))
+                        ):
+                            await record_autonomous_task_usage_in_tx(
+                                t_sess,
+                                idempotency_key=f"{self._run_id}:{req_no}:{attempt.value}",
+                                task_id=self._task_id,
+                                run_id=self._run_id,
+                                canvas_id=self._canvas_id,
+                                account_id=self._account_id,
+                                employee_id=self._employee_id,
+                                access_scope=access_scope,
+                                input_tokens=input_tokens,
+                                output_tokens=output_tokens,
+                                cost_cny=cost,
+                                now=now,
+                            )
                         egress_detail: dict[str, int | str | bool] = {
                             "run_id": str(self._run_id),
                             "request_no": req_no,
@@ -914,57 +949,42 @@ class GatewayModel(Model):
             inner_model, http_client = self._construct_inner(target)
             dispatched = False
             try:
-                async with AsyncExitStack() as stack:
-                    if http_client is not None:
-                        stack.push_async_callback(http_client.aclose)
-                    await self._authorize_analysis_target(target, attempt)
-                    dispatched = True
-                    response = await inner_model.request(
-                        filtered_messages,
-                        effective_settings,
-                        model_request_parameters,
-                    )
-                latency_ms = int((time.perf_counter() - start_mono) * 1000)
-                in_tok = int(response.usage.input_tokens or 0)
-                out_tok = int(response.usage.output_tokens or 0)
-                await self._finalize_call(
-                    reservation_id=reservation_id,
-                    target=target,
-                    attempt=attempt,
-                    outcome=AiModelCallOutcome.OK,
-                    input_tokens=in_tok,
-                    output_tokens=out_tok,
-                    latency_ms=latency_ms,
-                    settle_reservation=True,
-                    release_reservation=False,
-                    total_calls_for_quota=idx + 1,
-                    fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
-                    dispatched_to_provider=True,
-                    recheck_result="passed",
-                    denied_reason=None,
+                await self._authorize_analysis_target(target, attempt)
+                dispatched = True
+                response = await inner_model.request(
+                    filtered_messages,
+                    effective_settings,
+                    model_request_parameters,
                 )
-                return response
             except asyncio.CancelledError:
+                if http_client is not None:
+                    with contextlib.suppress(Exception):
+                        await http_client.aclose()
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
                 with contextlib.suppress(Exception):
-                    await self._finalize_call(
-                        reservation_id=reservation_id,
-                        target=target,
-                        attempt=attempt,
-                        outcome=AiModelCallOutcome.CANCELLED,
-                        input_tokens=0,
-                        output_tokens=0,
-                        latency_ms=latency_ms,
-                        settle_reservation=False,
-                        release_reservation=True,
-                        total_calls_for_quota=idx + 1,
-                        fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
-                        dispatched_to_provider=dispatched,
-                        recheck_result="cancelled",
-                        denied_reason="cancelled",
+                    await _await_shielded_settlement(
+                        self._finalize_call(
+                            reservation_id=reservation_id,
+                            target=target,
+                            attempt=attempt,
+                            outcome=AiModelCallOutcome.CANCELLED,
+                            input_tokens=0,
+                            output_tokens=0,
+                            latency_ms=latency_ms,
+                            settle_reservation=False,
+                            release_reservation=True,
+                            total_calls_for_quota=idx + 1,
+                            fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                            dispatched_to_provider=dispatched,
+                            recheck_result="cancelled",
+                            denied_reason="cancelled",
+                        )
                     )
                 raise
             except AppError as exc:
+                if http_client is not None:
+                    with contextlib.suppress(Exception):
+                        await http_client.aclose()
                 # 权限撤销、会话失效或主备模型四档重验不通过时立即停止发送，绝不降级乱发或切备选绕过。
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
                 recheck_res, denied_code = classify_analysis_app_error(
@@ -989,6 +1009,9 @@ class GatewayModel(Model):
                 )
                 raise
             except Exception as exc:
+                if http_client is not None:
+                    with contextlib.suppress(Exception):
+                        await http_client.aclose()
                 latency_ms = int((time.perf_counter() - start_mono) * 1000)
                 outcome, retryable = _classify_provider_error(exc)
                 logger.warning(
@@ -1023,6 +1046,45 @@ class GatewayModel(Model):
                 if should_fallback:
                     continue
                 raise _unavailable_error("upstream_failed") from None
+
+            # 已拿到真实响应：将受保护结算作为紧随响应的第一个 await，
+            # 脱离上游失败/重试/零释放捕获块，确保清理或结算期间任何取消/异常绝不触发零结算或重发备选。
+            latency_ms = int((time.perf_counter() - start_mono) * 1000)
+            in_tok = int(response.usage.input_tokens or 0)
+            out_tok = int(response.usage.output_tokens or 0)
+            try:
+                await _await_shielded_settlement(
+                    self._finalize_call(
+                        reservation_id=reservation_id,
+                        target=target,
+                        attempt=attempt,
+                        outcome=AiModelCallOutcome.OK,
+                        input_tokens=in_tok,
+                        output_tokens=out_tok,
+                        latency_ms=latency_ms,
+                        settle_reservation=True,
+                        release_reservation=False,
+                        total_calls_for_quota=idx + 1,
+                        fallback_count_for_quota=1 if attempt is AiModelCallAttempt.FALLBACK else 0,
+                        dispatched_to_provider=True,
+                        recheck_result="passed",
+                        denied_reason=None,
+                    )
+                )
+            finally:
+                if http_client is not None:
+                    try:
+                        await http_client.aclose()
+                    except Exception as close_exc:
+                        logger.warning(
+                            "关闭 AI 供应商 HTTP 客户端时发生异常（真实调用已结算，不触发重发）",
+                            extra={
+                                "scene": self._route.scene.value,
+                                "provider_code": target.provider_code.value,
+                                "error_type": type(close_exc).__name__,
+                            },
+                        )
+            return response
 
         raise _unavailable_error("upstream_failed")
 

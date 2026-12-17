@@ -83,6 +83,7 @@ export * from './analysisAnswerPart';
 export * from './analysisAnswerPartType';
 export * from './analysisAnswerStatus';
 export * from './analysisChatRequest';
+export * from './analysisChatRequestWorkMode';
 export * from './analysisClarification';
 export * from './analysisClarificationPart';
 export * from './analysisClarificationPartType';

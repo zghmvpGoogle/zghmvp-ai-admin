@@ -72,6 +72,7 @@ import type { sessionManager } from '@/lib/session-manager'
 import { dataScopeKindLabel } from './assistant'
 import { CalculationEvidenceDetail, computeNodeSubgraphSignature } from './CalculationEvidenceDetail'
 import {
+  AutonomousStreamTruncatedError,
   STREAM_STOP_REASON_LABELS,
   streamAutonomousTaskSteps,
   type AutonomousLivePreviewControls,
@@ -102,6 +103,7 @@ export interface AutonomousExploreDrawerProps {
   previewTaskId?: string | null
   previewWorkingPlanJson?: unknown
   onOpenModelAccessRecords?: (opts?: { taskId?: string }) => void
+  onSwitchToChatMode?: (mode: 'manual' | 'collaborative') => void
   panelWidth?: number
 }
 
@@ -310,6 +312,12 @@ function resolveAutonomousError(error: unknown): string | null {
         if (reason === 'autonomous_source_version_stale' || reason === 'execution_context_stale') {
           return '上游数据源版本、文件批次或中间实测范围已变更，旧探索结果已过期，请基于最新数据重试。'
         }
+        if (reason === 'stream_already_active') {
+          return '该自主探索任务已有实时推进流正在执行，请勿并发重复操作。'
+        }
+        if (reason === 'stream_lease_lost') {
+          return '自主探索实时流租约已过期或被新流接管，已停止当前流推进，请刷新任务状态。'
+        }
         if (reason === 'draft_revision_conflict') {
           return '个人草稿已在其他窗口更新，请刷新最新状态后再确认覆写。'
         }
@@ -321,6 +329,9 @@ function resolveAutonomousError(error: unknown): string | null {
       default:
         return '操作未完成，请稍后重试。'
     }
+  }
+  if (error instanceof AutonomousStreamTruncatedError) {
+    return error.message
   }
   return '网络异常或服务暂不可用，请稍后重试。'
 }
@@ -551,6 +562,7 @@ function AutonomousExploreContent({
   previewTaskId,
   previewWorkingPlanJson,
   onOpenModelAccessRecords,
+  onSwitchToChatMode,
   panelWidth,
 }: AutonomousExploreDrawerProps) {
   const isSide = presentation === 'side'
@@ -798,10 +810,10 @@ function AutonomousExploreContent({
       contextGuardRef.current.canvasId !== streamCanvasId ||
       (contextGuardRef.current.selectedTaskId !== '' && contextGuardRef.current.selectedTaskId !== streamTaskId)
 
+    let finalTask: AutonomousTaskItem | undefined
     try {
       const instruction = stepInstruction.trim() || null
       if (instruction) setStepInstruction('')
-      let finalTask: AutonomousTaskItem | undefined
       await streamAutonomousTaskSteps({
         taskId: streamTaskId,
         body: instruction ? { instruction } : {},
@@ -830,7 +842,9 @@ function AutonomousExploreContent({
           setStreamStopReason(stopReason)
           setActiveStreamStepNo(null)
           applyTaskSnapshotIfFresh(task)
-          if (stopReason !== 'clarification_required') {
+          if (stopReason === 'failed' || stopReason === 'conflict') {
+            setErrorMessage(STREAM_STOP_REASON_LABELS[stopReason])
+          } else if (stopReason !== 'clarification_required') {
             setSuccessMessage(STREAM_STOP_REASON_LABELS[stopReason])
           }
         },
@@ -851,6 +865,7 @@ function AutonomousExploreContent({
       if (!isStaleStream() && !(error instanceof DOMException && error.name === 'AbortError')) {
         const msg = resolveAutonomousError(error)
         if (msg) setErrorMessage(msg)
+        await syncTaskQueries(finalTask)
       }
     } finally {
       if (streamEpochRef.current === epoch) {
@@ -866,6 +881,7 @@ function AutonomousExploreContent({
   const handleLifecycleAction = async (kind: 'pause' | 'resume' | 'stop' | 'undo') => {
     if (!activeTask || !canExecute) return
     const targetTaskId = activeTask.id
+    const prevStatus = activeTask.status
     setErrorMessage(null)
     setSuccessMessage(null)
     // 任意人工控制指令均立刻递增流代次并中止在途拉流，杜绝旧流迟到帧覆盖人工干预结果
@@ -889,7 +905,9 @@ function AutonomousExploreContent({
             ? '已恢复自主探索任务，可继续流式或单步推进。'
             : kind === 'stop'
               ? '已终止自主探索任务，工作副本与核查轨迹已保留。'
-              : '已确定性撤销最近一步工作副本改动（已消耗预算不退还）。',
+              : prevStatus === 'completed' && res.data.status === 'paused'
+                ? '已撤销完成步骤，任务已回退至暂停态，可点击「恢复」继续探索（已消耗预算不退还）。'
+                : '已确定性撤销最近一步工作副本改动（已消耗预算不退还）。',
       )
     } catch (error) {
       // 若点击暂停/终止瞬间服务端已自然完成或变更状态，立即同步最新权威任务快照
@@ -1538,7 +1556,7 @@ function AutonomousExploreContent({
                       size="sm"
                       variant="outline"
                       data-testid="pause-autonomous-task-btn"
-                      isDisabled={!canExecute || pauseMutation.isPending || stopMutation.isPending}
+                      isDisabled={!canExecute || mutating}
                       isPending={pauseMutation.isPending}
                       onPress={() => {
                         void handleLifecycleAction('pause')
@@ -1568,7 +1586,7 @@ function AutonomousExploreContent({
                       size="sm"
                       variant="danger-soft"
                       data-testid="stop-autonomous-task-btn"
-                      isDisabled={!canExecute || pauseMutation.isPending || stopMutation.isPending}
+                      isDisabled={!canExecute || mutating}
                       isPending={stopMutation.isPending}
                       onPress={() => {
                         void handleLifecycleAction('stop')
@@ -1996,6 +2014,54 @@ function AutonomousExploreContent({
             </Button>
           </div>
         </header>
+
+        {onSwitchToChatMode && (
+          <div
+            role="group"
+            aria-label="分析工作模式"
+            data-testid="autonomous-work-mode-switcher"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-separator bg-surface-secondary/40 px-3.5 py-1.5 text-xs"
+          >
+            <span className="shrink-0 font-medium text-muted">工作模式</span>
+            <div className="grid grid-cols-3 gap-1 rounded-md border border-separator bg-surface p-0.5">
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="autonomous-switch-manual-btn"
+                aria-pressed={false}
+                isDisabled={mutating || isStreaming}
+                className="h-6 min-w-0 px-2 text-xs"
+                onPress={() => {
+                  onSwitchToChatMode('manual')
+                }}
+              >
+                手动
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="autonomous-switch-collaborative-btn"
+                aria-pressed={false}
+                isDisabled={mutating || isStreaming}
+                className="h-6 min-w-0 px-2 text-xs"
+                onPress={() => {
+                  onSwitchToChatMode('collaborative')
+                }}
+              >
+                协作
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="autonomous-mode-active-btn"
+                aria-pressed
+                className="h-6 min-w-0 px-2 text-xs"
+              >
+                自主
+              </Button>
+            </div>
+          </div>
+        )}
 
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3 text-sm">{bodyContent}</div>
 

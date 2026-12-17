@@ -10,7 +10,7 @@ import type { StepAutonomousTaskRequestActionKind } from './stepAutonomousTaskRe
  * 推进单步自主探索工作副本请求。
  */
 export interface StepAutonomousTaskRequest {
-  /** 可选补充指令（引导当前探索步骤侧重点与显式字段绑定） */
+  /** 可选补充指令（引导当前探索步骤侧重点与显式字段绑定）。聚合词优先级规则：步骤指令中的显式聚合词（如平均/均值/最大/最小/求和/计数）优先于任务 goal 中的聚合词；当步骤指令已显式点名字段（列）时，仅依据本步指令解析且不再回退读取 goal 的字段与聚合词（未写聚合词按默认 sum 处理）；仅当步骤指令未点名字段且未显式指代上游汇总结果时，才回退从 goal 推导字段与聚合词。 */
   instruction?: string | null;
   /** 可选显式指定探索动作类型；留空时由核准模型自主决策下一步 */
   action_kind?: StepAutonomousTaskRequestActionKind;

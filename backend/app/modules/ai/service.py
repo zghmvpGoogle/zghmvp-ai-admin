@@ -1518,10 +1518,71 @@ async def stream_ai_chat(
                 },
             )
 
+        # Q19 / BL-010 手动（仅建议）模式短路：仅返回分析建议与节点定位，绝不生成改图提案或待确认方案，也绝不自动执行。
+        if analysis is not None and analysis.manual_advice is not None:
+            answer, turn_new_messages = analysis.manual_advice_reply(run_id)
+            await enter_tenant_write_guard(
+                ctx,
+                p_sess,
+                t_sess,
+                required_permission=AI_ASSISTANT_USE,
+                clock=lambda: now,
+            )
+            t_sess.add(
+                AiRun(
+                    id=run_id,
+                    conversation_id=conversation_id,
+                    scene=scene,
+                    run_type=AiRunType.CHAT,
+                    parent_run_id=None,
+                    status=AiRunStatus.COMPLETED,
+                    elapsed_ms=0,
+                    finish_reason="manual_advice",
+                    started_at=now,
+                    finished_at=now,
+                )
+            )
+            await t_sess.flush()
+            await _append_messages_in_tx(
+                t_sess,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                new_messages=turn_new_messages,
+                user_title_candidate=user_title_candidate,
+                now=now,
+            )
+            await t_sess.commit()
+            await p_sess.rollback()
+
+            manual_chunks: list[BaseChunk] = [
+                StartChunk(message_id=str(run_id)),
+                TextStartChunk(id=str(run_id)),
+                *[TextDeltaChunk(id=str(run_id), delta=line) for line in answer.text.splitlines(keepends=True)],
+                TextEndChunk(id=str(run_id)),
+                DataChunk(type="data-analysis-answer", data=answer.model_dump(mode="json")),
+                FinishChunk(),
+                DoneChunk(),
+            ]
+
+            async def _manual_advice_stream() -> AsyncIterator[str]:
+                for chunk in manual_chunks:
+                    yield f"data: {chunk.encode(7)}\n\n"
+
+            return StreamingResponse(
+                _manual_advice_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "x-vercel-ai-ui-message-stream": "v1",
+                    "X-Accel-Buffering": "no",
+                    "Cache-Control": "no-cache, no-transform",
+                },
+            )
+
         if analysis is None:
             await settlement.reconcile_paused(t_sess, now=now)
 
-        # 解析路由并执行单用户 60s 滑窗限流（先读路由再扣限流，确保路由未配置直接 503）
+        # 解析路由并执行单用户 60s 滑窗限流（先读路由再扣限流，确保路由未配置直接 503）；
+        # BL-035B：ANALYSIS_CHAT 下分析对话与自主探索统一主模型停用切备策略，随后经四档逐模型严格重验。
         route = await resolve_scene_route(
             p_sess,
             t_sess,
@@ -1529,6 +1590,7 @@ async def stream_ai_chat(
             scene=scene,
             app_env=settings.app_env,
             secret_box=secret_box,
+            allow_backup_only=(scene is AiScene.ANALYSIS_CHAT),
         )
         # 分析场景流前四档模型访问校验与平台月配额预检：不合格或配额耗尽立即停止新增调用，保留已有画布与审计。
         if analysis is not None:

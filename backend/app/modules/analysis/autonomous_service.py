@@ -18,7 +18,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import copy
+import logging
 import math
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
@@ -91,6 +94,7 @@ from app.db.tenant.analysis import (
     AnalysisAutonomousStep,
     AnalysisAutonomousStepStatus,
     AnalysisAutonomousTask,
+    AnalysisAutonomousUsageEntry,
     AnalysisCanvas,
     AnalysisDataset,
     AnalysisDraft,
@@ -1214,26 +1218,31 @@ def _serialize_task(
         findings_out = rebuilt_findings
     else:
         findings_out = _parse_findings(row.findings_json or ())
-    if serialized_steps:
-        has_actual = any(not s.tokens_is_estimated for s in serialized_steps)
-        has_estimated = any(s.tokens_is_estimated for s in serialized_steps)
-        tokens_is_estimated = has_estimated and not has_actual
-        if has_actual:
-            # 累加全部真实计量步骤（含已撤销步骤），确保撤销不退还已产生的真实费用
-            total_cny = sum(
-                (
-                    _parse_cost_cny(s.actual_cost_cny) or Decimal("0")
-                    for s in serialized_steps
-                    if not s.tokens_is_estimated
-                ),
-                Decimal("0"),
-            )
-            actual_cost_cny: str | None = _format_cost_cny(total_cny)
-        else:
-            actual_cost_cny = None
+    legacy_step_tokens = sum(int(s.tokens_used) for s in serialized_steps if s.tokens_is_estimated)
+    row_actual_cny = Decimal(row.actual_cost_cny or Decimal("0"))
+    pure_legacy_without_steps = (
+        not serialized_steps and int(row.estimated_cost_micro_usd) > 0 and row_actual_cny <= Decimal("0")
+    )
+    has_actual_steps = any(not s.tokens_is_estimated for s in serialized_steps)
+    has_estimated_steps = any(s.tokens_is_estimated for s in serialized_steps)
+    has_actual_usage = (
+        has_actual_steps
+        or row_actual_cny > Decimal("0")
+        or (not pure_legacy_without_steps and int(row.used_tokens) > legacy_step_tokens)
+    )
+    has_estimated_usage = has_estimated_steps or pure_legacy_without_steps
+    tokens_is_estimated = has_estimated_usage and not has_actual_usage
+    if tokens_is_estimated:
+        actual_cost_cny: str | None = None
+    elif has_actual_usage:
+        step_actual_cny = sum(
+            (_parse_cost_cny(s.actual_cost_cny) or Decimal("0") for s in serialized_steps if not s.tokens_is_estimated),
+            Decimal("0"),
+        )
+        # 优先采用任务账本累计实际费用（覆盖 Phase 2→3 中止无步骤调用）；并与步骤明细取较大值保证一致
+        actual_cost_cny = _format_cost_cny(max(row_actual_cny, step_actual_cny))
     else:
-        tokens_is_estimated = int(row.estimated_cost_micro_usd) > 0
-        actual_cost_cny = None if tokens_is_estimated else _format_cost_cny(Decimal("0"))
+        actual_cost_cny = _format_cost_cny(Decimal("0"))
     return p3.AutonomousTaskItem(
         id=row.id,
         canvas_id=row.canvas_id,
@@ -1576,14 +1585,10 @@ _ALLOWED_CN_COMMON_TERMS: Final[frozenset[str]] = frozenset(
         "求和",
         "加总",
         "总和",
-        "合计",
-        "总额",
-        "总计",
         "平均",
         "均值",
         "最大",
         "最高",
-        "峰值",
         "最小",
         "最低",
         "异常",
@@ -1596,7 +1601,6 @@ _ALLOWED_CN_COMMON_TERMS: Final[frozenset[str]] = frozenset(
         "基线",
         "平滑",
         "分位",
-        "排名",
         "排序",
         "升序",
         "降序",
@@ -1678,7 +1682,8 @@ _ALLOWED_CN_COMMON_TERMS: Final[frozenset[str]] = frozenset(
         "无",
     }
 )
-# 仅在 add_summary 推导 count / distinct_person 时放行的计数/去重口径词（绝不在异常检测/趋势预测中放行）。
+# 仅在 add_summary 推导 count / distinct_person / sum / max 等口径时放行的专用词
+# （#411 / BL-035C：严禁在异常检测/趋势预测中放行，防止上游 avg(revenue) 时问「总额/峰值/排名有没有异常」误绑）。
 _ALLOWED_CN_SUMMARY_COUNT_TERMS: Final[frozenset[str]] = frozenset(
     {
         "去重人数",
@@ -1690,6 +1695,11 @@ _ALLOWED_CN_SUMMARY_COUNT_TERMS: Final[frozenset[str]] = frozenset(
         "笔数",
         "计数",
         "记录数",
+        "总额",
+        "合计",
+        "总计",
+        "峰值",
+        "排名",
     }
 )
 # 仅在 add_forecast 推导时间序列预测参数时放行的预测语法词（严禁收录“月份/日期/时间”等可能指代业务列名的词）。
@@ -5578,6 +5588,27 @@ def _apply_model_decision_to_plan(
             goal=goal,
             instruction=instruction,
         )
+        if instruction and instruction.strip():
+            anom_ignored = [
+                *[spec.source_name for spec in canvas_ctx.source_nodes if spec.source_name],
+                *[str(n["id"]) for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)],
+            ]
+            unmatched_anom_terms = _extract_unmatched_chinese_terms(
+                instruction,
+                action_kind="add_anomaly_check",
+                known_columns=list(dict.fromkeys([*dims, *measures, *canvas_ctx.dimensions, *canvas_ctx.measures])),
+                ignored_phrases=anom_ignored,
+                already_unknown=[],
+            )
+            if unmatched_anom_terms:
+                hint = _format_available_columns_hint(dims, measures)
+                _raise_field_clarification(
+                    f"步骤指令包含未精确匹配到可见列名的业务词「{'、'.join(unmatched_anom_terms)}」，请明确指定列名（{hint}）",
+                    available_dimensions=dims,
+                    available_measures=measures,
+                    unmatched_terms=unmatched_anom_terms,
+                    source_node_id=parent_id,
+                )
         valid_measures = _decode_model_column_codes(
             decision.measure_columns,
             codebook=codebook,
@@ -5702,6 +5733,27 @@ def _apply_model_decision_to_plan(
             goal=goal,
             instruction=instruction,
         )
+        if instruction and instruction.strip():
+            fcst_ignored = [
+                *[spec.source_name for spec in canvas_ctx.source_nodes if spec.source_name],
+                *[str(n["id"]) for n in nodes if isinstance(n, dict) and isinstance(n.get("id"), str)],
+            ]
+            unmatched_fcst_terms = _extract_unmatched_chinese_terms(
+                instruction,
+                action_kind="add_forecast",
+                known_columns=list(dict.fromkeys([*dims, *measures, *canvas_ctx.dimensions, *canvas_ctx.measures])),
+                ignored_phrases=fcst_ignored,
+                already_unknown=[],
+            )
+            if unmatched_fcst_terms:
+                hint = _format_available_columns_hint(dims, measures)
+                _raise_field_clarification(
+                    f"步骤指令包含未精确匹配到可见列名的业务词「{'、'.join(unmatched_fcst_terms)}」，请明确指定列名（{hint}）",
+                    available_dimensions=dims,
+                    available_measures=measures,
+                    unmatched_terms=unmatched_fcst_terms,
+                    source_node_id=parent_id,
+                )
         if is_person:
             raise AppError(
                 ErrorCode.VALIDATION_FAILED,
@@ -6880,6 +6932,7 @@ async def step_autonomous_task(
     secret_box: SecretBox,
     engine_pool: TenantEnginePool | None = None,
     inner_model_builder: InnerModelBuilder | None = None,
+    active_stream_id: UUID | None = None,
 ) -> p3.AutonomousTaskItem:
     """经核准模型网关推进一步自主探索（无跨 I/O 行锁）：执行前硬拦截步数/预算与显式绑定，仅修改工作副本并留存快照。"""
     # --- Phase 1：短事务预检权限、状态、预算与显式指令绑定，并解析主备模型路由 ---
@@ -6918,6 +6971,17 @@ async def step_autonomous_task(
             detail={"reason": "task_paused", "status": task.status},
         )
     now = read_clock(clock)
+    if (
+        task.active_stream_id is not None
+        and task.active_stream_lease_until is not None
+        and task.active_stream_lease_until > now
+        and task.active_stream_id != active_stream_id
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "该自主探索任务已有实时推进流正在执行，请等待当前步骤完成或先暂停后再操作",
+            detail={"reason": "stream_already_active", "task_id": str(task.id)},
+        )
     if task.status == AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value:
         budget_err = AppError(
             ErrorCode.ANALYSIS_LIMIT,
@@ -7305,6 +7369,34 @@ async def step_autonomous_task(
             _PROACTIVE_DISABLED_MESSAGE,
             detail={"reason": "proactive_insights_disabled"},
         )
+    now_phase3 = read_clock(clock)
+    if active_stream_id is not None:
+        if (
+            task_live.active_stream_id != active_stream_id
+            or task_live.active_stream_lease_until is None
+            or task_live.active_stream_lease_until <= now_phase3
+        ):
+            raise AppError(
+                ErrorCode.OBJECT_VERSION_CONFLICT,
+                "自主探索实时流式租约已过期或被新流接管，已放弃本次写入",
+                detail={
+                    "reason": "stream_lease_lost",
+                    "task_id": str(task_live.id),
+                },
+            )
+    elif (
+        task_live.active_stream_id is not None
+        and task_live.active_stream_lease_until is not None
+        and task_live.active_stream_lease_until > now_phase3
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "该自主探索任务已有实时推进流正在执行，已放弃并发单步写入",
+            detail={
+                "reason": "stream_already_active",
+                "task_id": str(task_live.id),
+            },
+        )
     if task_live.status != AnalysisAutonomousStatus.RUNNING.value or int(task_live.version) != expected_task_version:
         raise AppError(
             ErrorCode.OBJECT_VERSION_CONFLICT,
@@ -7360,9 +7452,28 @@ async def step_autonomous_task(
     plan_before = copy.deepcopy(task_live.working_plan_json)
 
     actual_tokens = max(0, int(decision_result.input_tokens)) + max(0, int(decision_result.output_tokens))
+    actual_cost_cny = max(Decimal("0"), decision_result.cost_cny)
     effective_max_steps_live = min(int(task_live.max_steps), limits.max_steps_limit)
     effective_token_budget_live = min(int(task_live.token_budget), limits.token_budget_limit)
     now_commit = read_clock(clock)
+
+    # 核对 Phase 2 网关独立短事务已即时幂等落账的用量，仅补差额（正常网关路径差额为 0），严禁双计。
+    applied_usage_row = (
+        await db.execute(
+            sa.select(
+                sa.func.coalesce(sa.func.sum(AnalysisAutonomousUsageEntry.total_tokens), 0),
+                sa.func.coalesce(sa.func.sum(AnalysisAutonomousUsageEntry.cost_cny), Decimal("0")),
+            ).where(
+                AnalysisAutonomousUsageEntry.task_id == task_live.id,
+                AnalysisAutonomousUsageEntry.run_id == ai_run_id,
+                AnalysisAutonomousUsageEntry.applied_to_task.is_(True),
+            )
+        )
+    ).one()
+    already_applied_tokens = int(applied_usage_row[0] or 0)
+    already_applied_cost = Decimal(str(applied_usage_row[1] or "0"))
+    delta_tokens = max(0, actual_tokens - already_applied_tokens)
+    delta_cost = max(Decimal("0"), actual_cost_cny - already_applied_cost)
 
     # 先按网关实测消耗落盘本步记账，再根据累计真实 Token/步数是否触顶决定是否立即锁入 budget_exhausted，
     # 防止单步真实消耗超剩余预算时丢账或允许继续超额推进。
@@ -7385,7 +7496,10 @@ async def step_autonomous_task(
     task_live.working_plan_json = plan_after
     task_live.model_access_level_ceiling = effective_ceiling_live.value
     task_live.used_steps = int(task_live.used_steps) + 1
-    task_live.used_tokens = int(task_live.used_tokens) + actual_tokens
+    if delta_tokens > 0:
+        task_live.used_tokens = int(task_live.used_tokens) + delta_tokens
+    if delta_cost > Decimal("0"):
+        task_live.actual_cost_cny = Decimal(task_live.actual_cost_cny) + delta_cost
     task_live.findings_json = [
         *(task_live.findings_json or []),
         *(item.model_dump(mode="json") for item in step_findings),
@@ -7702,6 +7816,18 @@ async def undo_last_step(
         employee_id=employee_id,
     )
 
+    now = read_clock(clock)
+    if (
+        task.active_stream_id is not None
+        and task.active_stream_lease_until is not None
+        and task.active_stream_lease_until > now
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "自主探索任务正在实时推进中，请先暂停或等待当前步结束后再执行撤销",
+            detail={"reason": "stream_already_active", "task_id": str(task.id)},
+        )
+
     steps = await _load_task_steps(db, task.id)
     last_completed = next(
         (step for step in reversed(steps) if step.status == AnalysisAutonomousStepStatus.COMPLETED.value),
@@ -7714,9 +7840,47 @@ async def undo_last_step(
             detail={"reason": "no_completed_step_to_undo"},
         )
 
-    now = read_clock(clock)
+    restored_plan = copy.deepcopy(last_completed.plan_before_json)
+    reverting_completed = (
+        task.status == AnalysisAutonomousStatus.COMPLETED.value or last_completed.action_kind == "complete"
+    )
+    if reverting_completed:
+        # #411 / BL-006：撤销 complete（或已完成任务末步）回退至 paused 前，必须重验工作副本与权限/版本新鲜度。
+        limits = _read_autonomous_limits(ctx.tenant_id)
+        if task.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value and limits.proactive_insights_disabled:
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                _PROACTIVE_DISABLED_MESSAGE,
+                detail={"reason": "proactive_insights_disabled"},
+            )
+        _assert_task_canvas_version_current(
+            live_canvas_version=_canvas_ctx.canvas_version,
+            base_canvas_version=int(task.base_canvas_version),
+        )
+        effective_ceiling = min_model_access_level(
+            parse_model_access_level(task.model_access_level_ceiling),
+            _canvas_ctx.model_access_level_ceiling,
+        )
+        _assert_model_ceiling_allows_exploration(
+            effective_ceiling,
+            denied_reason=_canvas_ctx.model_denied_reason,
+            denied_message=_canvas_ctx.model_denied_message,
+        )
+        _assert_working_plan_columns_still_authorized(restored_plan, _canvas_ctx)
+        remaining_completed = [
+            s for s in steps if s.id != last_completed.id and s.status == AnalysisAutonomousStepStatus.COMPLETED.value
+        ]
+        await _assert_used_models_still_authorized(
+            platform,
+            tenant_id=ctx.tenant_id,
+            used_model_levels=_collect_completed_step_model_requirements(remaining_completed),
+        )
+        _assert_task_baseline_still_valid_for_resume_or_apply(remaining_completed, _canvas_ctx)
+        task.status = AnalysisAutonomousStatus.PAUSED.value
+        task.finished_at = None
+
     last_completed.status = AnalysisAutonomousStepStatus.UNDONE.value
-    task.working_plan_json = copy.deepcopy(last_completed.plan_before_json)
+    task.working_plan_json = restored_plan
     task.findings_json = _rebuild_findings_from_steps(steps)
     task.applied_to_draft = False
     task.version = int(task.version) + 1
@@ -8369,9 +8533,24 @@ async def generate_proactive_insights(
 
     plan_before = copy.deepcopy(canvas_ctx_live.canvas.definition)
     actual_tokens = max(0, int(decision_result.input_tokens)) + max(0, int(decision_result.output_tokens))
+    actual_cost_cny = max(Decimal("0"), decision_result.cost_cny)
+    # 认领 Phase 2 建任务前已独立提交的用量明细，确保主动洞察仅记账一次、绝不双计
+    pre_task_usage_row = (
+        await db.execute(
+            sa.select(
+                sa.func.coalesce(sa.func.sum(AnalysisAutonomousUsageEntry.total_tokens), 0),
+                sa.func.coalesce(sa.func.sum(AnalysisAutonomousUsageEntry.cost_cny), Decimal("0")),
+            ).where(
+                AnalysisAutonomousUsageEntry.task_id == proactive_task_id,
+                AnalysisAutonomousUsageEntry.run_id == ai_run_id,
+            )
+        )
+    ).one()
+    proactive_total_tokens = max(actual_tokens, int(pre_task_usage_row[0] or 0))
+    proactive_total_cost_cny = max(actual_cost_cny, Decimal(str(pre_task_usage_row[1] or "0")))
     proactive_status = (
         AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value
-        if actual_tokens >= effective_token_budget
+        if proactive_total_tokens >= effective_token_budget
         else AnalysisAutonomousStatus.COMPLETED.value
     )
 
@@ -8386,7 +8565,8 @@ async def generate_proactive_insights(
         max_steps=effective_max_steps,
         used_steps=1,
         token_budget=effective_token_budget,
-        used_tokens=actual_tokens,
+        used_tokens=proactive_total_tokens,
+        actual_cost_cny=proactive_total_cost_cny,
         estimated_cost_micro_usd=0,
         model_access_level_ceiling=canvas_ctx_live.model_access_level_ceiling.value,
         working_plan_json=plan_after,
@@ -8402,6 +8582,15 @@ async def generate_proactive_insights(
     )
     db.add(task)
     await db.flush()
+    await db.execute(
+        sa.update(AnalysisAutonomousUsageEntry)
+        .where(
+            AnalysisAutonomousUsageEntry.task_id == proactive_task_id,
+            AnalysisAutonomousUsageEntry.run_id == ai_run_id,
+            AnalysisAutonomousUsageEntry.applied_to_task.is_(False),
+        )
+        .values(applied_to_task=True)
+    )
 
     db.add(
         AnalysisAutonomousStep(
@@ -8604,9 +8793,8 @@ async def get_autonomous_budget_summary(
         cost_used = int(row.estimated_cost_micro_usd)
         row_steps = step_map.get(row.id, ())
 
-        row_actual_tokens = 0
         row_legacy_tokens = 0
-        row_actual_cny = Decimal("0")
+        step_actual_cny = Decimal("0")
         has_actual_step = False
         has_legacy_step = False
         for st in row_steps:
@@ -8614,18 +8802,19 @@ async def get_autonomous_budget_summary(
             st_tokens = int(st.tokens_used)
             if ev.get("tokens_accounting_mode") == "actual":
                 has_actual_step = True
-                row_actual_tokens += st_tokens
-                row_actual_cny += _parse_cost_cny(ev.get("gateway_cost_cny")) or Decimal("0")
+                step_actual_cny += _parse_cost_cny(ev.get("gateway_cost_cny")) or Decimal("0")
             else:
                 has_legacy_step = True
                 row_legacy_tokens += st_tokens
-        if not row_steps and tokens_used > 0:
-            if cost_used > 0:
-                has_legacy_step = True
-                row_legacy_tokens = tokens_used
-            else:
-                has_actual_step = True
-                row_actual_tokens = tokens_used
+        row_actual_cny_col = Decimal(row.actual_cost_cny or Decimal("0"))
+        if not row_steps and tokens_used > 0 and cost_used > 0 and row_actual_cny_col <= Decimal("0"):
+            has_legacy_step = True
+            row_legacy_tokens = tokens_used
+        # 任务级真实 Token = 任务总已用 Token 扣减历史估算步骤 Token（覆盖 Phase 2→3 中止的无步骤调用且绝不双计）
+        row_actual_tokens = max(0, tokens_used - row_legacy_tokens)
+        row_actual_cny = max(row_actual_cny_col, step_actual_cny)
+        if row_actual_tokens > 0 or row_actual_cny > Decimal("0"):
+            has_actual_step = True
 
         if has_actual_step:
             actual_metered_tasks += 1
@@ -8649,6 +8838,50 @@ async def get_autonomous_budget_summary(
                 personal_running += 1
             elif row.status == AnalysisAutonomousStatus.COMPLETED.value:
                 personal_completed += 1
+
+    # 纳入未归属任务行的真实网关消耗（例如主动洞察 Phase 2 已调模型但 Phase 3 因版本/权限变更放弃建任务），
+    # 已认领（applied_to_task=True）的记录严禁重复计入。
+    unapplied_clauses = [AnalysisAutonomousUsageEntry.applied_to_task.is_(False)]
+    if canvas_id is not None:
+        unapplied_clauses.append(AnalysisAutonomousUsageEntry.canvas_id == canvas_id)
+    unapplied_entries = list(
+        (await db.scalars(sa.select(AnalysisAutonomousUsageEntry).where(*unapplied_clauses))).all()
+    )
+    if unapplied_entries:
+        entry_canvas_ids = {e.canvas_id for e in unapplied_entries if e.canvas_id is not None}
+        canvas_project_map: dict[UUID, UUID | None] = {}
+        if entry_canvas_ids:
+            canvas_rows = (
+                await db.execute(
+                    sa.select(AnalysisCanvas.id, AnalysisCanvas.project_id).where(
+                        AnalysisCanvas.id.in_(entry_canvas_ids)
+                    )
+                )
+            ).all()
+            canvas_project_map = dict(canvas_rows)
+        for entry in unapplied_entries:
+            entry_project_id = canvas_project_map.get(entry.canvas_id) if entry.canvas_id is not None else None
+            if project_id is not None and entry_project_id != project_id:
+                continue
+            is_owner = entry.employee_id == employee_id and entry.account_id == account_id
+            if canvas_id is None and project_id is None and not is_owner:
+                if entry_project_id is None:
+                    continue
+                can_read_proj = project_read_cache.get(entry_project_id)
+                if can_read_proj is None:
+                    can_read_proj = (await evaluate_project_access(db, ctx=ctx, project_id=entry_project_id)).can_read
+                    project_read_cache[entry_project_id] = can_read_proj
+                if not can_read_proj:
+                    continue
+            e_tokens = int(entry.total_tokens)
+            e_cost = Decimal(entry.cost_cny or Decimal("0"))
+            total_used_tokens += e_tokens
+            total_actual_tokens += e_tokens
+            total_actual_cost_cny += e_cost
+            if is_owner:
+                personal_used_tokens += e_tokens
+                personal_actual_tokens += e_tokens
+                personal_actual_cost_cny += e_cost
 
     tokens_is_estimated = legacy_estimated_tasks > 0 and actual_metered_tasks == 0
     return p3.AutonomousBudgetSummaryResponse(
@@ -8704,6 +8937,11 @@ def _encode_stream_error_frame(
     )
 
 
+_STREAM_LEASE_SECONDS: Final[int] = 120
+_STREAM_LEASE_HEARTBEAT_SECONDS: Final[float] = 30.0
+logger = logging.getLogger(__name__)
+
+
 def _stop_reason_for_status(status: str) -> p3.AutonomousStreamStopReason:
     if status == AnalysisAutonomousStatus.COMPLETED.value:
         return "completed"
@@ -8713,7 +8951,128 @@ def _stop_reason_for_status(status: str) -> p3.AutonomousStreamStopReason:
         return "stopped"
     if status == AnalysisAutonomousStatus.BUDGET_EXHAUSTED.value:
         return "budget_exhausted"
+    if status == AnalysisAutonomousStatus.FAILED.value:
+        return "failed"
+    if status == AnalysisAutonomousStatus.RUNNING.value:
+        return "conflict"
     return "cancelled"
+
+
+async def _renew_autonomous_stream_lease(
+    *,
+    tenant_id: UUID,
+    task_id: UUID,
+    stream_id: UUID,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None,
+    clock: UtcClock,
+) -> bool:
+    """仅对同一未过期 stream_id 续约；更新 0 行返回 False 表示已失租或被接管。"""
+    live_now = read_clock(clock)
+    async with (
+        platform_session_factory() as ps,
+        open_tenant_session(
+            tenant_id,
+            platform_session=ps,
+            engine_pool=engine_pool,
+            now=live_now,
+        ) as ts,
+    ):
+        renewed_id = await ts.scalar(
+            sa.update(AnalysisAutonomousTask)
+            .where(
+                AnalysisAutonomousTask.id == task_id,
+                AnalysisAutonomousTask.active_stream_id == stream_id,
+                AnalysisAutonomousTask.active_stream_lease_until.is_not(None),
+                AnalysisAutonomousTask.active_stream_lease_until > live_now,
+            )
+            .values(active_stream_lease_until=live_now + timedelta(seconds=_STREAM_LEASE_SECONDS))
+            .returning(AnalysisAutonomousTask.id)
+        )
+        await ts.commit()
+        await ps.rollback()
+        return renewed_id is not None
+
+
+async def _heartbeat_autonomous_stream_loop(
+    *,
+    tenant_id: UUID,
+    task_id: UUID,
+    stream_id: UUID,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None,
+    clock: UtcClock,
+    stop_event: asyncio.Event,
+    lease_lost_event: asyncio.Event,
+    interval_seconds: float = _STREAM_LEASE_HEARTBEAT_SECONDS,
+) -> None:
+    """长步骤执行期间的独立后台租约心跳：定期续约未过期租约，失租立刻置位并退出。"""
+    safe_interval = max(0.05, float(interval_seconds))
+    while not stop_event.is_set():
+        try:
+            await asyncio.wait_for(stop_event.wait(), timeout=safe_interval)
+            return
+        except TimeoutError:
+            pass
+        try:
+            renewed = await _renew_autonomous_stream_lease(
+                tenant_id=tenant_id,
+                task_id=task_id,
+                stream_id=stream_id,
+                platform_session_factory=platform_session_factory,
+                engine_pool=engine_pool,
+                clock=clock,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning(
+                "自主探索流式租约心跳续约异常",
+                extra={
+                    "task_id": str(task_id),
+                    "stream_id": str(stream_id),
+                    "error_type": type(exc).__name__,
+                },
+            )
+            continue
+        if not renewed:
+            logger.warning(
+                "自主探索流式租约已过期或被接管，心跳停止续约",
+                extra={"task_id": str(task_id), "stream_id": str(stream_id)},
+            )
+            lease_lost_event.set()
+            return
+
+
+async def _release_autonomous_stream_lease(
+    *,
+    tenant_id: UUID,
+    task_id: UUID,
+    stream_id: UUID,
+    platform_session_factory: async_sessionmaker[AsyncSession],
+    engine_pool: TenantEnginePool | None,
+    clock: UtcClock,
+) -> None:
+    live_now = read_clock(clock)
+    async with (
+        platform_session_factory() as ps,
+        open_tenant_session(
+            tenant_id,
+            platform_session=ps,
+            engine_pool=engine_pool,
+            now=live_now,
+        ) as ts,
+    ):
+        await ts.execute(
+            sa.update(AnalysisAutonomousTask)
+            .where(
+                AnalysisAutonomousTask.id == task_id,
+                AnalysisAutonomousTask.active_stream_id == stream_id,
+            )
+            .values(active_stream_id=None, active_stream_lease_until=None)
+        )
+        await ts.commit()
+        await ps.rollback()
 
 
 async def _load_live_stream_task_snapshot(
@@ -8787,8 +9146,8 @@ async def prepare_autonomous_task_stream(
     task_id: UUID,
     payload: p3.StreamAutonomousTaskRequest,
     clock: UtcClock = utc_now,
-) -> tuple[TenantContext, p3.AutonomousTaskItem, int]:
-    """流式响应打开前的同步门禁预检：失败直接抛出标准 HTTP 错误码，绝不打开流或发起模型请求。"""
+) -> tuple[TenantContext, p3.AutonomousTaskItem, int, UUID]:
+    """流式响应打开前的同步门禁预检与单任务单流租约登记：失败直接抛出标准 HTTP 错误码，绝不打开流或发起模型请求。"""
     ctx = (
         await enter_tenant_write_guard(
             ctx,
@@ -8808,6 +9167,17 @@ async def prepare_autonomous_task_stream(
         account_id=account_id,
         employee_id=employee_id,
     )
+    now_prepare = read_clock(clock)
+    if (
+        task.active_stream_id is not None
+        and task.active_stream_lease_until is not None
+        and task.active_stream_lease_until > now_prepare
+    ):
+        raise AppError(
+            ErrorCode.OBJECT_VERSION_CONFLICT,
+            "该自主探索任务已有实时推进流正在执行，请勿并发重复拉流",
+            detail={"reason": "stream_already_active", "task_id": str(task.id)},
+        )
     if task.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value and limits.proactive_insights_disabled:
         raise AppError(
             ErrorCode.PERMISSION_DENIED,
@@ -8886,10 +9256,13 @@ async def prepare_autonomous_task_stream(
         if payload.max_steps_in_stream is not None
         else remaining_steps_budget
     )
-    # 立即释放行锁与短请求会话，后续每步均在独立短事务中推进与落盘
-    await db.rollback()
+    stream_id = uuid4()
+    # 登记单任务单流租约（不递增 task.version，避免与步骤乐观锁冲突），提交后立即释放行锁。
+    task.active_stream_id = stream_id
+    task.active_stream_lease_until = now_prepare + timedelta(seconds=_STREAM_LEASE_SECONDS)
+    await db.commit()
     await platform.rollback()
-    return ctx, snapshot, max(1, stream_step_limit)
+    return ctx, snapshot, max(1, stream_step_limit), stream_id
 
 
 # 不注册为 AI 工具：NDJSON 流式循环属于服务端任务编排器，每步独立短事务并实时响应暂停/终止/撤权。
@@ -8897,6 +9270,7 @@ async def iter_autonomous_task_stream(
     ctx: TenantContext,
     *,
     task_id: UUID,
+    stream_id: UUID,
     initial_snapshot: p3.AutonomousTaskItem,
     stream_step_limit: int,
     payload: p3.StreamAutonomousTaskRequest,
@@ -8908,218 +9282,334 @@ async def iter_autonomous_task_stream(
     inner_model_builder: InnerModelBuilder | None = None,
     is_disconnected: Callable[[], Awaitable[bool]] | None = None,
 ) -> AsyncIterator[bytes]:
-    """按受控步数上限连续流式推进自主探索；每步前实时重验任务状态与权限，遇暂停/终止立即停止。"""
+    """按受控步数上限连续流式推进自主探索；每步前实时重验任务状态与权限，遇暂停/终止立即停止并释放单流租约。"""
     account_id, employee_id = _require_autonomous_employee(ctx)
     last_task = initial_snapshot
-    yield _encode_stream_frame(p3.AutonomousStreamSnapshotFrame(task=initial_snapshot))
+    try:
+        yield _encode_stream_frame(p3.AutonomousStreamSnapshotFrame(task=initial_snapshot))
 
-    steps_done = 0
-    while steps_done < stream_step_limit:
-        if is_disconnected is not None and await is_disconnected():
-            return
+        steps_done = 0
+        while steps_done < stream_step_limit:
+            if is_disconnected is not None and await is_disconnected():
+                return
 
-        # 每步开始前独立短事务实时核查会话、权限、模型外发档位、状态、版本与预算，杜绝暂停/终止/撤权后再发请求
-        try:
-            (
-                live_ctx,
-                live_snapshot,
-                live_canvas_version,
-                live_ceiling,
-                live_denied_reason,
-                live_denied_message,
-            ) = await _load_live_stream_task_snapshot(
-                ctx,
+            try:
+                renewed = await _renew_autonomous_stream_lease(
+                    tenant_id=ctx.tenant_id,
+                    task_id=task_id,
+                    stream_id=stream_id,
+                    platform_session_factory=platform_session_factory,
+                    engine_pool=engine_pool,
+                    clock=clock,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as renew_exc:
+                logger.warning(
+                    "自主探索流式租约步前续约失败，已中止流推进",
+                    extra={
+                        "task_id": str(task_id),
+                        "stream_id": str(stream_id),
+                        "error_type": type(renew_exc).__name__,
+                    },
+                )
+                yield _encode_stream_error_frame(
+                    AppError(
+                        ErrorCode.OBJECT_VERSION_CONFLICT,
+                        "自主探索流式租约续约失败，请刷新任务状态后重试",
+                        detail={"reason": "stream_lease_lost", "task_id": str(task_id)},
+                    ),
+                    task=last_task,
+                )
+                return
+            if not renewed:
+                logger.warning(
+                    "自主探索流式租约已过期或被接管，停止推进后续步骤",
+                    extra={"task_id": str(task_id), "stream_id": str(stream_id)},
+                )
+                yield _encode_stream_error_frame(
+                    AppError(
+                        ErrorCode.OBJECT_VERSION_CONFLICT,
+                        "自主探索实时流式租约已过期或被新流接管，已停止当前流推进",
+                        detail={"reason": "stream_lease_lost", "task_id": str(task_id)},
+                    ),
+                    task=last_task,
+                )
+                return
+
+            # 每步开始前独立短事务实时核查会话、权限、模型外发档位、状态、版本与预算，杜绝暂停/终止/撤权后再发请求
+            try:
+                (
+                    live_ctx,
+                    live_snapshot,
+                    live_canvas_version,
+                    live_ceiling,
+                    live_denied_reason,
+                    live_denied_message,
+                ) = await _load_live_stream_task_snapshot(
+                    ctx,
+                    task_id=task_id,
+                    account_id=account_id,
+                    employee_id=employee_id,
+                    platform_session_factory=platform_session_factory,
+                    engine_pool=engine_pool,
+                    clock=clock,
+                )
+                last_task = live_snapshot
+                if live_snapshot.status != AnalysisAutonomousStatus.RUNNING.value:
+                    yield _encode_stream_frame(
+                        p3.AutonomousStreamDoneFrame(
+                            stop_reason=_stop_reason_for_status(live_snapshot.status),
+                            task=live_snapshot,
+                        )
+                    )
+                    return
+                _assert_task_canvas_version_current(
+                    live_canvas_version=live_canvas_version,
+                    base_canvas_version=int(live_snapshot.base_canvas_version),
+                )
+                _assert_model_ceiling_allows_exploration(
+                    live_ceiling,
+                    denied_reason=live_denied_reason,
+                    denied_message=live_denied_message,
+                )
+                limits_live = _read_autonomous_limits(ctx.tenant_id)
+                if (
+                    live_snapshot.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value
+                    and limits_live.proactive_insights_disabled
+                ):
+                    raise AppError(
+                        ErrorCode.PERMISSION_DENIED,
+                        _PROACTIVE_DISABLED_MESSAGE,
+                        detail={"reason": "proactive_insights_disabled"},
+                    )
+                eff_max_steps = min(int(live_snapshot.max_steps), limits_live.max_steps_limit)
+                eff_token_budget = min(int(live_snapshot.token_budget), limits_live.token_budget_limit)
+                if (
+                    int(live_snapshot.used_steps) >= eff_max_steps
+                    or (eff_token_budget - int(live_snapshot.used_tokens)) < _MIN_STEP_PREFLIGHT_TOKENS
+                ):
+                    yield _encode_stream_frame(
+                        p3.AutonomousStreamDoneFrame(
+                            stop_reason="budget_exhausted",
+                            task=live_snapshot,
+                        )
+                    )
+                    return
+            except AppError as exc:
+                yield _encode_stream_error_frame(exc, task=last_task)
+                return
+
+            next_step_no = max((int(s.step_no) for s in live_snapshot.steps), default=0) + 1
+            yield _encode_stream_frame(
+                p3.AutonomousStreamStepStartedFrame(
+                    task_id=task_id,
+                    step_no=next_step_no,
+                    used_steps=live_snapshot.used_steps,
+                    max_steps=live_snapshot.max_steps,
+                    status=live_snapshot.status,
+                )
+            )
+
+            step_req = p3.StepAutonomousTaskRequest(
+                instruction=payload.instruction if steps_done == 0 else None,
+            )
+            hb_stop = asyncio.Event()
+            hb_lost = asyncio.Event()
+            hb_task = asyncio.create_task(
+                _heartbeat_autonomous_stream_loop(
+                    tenant_id=ctx.tenant_id,
+                    task_id=task_id,
+                    stream_id=stream_id,
+                    platform_session_factory=platform_session_factory,
+                    engine_pool=engine_pool,
+                    clock=clock,
+                    stop_event=hb_stop,
+                    lease_lost_event=hb_lost,
+                )
+            )
+            try:
+                step_now = read_clock(clock)
+                async with (
+                    platform_session_factory() as ps,
+                    open_tenant_session(
+                        ctx.tenant_id,
+                        platform_session=ps,
+                        engine_pool=engine_pool,
+                        now=step_now,
+                    ) as ts,
+                ):
+                    await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
+                    updated_task = await step_autonomous_task(
+                        live_ctx,
+                        ts,
+                        ps,
+                        task_id,
+                        step_req,
+                        clock,
+                        platform_session_factory=platform_session_factory,
+                        settings=settings,
+                        secret_box=secret_box,
+                        engine_pool=engine_pool,
+                        inner_model_builder=inner_model_builder,
+                        active_stream_id=stream_id,
+                    )
+            except AppError as exc:
+                reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
+                if exc.code == ErrorCode.OBJECT_VERSION_CONFLICT and reason == "stream_lease_lost":
+                    try:
+                        _, latest_snap, _, _, _, _ = await _load_live_stream_task_snapshot(
+                            ctx,
+                            task_id=task_id,
+                            account_id=account_id,
+                            employee_id=employee_id,
+                            platform_session_factory=platform_session_factory,
+                            engine_pool=engine_pool,
+                            clock=clock,
+                        )
+                        last_task = latest_snap
+                    except AppError as reload_exc:
+                        yield _encode_stream_error_frame(reload_exc, task=None)
+                        return
+                    yield _encode_stream_error_frame(exc, task=last_task)
+                    return
+                if exc.code == ErrorCode.OBJECT_VERSION_CONFLICT and reason == "task_state_changed":
+                    try:
+                        _, latest_snap, _, _, _, _ = await _load_live_stream_task_snapshot(
+                            ctx,
+                            task_id=task_id,
+                            account_id=account_id,
+                            employee_id=employee_id,
+                            platform_session_factory=platform_session_factory,
+                            engine_pool=engine_pool,
+                            clock=clock,
+                        )
+                    except AppError as reload_exc:
+                        # 重读权威任务状态失败不得吞错或回传过期 last_task（含撤权 401/403/404 与任何错误）
+                        yield _encode_stream_error_frame(reload_exc, task=None)
+                        return
+                    last_task = latest_snap
+                    yield _encode_stream_frame(
+                        p3.AutonomousStreamDoneFrame(
+                            stop_reason=_stop_reason_for_status(last_task.status),
+                            task=last_task,
+                        )
+                    )
+                    return
+                if exc.code == ErrorCode.ANALYSIS_LIMIT and reason == "budget_exhausted":
+                    try:
+                        _, latest_snap, _, _, _, _ = await _load_live_stream_task_snapshot(
+                            ctx,
+                            task_id=task_id,
+                            account_id=account_id,
+                            employee_id=employee_id,
+                            platform_session_factory=platform_session_factory,
+                            engine_pool=engine_pool,
+                            clock=clock,
+                        )
+                    except AppError as reload_exc:
+                        # 重读权威任务状态失败不得吞错或回传过期 last_task（含撤权 401/403/404 与任何错误）
+                        yield _encode_stream_error_frame(reload_exc, task=None)
+                        return
+                    last_task = latest_snap
+                    yield _encode_stream_frame(
+                        p3.AutonomousStreamDoneFrame(
+                            stop_reason="budget_exhausted",
+                            task=last_task,
+                        )
+                    )
+                    return
+                if exc.code == ErrorCode.VALIDATION_FAILED and reason == "autonomous_field_clarification_required":
+                    yield _encode_stream_error_frame(exc, task=last_task)
+                    yield _encode_stream_frame(
+                        p3.AutonomousStreamDoneFrame(
+                            stop_reason="clarification_required",
+                            task=last_task,
+                        )
+                    )
+                    return
+                yield _encode_stream_error_frame(exc, task=last_task)
+                return
+            finally:
+                hb_stop.set()
+                hb_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await hb_task
+
+            last_task = updated_task
+            steps_done += 1
+            if updated_task.steps:
+                yield _encode_stream_frame(
+                    p3.AutonomousStreamStepCompletedFrame(
+                        task=updated_task,
+                        step=updated_task.steps[-1],
+                    )
+                )
+            if updated_task.status != AnalysisAutonomousStatus.RUNNING.value:
+                yield _encode_stream_frame(
+                    p3.AutonomousStreamDoneFrame(
+                        stop_reason=_stop_reason_for_status(updated_task.status),
+                        task=updated_task,
+                    )
+                )
+                return
+            if steps_done >= stream_step_limit:
+                yield _encode_stream_frame(
+                    p3.AutonomousStreamDoneFrame(
+                        stop_reason="stream_step_limit",
+                        task=updated_task,
+                    )
+                )
+                return
+            if updated_task.remaining_steps <= 0 or updated_task.remaining_tokens < _MIN_STEP_PREFLIGHT_TOKENS:
+                yield _encode_stream_frame(
+                    p3.AutonomousStreamDoneFrame(
+                        stop_reason="budget_exhausted",
+                        task=updated_task,
+                    )
+                )
+                return
+
+        yield _encode_stream_frame(
+            p3.AutonomousStreamDoneFrame(
+                stop_reason="stream_step_limit",
+                task=last_task,
+            )
+        )
+    finally:
+        release_task = asyncio.ensure_future(
+            _release_autonomous_stream_lease(
+                tenant_id=ctx.tenant_id,
                 task_id=task_id,
-                account_id=account_id,
-                employee_id=employee_id,
+                stream_id=stream_id,
                 platform_session_factory=platform_session_factory,
                 engine_pool=engine_pool,
                 clock=clock,
             )
-            last_task = live_snapshot
-            if live_snapshot.status != AnalysisAutonomousStatus.RUNNING.value:
-                yield _encode_stream_frame(
-                    p3.AutonomousStreamDoneFrame(
-                        stop_reason=_stop_reason_for_status(live_snapshot.status),
-                        task=live_snapshot,
-                    )
-                )
-                return
-            _assert_task_canvas_version_current(
-                live_canvas_version=live_canvas_version,
-                base_canvas_version=int(live_snapshot.base_canvas_version),
-            )
-            _assert_model_ceiling_allows_exploration(
-                live_ceiling,
-                denied_reason=live_denied_reason,
-                denied_message=live_denied_message,
-            )
-            limits_live = _read_autonomous_limits(ctx.tenant_id)
-            if (
-                live_snapshot.mode == AnalysisAutonomousMode.PROACTIVE_INSIGHT.value
-                and limits_live.proactive_insights_disabled
-            ):
-                raise AppError(
-                    ErrorCode.PERMISSION_DENIED,
-                    _PROACTIVE_DISABLED_MESSAGE,
-                    detail={"reason": "proactive_insights_disabled"},
-                )
-            eff_max_steps = min(int(live_snapshot.max_steps), limits_live.max_steps_limit)
-            eff_token_budget = min(int(live_snapshot.token_budget), limits_live.token_budget_limit)
-            if (
-                int(live_snapshot.used_steps) >= eff_max_steps
-                or (eff_token_budget - int(live_snapshot.used_tokens)) < _MIN_STEP_PREFLIGHT_TOKENS
-            ):
-                yield _encode_stream_frame(
-                    p3.AutonomousStreamDoneFrame(
-                        stop_reason="budget_exhausted",
-                        task=live_snapshot,
-                    )
-                )
-                return
-        except AppError as exc:
-            yield _encode_stream_error_frame(exc, task=last_task)
-            return
-
-        next_step_no = max((int(s.step_no) for s in live_snapshot.steps), default=0) + 1
-        yield _encode_stream_frame(
-            p3.AutonomousStreamStepStartedFrame(
-                task_id=task_id,
-                step_no=next_step_no,
-                used_steps=live_snapshot.used_steps,
-                max_steps=live_snapshot.max_steps,
-                status=live_snapshot.status,
-            )
         )
-
-        step_req = p3.StepAutonomousTaskRequest(
-            instruction=payload.instruction if steps_done == 0 else None,
-        )
+        release_cancelled: asyncio.CancelledError | None = None
         try:
-            step_now = read_clock(clock)
-            async with (
-                platform_session_factory() as ps,
-                open_tenant_session(
-                    ctx.tenant_id,
-                    platform_session=ps,
-                    engine_pool=engine_pool,
-                    now=step_now,
-                ) as ts,
-            ):
-                await ensure_tenant_config_loaded(ctx.tenant_id, tenant_session=ts, platform_session=ps)
-                updated_task = await step_autonomous_task(
-                    live_ctx,
-                    ts,
-                    ps,
-                    task_id,
-                    step_req,
-                    clock,
-                    platform_session_factory=platform_session_factory,
-                    settings=settings,
-                    secret_box=secret_box,
-                    engine_pool=engine_pool,
-                    inner_model_builder=inner_model_builder,
-                )
-        except AppError as exc:
-            reason = exc.detail.get("reason") if isinstance(exc.detail, dict) else None
-            if exc.code == ErrorCode.OBJECT_VERSION_CONFLICT and reason == "task_state_changed":
+            while not release_task.done():
                 try:
-                    _, latest_snap, _, _, _, _ = await _load_live_stream_task_snapshot(
-                        ctx,
-                        task_id=task_id,
-                        account_id=account_id,
-                        employee_id=employee_id,
-                        platform_session_factory=platform_session_factory,
-                        engine_pool=engine_pool,
-                        clock=clock,
-                    )
-                except AppError as reload_exc:
-                    # 重读权威任务状态失败不得吞错或回传过期 last_task（含撤权 401/403/404 与任何错误）
-                    yield _encode_stream_error_frame(reload_exc, task=None)
-                    return
-                last_task = latest_snap
-                yield _encode_stream_frame(
-                    p3.AutonomousStreamDoneFrame(
-                        stop_reason=_stop_reason_for_status(last_task.status),
-                        task=last_task,
-                    )
-                )
-                return
-            if exc.code == ErrorCode.ANALYSIS_LIMIT and reason == "budget_exhausted":
-                try:
-                    _, latest_snap, _, _, _, _ = await _load_live_stream_task_snapshot(
-                        ctx,
-                        task_id=task_id,
-                        account_id=account_id,
-                        employee_id=employee_id,
-                        platform_session_factory=platform_session_factory,
-                        engine_pool=engine_pool,
-                        clock=clock,
-                    )
-                except AppError as reload_exc:
-                    # 重读权威任务状态失败不得吞错或回传过期 last_task（含撤权 401/403/404 与任何错误）
-                    yield _encode_stream_error_frame(reload_exc, task=None)
-                    return
-                last_task = latest_snap
-                yield _encode_stream_frame(
-                    p3.AutonomousStreamDoneFrame(
-                        stop_reason="budget_exhausted",
-                        task=last_task,
-                    )
-                )
-                return
-            if exc.code == ErrorCode.VALIDATION_FAILED and reason == "autonomous_field_clarification_required":
-                yield _encode_stream_error_frame(exc, task=last_task)
-                yield _encode_stream_frame(
-                    p3.AutonomousStreamDoneFrame(
-                        stop_reason="clarification_required",
-                        task=last_task,
-                    )
-                )
-                return
-            yield _encode_stream_error_frame(exc, task=last_task)
-            return
-
-        last_task = updated_task
-        steps_done += 1
-        if updated_task.steps:
-            yield _encode_stream_frame(
-                p3.AutonomousStreamStepCompletedFrame(
-                    task=updated_task,
-                    step=updated_task.steps[-1],
-                )
+                    await asyncio.shield(release_task)
+                except asyncio.CancelledError as exc:
+                    release_cancelled = exc
+            release_task.result()
+        except Exception as release_exc:
+            logger.warning(
+                "释放自主探索流式租约失败（将依赖租约到期自动回收）",
+                extra={
+                    "task_id": str(task_id),
+                    "stream_id": str(stream_id),
+                    "error_type": type(release_exc).__name__,
+                },
             )
-        if updated_task.status != AnalysisAutonomousStatus.RUNNING.value:
-            yield _encode_stream_frame(
-                p3.AutonomousStreamDoneFrame(
-                    stop_reason=_stop_reason_for_status(updated_task.status),
-                    task=updated_task,
-                )
+        if release_cancelled is not None:
+            logger.warning(
+                "释放自主探索流式租约期间收到取消信号，释放完成后已重新传播取消",
+                extra={"task_id": str(task_id), "stream_id": str(stream_id)},
             )
-            return
-        if steps_done >= stream_step_limit:
-            yield _encode_stream_frame(
-                p3.AutonomousStreamDoneFrame(
-                    stop_reason="stream_step_limit",
-                    task=updated_task,
-                )
-            )
-            return
-        if updated_task.remaining_steps <= 0 or updated_task.remaining_tokens < _MIN_STEP_PREFLIGHT_TOKENS:
-            yield _encode_stream_frame(
-                p3.AutonomousStreamDoneFrame(
-                    stop_reason="budget_exhausted",
-                    task=updated_task,
-                )
-            )
-            return
-
-    yield _encode_stream_frame(
-        p3.AutonomousStreamDoneFrame(
-            stop_reason="stream_step_limit",
-            task=last_task,
-        )
-    )
+            raise release_cancelled
 
 
 __all__ = [

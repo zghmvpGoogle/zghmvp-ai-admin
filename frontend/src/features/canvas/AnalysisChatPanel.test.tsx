@@ -167,7 +167,7 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     })
     expect(editor.flush).not.toHaveBeenCalled()
     expect(chatHooks.sendMessage.mock.calls[0]?.[1]).toEqual({
-      body: { conversationId: 'conv-1', evidence: undefined, proposal: undefined },
+      body: { conversationId: 'conv-1', workMode: 'collaborative', evidence: undefined, proposal: undefined },
     })
 
     // 改图提案在 blocked 时被明确阻断
@@ -387,7 +387,7 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     expect(editor.flush).not.toHaveBeenCalled()
     if (chatHooks.sendMessage.mock.calls.length > 0) {
       expect(chatHooks.sendMessage.mock.calls[0]?.[1]).toEqual({
-        body: { conversationId: 'conv-1', evidence: undefined, proposal: undefined },
+        body: { conversationId: 'conv-1', workMode: 'collaborative', evidence: undefined, proposal: undefined },
       })
     }
   })
@@ -1155,5 +1155,288 @@ describe('AnalysisChatPanel 问答与提案边界', () => {
     await user.click(screen.getByRole('button', { name: /发送/ }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('仅允许「汇总」模型访问')
+  })
+
+  it('BL-010：三态工作模式切换在手动（仅建议）模式下绝不发送 proposal 且支持参考节点定位与切入自主模式', async () => {
+    const user = userEvent.setup()
+    const onSwitchToAutonomous = vi.fn()
+    const locateNode = vi.fn()
+    const store = createWorkspace()
+    store.setState({
+      draftReady: true,
+      current: {
+        plan: {
+          schema_version: 2,
+          nodes: [
+            {
+              id: 'src',
+              type: 'dataset',
+              config_version: 1,
+              config: { dataset_id: dataset.id },
+            },
+          ],
+          edges: [],
+        },
+        parameters: [],
+        selected: 'src',
+      },
+    })
+    const editor = {
+      store,
+      specs,
+      dataset,
+      datasets: [dataset],
+      blocked: false,
+      flush: vi.fn().mockResolvedValue(null),
+    }
+    analysisBinding.setState(
+      {
+        tenant: 'tenant-1',
+        canvasId: 'canvas-1',
+        editor,
+        locateNode,
+        canvasNodeIds: new Set(['src']),
+      },
+      true,
+    )
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AnalysisChatPanel
+          sessionManager={sessionManager}
+          tenant="tenant-1"
+          onSwitchToAutonomous={onSwitchToAutonomous}
+        />
+      </QueryClientProvider>,
+    )
+
+    // 默认处于协作模式
+    expect(screen.getByTestId('ai-work-mode-switcher')).toBeVisible()
+    expect(screen.getByTestId('ai-mode-collaborative')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('ai-mode-manual')).toHaveAttribute('aria-pressed', 'false')
+
+    // 切换至手动（仅建议）模式：隐藏改图快捷提案词，显示手动模式说明
+    await user.click(screen.getByTestId('ai-mode-manual'))
+    expect(screen.getByTestId('ai-mode-manual')).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId('ai-work-mode-hint')).toHaveTextContent('手动模式（仅建议）')
+    expect(screen.queryByRole('button', { name: /按部门统计/ })).toBeNull()
+
+    // 即使输入协作改图句式，也发送 workMode='manual' 且绝不附带 proposal、不调用 editor.flush()
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: {
+          text: '【手动模式（仅建议）】建议拖入汇总与图表节点。',
+          node_id: 'src',
+        },
+      })
+      // 即便服务端异常下发 proposal/plan 帧，手动模式也必须忽略，不渲染提案卡
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: {
+          plan_id: 'plan-ignored',
+          turn_id: 'turn-ignored',
+          expires_at: '2099-01-01T00:00:00Z',
+          steps: [],
+          complexity_reasons: ['multi_step'],
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-manual-1', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '按部门统计数量并画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(chatHooks.sendMessage).toHaveBeenCalledTimes(1)
+    })
+    expect(editor.flush).not.toHaveBeenCalled()
+    expect(chatHooks.sendMessage.mock.calls[0]?.[1]).toEqual({
+      body: {
+        conversationId: 'conv-1',
+        workMode: 'manual',
+        evidence: undefined,
+        proposal: undefined,
+      },
+    })
+    expect(screen.queryByText('确认方案')).toBeNull()
+
+    // 参考节点定位按钮可用
+    const locateBtn = await screen.findByTestId('chat-answer-locate-node-btn')
+    await user.click(locateBtn)
+    expect(locateNode).toHaveBeenCalledWith('src')
+
+    // 点击「自主」模式入口触发切换到自主探索工作台
+    await user.click(screen.getByTestId('ai-mode-autonomous'))
+    expect(onSwitchToAutonomous).toHaveBeenCalledTimes(1)
+  })
+
+  it('BL-010 预审回归：双分支画布手动建议优先定位提问时选中节点，无选中时明确标注建议起点；方案确认在途期间禁止切换模式', async () => {
+    const user = userEvent.setup()
+    const locateNode = vi.fn()
+    const dualBranchPlan: Draft['plan'] = {
+      schema_version: 2,
+      nodes: [
+        { id: 'src', type: 'dataset', label: '原始数据', config_version: 1, config: { dataset_id: dataset.id } },
+        {
+          id: 'branch_a',
+          type: 'aggregate',
+          label: '华东分支汇总',
+          config_version: 1,
+          config: { groups: ['department_name'], measures: [{ op: 'count', alias: 'cnt' }] },
+        },
+        {
+          id: 'branch_b',
+          type: 'aggregate',
+          label: '华南分支汇总',
+          config_version: 1,
+          config: { groups: ['department_name'], measures: [{ op: 'count', alias: 'cnt' }] },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'src', source_port: 'output', target: 'branch_a', target_port: 'main', ordinal: 0 },
+        { id: 'e2', source: 'src', source_port: 'output', target: 'branch_b', target_port: 'main', ordinal: 0 },
+      ],
+    }
+    const store = createWorkspace()
+    store.setState({
+      draftReady: true,
+      current: { plan: dualBranchPlan, parameters: [], selected: 'branch_a' },
+    })
+    const flushGate: { release?: () => void } = {}
+    let blockFlush = false
+    const editor = {
+      store,
+      specs,
+      dataset,
+      datasets: [dataset],
+      blocked: false,
+      flush: vi.fn(() => {
+        if (!blockFlush) return Promise.resolve('rev-1')
+        return new Promise<string | null>((resolve) => {
+          flushGate.release = () => {
+            resolve('rev-1')
+          }
+        })
+      }),
+    }
+    analysisBinding.setState(
+      {
+        tenant: 'tenant-1',
+        canvasId: 'canvas-1',
+        editor,
+        locateNode,
+        canvasNodeIds: new Set(['src', 'branch_a', 'branch_b']),
+      },
+      true,
+    )
+    const client = createAppQueryClient()
+    render(
+      <QueryClientProvider client={client}>
+        <AnalysisChatPanel sessionManager={sessionManager} tenant="tenant-1" onSwitchToAutonomous={vi.fn()} />
+      </QueryClientProvider>,
+    )
+
+    // 1. 切换手动模式并选中 branch_a 提问：即使服务端返回数组末节点 branch_b，也优先定位提问时选中的 branch_a
+    await user.click(screen.getByTestId('ai-mode-manual'))
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: { text: '【手动模式（仅建议）】按步骤配置。', node_id: 'branch_b' },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-dual-1', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+
+    const input = screen.getByRole('textbox')
+    await user.type(input, '按部门统计数量并画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    const selectedHint = await screen.findByTestId('chat-answer-node-hint')
+    expect(selectedHint).toHaveTextContent('参考节点（提问时选中）：华东分支汇总')
+    const locateSelectedBtn = screen.getByTestId('chat-answer-locate-node-btn')
+    expect(locateSelectedBtn).toHaveTextContent('定位选中节点')
+    await user.click(locateSelectedBtn)
+    expect(locateNode).toHaveBeenCalledWith('branch_a')
+
+    // 2. 清空选中节点后再提问：明确标注为「建议起点（未选中目标节点）」并定位服务端返回的建议起点
+    locateNode.mockClear()
+    act(() => {
+      store.setState({ current: { plan: dualBranchPlan, parameters: [], selected: '' } })
+    })
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-answer',
+        data: { text: '【手动模式（仅建议）】按步骤配置。', node_id: 'branch_b' },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-dual-2', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+    await user.type(input, '增加一个排序节点')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    await waitFor(() => {
+      expect(screen.getByTestId('chat-answer-node-hint')).toHaveTextContent('建议起点（未选中目标节点）：华南分支汇总')
+    })
+    const locateStartBtn = screen.getByTestId('chat-answer-locate-node-btn')
+    expect(locateStartBtn).toHaveTextContent('定位建议起点')
+    await user.click(locateStartBtn)
+    expect(locateNode).toHaveBeenCalledWith('branch_b')
+
+    // 3. 协作模式下触发复杂待确认方案，在 confirmPlan 在途（planBusy=true）期间禁止切换至手动/自主模式
+    await user.click(screen.getByTestId('ai-mode-collaborative'))
+    act(() => {
+      store.setState({ current: { plan: dualBranchPlan, parameters: [], selected: 'branch_a' } })
+    })
+    chatHooks.sendMessage.mockImplementationOnce(() => {
+      chatHooks.onData?.({
+        type: 'data-analysis-plan-outline',
+        data: {
+          plan_id: 'plan-busy-1',
+          turn_id: 'turn-busy-1',
+          expires_at: '2099-01-01T00:00:00Z',
+          source_versions: { [dataset.id]: 1 },
+          steps: [{ step_no: 1, title: '分组汇总', detail: '按部门统计数量' }],
+          complexity_reasons: ['multi_step'],
+        },
+      })
+      chatHooks.onFinish?.({
+        message: { id: 'm-plan-1', role: 'assistant', parts: [] },
+        isAbort: false,
+        isDisconnect: false,
+        isError: false,
+      })
+      return Promise.resolve()
+    })
+    await user.type(input, '按部门统计数量并画柱状图')
+    await user.click(screen.getByRole('button', { name: /发送/ }))
+    const confirmPlanBtn = await screen.findByRole('button', { name: /确认方案并生成提案/ })
+
+    // 挂起 confirmPlan 内部的 captureBase/flush，验证 planBusy 期间三态按钮全部禁用
+    blockFlush = true
+    await user.click(confirmPlanBtn)
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-mode-manual')).toBeDisabled()
+      expect(screen.getByTestId('ai-mode-collaborative')).toBeDisabled()
+      expect(screen.getByTestId('ai-mode-autonomous')).toBeDisabled()
+    })
+    flushGate.release?.()
+    await waitFor(() => {
+      expect(screen.getByTestId('ai-mode-manual')).toBeEnabled()
+    })
   })
 })

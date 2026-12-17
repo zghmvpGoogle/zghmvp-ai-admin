@@ -26,7 +26,22 @@ import { sessionManager } from '@/lib/session-manager'
 export const AUTONOMOUS_STREAM_MEDIA_TYPE = 'application/x-ndjson'
 
 export type AutonomousStreamStopReason =
-  'completed' | 'paused' | 'stopped' | 'budget_exhausted' | 'stream_step_limit' | 'clarification_required' | 'cancelled'
+  | 'completed'
+  | 'paused'
+  | 'stopped'
+  | 'budget_exhausted'
+  | 'stream_step_limit'
+  | 'clarification_required'
+  | 'failed'
+  | 'conflict'
+  | 'cancelled'
+
+export class AutonomousStreamTruncatedError extends Error {
+  constructor(message = '自主探索实时流连接异常中断（未收到结束帧），请检查网络并刷新任务状态。') {
+    super(message)
+    this.name = 'AutonomousStreamTruncatedError'
+  }
+}
 
 const stopReasonSchema = z.enum([
   'completed',
@@ -35,6 +50,8 @@ const stopReasonSchema = z.enum([
   'budget_exhausted',
   'stream_step_limit',
   'clarification_required',
+  'failed',
+  'conflict',
   'cancelled',
 ])
 
@@ -206,6 +223,7 @@ export async function streamAutonomousTaskSteps(options: StreamAutonomousTaskOpt
 
   let lastTask: AutonomousTaskItem | null = null
   let stopReason: AutonomousStreamStopReason | null = null
+  let receivedTerminalFrame = false
 
   for await (const rawLine of readNdjsonLines(response.body, options.signal)) {
     let jsonObj: unknown
@@ -228,15 +246,21 @@ export async function streamAutonomousTaskSteps(options: StreamAutonomousTaskOpt
         options.onStepCompleted?.(frame.task, frame.step)
         break
       case 'done':
+        receivedTerminalFrame = true
         lastTask = frame.task
         stopReason = frame.stop_reason
         options.onDone?.(frame.stop_reason, frame.task)
         break
       case 'error':
+        receivedTerminalFrame = true
         if (frame.task) lastTask = frame.task
         options.onErrorFrame?.(frame.status_code, frame.error, frame.task)
         break
     }
+  }
+
+  if (!receivedTerminalFrame && !options.signal?.aborted) {
+    throw new AutonomousStreamTruncatedError()
   }
 
   return { lastTask, stopReason }
@@ -298,5 +322,7 @@ export const STREAM_STOP_REASON_LABELS: Readonly<Record<AutonomousStreamStopReas
   budget_exhausted: '步数或 Token 预算已用尽，已自动停止',
   stream_step_limit: '已达到本次流式推进步数上限',
   clarification_required: '需补充明确字段或条件后再继续',
+  failed: '自主探索执行失败，已停止后续步骤',
+  conflict: '任务状态发生并发变更，已停止当前流推进',
   cancelled: '流式推进已中止',
 }

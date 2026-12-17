@@ -1031,6 +1031,7 @@ export const StreamAnalysisChatParams = zod.object({
 export const streamAnalysisChatBodyQuestionMin = 1;
 export const streamAnalysisChatBodyQuestionMax = 500;
 
+export const streamAnalysisChatBodyWorkModeDefault = `collaborative`;
 export const streamAnalysisChatBodyProposalOneSourceNodeIdOneRegExp = new RegExp('^[a-z][a-z0-9_]{0,62}$');
 export const streamAnalysisChatBodyProposalOneInitialVersionOneMin = 1;
 
@@ -1079,6 +1080,7 @@ export const streamAnalysisChatBodyEvidenceOneMax = 8192;
 
 export const StreamAnalysisChatBody = zod.object({
   "question": zod.string().min(streamAnalysisChatBodyQuestionMin).max(streamAnalysisChatBodyQuestionMax),
+  "work_mode": zod.enum(['manual', 'collaborative']).default(streamAnalysisChatBodyWorkModeDefault).describe('分析工作模式：manual（手动仅建议，严格仅输出分析建议与节点定位，绝不生成改图提案或自动执行） / collaborative（协作提案，需人工预览确认后应用）'),
   "proposal": zod.union([zod.object({
   "turn_id": zod.uuid(),
   "workspace_id": zod.uuid(),

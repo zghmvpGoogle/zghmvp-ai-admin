@@ -10567,7 +10567,7 @@ export const stepAnalysisAutonomousTaskBodySourcePortOneMax = 64;
 
 
 export const StepAnalysisAutonomousTaskBody = zod.object({
-  "instruction": zod.union([zod.string().max(stepAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选补充指令（引导当前探索步骤侧重点与显式字段绑定）'),
+  "instruction": zod.union([zod.string().max(stepAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选补充指令（引导当前探索步骤侧重点与显式字段绑定）。聚合词优先级规则：步骤指令中的显式聚合词（如平均/均值/最大/最小/求和/计数）优先于任务 goal 中的聚合词；当步骤指令已显式点名字段（列）时，仅依据本步指令解析且不再回退读取 goal 的字段与聚合词（未写聚合词按默认 sum 处理）；仅当步骤指令未点名字段且未显式指代上游汇总结果时，才回退从 goal 推导字段与聚合词。'),
   "action_kind": zod.union([zod.enum(['profile_schema', 'add_filter', 'add_deduplicate', 'add_summary', 'add_anomaly_check', 'add_forecast', 'synthesize_findings', 'complete']),zod.null()]).optional().describe('可选显式指定探索动作类型；留空时由核准模型自主决策下一步'),
   "source_node_id": zod.union([zod.string().min(stepAnalysisAutonomousTaskBodySourceNodeIdOneMin).max(stepAnalysisAutonomousTaskBodySourceNodeIdOneMax),zod.null()]).optional().describe('可选显式指定多来源画布中的目标来源或上游节点标识（消除多来源歧义）'),
   "source_port": zod.union([zod.string().min(stepAnalysisAutonomousTaskBodySourcePortOneMin).max(stepAnalysisAutonomousTaskBodySourcePortOneMax),zod.null()]).optional().describe('可选显式指定多端口上游节点的输出端口名（如 split 节点的 matched / unmatched）')
@@ -10779,7 +10779,7 @@ export const streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMax = 20;
 
 
 export const StreamAnalysisAutonomousTaskBody = zod.object({
-  "instruction": zod.union([zod.string().max(streamAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）'),
+  "instruction": zod.union([zod.string().max(streamAnalysisAutonomousTaskBodyInstructionOneMax),zod.null()]).optional().describe('可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）。聚合词优先级同单步接口：步骤指令聚合词优先于任务 goal，且步骤指令已点名字段时不回退读取 goal 聚合词。'),
   "max_steps_in_stream": zod.union([zod.int().min(streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMin).max(streamAnalysisAutonomousTaskBodyMaxStepsInStreamOneMax),zod.null()]).optional().describe('可选本次流式推进的最大步数（留空默认持续推进至任务剩余步数上限、完成、预算耗尽或人工暂停/终止）')
 }).describe('流式多步推进自主探索工作副本请求（NDJSON 逐帧实时输出）。')
 

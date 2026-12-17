@@ -2602,7 +2602,7 @@ async def stream_autonomous_task(
     db: TenantWriteSession,
     platform: PlatformSessionDep,
 ) -> StreamingResponse:
-    guard_ctx, initial_snapshot, stream_step_limit = await service.prepare_autonomous_task_stream(
+    guard_ctx, initial_snapshot, stream_step_limit, stream_id = await service.prepare_autonomous_task_stream(
         ctx,
         db,
         platform,
@@ -2613,6 +2613,7 @@ async def stream_autonomous_task(
     stream_iter = service.iter_autonomous_task_stream(
         guard_ctx,
         task_id=task_id,
+        stream_id=stream_id,
         initial_snapshot=initial_snapshot,
         stream_step_limit=stream_step_limit,
         payload=payload,

@@ -217,33 +217,40 @@ class RunTracker:
         changed = self._drain()
         active = (*_owner(self.ctx, self.status.run_id), AnalysisRun.active)
         now = monotonic()
-        if changed or self._last_write is None or now - self._last_write >= _WRITE_INTERVAL:
+        due = changed or self._last_write is None or now - self._last_write >= _WRITE_INTERVAL
+        if due:
             cancelled = await self.db.scalar(
                 sa.update(AnalysisRun)
                 .where(*active)
                 .values(progress=self.status.model_dump(mode="json"), expires_at=sa.func.now() + _TTL)
                 .returning(AnalysisRun.cancel_requested)
             )
+            if cancelled is not False:
+                await self.db.commit()
+                self._last_write = now
+                raise Cancelled
+            # 自主探索任务状态兜底轮询并入 0.4s 写节流（暂停/终止已即时置位 AnalysisRun.cancel_requested），
+            # 避免每 80ms 额外空轮询 analysis_autonomous_tasks（#411 / BL-035A / REV-006）。
+            if self.autonomous_task_id is not None:
+                task_status = await self.db.scalar(
+                    sa.select(AnalysisAutonomousTask.status).where(
+                        AnalysisAutonomousTask.id == self.autonomous_task_id,
+                        AnalysisAutonomousTask.owner_account_id == self.ctx.require_human_account_id(),
+                        AnalysisAutonomousTask.owner_employee_id == self.ctx.employee_id,
+                    )
+                )
+                if task_status != AnalysisAutonomousStatus.RUNNING.value:
+                    await self.db.execute(sa.update(AnalysisRun).where(*active).values(cancel_requested=True))
+                    await self.db.commit()
+                    self._last_write = now
+                    raise Cancelled
             await self.db.commit()
             self._last_write = now
         else:
             cancelled = await self.db.scalar(sa.select(AnalysisRun.cancel_requested).where(*active))
             await self.db.rollback()
-        if cancelled is not False:
-            raise Cancelled
-        if self.autonomous_task_id is not None:
-            task_status = await self.db.scalar(
-                sa.select(AnalysisAutonomousTask.status).where(
-                    AnalysisAutonomousTask.id == self.autonomous_task_id,
-                    AnalysisAutonomousTask.owner_account_id == self.ctx.require_human_account_id(),
-                    AnalysisAutonomousTask.owner_employee_id == self.ctx.employee_id,
-                )
-            )
-            if task_status != AnalysisAutonomousStatus.RUNNING.value:
-                await self.db.execute(sa.update(AnalysisRun).where(*active).values(cancel_requested=True))
-                await self.db.commit()
+            if cancelled is not False:
                 raise Cancelled
-            await self.db.rollback()
         if self.stream:
             self.stream.flush()
 

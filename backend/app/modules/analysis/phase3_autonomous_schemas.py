@@ -23,6 +23,8 @@ AutonomousStreamStopReason = Literal[
     "budget_exhausted",
     "stream_step_limit",
     "clarification_required",
+    "failed",
+    "conflict",
     "cancelled",
 ]
 
@@ -173,7 +175,14 @@ class StepAutonomousTaskRequest(_StrictAutonomousSchema):
 
     instruction: Annotated[str, Field(max_length=500)] | None = Field(
         default=None,
-        description="可选补充指令（引导当前探索步骤侧重点与显式字段绑定）",
+        description=(
+            "可选补充指令（引导当前探索步骤侧重点与显式字段绑定）。"
+            "聚合词优先级规则：步骤指令中的显式聚合词（如平均/均值/最大/最小/求和/计数）"
+            "优先于任务 goal 中的聚合词；"
+            "当步骤指令已显式点名字段（列）时，仅依据本步指令解析且不再回退读取 goal "
+            "的字段与聚合词（未写聚合词按默认 sum 处理）；"
+            "仅当步骤指令未点名字段且未显式指代上游汇总结果时，才回退从 goal 推导字段与聚合词。"
+        ),
     )
     action_kind: AutonomousActionKind | None = Field(
         default=None,
@@ -202,7 +211,10 @@ class StreamAutonomousTaskRequest(_StrictAutonomousSchema):
 
     instruction: Annotated[str, Field(max_length=500)] | None = Field(
         default=None,
-        description="可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）",
+        description=(
+            "可选首步补充指令（仅应用于本次流式推进的首步，后续步由核准模型基于中间结果自主决策）。"
+            "聚合词优先级同单步接口：步骤指令聚合词优先于任务 goal，且步骤指令已点名字段时不回退读取 goal 聚合词。"
+        ),
     )
     max_steps_in_stream: int | None = Field(
         default=None,
