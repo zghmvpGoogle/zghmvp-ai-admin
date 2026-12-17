@@ -1444,7 +1444,12 @@ def test_project_scoped_draft_validation_save_preview_and_revocation(
                 assert save_ok.status_code == 200, save_ok.text
                 assert save_ok.json()["draft"]["project_id"] == proj_id
 
-                get_ok = client.get(f"{ANALYSIS}/draft", headers=h_analyst)
+                # 独立新建槽（未指定 project_id）与项目槽严格隔离
+                get_standalone = client.get(f"{ANALYSIS}/draft", headers=h_analyst)
+                assert get_standalone.status_code == 200, get_standalone.text
+                assert get_standalone.json()["draft"] is None
+
+                get_ok = client.get(f"{ANALYSIS}/draft?project_id={proj_id}", headers=h_analyst)
                 assert get_ok.status_code == 200, get_ok.text
                 assert get_ok.json()["unavailable"] is False
                 assert get_ok.json()["draft"]["project_id"] == proj_id
@@ -1478,7 +1483,10 @@ def test_project_scoped_draft_validation_save_preview_and_revocation(
                 assert demote.status_code == 200, demote.text
                 proj_ver = demote.json()["version"]
                 assert client.put(f"{ANALYSIS}/draft", headers=h_analyst, json=proj_payload).status_code == 403
-                assert client.get(f"{ANALYSIS}/draft", headers=h_analyst).json()["unavailable"] is True
+                assert (
+                    client.get(f"{ANALYSIS}/draft?project_id={proj_id}", headers=h_analyst).json()["unavailable"]
+                    is True
+                )
 
                 # 撤出项目成员后：校验返回 404、读取草稿标记不可用
                 remove = client.put(
@@ -1493,6 +1501,9 @@ def test_project_scoped_draft_validation_save_preview_and_revocation(
                 assert (
                     client.post(f"{ANALYSIS}/draft/validate", headers=h_analyst, json=proj_payload).status_code == 404
                 )
-                assert client.get(f"{ANALYSIS}/draft", headers=h_analyst).json()["unavailable"] is True
+                assert (
+                    client.get(f"{ANALYSIS}/draft?project_id={proj_id}", headers=h_analyst).json()["unavailable"]
+                    is True
+                )
         finally:
             asyncio.run(cleanup_golden_sample(sample))

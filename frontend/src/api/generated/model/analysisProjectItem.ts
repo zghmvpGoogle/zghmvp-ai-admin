@@ -13,6 +13,8 @@ export interface AnalysisProjectItem {
   name: string;
   description?: string | null;
   status: AnalysisProjectStatus;
+  monthly_budget_cny?: string | null;
+  current_month_used_cost_cny?: string;
   version: number;
   my_role: AnalysisProjectRole;
   can_edit: boolean;

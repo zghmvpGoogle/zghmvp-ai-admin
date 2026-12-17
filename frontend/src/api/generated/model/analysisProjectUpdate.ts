@@ -10,6 +10,7 @@ export interface AnalysisProjectUpdate {
   name?: string | null;
   description?: string | null;
   status?: AnalysisProjectStatus | null;
+  monthly_budget_cny?: number | string | null;
   /** @minimum 1 */
   version: number;
 }

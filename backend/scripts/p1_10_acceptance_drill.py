@@ -84,15 +84,6 @@ from app.db.tenant.rbac import (
     TenantDataScopeType,
 )
 from app.modules.analysis.evidence import Receipt, binding, open_evidence
-from app.modules.analysis.market_baseline import (
-    GOLDEN_SEED,
-    _closed_form_scale_truth,
-    _current_analysis_config_limits,
-    _current_rss_mb,
-    _hardware_snapshot,
-    benchmark_result_to_dict,
-    run_cancellation_probe,
-)
 from app.modules.analysis.migration_preflight import (
     PermissionBaselineExpectation,
     compare_permission_baseline,
@@ -115,6 +106,15 @@ from app.tenancy.schema_version import (
     TENANT_ALEMBIC_SECTION,
     get_migration_head,
     load_alembic_config,
+)
+from tests.fixtures.market_baseline import (
+    GOLDEN_SEED,
+    _closed_form_scale_truth,
+    _current_analysis_config_limits,
+    _current_rss_mb,
+    _hardware_snapshot,
+    benchmark_result_to_dict,
+    run_cancellation_probe,
 )
 
 _CHUNK_ROWS = 1_000_000

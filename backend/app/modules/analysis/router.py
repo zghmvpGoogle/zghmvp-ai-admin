@@ -20,6 +20,7 @@ from app.auth.permissions import (
     ANALYSIS_PYTHON_AUTHOR,
 )
 from app.auth.routes import RouteCategory, route_policy
+from app.core.ai_deps import AiInnerModelBuilderDep
 from app.core.deps import PlatformEngineDep, PlatformSessionDep, SecretBoxDep, SettingsDep, TenantWriteSession
 from app.core.errors import AppError, ErrorCode, ErrorResponse
 from app.core.openapi import contract_examples
@@ -696,9 +697,13 @@ _EMPTY = dto.DraftResponse(draft=None, revision=None, conflict=False, unavailabl
     responses=contract_examples(_EMPTY),
 )
 async def get_draft(
-    ctx: TenantContextDep, db: TenantWriteSession, platform: PlatformSessionDep, canvas_id: UUID | None = None
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    canvas_id: UUID | None = None,
+    project_id: UUID | None = None,
 ) -> dto.DraftResponse:
-    return await service.get_draft(ctx, db, platform, canvas_id)
+    return await service.get_draft(ctx, db, platform, canvas_id, project_id=project_id)
 
 
 @router.put(
@@ -732,8 +737,9 @@ async def discard_draft(
     platform: PlatformSessionDep,
     clock: ClockDep,
     canvas_id: UUID | None = None,
+    project_id: UUID | None = None,
 ) -> dto.DraftResponse:
-    return await service.discard_draft(ctx, db, platform, clock, canvas_id, revision)
+    return await service.discard_draft(ctx, db, platform, clock, canvas_id, revision, project_id=project_id)
 
 
 @router.post(
@@ -1452,6 +1458,7 @@ async def recommend_rule_mappings(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> p2.RuleMappingRecommendResponse:
     return await service.recommend_rule_mappings(
         ctx,
@@ -1463,7 +1470,7 @@ async def recommend_rule_mappings(
         clock=clock,
         platform_session_factory=request.app.state.platform_session_factory,
         engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -1991,6 +1998,7 @@ async def propose_dashboard(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> p2d.DashboardProposalResponse:
     return await service.propose_dashboard(
         ctx,
@@ -2002,7 +2010,7 @@ async def propose_dashboard(
         clock=clock,
         platform_session_factory=request.app.state.platform_session_factory,
         engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -3177,6 +3185,7 @@ async def step_autonomous_task(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> p3a.AutonomousTaskItem:
     return await service.step_autonomous_task(
         ctx,
@@ -3189,7 +3198,7 @@ async def step_autonomous_task(
         settings=settings,
         secret_box=box,
         engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -3225,6 +3234,7 @@ async def stream_autonomous_task(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> StreamingResponse:
     guard_ctx, initial_snapshot, stream_step_limit, stream_id = await service.prepare_autonomous_task_stream(
         ctx,
@@ -3246,7 +3256,7 @@ async def stream_autonomous_task(
         secret_box=box,
         clock=clock,
         engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
         is_disconnected=request.is_disconnected,
     )
     return StreamingResponse(
@@ -3378,6 +3388,7 @@ async def generate_proactive_insights(
     ctx: TenantContextDep,
     db: TenantWriteSession,
     platform: PlatformSessionDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> p3a.ProactiveInsightsResponse:
     return await service.generate_proactive_insights(
         ctx,
@@ -3390,7 +3401,7 @@ async def generate_proactive_insights(
         settings=settings,
         secret_box=box,
         engine_pool=getattr(request.app.state, "tenant_engine_pool", None),
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -3485,6 +3496,12 @@ async def list_model_access_records(
     ] = None,
     page: Annotated[int, Query(ge=1)] = 1,
     page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+    cursor_created_at: Annotated[
+        datetime | None, Query(description="大租户游标分页时间锚点（须与 cursor_id 成对传递）")
+    ] = None,
+    cursor_id: Annotated[
+        int | None, Query(ge=1, description="大租户游标分页记录编号锚点（须与 cursor_created_at 成对传递）")
+    ] = None,
 ) -> p3a.ModelAccessRecordListResponse:
     return await service.list_model_access_records(
         ctx,
@@ -3502,6 +3519,8 @@ async def list_model_access_records(
         employee_id=employee_id,
         page=page,
         page_size=page_size,
+        cursor_created_at=cursor_created_at,
+        cursor_id=cursor_id,
         clock=clock,
     )
 

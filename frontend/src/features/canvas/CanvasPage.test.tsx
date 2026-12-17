@@ -10,7 +10,7 @@ import { handlers, responseExamples } from '@/api/generated/msw/handlers'
 import { createAppQueryClient } from '@/lib/query-client'
 import { sessionManager } from '@/lib/session-manager'
 import { clearScopedCanvasOwnership, runWorkspaceSwitchGuards } from '@/lib/workspace-switch-guard'
-import { CanvasPage } from './CanvasPage'
+import { CanvasPage, resolveExpectedRunVersions } from './CanvasPage'
 import * as excel from './ExcelPreflight'
 import * as library from './Library'
 
@@ -2254,4 +2254,49 @@ it('纯数值上游选中状态下点击添加经办与部门匹配（org_match�
   const dialog = within(await screen.findByRole('dialog'))
   expect(dialog.getByText(/请先连接「输入」端口/)).toBeVisible()
   expect(dialog.getByRole('button', { name: '应用' })).toBeDisabled()
+})
+
+it('BL-049：画布依赖的数据集不在当前目录中时，运行按钮 fail-closed 且版本辅助函数整组省略 expected_*', async () => {
+  const missingDsId = '00000000-0000-4000-8000-000000000988'
+  const presentDs = { ...sampleDataset, version: 2, input_version: 3 }
+  const missingDs = { ...sampleDataset, id: missingDsId, name: '缺失目录数据集', version: 4, input_version: 5 }
+  const mixedDefinition = {
+    schema_version: 2 as const,
+    nodes: [
+      { id: 'n_present', type: 'dataset' as const, config_version: 1, config: { dataset_id: presentDs.id } },
+      { id: 'n_missing', type: 'dataset' as const, config_version: 1, config: { dataset_id: missingDsId } },
+    ],
+    edges: [],
+  }
+
+  // 1) 目录缺少任意依赖数据集时，整组省略 expected_dataset_versions 与 expected_input_versions（绝不发半截映射）
+  expect(resolveExpectedRunVersions(mixedDefinition, [presentDs])).toEqual({})
+  // 2) 目录完整时，返回全部期望版本
+  expect(resolveExpectedRunVersions(mixedDefinition, [presentDs, missingDs])).toEqual({
+    expected_dataset_versions: { [presentDs.id]: 2, [missingDsId]: 4 },
+    expected_input_versions: { [presentDs.id]: 3, [missingDsId]: 5 },
+  })
+
+  // 3) 页面侧同样 fail-closed：目录缺项时禁用「运行画布」，禁止以不完整版本映射触发执行
+  const savedItem = {
+    ...canvas,
+    id: '00000000-0000-4000-8000-000000000989',
+    name: '目录缺项安全执行画布',
+    definition: mixedDefinition,
+    parameters: [],
+    can_edit: true,
+  }
+  server.use(
+    http.get('*/api/v1/tenant/analysis/datasets', () =>
+      HttpResponse.json({
+        items: [presentDs],
+        can_manage: true,
+      }),
+    ),
+    http.get(`*/api/v1/tenant/analysis/canvases/${savedItem.id}`, () => HttpResponse.json(savedItem)),
+    http.get(draftUrl, () => HttpResponse.json({ ...responseExamples.getAnalysisDraft['200'], draft: null })),
+  )
+  mount(savedItem.id, true)
+  expect(await screen.findByRole('heading', { name: savedItem.name })).toBeVisible()
+  expect(screen.getByRole('button', { name: '运行画布' })).toBeDisabled()
 })

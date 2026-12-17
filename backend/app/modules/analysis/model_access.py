@@ -12,6 +12,7 @@
 """
 
 import json
+import logging
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
@@ -443,30 +444,104 @@ def read_tenant_allowed_model_access_levels(tenant_id: UUID) -> frozenset[Datase
     return frozenset(parsed) if parsed else frozenset({DatasetModelAccessLevel.NONE})
 
 
+logger = logging.getLogger(__name__)
+
+
+def _parse_model_tier_grants_raw(raw: object, *, tenant_id: UUID) -> dict[UUID, DatasetModelAccessLevel]:
+    """严格解析租户逐模型授权 JSON；任何损坏格式/非法键/非法档位均记录脱敏告警并 Fail-Fast。"""
+    if raw is None:
+        return {}
+    if not isinstance(raw, str):
+        logger.warning(
+            "租户逐模型数据访问授权配置类型异常",
+            extra={"tenant_id": str(tenant_id), "reason": "not_string"},
+        )
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "租户逐模型数据访问授权配置已损坏，已按安全策略停止发送",
+            detail={"reason": "model_tier_grants_corrupted"},
+        )
+    stripped = raw.strip()
+    if not stripped:
+        return {}
+    try:
+        decoded = json.loads(stripped)
+    except ValueError:
+        logger.warning(
+            "租户逐模型数据访问授权配置 JSON 解析失败",
+            extra={"tenant_id": str(tenant_id), "reason": "invalid_json"},
+        )
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "租户逐模型数据访问授权配置已损坏，已按安全策略停止发送",
+            detail={"reason": "model_tier_grants_corrupted"},
+        ) from None
+    if not isinstance(decoded, Mapping):
+        logger.warning(
+            "租户逐模型数据访问授权配置根节点非 JSON 对象",
+            extra={"tenant_id": str(tenant_id), "reason": "not_mapping"},
+        )
+        raise AppError(
+            ErrorCode.AI_UNAVAILABLE,
+            "租户逐模型数据访问授权配置已损坏，已按安全策略停止发送",
+            detail={"reason": "model_tier_grants_corrupted"},
+        )
+    grants: dict[UUID, DatasetModelAccessLevel] = {}
+    valid_level_values = {lv.value for lv in DatasetModelAccessLevel}
+    for raw_key, raw_level in decoded.items():
+        if not isinstance(raw_key, str) or raw_key == "*":
+            logger.warning(
+                "租户逐模型数据访问授权配置包含非法模型键或通配符",
+                extra={"tenant_id": str(tenant_id), "reason": "invalid_key"},
+            )
+            raise AppError(
+                ErrorCode.AI_UNAVAILABLE,
+                "租户逐模型数据访问授权配置已损坏，已按安全策略停止发送",
+                detail={"reason": "model_tier_grants_corrupted"},
+            )
+        try:
+            model_uuid = UUID(raw_key)
+        except ValueError:
+            logger.warning(
+                "租户逐模型数据访问授权配置包含无效 UUID 键",
+                extra={"tenant_id": str(tenant_id), "reason": "invalid_uuid_key"},
+            )
+            raise AppError(
+                ErrorCode.AI_UNAVAILABLE,
+                "租户逐模型数据访问授权配置已损坏，已按安全策略停止发送",
+                detail={"reason": "model_tier_grants_corrupted"},
+            ) from None
+        if not isinstance(raw_level, str) or raw_level.strip().lower() not in valid_level_values:
+            logger.warning(
+                "租户逐模型数据访问授权配置包含非法档位值",
+                extra={"tenant_id": str(tenant_id), "reason": "invalid_level"},
+            )
+            raise AppError(
+                ErrorCode.AI_UNAVAILABLE,
+                "租户逐模型数据访问授权配置已损坏，已按安全策略停止发送",
+                detail={"reason": "model_tier_grants_corrupted"},
+            )
+        grants[model_uuid] = parse_model_access_level(raw_level)
+    return grants
+
+
 def read_tenant_model_tier_grants(tenant_id: UUID) -> dict[UUID, DatasetModelAccessLevel]:
-    """从租户持久化配置读取逐模型授权映射；未显式覆盖或未登记的新模型一律 NONE（未就绪 Fail-Fast）。"""
+    """从租户持久化配置读取逐模型授权映射；未显式覆盖默认空映射（未登记模型 NONE），配置损坏/未就绪严格 Fail-Fast。"""
     try:
         raw = get_tenant_override_config_value(ANALYSIS_MODEL_TIER_GRANTS_KEY, tenant_id)
     except ConfigStoreNotReady as exc:
         raise AppError(ErrorCode.AI_UNAVAILABLE, "租户逐模型数据访问授权配置未就绪，已停止发送") from exc
-    if not isinstance(raw, str) or not raw.strip():
-        return {}
+    return _parse_model_tier_grants_raw(raw, tenant_id=tenant_id)
+
+
+def inspect_tenant_model_tier_grants(tenant_id: UUID) -> tuple[dict[UUID, DatasetModelAccessLevel], bool]:
+    """仅供租户 AI 管理页读取当前逐模型授权映射及是否损坏标记（用于界面警示并由管理员修复）。"""
     try:
-        decoded = json.loads(raw)
-    except ValueError:
-        return {}
-    if not isinstance(decoded, Mapping):
-        return {}
-    grants: dict[UUID, DatasetModelAccessLevel] = {}
-    for raw_key, raw_level in decoded.items():
-        if not isinstance(raw_key, str) or raw_key == "*":
-            continue
-        try:
-            model_uuid = UUID(raw_key)
-        except ValueError:
-            continue
-        grants[model_uuid] = parse_model_access_level(raw_level)
-    return grants
+        return read_tenant_model_tier_grants(tenant_id), False
+    except AppError as exc:
+        if isinstance(exc.detail, dict) and exc.detail.get("reason") == "model_tier_grants_corrupted":
+            return {}, True
+        raise
 
 
 type TenantModelTierGrants = Mapping[UUID, DatasetModelAccessLevel | str]

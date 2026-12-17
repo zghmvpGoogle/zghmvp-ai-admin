@@ -5,8 +5,11 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AiPromptVersionItem } from './aiPromptVersionItem';
+import type { DatasetModelAccessLevel } from './datasetModelAccessLevel';
+import type { TenantAiBudgetSettingsItem } from './tenantAiBudgetSettingsItem';
 import type { TenantAiKeyItem } from './tenantAiKeyItem';
 import type { TenantAiSceneRouteItem } from './tenantAiSceneRouteItem';
+import type { TenantAiSettingsResponseModelTierGrants } from './tenantAiSettingsResponseModelTierGrants';
 import type { TenantAvailableAiModelItem } from './tenantAvailableAiModelItem';
 
 /**
@@ -21,4 +24,17 @@ export interface TenantAiSettingsResponse {
   scene_routes: TenantAiSceneRouteItem[];
   /** 各场景提示词版本只读清单（含全文） */
   prompt_versions: AiPromptVersionItem[];
+  /** 当前租户允许开启的分析模型数据访问档位集合 */
+  allowed_model_access_levels?: DatasetModelAccessLevel[];
+  /** 当前生效的逐模型分析数据访问档位授权（模型 UUID -> 档位上限；损坏时为空并置 corrupted=true） */
+  model_tier_grants?: TenantAiSettingsResponseModelTierGrants;
+  /** 租户模型逐项授权配置是否损坏（为 true 时外发已 Fail-Fast 拦截，须管理员重新保存修复） */
+  model_tier_grants_corrupted?: boolean;
+  /**
+     * 租户系统参数版本号（供模型逐项授权乐观锁使用）
+     * @minimum 0
+     */
+  config_version?: number;
+  /** 租户单用户月度 AI 金额预算与预警阈值配置 */
+  budget_settings?: TenantAiBudgetSettingsItem;
 }

@@ -36,7 +36,7 @@ type ValueCode = Annotated[str, Field(pattern=r"^V[1-9][0-9]?$", max_length=3)]
 type RuleRecommendStyle = Literal["merge_synonyms", "canonical_short", "official_full"]
 type RuleRecommendConfidence = Literal["high", "medium", "low"]
 
-RULE_RECOMMEND_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v6", "v7"})
+RULE_RECOMMEND_SUPPORTED_PROMPT_VERSIONS: Final[frozenset[str]] = frozenset({"v6", "v7", "v8"})
 
 
 class _StrictOutboundFragment(BaseModel):

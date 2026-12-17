@@ -23,6 +23,7 @@ from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.usage import RequestUsage
 
 from app.ai.providers import build_provider_key_aad
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.ai_enums import AiKeySource, AiModelCallOutcome, AiProviderCode, AiQuotaReservationStatus, AiScene
@@ -32,6 +33,7 @@ from app.db.platform.session import create_platform_engine, create_platform_sess
 from app.db.tenant.ai import AiModelCall, AiTenantKey, AiTenantSceneRoute
 from app.main import create_app
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.api.test_q2_01_autonomous_model_decision_api import (
@@ -226,22 +228,26 @@ def test_q2_02_real_token_metering_overshoot_lock_undo_non_refundable_and_budget
 
                 # --- 反例 1：真实 RequestUsage(320, 180) -> 记账 500 Token、0.002080 CNY、tokens_is_estimated=False ---
                 calls_1: list[int] = []
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_usage_function_model(
-                        [
-                            (
-                                320,
-                                180,
-                                {
-                                    "action_kind": "profile_schema",
-                                    "source_node": "N1",
-                                    "rationale": "完成结构盘点以核验真实计量。",
-                                },
-                            )
-                        ],
-                        call_counter=calls_1,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_usage_function_model(
+                            [
+                                (
+                                    320,
+                                    180,
+                                    {
+                                        "action_kind": "profile_schema",
+                                        "source_node": "N1",
+                                        "rationale": "完成结构盘点以核验真实计量。",
+                                    },
+                                )
+                            ],
+                            call_counter=calls_1,
+                        ),
+                        None,
                     ),
-                    None,
                 )
                 t1 = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -319,7 +325,7 @@ def test_q2_02_real_token_metering_overshoot_lock_undo_non_refundable_and_budget
                     ),
                 ]
                 model_2 = _make_usage_function_model(decisions_2, call_counter=calls_2)
-                app.state.ai_inner_model_builder = lambda _t, _to: (model_2, None)
+                set_ai_override(app, get_ai_inner_model_builder, lambda _t, _to: (model_2, None))
 
                 t2 = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -363,30 +369,34 @@ def test_q2_02_real_token_metering_overshoot_lock_undo_non_refundable_and_budget
 
                 # --- 主动洞察真实计量 + 存量历史估算任务共存下的预算看板区分 ---
                 calls_pro: list[int] = []
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_usage_function_model(
-                        [
-                            (
-                                200,
-                                100,
-                                {
-                                    "action_kind": "profile_schema",
-                                    "source_node": "N1",
-                                    "rationale": "主动洞察巡检消耗 300 真实 Token。",
-                                    "proposed_findings": [
-                                        {
-                                            "category": "hypothesis",
-                                            "title": "价格存在分布分化假设",
-                                            "detail": "建议后续执行分组汇总核实。",
-                                            "confidence": "medium",
-                                        }
-                                    ],
-                                },
-                            )
-                        ],
-                        call_counter=calls_pro,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_usage_function_model(
+                            [
+                                (
+                                    200,
+                                    100,
+                                    {
+                                        "action_kind": "profile_schema",
+                                        "source_node": "N1",
+                                        "rationale": "主动洞察巡检消耗 300 真实 Token。",
+                                        "proposed_findings": [
+                                            {
+                                                "category": "hypothesis",
+                                                "title": "价格存在分布分化假设",
+                                                "detail": "建议后续执行分组汇总核实。",
+                                                "confidence": "medium",
+                                            }
+                                        ],
+                                    },
+                                )
+                            ],
+                            call_counter=calls_pro,
+                        ),
+                        None,
                     ),
-                    None,
                 )
                 pro_resp = client.post(
                     f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",
@@ -477,18 +487,22 @@ def test_q2_02_platform_quota_exhausted_and_tenant_byok_metering(
                 asyncio.run(_set_platform_monthly_quota(p_url, 100))
 
                 calls_blocked: list[int] = []
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_usage_function_model(
-                        [
-                            (
-                                300,
-                                100,
-                                {"action_kind": "profile_schema", "source_node": "N1", "rationale": "不应被调用"},
-                            )
-                        ],
-                        call_counter=calls_blocked,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_usage_function_model(
+                            [
+                                (
+                                    300,
+                                    100,
+                                    {"action_kind": "profile_schema", "source_node": "N1", "rationale": "不应被调用"},
+                                )
+                            ],
+                            call_counter=calls_blocked,
+                        ),
+                        None,
                     ),
-                    None,
                 )
                 t_quota = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -533,22 +547,26 @@ def test_q2_02_platform_quota_exhausted_and_tenant_byok_metering(
                     )
                 )
                 calls_byok: list[int] = []
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_usage_function_model(
-                        [
-                            (
-                                320,
-                                180,
-                                {
-                                    "action_kind": "profile_schema",
-                                    "source_node": "N1",
-                                    "rationale": "租户自有密钥完成结构盘点并记录真实计量。",
-                                },
-                            )
-                        ],
-                        call_counter=calls_byok,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_usage_function_model(
+                            [
+                                (
+                                    320,
+                                    180,
+                                    {
+                                        "action_kind": "profile_schema",
+                                        "source_node": "N1",
+                                        "rationale": "租户自有密钥完成结构盘点并记录真实计量。",
+                                    },
+                                )
+                            ],
+                            call_counter=calls_byok,
+                        ),
+                        None,
                     ),
-                    None,
                 )
                 byok_step = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{t_quota_id}/step",

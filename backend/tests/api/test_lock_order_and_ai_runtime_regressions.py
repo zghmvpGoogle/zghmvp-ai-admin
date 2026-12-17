@@ -38,6 +38,7 @@ from app.ai.tools.registry import verify_live_ai_session_state
 from app.auth import TenantContext, load_tenant_grants
 from app.auth.guard import enter_tenant_write_guard
 from app.auth.permissions import USER_EMPLOYEE_CREATE, USER_EMPLOYEE_READ, PermissionScope, list_permission_codes
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.security import hash_password
@@ -86,6 +87,7 @@ from app.tenancy import (
     tenant_database_name,
     tenant_identity_marker,
 )
+from tests.ai_overrides import set_ai_override
 from tests.conftest import temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -890,7 +892,9 @@ def test_m10_ai_confirmation_convergence_prevents_conversation_deadlock(
                 return ModelResponse(parts=[TextPart(content="会话已正常恢复普通问答。")])
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_chat_model), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_chat_model), None)
+            )
 
             with TestClient(app, base_url="https://testserver") as client:
                 adm_tok = _login_tenant(
@@ -1169,7 +1173,7 @@ def test_m14_ai_tool_and_active_stream_cancel_immediately_on_session_revocation(
             )
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (slow_model, None)
+            set_ai_override(app, get_ai_inner_model_builder, lambda _target, _timeout: (slow_model, None))
 
             with TestClient(app, base_url="https://testserver") as client:
                 zhang_tok = _login_tenant(
@@ -1342,7 +1346,11 @@ def test_m15_page_ai_secondary_validation_failure_returns_503_and_records_failed
                 )
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_bad_page_model), None)
+            set_ai_override(
+                app,
+                get_ai_inner_model_builder,
+                lambda _target, _timeout: (_make_streaming_model(_bad_page_model), None),
+            )
 
             with TestClient(app, base_url="https://testserver") as client:
                 adm_tok = _login_tenant(

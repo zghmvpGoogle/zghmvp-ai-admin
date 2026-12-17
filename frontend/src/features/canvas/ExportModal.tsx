@@ -275,6 +275,8 @@ function ExportModalContent({
 }: ExportModalProps) {
   const [exportFormat, setExportFormat] = useState<AnalysisExportFormat>('xlsx')
   const [exportsList, setExportsList] = useState<AnalysisExportItem[]>([])
+  const [listHasMore, setListHasMore] = useState(false)
+  const [listTruncated, setListTruncated] = useState(false)
   const [selectedExport, setSelectedExport] = useState<AnalysisExportItem | null>(initialExport)
   const [verifyResult, setVerifyResult] = useState<AnalysisExportVerifyResponse | null>(null)
   const [loadingList, setLoadingList] = useState(true)
@@ -294,8 +296,11 @@ function ExportModalContent({
   const busy = creating || downloading || verifying
 
   const applyExportsListResult = useCallback(
-    (items: AnalysisExportItem[]) => {
+    (response: AnalysisExportList) => {
+      const items = response.items
       setExportsList(items)
+      setListHasMore(Boolean(response.has_more))
+      setListTruncated(Boolean(response.truncated))
       setSelectedExport((prev) => {
         if (prev) {
           const matched = items.find((item) => item.id === prev.id)
@@ -316,7 +321,7 @@ function ExportModalContent({
         if (sessionTokenRef.current !== token) {
           return
         }
-        applyExportsListResult(response.items)
+        applyExportsListResult(response)
       })
       .catch((error: unknown) => {
         if (sessionTokenRef.current !== token) {
@@ -344,7 +349,7 @@ function ExportModalContent({
         if (!active || sessionTokenRef.current !== token) {
           return
         }
-        applyExportsListResult(response.items)
+        applyExportsListResult(response)
       })
       .catch((error: unknown) => {
         if (!active || sessionTokenRef.current !== token) {
@@ -847,6 +852,18 @@ function ExportModalContent({
                       )
                     })}
                   </ul>
+                )}
+                {!loadingList && (listHasMore || listTruncated) && (
+                  <Alert status="warning" data-testid="export-list-truncated-notice">
+                    <Alert.Indicator />
+                    <Alert.Content>
+                      <Alert.Description className="text-xs">
+                        {listTruncated
+                          ? '导出历史列表已达到单次权限复核扫描上限，仅展示最近受权记录；更早记录可能被截断未完全列出。'
+                          : '当前仅展示最近 20 条受权导出记录，仍有更多历史导出未显示。'}
+                      </Alert.Description>
+                    </Alert.Content>
+                  </Alert>
                 )}
               </section>
             </div>

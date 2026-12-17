@@ -544,7 +544,7 @@ def test_gateway_failover_revalidates_backup_before_sending_and_releases_quota(
     )
 
     finalize_mock = AsyncMock()
-    monkeypatch.setattr(gateway, "_reserve_quota_if_platform", AsyncMock(return_value=reservation_id))
+    monkeypatch.setattr(gateway, "_reserve_all_quotas", AsyncMock(return_value=(reservation_id, ())))
     monkeypatch.setattr(gateway, "_finalize_call", finalize_mock)
 
     with pytest.raises(AppError) as exc_info:

@@ -19,7 +19,9 @@ from pydantic_ai.models.function import AgentInfo
 from pydantic_ai.usage import RequestUsage
 
 from app.ai.gateway import ResolvedModelTarget
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -86,7 +88,7 @@ def test_q2_10_analysis_chat_citations_rule_version_and_suppression_lineage(
             return _make_streaming_model(respond), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = _inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, _inner_builder)
         try:
             with TestClient(app, base_url="https://testserver") as client:
                 admin_hdr = _auth(
@@ -557,7 +559,7 @@ def test_q2_10_autonomous_evidence_immutable_after_canvas_upgrade_and_unexecuted
             return _make_streaming_model(respond), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = _inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, _inner_builder)
         try:
             with TestClient(app, base_url="https://testserver") as client:
                 admin_hdr = _auth(

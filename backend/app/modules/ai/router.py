@@ -21,6 +21,12 @@ from app.auth.permissions import (
     PLATFORM_AI_READ,
 )
 from app.auth.routes import RouteCategory, route_policy
+from app.core.ai_deps import (
+    AiExtraToolsDep,
+    AiHttpTransportDep,
+    AiInnerModelBuilderDep,
+    AiProbeFnDep,
+)
 from app.core.deps import (
     PlatformSessionDep,
     TenantCrossDbReadSessions,
@@ -62,6 +68,7 @@ from app.modules.ai.schemas import (
     CancelAnalysisPlanResponse,
     CreateAiConversationResponse,
     CreatePlatformAiModelRequest,
+    DatasetModelAccessLevel,
     PlatformAiModelItem,
     PlatformAiProviderItem,
     PlatformAiProvidersResponse,
@@ -71,7 +78,9 @@ from app.modules.ai.schemas import (
     PlatformAiUsageResponse,
     SaveAiConfirmationDecisionRequest,
     SaveAiConfirmationDecisionResponse,
+    TenantAiBudgetSettingsItem,
     TenantAiKeyItem,
+    TenantAiModelTierGrantsResponse,
     TenantAiSceneRouteItem,
     TenantAiSettingsResponse,
     TenantAiUsageResponse,
@@ -81,7 +90,9 @@ from app.modules.ai.schemas import (
     UpdatePlatformAiModelRequest,
     UpdatePlatformAiProviderRequest,
     UpdatePlatformAiSceneRouteRequest,
+    UpdateTenantAiBudgetSettingsRequest,
     UpdateTenantAiKeyRequest,
+    UpdateTenantAiModelTierGrantsRequest,
     UpdateTenantAiSceneRouteRequest,
 )
 
@@ -223,6 +234,22 @@ _SAMPLE_TENANT_ROUTE = TenantAiSceneRouteItem(
     version=0,
     updated_at=None,
 )
+_SAMPLE_TENANT_BUDGET = TenantAiBudgetSettingsItem(
+    user_monthly_budget_cny=Decimal("50.00"),
+    budget_warn_percent=80,
+    version=1,
+    updated_at=_SAMPLE_TS,
+)
+_SAMPLE_TENANT_MODEL_TIER_GRANTS = TenantAiModelTierGrantsResponse(
+    config_version=2,
+    allowed_model_access_levels=[
+        DatasetModelAccessLevel.NONE,
+        DatasetModelAccessLevel.SCHEMA,
+        DatasetModelAccessLevel.SUMMARY,
+    ],
+    grants={str(_SAMPLE_MODEL_ID): DatasetModelAccessLevel.SUMMARY},
+    corrupted=False,
+)
 _SAMPLE_TENANT_SETTINGS = TenantAiSettingsResponse(
     available_models=[
         TenantAvailableAiModelItem(
@@ -239,6 +266,15 @@ _SAMPLE_TENANT_SETTINGS = TenantAiSettingsResponse(
     keys=[_SAMPLE_TENANT_KEY],
     scene_routes=[_SAMPLE_TENANT_ROUTE],
     prompt_versions=[_SAMPLE_PROMPT],
+    allowed_model_access_levels=[
+        DatasetModelAccessLevel.NONE,
+        DatasetModelAccessLevel.SCHEMA,
+        DatasetModelAccessLevel.SUMMARY,
+    ],
+    model_tier_grants={str(_SAMPLE_MODEL_ID): DatasetModelAccessLevel.SUMMARY},
+    model_tier_grants_corrupted=False,
+    config_version=1,
+    budget_settings=_SAMPLE_TENANT_BUDGET,
 )
 _SAMPLE_TENANT_USAGE = TenantAiUsageResponse(
     month="2026-12",
@@ -516,6 +552,8 @@ async def test_platform_ai_provider(
     auth_session: CurrentSessionDep,
     platform_session: PlatformSessionDep,
     clock: ClockDep,
+    http_transport: AiHttpTransportDep,
+    probe_fn: AiProbeFnDep,
 ) -> TestAiConnectionResponse:
     settings = get_settings(request)
     result = await service.run_platform_ai_provider_test(
@@ -526,8 +564,8 @@ async def test_platform_ai_provider(
         app_env=settings.app_env,
         secret_box=_get_secret_box(request),
         now=clock(),
-        http_transport=getattr(request.app.state, "ai_http_transport", None),
-        probe_fn=getattr(request.app.state, "ai_probe_fn", None),
+        http_transport=http_transport,
+        probe_fn=probe_fn,
     )
     await platform_session.commit()
     return result
@@ -563,12 +601,75 @@ async def get_platform_ai_usage(
 )
 async def get_tenant_ai_settings(
     request: Request,
-    _tenant_ctx: TenantContextDep,
+    tenant_ctx: TenantContextDep,
     sessions: TenantCrossDbReadSessions,
 ) -> TenantAiSettingsResponse:
     platform_session, tenant_session = sessions
     settings = get_settings(request)
-    return await service.get_tenant_ai_settings(platform_session, tenant_session, app_env=settings.app_env)
+    return await service.get_tenant_ai_settings(
+        platform_session,
+        tenant_session,
+        tenant_id=tenant_ctx.tenant_id,
+        app_env=settings.app_env,
+    )
+
+
+@router.put(
+    "/tenant/ai/budget-settings",
+    operation_id="updateTenantAiBudgetSettings",
+    summary="更新本租户单用户月度 AI 金额预算硬顶与预警阈值（BL-032D）",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_SETTING_EDIT),
+    responses=contract_examples(
+        _SAMPLE_TENANT_BUDGET,
+        errors={409: _ERR_VERSION_CONFLICT, 422: _ERR_VALIDATION},
+    ),
+)
+async def update_tenant_ai_budget_settings(
+    payload: UpdateTenantAiBudgetSettingsRequest,
+    tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    clock: ClockDep,
+) -> TenantAiBudgetSettingsItem:
+    result = await service.update_tenant_ai_budget_settings(
+        platform_session,
+        tenant_session,
+        ctx=tenant_ctx,
+        payload=payload,
+        now=clock(),
+    )
+    await tenant_session.commit()
+    await platform_session.rollback()
+    return result
+
+
+@router.put(
+    "/tenant/ai/model-tier-grants",
+    operation_id="updateTenantAiModelTierGrants",
+    summary="可视化更新本租户逐模型分析数据访问四档授权（BL-039）",
+    openapi_extra=route_policy(RouteCategory.TENANT, AI_SETTING_EDIT),
+    responses=contract_examples(
+        _SAMPLE_TENANT_MODEL_TIER_GRANTS,
+        errors={409: _ERR_VERSION_CONFLICT, 422: _ERR_VALIDATION},
+    ),
+)
+async def update_tenant_ai_model_tier_grants(
+    request: Request,
+    payload: UpdateTenantAiModelTierGrantsRequest,
+    tenant_ctx: TenantContextDep,
+    platform_session: PlatformSessionDep,
+    tenant_session: TenantWriteSession,
+    clock: ClockDep,
+) -> TenantAiModelTierGrantsResponse:
+    settings = get_settings(request)
+    return await service.update_tenant_ai_model_tier_grants(
+        platform_session,
+        tenant_session,
+        ctx=tenant_ctx,
+        payload=payload,
+        app_env=settings.app_env,
+        now=clock(),
+    )
 
 
 @router.put(
@@ -723,6 +824,8 @@ async def test_tenant_ai_key(
     platform_session: PlatformSessionDep,
     tenant_session: TenantWriteSession,
     clock: ClockDep,
+    http_transport: AiHttpTransportDep,
+    probe_fn: AiProbeFnDep,
 ) -> TestAiConnectionResponse:
     settings = get_settings(request)
     result = await service.run_tenant_ai_key_test(
@@ -734,8 +837,8 @@ async def test_tenant_ai_key(
         app_env=settings.app_env,
         secret_box=_get_secret_box(request),
         now=clock(),
-        http_transport=getattr(request.app.state, "ai_http_transport", None),
-        probe_fn=getattr(request.app.state, "ai_probe_fn", None),
+        http_transport=http_transport,
+        probe_fn=probe_fn,
     )
     await platform_session.commit()
     await tenant_session.commit()
@@ -751,13 +854,16 @@ async def test_tenant_ai_key(
 )
 async def get_tenant_ai_usage(
     tenant_ctx: TenantContextDep,
-    platform_session: PlatformSessionDep,
+    sessions: TenantCrossDbReadSessions,
     clock: ClockDep,
     month: Annotated[str | None, Query(description="统计月份（YYYY-MM，缺省为本月）")] = None,
 ) -> TenantAiUsageResponse:
+    platform_session, tenant_session = sessions
     return await service.get_tenant_ai_usage(
         platform_session,
         tenant_id=tenant_ctx.tenant_id,
+        tenant_session=tenant_session,
+        employee_id=tenant_ctx.employee_id,
         raw_month=month,
         now=clock(),
     )
@@ -921,6 +1027,7 @@ async def stream_analysis_chat(
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     clock: ClockDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> StreamingResponse:
     return await service.stream_ai_chat(
         settings=get_settings(request),
@@ -932,7 +1039,7 @@ async def stream_analysis_chat(
         payload=payload,
         secret_box=_get_secret_box(request),
         clock=clock,
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
         platform_listener=getattr(request.app.state, "platform_listener", None),
     )
 
@@ -1165,6 +1272,8 @@ async def stream_ai_chat(
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     clock: ClockDep,
+    inner_model_builder: AiInnerModelBuilderDep,
+    extra_tools: AiExtraToolsDep,
 ) -> StreamingResponse:
     settings = get_settings(request)
     return await service.stream_ai_chat(
@@ -1178,8 +1287,8 @@ async def stream_ai_chat(
         secret_box=_get_secret_box(request),
         storage_root=settings.file_storage_root,
         clock=clock,
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
-        extra_tools=getattr(request.app.state, "ai_extra_tools", ()),
+        inner_model_builder=inner_model_builder,
+        extra_tools=extra_tools,
         platform_listener=getattr(request.app.state, "platform_listener", None),
     )
 
@@ -1254,6 +1363,7 @@ async def run_ai_list_filter(
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     clock: ClockDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> AiListFilterResponse:
     settings = get_settings(request)
     return await service.run_ai_list_filter(
@@ -1265,7 +1375,7 @@ async def run_ai_list_filter(
         app_env=settings.app_env,
         secret_box=_get_secret_box(request),
         clock=clock,
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -1294,6 +1404,7 @@ async def run_ai_record_summary(
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     clock: ClockDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> AiRecordSummaryResponse:
     settings = get_settings(request)
     return await service.run_ai_record_summary(
@@ -1305,7 +1416,7 @@ async def run_ai_record_summary(
         app_env=settings.app_env,
         secret_box=_get_secret_box(request),
         clock=clock,
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -1328,6 +1439,7 @@ async def run_ai_form_fill(
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     clock: ClockDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> AiFormFillResponse:
     settings = get_settings(request)
     return await service.run_ai_form_fill(
@@ -1339,7 +1451,7 @@ async def run_ai_form_fill(
         app_env=settings.app_env,
         secret_box=_get_secret_box(request),
         clock=clock,
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )
 
 
@@ -1367,6 +1479,7 @@ async def run_ai_writing_assist(
     auth_session: CurrentSessionDep,
     tenant_ctx: TenantContextDep,
     clock: ClockDep,
+    inner_model_builder: AiInnerModelBuilderDep,
 ) -> AiWritingAssistResponse:
     settings = get_settings(request)
     return await service.run_ai_writing_assist(
@@ -1378,5 +1491,5 @@ async def run_ai_writing_assist(
         app_env=settings.app_env,
         secret_box=_get_secret_box(request),
         clock=clock,
-        inner_model_builder=getattr(request.app.state, "ai_inner_model_builder", None),
+        inner_model_builder=inner_model_builder,
     )

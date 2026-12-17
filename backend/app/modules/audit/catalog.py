@@ -189,6 +189,7 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.AI_KEY_CLEARED: "清除租户 AI 供应商密钥",
         TenantAuditAction.AI_SCENE_ROUTE_UPDATED: "更新租户 AI 场景路由",
         TenantAuditAction.AI_SCENE_ROUTE_RESET: "重置租户 AI 场景路由为平台默认",
+        TenantAuditAction.AI_BUDGET_SETTING_UPDATED: "更新租户 AI 金额预算配置",
         TenantAuditAction.AI_CONNECTION_TESTED: "测试租户 AI 供应商连接",
         TenantAuditAction.AI_ANALYSIS_EGRESS: "分析问答模型请求",
         TenantAuditAction.AI_ANALYSIS_PROPOSAL: "画布改动提案",
@@ -724,6 +725,8 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
         "recheck_result": "发送前重验与拦截结果",
         "denied_reason": "拒绝或拦截原因码",
         "dispatched_to_provider": "是否已实际外发至模型供应商",
+        "user_monthly_budget_cny": "单用户月度预算上限（元）",
+        "budget_warn_percent": "预算预警百分比",
     }
 )
 

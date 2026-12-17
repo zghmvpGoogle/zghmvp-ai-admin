@@ -55,7 +55,9 @@ import type {
   PlatformAiUsageResponse,
   SaveAiConfirmationDecisionRequest,
   SaveAiConfirmationDecisionResponse,
+  TenantAiBudgetSettingsItem,
   TenantAiKeyItem,
+  TenantAiModelTierGrantsResponse,
   TenantAiSceneRouteItem,
   TenantAiSettingsResponse,
   TenantAiUsageResponse,
@@ -64,7 +66,9 @@ import type {
   UpdatePlatformAiModelRequest,
   UpdatePlatformAiProviderRequest,
   UpdatePlatformAiSceneRouteRequest,
+  UpdateTenantAiBudgetSettingsRequest,
   UpdateTenantAiKeyRequest,
+  UpdateTenantAiModelTierGrantsRequest,
   UpdateTenantAiSceneRouteRequest
 } from '../../model';
 
@@ -1232,7 +1236,207 @@ export function useGetTenantAiSettings<TData = Awaited<ReturnType<typeof getTena
 
 
 
-export type updateTenantAiKeyResponse200 = {
+export type updateTenantAiBudgetSettingsResponse200 = {
+  data: TenantAiBudgetSettingsItem
+  status: 200
+}
+
+export type updateTenantAiBudgetSettingsResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type updateTenantAiBudgetSettingsResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type updateTenantAiBudgetSettingsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 409 | 422>
+}
+
+export type updateTenantAiBudgetSettingsResponseSuccess = (updateTenantAiBudgetSettingsResponse200) & {
+  headers: Headers;
+};
+export type updateTenantAiBudgetSettingsResponseError = (updateTenantAiBudgetSettingsResponse409 | updateTenantAiBudgetSettingsResponse422 | updateTenantAiBudgetSettingsResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateTenantAiBudgetSettingsResponse = (updateTenantAiBudgetSettingsResponseSuccess | updateTenantAiBudgetSettingsResponseError)
+
+export const getUpdateTenantAiBudgetSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/ai/budget-settings`
+}
+
+/**
+ * @summary 更新本租户单用户月度 AI 金额预算硬顶与预警阈值（BL-032D）
+ */
+export const updateTenantAiBudgetSettings = async (updateTenantAiBudgetSettingsRequest: UpdateTenantAiBudgetSettingsRequest, options?: RequestInit): Promise<updateTenantAiBudgetSettingsResponse> => {
+
+  return apiFetch<updateTenantAiBudgetSettingsResponse>(getUpdateTenantAiBudgetSettingsUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateTenantAiBudgetSettingsRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateTenantAiBudgetSettingsMutationKey = () => ['updateTenantAiBudgetSettings'] as const;
+
+export const getUpdateTenantAiBudgetSettingsMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTenantAiBudgetSettings>>, TError,UpdateTenantAiBudgetSettingsMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateTenantAiBudgetSettings>>, TError,UpdateTenantAiBudgetSettingsMutationVariables, TContext> => {
+
+const mutationKey = getUpdateTenantAiBudgetSettingsMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTenantAiBudgetSettings>>, UpdateTenantAiBudgetSettingsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateTenantAiBudgetSettings(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTenantAiBudgetSettingsMutationResult = NonNullable<Awaited<ReturnType<typeof updateTenantAiBudgetSettings>>>
+    export type UpdateTenantAiBudgetSettingsMutationBody = UpdateTenantAiBudgetSettingsRequest
+    export type UpdateTenantAiBudgetSettingsMutationError = ErrorResponse
+    export type UpdateTenantAiBudgetSettingsMutationVariables = {data: UpdateTenantAiBudgetSettingsRequest}
+
+    /** @summary 更新本租户单用户月度 AI 金额预算硬顶与预警阈值（BL-032D） */
+export const useUpdateTenantAiBudgetSettings = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTenantAiBudgetSettings>>, TError,UpdateTenantAiBudgetSettingsMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateTenantAiBudgetSettings>>,
+        TError,
+        UpdateTenantAiBudgetSettingsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateTenantAiBudgetSettingsMutationOptions(options), queryClient);
+    }
+    export type updateTenantAiModelTierGrantsResponse200 = {
+  data: TenantAiModelTierGrantsResponse
+  status: 200
+}
+
+export type updateTenantAiModelTierGrantsResponse409 = {
+  data: ErrorResponse
+  status: 409
+}
+
+export type updateTenantAiModelTierGrantsResponse422 = {
+  data: ErrorResponse
+  status: 422
+}
+
+export type updateTenantAiModelTierGrantsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200 | 409 | 422>
+}
+
+export type updateTenantAiModelTierGrantsResponseSuccess = (updateTenantAiModelTierGrantsResponse200) & {
+  headers: Headers;
+};
+export type updateTenantAiModelTierGrantsResponseError = (updateTenantAiModelTierGrantsResponse409 | updateTenantAiModelTierGrantsResponse422 | updateTenantAiModelTierGrantsResponseDefault) & {
+  headers: Headers;
+};
+
+export type updateTenantAiModelTierGrantsResponse = (updateTenantAiModelTierGrantsResponseSuccess | updateTenantAiModelTierGrantsResponseError)
+
+export const getUpdateTenantAiModelTierGrantsUrl = () => {
+
+
+
+
+  return `/api/v1/tenant/ai/model-tier-grants`
+}
+
+/**
+ * @summary 可视化更新本租户逐模型分析数据访问四档授权（BL-039）
+ */
+export const updateTenantAiModelTierGrants = async (updateTenantAiModelTierGrantsRequest: UpdateTenantAiModelTierGrantsRequest, options?: RequestInit): Promise<updateTenantAiModelTierGrantsResponse> => {
+
+  return apiFetch<updateTenantAiModelTierGrantsResponse>(getUpdateTenantAiModelTierGrantsUrl(),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(updateTenantAiModelTierGrantsRequest)
+  }
+);}
+
+
+
+
+
+export const getUpdateTenantAiModelTierGrantsMutationKey = () => ['updateTenantAiModelTierGrants'] as const;
+
+export const getUpdateTenantAiModelTierGrantsMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTenantAiModelTierGrants>>, TError,UpdateTenantAiModelTierGrantsMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof updateTenantAiModelTierGrants>>, TError,UpdateTenantAiModelTierGrantsMutationVariables, TContext> => {
+
+const mutationKey = getUpdateTenantAiModelTierGrantsMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateTenantAiModelTierGrants>>, UpdateTenantAiModelTierGrantsMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateTenantAiModelTierGrants(data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateTenantAiModelTierGrantsMutationResult = NonNullable<Awaited<ReturnType<typeof updateTenantAiModelTierGrants>>>
+    export type UpdateTenantAiModelTierGrantsMutationBody = UpdateTenantAiModelTierGrantsRequest
+    export type UpdateTenantAiModelTierGrantsMutationError = ErrorResponse
+    export type UpdateTenantAiModelTierGrantsMutationVariables = {data: UpdateTenantAiModelTierGrantsRequest}
+
+    /** @summary 可视化更新本租户逐模型分析数据访问四档授权（BL-039） */
+export const useUpdateTenantAiModelTierGrants = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateTenantAiModelTierGrants>>, TError,UpdateTenantAiModelTierGrantsMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateTenantAiModelTierGrants>>,
+        TError,
+        UpdateTenantAiModelTierGrantsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateTenantAiModelTierGrantsMutationOptions(options), queryClient);
+    }
+    export type updateTenantAiKeyResponse200 = {
   data: TenantAiKeyItem
   status: 200
 }

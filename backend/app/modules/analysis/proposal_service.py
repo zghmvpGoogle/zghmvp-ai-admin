@@ -1,14 +1,27 @@
 """提案只属于发起人的分析会话。只有 receive_proposal 是工具，其余入口由流终帧或用户操作调用。"""
 
+import ast
+import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.ai.analysis import PROPOSAL_INTENTS, PROPOSE, AnalysisTurn, AssistantInput, Catalog, Dataset, draft_kind
+from app.ai.analysis import (
+    PROPOSAL_INTENTS,
+    PROPOSE,
+    AnalysisTurn,
+    AssistantInput,
+    Catalog,
+    CodeOperationHint,
+    Dataset,
+    DiagnosticErrorCode,
+    draft_kind,
+    explain_kind,
+)
 from app.ai.gateway import resolve_scene_route
 from app.ai.proposal import DraftCode, ProposalBatch, Proposed
 from app.ai.quota import shanghai_month_start
@@ -21,10 +34,11 @@ from app.core.secret_box import SecretBox
 from app.core.settings import Settings
 from app.db.ai_enums import AiKeySource, AiScene
 from app.db.platform.ai import AiModel, AiPlatformSceneRoute, AiProvider, AiQuotaMonth
-from app.db.tenant.ai import AiConversation, AiRun, AiTenantSceneRoute, AnalysisProposal
+from app.db.tenant.ai import AiConversation, AiTenantSceneRoute, AnalysisProposal
 from app.db.tenant.analysis import AnalysisCanvas, AnalysisDataset, AnalysisDraft, DatasetModelAccessLevel
 from app.engine.analytics.nodes import DatasetNode, ExcelConfig, ExcelNode, PythonNode, SqlNode
 from app.engine.analytics.plan import Plan
+from app.engine.analytics.python_sandbox import PersonReductionError
 from app.modules.analysis import excel, proposal, runs, validation
 from app.modules.analysis import schemas as dto
 from app.modules.analysis.model_access import SourceAccessInput, ensure_model_target_authorized
@@ -84,7 +98,13 @@ def _excel_schema_version_int(columns: dict[str, dto.Classification]) -> int:
 
 
 async def proposal_input(
-    ctx: TenantContext, db: AsyncSession, canvas_id: UUID | None, base: dto.ProposalBase, *, lock: bool = False
+    ctx: TenantContext,
+    db: AsyncSession,
+    canvas_id: UUID | None,
+    base: dto.ProposalBase,
+    *,
+    lock: bool = False,
+    allow_broken_anchor_code: bool = False,
 ) -> tuple[Catalog, str | None, proposal.Vocabulary]:
     if ctx.is_support_session or ctx.is_service_account or ctx.session_id is None:
         raise AppError(ErrorCode.PERMISSION_DENIED, "仅限本人分析会话")
@@ -103,12 +123,14 @@ async def proposal_input(
     from app.auth.analysis_access import evaluate_dataset_access
 
     base_canvas = await validation.draft_base(ctx, db, draft)
-    target_project_id = base_canvas.project_id if base_canvas is not None else None
+    target_project_id = base_canvas.project_id if base_canvas is not None else base.project_id
     # 与正式保存、自动保存保持相同锁序：画布、按编号排序的数据集、个人草稿。
     versions = base.dataset_versions
     if versions:
         await validation.check_draft_sources(ctx, db, versions, lock=lock, project_id=target_project_id)
-    query = sa.select(AnalysisDraft.revision).where(*validation.draft_owner(ctx, canvas_id))
+    query = sa.select(AnalysisDraft.revision).where(
+        *validation.draft_owner(ctx, canvas_id, project_id=target_project_id)
+    )
     revision = await db.scalar(query.with_for_update(read=True) if lock else query)
     if revision != base.draft_revision:
         raise _conflict()
@@ -127,7 +149,51 @@ async def proposal_input(
     root_node_ids: dict[UUID, list[str]] = {key: [] for key in versions}
     excel_nodes: list[ExcelNode] = []
     if graph.nodes:
-        plan = Plan.model_validate(graph.model_dump())
+        raw_graph = graph.model_dump()
+        if allow_broken_anchor_code and base.anchor:
+            patched_nodes: list[dict[str, Any]] = []
+            for raw_node in raw_graph.get("nodes") or []:
+                if isinstance(raw_node, dict) and raw_node.get("id") == base.anchor:
+                    node_type = raw_node.get("type")
+                    raw_cfg = raw_node.get("config") if isinstance(raw_node.get("config"), dict) else {}
+                    if node_type == "sql":
+                        raw_node = {
+                            **raw_node,
+                            "config": {
+                                "code_source": raw_cfg.get("code_source")
+                                if raw_cfg.get("code_source") in ("user", "ai_draft")
+                                else "user",
+                                "sql": "SELECT count(*) FROM dataset",
+                            },
+                        }
+                    elif node_type == "python":
+                        raw_node = {
+                            **raw_node,
+                            "config": {
+                                "code": "def compute(df):\n    return df",
+                                "code_source": raw_cfg.get("code_source")
+                                if raw_cfg.get("code_source") in ("user", "ai_draft")
+                                else "user",
+                                **(
+                                    {"groups": raw_cfg["groups"]}
+                                    if isinstance(raw_cfg.get("groups"), list)
+                                    else {"groups": []}
+                                ),
+                            },
+                        }
+                    elif node_type == "formula":
+                        raw_alias = raw_cfg.get("alias")
+                        safe_alias = raw_alias if isinstance(raw_alias, str) and raw_alias.strip() else "calculated"
+                        raw_node = {
+                            **raw_node,
+                            "config": {
+                                "alias": safe_alias,
+                                "expression": "1",
+                            },
+                        }
+                patched_nodes.append(raw_node)
+            raw_graph["nodes"] = patched_nodes
+        plan = Plan.model_validate(raw_graph)
         if plan.dataset_ids != versions.keys():
             raise _conflict()
         if base.anchor and not any(
@@ -417,6 +483,330 @@ async def _audit(db: AsyncSession, row: AnalysisProposal, failure: str | None = 
     )
 
 
+_SQL_CLAUSE_RE = re.compile(r"\b(SELECT|FROM|WHERE|GROUP\s+BY|HAVING|ORDER\s+BY|LIMIT)\b", re.IGNORECASE)
+_SQL_AGG_RE = re.compile(r"\b(COUNT|SUM|AVG|MIN|MAX)\s*\(", re.IGNORECASE)
+_SQL_UNSUPPORTED_FIX_RE = re.compile(
+    r"\b(WITH|JOIN|UNION|INTERSECT|EXCEPT|OVER\s*\(|CASE\s+WHEN|EXISTS|WINDOW)\b",
+    re.IGNORECASE,
+)
+_FORMULA_FN_RE = re.compile(
+    r"\b(if|coalesce|length|year|month|day|round|abs|lower|upper|trim|concat)\s*\(", re.IGNORECASE
+)
+_FORMULA_CALL_NAME_RE = re.compile(r"\b([a-zA-Z_][a-zA-Z0-9_]*)\s*\(")
+_SUPPORTED_FIX_FORMULA_FNS = frozenset({"coalesce", "length", "year", "if"})
+
+
+def _map_issue_to_diagnostic_code(
+    kind: Literal["sql", "python", "formula"], raw_code: str | None
+) -> DiagnosticErrorCode:
+    """将引擎内部校验问题码映射至严格封闭的 DiagnosticErrorCode 枚举，绝不透传任意原始字符串。"""
+    token = (raw_code or "").strip().lower()
+    if not token:
+        return "validation_failed"
+    if "person" in token or "reduction" in token:
+        return "sql_person_reduction_required" if kind == "sql" else "python_person_reduction_required"
+    if kind == "sql":
+        if "column" in token or "field" in token or "unknown" in token:
+            return "sql_unknown_column"
+        if "forbid" in token or "write" in token or "readonly" in token or "subquery" in token or "alias" in token:
+            return "sql_forbidden_statement"
+        if "sql" in token or "syntax" in token or "parse" in token:
+            return "sql_syntax_error"
+        return "validation_failed"
+    if kind == "python":
+        if "import" in token or "forbid" in token or "unsafe" in token:
+            return "python_forbidden_import"
+        if "compute" in token:
+            return "python_missing_compute"
+        if "return" in token:
+            return "python_missing_return"
+        if "syntax" in token or "parse" in token or "ast" in token:
+            return "python_syntax_error"
+        if "runtime" in token or "exec" in token:
+            return "python_runtime_error"
+        return "validation_failed"
+    if "column" in token or "field" in token or "unknown" in token:
+        return "formula_unknown_column"
+    if "zero" in token or "div" in token:
+        return "formula_division_by_zero"
+    if "type" in token:
+        return "formula_type_error"
+    if "syntax" in token or "parse" in token or "formula" in token:
+        return "formula_syntax_error"
+    return "validation_failed"
+
+
+def _extract_code_fix_semantics(
+    *,
+    kind: Literal["sql", "python", "formula"],
+    code_text: str,
+    col_name_to_code: dict[str, str],
+) -> tuple[tuple[CodeOperationHint, ...], tuple[str, ...], bool]:
+    """在服务端本地提取已有代码的受控结构化意图（仅许可操作枚举与授权 F 代号）并识别不可表达的自定义逻辑。
+
+    返回 `(operation_hints, referenced_column_codes, has_unrecognized_custom_logic)`。
+    """
+    stripped = code_text.strip()
+    if not stripped:
+        return (), (), False
+
+    # 仅匹配授权上游列名并即时映射为 F 代号（长名优先，避免子串误匹配），严禁外发未知列名。
+    ref_codes: list[str] = []
+    for col_name in sorted(col_name_to_code, key=len, reverse=True):
+        if col_name and col_name in stripped:
+            fcode = col_name_to_code[col_name]
+            if fcode not in ref_codes:
+                ref_codes.append(fcode)
+    ref_codes.sort(key=lambda c: int(c[1:]))
+
+    ops: list[CodeOperationHint] = []
+
+    def _add_op(op: CodeOperationHint) -> None:
+        if op not in ops:
+            ops.append(op)
+
+    if kind == "sql":
+        if _SQL_UNSUPPORTED_FIX_RE.search(stripped) or len(stripped.splitlines()) > 12:
+            return tuple(ops), tuple(ref_codes), True
+        if re.search(r"\bCOUNT\s*\(", stripped, re.IGNORECASE):
+            _add_op("count")
+        if re.search(r"\bAVG\s*\(", stripped, re.IGNORECASE):
+            _add_op("avg")
+        if re.search(r"\bSUM\s*\(", stripped, re.IGNORECASE):
+            _add_op("sum")
+        if re.search(r"\bMIN\s*\(", stripped, re.IGNORECASE):
+            _add_op("min")
+        if re.search(r"\bMAX\s*\(", stripped, re.IGNORECASE):
+            _add_op("max")
+        if re.search(r"\bGROUP\s+BY\b", stripped, re.IGNORECASE):
+            _add_op("group_by")
+        if re.search(r"\bORDER\s+BY\b", stripped, re.IGNORECASE):
+            _add_op("order_by")
+        # 含子查询（多于一个 SELECT）或无任何可识别聚合/分组原语时，视为自定义 SQL 逻辑，拒绝盲目改写丢原意。
+        if len(re.findall(r"\bSELECT\b", stripped, re.IGNORECASE)) > 1:
+            return tuple(ops), tuple(ref_codes), True
+        unrecognized = not ops
+        return tuple(ops), tuple(ref_codes), unrecognized
+
+    if kind == "python":
+        # 过多行数或包含循环/类定义/多函数/条件分支等复杂自定义算法时，明确拒绝盲目覆写。
+        if len(stripped.splitlines()) > 12 or re.search(r"\b(for|while|class|try|except|with|lambda)\b", stripped):
+            return tuple(ops), tuple(ref_codes), True
+        if re.search(r"\*\s*2\b|2\s*\*", stripped):
+            _add_op("double")
+        if re.search(r"\.mean\s*\(", stripped):
+            _add_op("avg")
+        if re.search(r"\.sum\s*\(", stripped):
+            _add_op("sum")
+        if re.search(r"\.count\s*\(|len\s*\(", stripped):
+            _add_op("count")
+        if re.search(r"\.with_columns\s*\(", stripped):
+            _add_op("with_columns")
+        if re.search(r"\.group_by\s*\(", stripped):
+            _add_op("group_by")
+        if not ops and re.search(r"[+\-*/]", stripped):
+            _add_op("arithmetic")
+        # 若语法可解析且定义了多于一个函数或超过 2 条语句，判定为复杂自定义脚本。
+        try:
+            tree = ast.parse(stripped)
+            defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
+            if len(defs) > 1 or any(len(fn.body) > 3 for fn in defs):
+                return tuple(ops), tuple(ref_codes), True
+        except SyntaxError:
+            pass
+        unrecognized = not ops
+        return tuple(ops), tuple(ref_codes), unrecognized
+
+    # kind == "formula"
+    called_fns = {m.group(1).lower() for m in _FORMULA_CALL_NAME_RE.finditer(stripped)}
+    if called_fns - _SUPPORTED_FIX_FORMULA_FNS:
+        return tuple(ops), tuple(ref_codes), True
+    if "coalesce" in called_fns:
+        _add_op("coalesce_zero")
+    if "length" in called_fns:
+        _add_op("text_length")
+    if "year" in called_fns:
+        _add_op("extract_year")
+    if re.search(r"\*\s*2\b|2\s*\*", stripped):
+        _add_op("double")
+    elif re.search(r"[+\-*/]", stripped):
+        _add_op("arithmetic")
+    unrecognized = not ops
+    return tuple(ops), tuple(ref_codes), unrecognized
+
+
+def _extract_code_text(node_type: str, config: dict[str, Any]) -> str:
+    if node_type == "sql":
+        raw = config.get("sql")
+    elif node_type == "python":
+        raw = config.get("code")
+    elif node_type == "formula":
+        raw = config.get("expression")
+    else:
+        raw = None
+    return raw if isinstance(raw, str) else ""
+
+
+def _summarize_code_locally(
+    *,
+    kind: Literal["sql", "python", "formula"],
+    node_label: str,
+    config: dict[str, Any],
+    upstream_columns: tuple[str, ...],
+    protected: bool,
+    issues: list[dto.Issue],
+    diagnostic_error_code: str | None,
+) -> str:
+    """在服务端本地生成受控代码解释（严禁向外部模型外发原始代码正文或业务行，BL-040 / Q33）。"""
+    code_text = _extract_code_text(kind, config).strip()
+    kind_title = {"sql": "SQL 节点", "python": "Python 节点", "formula": "公式节点"}[kind]
+    lines: list[str] = [f"当前选中节点：{node_label}（{kind_title}）"]
+    if upstream_columns:
+        shown_cols = "、".join(upstream_columns[:12])
+        suffix = f" 等共 {len(upstream_columns)} 列" if len(upstream_columns) > 12 else ""
+        lines.append(f"上游授权输入列：{shown_cols}{suffix}。")
+    if protected:
+        lines.append("安全与隐私约束：上游包含涉人来源，仅允许输出受保护汇总结果，禁止暴露个人明细。")
+
+    if not code_text:
+        lines.append("当前节点尚未填写代码，可使用「起草」指令生成候选代码。")
+    elif kind == "sql":
+        clauses = list(dict.fromkeys(m.group(1).upper().replace("  ", " ") for m in _SQL_CLAUSE_RE.finditer(code_text)))
+        aggs = list(dict.fromkeys(m.group(1).upper() for m in _SQL_AGG_RE.finditer(code_text)))
+        referenced = [col for col in upstream_columns if col in code_text]
+        lines.append(
+            f"SQL 结构摘要：共 {len(code_text.splitlines())} 行，"
+            f"包含子句 {' / '.join(clauses) if clauses else '基础查询'}"
+            + (f"，聚合函数 {'、'.join(aggs)}" if aggs else "")
+            + "。"
+        )
+        if referenced:
+            lines.append(f"引用的授权输入列：{'、'.join(referenced[:10])}。")
+        lines.append("安全门禁：只读 DuckDB 沙箱执行，每次修改 SQL 须经人工核对并重新计算 SHA-256 签章后方可保存运行。")
+    elif kind == "python":
+        line_cnt = len(code_text.splitlines())
+        try:
+            tree = ast.parse(code_text)
+            fn_names = [n.name for n in tree.body if isinstance(n, ast.FunctionDef)]
+            return_cnt = sum(1 for n in ast.walk(tree) if isinstance(n, ast.Return))
+            calls = sorted(
+                {n.func.attr for n in ast.walk(tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+            )
+            call_hint = f"，调用算子 {'、'.join(calls[:8])}" if calls else ""
+            lines.append(
+                f"Python 结构摘要：共 {line_cnt} 行，定义函数 {'、'.join(fn_names) if fn_names else '无'}，"
+                f"包含 {return_cnt} 处 return{call_hint}。"
+            )
+        except SyntaxError as exc:
+            lines.append(f"Python 语法解析失败（第 {exc.lineno or '?'} 行存在语法错误），建议点击「修复报错代码」。")
+        lines.append("安全门禁：独立隔离沙箱运行，起草或修改 Python 代码须具备分析开发权限并经人工确认。")
+    else:
+        out_col = str(config.get("alias") or config.get("output_column") or "新列").strip()
+        fns = list(dict.fromkeys(m.group(1).lower() for m in _FORMULA_FN_RE.finditer(code_text)))
+        referenced = [col for col in upstream_columns if col in code_text]
+        fn_hint = f"，使用函数 {'、'.join(fns)}" if fns else ""
+        ref_hint = f"，引用列 {'、'.join(referenced[:10])}" if referenced else ""
+        lines.append(f"公式结构摘要：输出新列「{out_col}」{fn_hint}{ref_hint}。")
+
+    if issues:
+        issue_codes = "、".join(dict.fromkeys(iss.code for iss in issues[:4]))
+        first_field = f"（涉及列 {issues[0].field}）" if issues[0].field else ""
+        lines.append(f"当前检测到报错/校验问题（{issue_codes}）{first_field}。可点击「修复报错代码」获取受控修复提案。")
+    elif diagnostic_error_code:
+        lines.append(f"关联脱敏诊断错误码：{diagnostic_error_code}。可点击「修复报错代码」获取受控修复提案。")
+    else:
+        lines.append("当前节点静态结构校验未发现阻断报错。")
+    return "\n".join(lines)
+
+
+async def explain_code_node(
+    ctx: TenantContext,
+    db: AsyncSession,
+    platform: AsyncSession,
+    *,
+    canvas_id: UUID | None,
+    base: dto.ProposalBase | None,
+    turn: AnalysisTurn,
+    box: SecretBox,
+    settings: Settings,
+) -> None:
+    """为只读代码解释意图（sql_explain/python_explain/formula_explain）在本地生成受控代码说明，不发原码、不建提案。"""
+    kind = explain_kind(turn.intent)
+    if not kind:
+        return
+
+    selected_node = None
+    upstream_columns: tuple[str, ...] = ()
+    protected = False
+    node_issues: list[dto.Issue] = []
+    diag_code: str | None = None
+
+    if base is not None:
+        if base.draft.canvas_id != canvas_id:
+            raise _conflict()
+        graph = base.draft.definition
+        selected_node = next((n for n in graph.nodes if n.id == base.anchor and n.type == kind), None)
+        if selected_node is None:
+            selected_node = next((n for n in graph.nodes if n.type == kind), None)
+        diag_code = base.diagnostic_error_code
+        if selected_node is not None:
+            edges = [e for e in graph.edges if e.target == selected_node.id and e.target_port == "main"]
+            if db.in_transaction():
+                await db.rollback()
+            async with runs.RunTracker(
+                ctx,
+                db,
+                uuid4(),
+                validation.analysis_limits(ctx),
+                base.draft.canvas_id,
+                candidate=True,
+                platform=platform,
+            ) as tracker:
+                _, _, stats = await validation.validate_candidate(
+                    ctx,
+                    db,
+                    base.draft,
+                    box,
+                    settings,
+                    tracker=tracker,
+                    release_readonly_before_eval=True,
+                )
+            node_issues = [iss for iss in stats.issues if iss.node_id == selected_node.id]
+            if len(edges) == 1:
+                src_id, src_port = edges[0].source, edges[0].source_port
+                res = next((n for n in stats.nodes if n.node_id == src_id and n.port == src_port), None)
+                up = stats._ports.get((src_id, src_port)) if src_port else None
+                if res is not None:
+                    upstream_columns = tuple(res.columns)
+                if up is not None:
+                    protected = bool(up.person_related)
+    elif canvas_id is not None:
+        row = await validation.load_canvas(ctx, db, canvas_id, None)
+        if row is not None:
+            plan = validation.stored_plan(row)
+            found = next((n for n in plan.nodes if n.type == kind), None)
+            if found is not None:
+                selected_node = dto.DraftNode.model_validate(
+                    {"id": found.id, "type": found.type, "label": found.label, "config": found.config.model_dump()}
+                )
+
+    if selected_node is None:
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            f"当前画布未选中或不存在可解释的 {kind.upper()} 节点，请先选中对应代码节点后重试",
+        )
+
+    turn.code_explanation = _summarize_code_locally(
+        kind=kind,
+        node_label=(selected_node.label or selected_node.id),
+        config=dict(selected_node.config),
+        upstream_columns=upstream_columns,
+        protected=protected,
+        issues=node_issues,
+        diagnostic_error_code=diag_code,
+    )
+
+
 async def node_input(
     ctx: TenantContext,
     db: AsyncSession,
@@ -435,6 +825,9 @@ async def node_input(
     selected = next((n for n in graph.nodes if n.id == base.anchor), None)
     if not selected:
         raise AppError(ErrorCode.VALIDATION_FAILED, "请选择要起草的节点或上游端口")
+    is_fix_intent = turn.intent in ("sql_fix", "python_fix", "formula_fix")
+    if is_fix_intent and selected.type != kind:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"请先选中待修复的 {kind.upper()} 节点")
     source, port = selected.id, base.anchor_port
     if selected.type == kind:
         edges = [e for e in graph.edges if e.target == selected.id and e.target_port == "main"]
@@ -464,6 +857,8 @@ async def node_input(
         )
     result = next((n for n in stats.nodes if n.node_id == source and n.port == port), None)
     upstream = stats._ports.get((source, port)) if port else None
+    if any(issue.code == PersonReductionError.code for issue in stats.issues):
+        raise validation.invalid_plan(stats.issues)
     if not result or not upstream:
         raise AppError(ErrorCode.VALIDATION_FAILED, "请先补全上游节点")
     columns = result.columns
@@ -474,26 +869,50 @@ async def node_input(
         if not columns:
             raise AppError(ErrorCode.VALIDATION_FAILED, "请选择含有汇总度量的输入端口")
     turn.input_names = tuple(columns)
-    turn.node_input = AssistantInput.model_validate(
-        {
-            "kind": kind,
-            "protected": upstream.person_related,
-            "columns": {
-                f"F{i}": (
-                    "number"
-                    if dtype.startswith(("Int", "UInt", "Float", "Decimal"))
-                    else "date"
-                    if dtype.startswith("Date")
-                    else "text"
-                    if dtype == "String"
-                    else "boolean"
-                    if dtype == "Boolean"
-                    else "other"
-                )
-                for i, dtype in enumerate(columns.values(), 1)
-            },
-        }
-    )
+    assistant_payload: dict[str, Any] = {
+        "kind": kind,
+        "protected": upstream.person_related,
+        "columns": {
+            f"F{i}": (
+                "number"
+                if dtype.startswith(("Int", "UInt", "Float", "Decimal"))
+                else "date"
+                if dtype.startswith("Date")
+                else "text"
+                if dtype == "String"
+                else "boolean"
+                if dtype == "Boolean"
+                else "other"
+            )
+            for i, dtype in enumerate(columns.values(), 1)
+        },
+    }
+    if is_fix_intent:
+        existing_code = _extract_code_text(kind, dict(selected.config))
+        col_name_to_code = {col_name: f"F{i}" for i, col_name in enumerate(columns, 1)}
+        op_hints, ref_codes, unrecognized_custom = _extract_code_fix_semantics(
+            kind=kind,
+            code_text=existing_code,
+            col_name_to_code=col_name_to_code,
+        )
+        if existing_code.strip() and unrecognized_custom:
+            raise AppError(
+                ErrorCode.VALIDATION_FAILED,
+                "当前代码包含超出受控自动修复表达范围的自定义逻辑，为避免重写丢失原意已停止自动生成；请结合「解释当前代码」与校验提示手动修正。",
+                detail={"reason": "code_fix_custom_logic_unsupported"},
+            )
+        node_issue = next((iss for iss in stats.issues if iss.node_id == selected.id), None)
+        resolved_err_code: DiagnosticErrorCode | None = (
+            _map_issue_to_diagnostic_code(kind, node_issue.code)
+            if node_issue is not None
+            else base.diagnostic_error_code
+        )
+        assistant_payload["task"] = "fix"
+        assistant_payload["error_code"] = resolved_err_code
+        assistant_payload["operation_hints"] = op_hints
+        assistant_payload["referenced_columns"] = ref_codes
+        assistant_payload["has_existing_code"] = bool(existing_code.strip())
+    turn.node_input = AssistantInput.model_validate(assistant_payload)
 
 
 @dataclass(frozen=True)
@@ -584,11 +1003,8 @@ def _proposal_metadata_snapshot(
     }
 
 
-def _read_proposal_metadata(run_row: AiRun | None) -> dict[str, Any]:
-    if run_row is None or not isinstance(run_row.usage_snapshot, dict):
-        return {}
-    meta = run_row.usage_snapshot.get("analysis_metadata")
-    return meta if isinstance(meta, dict) else {}
+def _read_proposal_metadata(row: AnalysisProposal) -> dict[str, Any]:
+    return row.analysis_metadata if isinstance(row.analysis_metadata, dict) else {}
 
 
 async def publish_proposal(
@@ -632,16 +1048,12 @@ async def publish_proposal(
         base_digest=proposal.base_digest(base),
         candidate_digest=checked.digest,
         code_fingerprint=proposal.code_fingerprint(code) if code else None,
+        analysis_metadata=_proposal_metadata_snapshot(base, turn, checked),
         operations=[c.model_dump(mode="json") for c in changes],
         state="ready",
         expires_at=now + timedelta(minutes=15),
     )
     db.add(row)
-    run_row = await db.get(AiRun, run_id)
-    if run_row is not None:
-        existing_snapshot = dict(run_row.usage_snapshot) if isinstance(run_row.usage_snapshot, dict) else {}
-        existing_snapshot["analysis_metadata"] = _proposal_metadata_snapshot(base, turn, checked)
-        run_row.usage_snapshot = existing_snapshot
     await db.flush()
     await _audit(db, row)
     return row.id
@@ -847,6 +1259,7 @@ async def review_proposal(
         # 预执行隔离校验前先核验会话实时状态，避免过期/撤权会话触发隔离进程。
         await verify_live_tenant_session(ctx, platform, now=read_clock(clock))
         snapshot = await db.scalar(_proposal_query(ctx, conversation_id, base.turn_id))
+        checked_person_reduction_error: AppError | None = None
         if (
             snapshot
             and snapshot.state in {"ready", "accepted"}
@@ -866,7 +1279,18 @@ async def review_proposal(
                     ErrorCode.NOT_FOUND,
                 }:
                     raise
+                if (
+                    isinstance(exc, AppError)
+                    and isinstance(exc.detail, dict)
+                    and isinstance((raw_issues := exc.detail.get("issues")), list)
+                    and any(
+                        isinstance(item, dict) and item.get("code") == PersonReductionError.code for item in raw_issues
+                    )
+                ):
+                    checked_person_reduction_error = exc
         await db.rollback()
+    else:
+        checked_person_reduction_error = None
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=AI_ASSISTANT_USE, clock=clock)).ctx
     row = await db.scalar(
         _proposal_query(ctx, conversation_id, base.turn_id).with_for_update().execution_options(populate_existing=True)
@@ -878,8 +1302,7 @@ async def review_proposal(
     plan = stats = None
     previous = row.state
     failure = None
-    run_row = await db.get(AiRun, row.run_id)
-    metadata = _read_proposal_metadata(run_row)
+    metadata = _read_proposal_metadata(row)
     saved_source_versions = (
         metadata.get("source_versions") if isinstance(metadata.get("source_versions"), dict) else None
     )
@@ -943,6 +1366,8 @@ async def review_proposal(
                 stale_reason = "上游数据集版本或文件输入批次已变更，旧提案已过期，请重新生成"
                 raise _conflict()
             changes = [proposal.Change.model_validate(c) for c in row.operations]
+            if checked_person_reduction_error is not None:
+                raise checked_person_reduction_error
             if not checked or checked.vocabulary != vocabulary or checked.changes != changes:
                 stale_reason = "上游字段或依赖状态已变更，旧提案已过期，请重新生成"
                 raise _conflict()

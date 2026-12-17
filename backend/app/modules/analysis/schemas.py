@@ -2,6 +2,7 @@
 
 import re
 from datetime import datetime
+from decimal import Decimal
 from typing import Annotated, Any, Literal, Self
 from uuid import UUID, uuid4
 
@@ -17,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.ai.analysis import DiagnosticErrorCode
 from app.ai.protocol import AnalysisFactCitation, AnalysisFieldBinding
 from app.auth.field_policy import FieldPolicyLevel
 from app.core.errors import AppError, ErrorCode
@@ -362,11 +364,13 @@ class ProposalBase(Strict):
     workspace_id: UUID
     revision: UUID
     draft_revision: UUID | None = None
+    project_id: UUID | None = None
     dataset_id: UUID | None = None
     source_node_id: Identifier | None = None
     initial_version: int | None = Field(default=None, ge=1, strict=True, description="仅空画布预选数据集的版本")
     anchor: Identifier | None = None
     anchor_port: Literal["output", "matched", "unmatched"] | None = None
+    diagnostic_error_code: DiagnosticErrorCode | None = None
     draft: DraftContent
 
     @model_validator(mode="after")
@@ -798,6 +802,7 @@ class AnalysisProjectMemberItem(AnalysisProjectMemberInput):
 class AnalysisProjectCreate(Strict):
     name: Name
     description: ProjectDescription | None = None
+    monthly_budget_cny: Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)] | None = None
     members: list[AnalysisProjectMemberInput] = Field(default_factory=list, max_length=200)
 
 
@@ -805,6 +810,7 @@ class AnalysisProjectUpdate(Strict):
     name: Name | None = None
     description: ProjectDescription | None = None
     status: AnalysisProjectStatus | None = None
+    monthly_budget_cny: Annotated[Decimal, Field(gt=0, max_digits=12, decimal_places=2)] | None = None
     version: int = Field(ge=1)
 
 
@@ -818,6 +824,8 @@ class AnalysisProjectItem(Strict):
     name: str
     description: str | None = None
     status: AnalysisProjectStatus
+    monthly_budget_cny: Decimal | None = None
+    current_month_used_cost_cny: Decimal = Decimal("0")
     version: int
     my_role: AnalysisProjectRole
     can_edit: bool
@@ -1127,9 +1135,11 @@ class AnalysisExportItem(Strict):
 
 
 class AnalysisExportList(Strict):
-    """当前用户可见的可复核分析导出清单。"""
+    """当前用户可见的可复核分析导出清单（BL-046：显式标识受限扫描截断与是否有更多记录）。"""
 
     items: list[AnalysisExportItem]
+    has_more: bool = False
+    truncated: bool = False
 
 
 AnalysisExportVerifyStatus = Literal[

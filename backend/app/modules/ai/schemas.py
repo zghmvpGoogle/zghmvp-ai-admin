@@ -32,6 +32,7 @@ from app.db.ai_enums import (
     AiProviderCode,
     AiScene,
 )
+from app.db.tenant.analysis import DatasetModelAccessLevel
 from app.modules.analysis.schemas import ProposalBase
 from app.tasks.dispatch import TaskPayload
 
@@ -348,6 +349,67 @@ class TenantAiSceneRouteItem(BaseModel):
     updated_at: datetime | None = Field(default=None, description="最近覆盖修改时间")
 
 
+class TenantAiBudgetSettingsItem(BaseModel):
+    """租户单用户月度 AI 金额预算与预警阈值配置项（BL-032D / Q54）。"""
+
+    user_monthly_budget_cny: Decimal | None = Field(
+        default=None,
+        gt=0,
+        description="单用户自然月 CNY 预算硬顶（留空表示不设单用户金额上限）",
+    )
+    budget_warn_percent: int = Field(
+        default=80,
+        ge=50,
+        le=99,
+        description="达到项目/个人月度预算该百分比时主动发送站内预警通知（默认 80%）",
+    )
+    version: int = Field(default=0, ge=0, description="乐观锁版本号（首次配置前为 0）")
+    updated_at: datetime | None = Field(default=None, description="最近修改时间")
+
+
+class UpdateTenantAiBudgetSettingsRequest(BaseModel):
+    """更新租户单用户月度 AI 金额预算与预警阈值请求（BL-032D / Q54）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    user_monthly_budget_cny: Decimal | None = Field(
+        default=None,
+        gt=0,
+        le=Decimal("10000000.00"),
+        description="单用户自然月 CNY 预算硬顶（元，传 null 表示不限）",
+    )
+    budget_warn_percent: int = Field(
+        default=80,
+        ge=50,
+        le=99,
+        description="预算预警百分比（50–99，默认 80）",
+    )
+    expected_version: int = Field(ge=0, description="乐观锁版本号（首次配置为 0）")
+
+
+class UpdateTenantAiModelTierGrantsRequest(BaseModel):
+    """可视化更新租户逐模型四档数据访问授权请求（BL-039 / Q16）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grants: dict[str, DatasetModelAccessLevel] = Field(
+        default_factory=dict,
+        description="模型 UUID -> 获准数据访问档位上限映射（未列出的模型默认 none 禁止外发，禁止通配符 *）",
+    )
+    expected_config_version: int = Field(ge=0, description="租户系统参数乐观锁版本号")
+
+
+class TenantAiModelTierGrantsResponse(BaseModel):
+    """租户逐模型四档数据访问授权保存结果响应（BL-039 / Q16）。"""
+
+    config_version: int = Field(ge=0, description="最新租户系统参数版本号")
+    allowed_model_access_levels: list[DatasetModelAccessLevel] = Field(
+        description="当前租户允许的模型数据访问档位集合（受平台上限收紧）"
+    )
+    grants: dict[str, DatasetModelAccessLevel] = Field(description="当前生效的模型 UUID -> 档位上限映射")
+    corrupted: bool = Field(default=False, description="原有模型授权配置是否曾损坏（修复保存后为 false）")
+
+
 class TenantAiSettingsResponse(BaseModel):
     """租户 AI 管理页全量配置响应。"""
 
@@ -355,6 +417,23 @@ class TenantAiSettingsResponse(BaseModel):
     keys: list[TenantAiKeyItem] = Field(description="本租户各核准供应商自有密钥配置状态")
     scene_routes: list[TenantAiSceneRouteItem] = Field(description="全部 AI 场景的当前生效路由")
     prompt_versions: list[AiPromptVersionItem] = Field(description="各场景提示词版本只读清单（含全文）")
+    allowed_model_access_levels: list[DatasetModelAccessLevel] = Field(
+        default_factory=lambda: [DatasetModelAccessLevel.NONE, DatasetModelAccessLevel.SCHEMA],
+        description="当前租户允许开启的分析模型数据访问档位集合",
+    )
+    model_tier_grants: dict[str, DatasetModelAccessLevel] = Field(
+        default_factory=dict,
+        description="当前生效的逐模型分析数据访问档位授权（模型 UUID -> 档位上限；损坏时为空并置 corrupted=true）",
+    )
+    model_tier_grants_corrupted: bool = Field(
+        default=False,
+        description="租户模型逐项授权配置是否损坏（为 true 时外发已 Fail-Fast 拦截，须管理员重新保存修复）",
+    )
+    config_version: int = Field(default=0, ge=0, description="租户系统参数版本号（供模型逐项授权乐观锁使用）")
+    budget_settings: TenantAiBudgetSettingsItem = Field(
+        default_factory=TenantAiBudgetSettingsItem,
+        description="租户单用户月度 AI 金额预算与预警阈值配置",
+    )
 
 
 class UpdateTenantAiKeyRequest(BaseModel):
@@ -395,6 +474,21 @@ class TenantAiUsageResponse(BaseModel):
     by_scene: list[AiSceneUsageItem] = Field(description="按场景分布")
     by_model: list[AiModelUsageItem] = Field(description="按模型分布")
     by_day: list[AiDailyUsageItem] = Field(description="按日期与密钥来源分布")
+    user_monthly_budget_cny: Decimal | None = Field(
+        default=None,
+        description="当前租户配置的单用户自然月 CNY 预算上限（null 表示不限）",
+    )
+    user_monthly_used_cost_cny: Decimal = Field(
+        default=Decimal("0"),
+        ge=0,
+        description="当前账号在所查自然月累计已用 AI 费用（元，含平台与自有密钥实际调用）",
+    )
+    budget_warn_percent: int = Field(
+        default=80,
+        ge=50,
+        le=99,
+        description="当前租户配置的预算预警百分比（50–99）",
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -696,6 +790,7 @@ __all__ = [
     "ConnectionTestResultKind",
     "CreateAiConversationResponse",
     "CreatePlatformAiModelRequest",
+    "DatasetModelAccessLevel",
     "PlatformAiModelItem",
     "PlatformAiProviderItem",
     "PlatformAiProvidersResponse",

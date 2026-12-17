@@ -29340,6 +29340,8 @@
                   "name": "市场价格分析",
                   "description": null,
                   "status": "active",
+                  "monthly_budget_cny": null,
+                  "current_month_used_cost_cny": "0",
                   "version": 1,
                   "my_role": "owner",
                   "can_edit": true,
@@ -35198,6 +35200,23 @@
               ],
               "title": "Canvas Id"
             }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
           }
         ],
         "responses": {
@@ -35320,6 +35339,23 @@
                 }
               ],
               "title": "Canvas Id"
+            }
+          },
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
             }
           }
         ],
@@ -36244,7 +36280,9 @@
                       },
                       "created_at": "2026-12-15T00:00:00Z"
                     }
-                  ]
+                  ],
+                  "has_more": false,
+                  "truncated": false
                 }
               }
             }
@@ -43413,6 +43451,44 @@
               "default": 20,
               "title": "Page Size"
             }
+          },
+          {
+            "name": "cursor_created_at",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "大租户游标分页时间锚点（须与 cursor_id 成对传递）",
+              "title": "Cursor Created At"
+            },
+            "description": "大租户游标分页时间锚点（须与 cursor_id 成对传递）"
+          },
+          {
+            "name": "cursor_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "大租户游标分页记录编号锚点（须与 cursor_created_at 成对传递）",
+              "title": "Cursor Id"
+            },
+            "description": "大租户游标分页记录编号锚点（须与 cursor_created_at 成对传递）"
           }
         ],
         "responses": {
@@ -43462,7 +43538,11 @@
                   "total": 1,
                   "page": 1,
                   "page_size": 20,
-                  "can_audit_tenant": false
+                  "can_audit_tenant": false,
+                  "has_more": false,
+                  "total_is_estimated": false,
+                  "next_cursor_created_at": null,
+                  "next_cursor_id": null
                 }
               }
             }
@@ -46704,7 +46784,23 @@
                       "instructions": "你是企业数据分析后台的 AI 助手。",
                       "is_default": true
                     }
-                  ]
+                  ],
+                  "allowed_model_access_levels": [
+                    "none",
+                    "schema",
+                    "summary"
+                  ],
+                  "model_tier_grants": {
+                    "00000000-0000-4000-8000-000000000601": "summary"
+                  },
+                  "model_tier_grants_corrupted": false,
+                  "config_version": 1,
+                  "budget_settings": {
+                    "user_monthly_budget_cny": "50.00",
+                    "budget_warn_percent": 80,
+                    "version": 1,
+                    "updated_at": "2026-12-06T08:00:00Z"
+                  }
                 }
               }
             }
@@ -46727,6 +46823,206 @@
         ],
         "x-route-category": "tenant",
         "x-permission": "ai:setting:read"
+      }
+    },
+    "/api/v1/tenant/ai/budget-settings": {
+      "put": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "更新本租户单用户月度 AI 金额预算硬顶与预警阈值（BL-032D）",
+        "operationId": "updateTenantAiBudgetSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantAiBudgetSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAiBudgetSettingsItem"
+                },
+                "example": {
+                  "user_monthly_budget_cny": "50.00",
+                  "budget_warn_percent": 80,
+                  "version": 1,
+                  "updated_at": "2026-12-06T08:00:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
+      }
+    },
+    "/api/v1/tenant/ai/model-tier-grants": {
+      "put": {
+        "tags": [
+          "ai"
+        ],
+        "summary": "可视化更新本租户逐模型分析数据访问四档授权（BL-039）",
+        "operationId": "updateTenantAiModelTierGrants",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantAiModelTierGrantsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantAiModelTierGrantsResponse"
+                },
+                "example": {
+                  "config_version": 2,
+                  "allowed_model_access_levels": [
+                    "none",
+                    "schema",
+                    "summary"
+                  ],
+                  "grants": {
+                    "00000000-0000-4000-8000-000000000601": "summary"
+                  },
+                  "corrupted": false
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "OBJECT_VERSION_CONFLICT",
+                  "message": "数据已被他人更新，请刷新后重试",
+                  "detail": {
+                    "current_version": 2
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "code": "VALIDATION_FAILED",
+                  "message": "参数校验失败",
+                  "detail": {
+                    "fields": [
+                      {
+                        "loc": [
+                          "body",
+                          "model_name"
+                        ],
+                        "code": "ai_model_name_invalid",
+                        "message": "模型名称格式无效"
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "x-route-category": "tenant",
+        "x-permission": "ai:setting:edit"
       }
     },
     "/api/v1/tenant/ai/keys/{provider_code}": {
@@ -47299,7 +47595,10 @@
                       "fallback_count": 0,
                       "failed_count": 0
                     }
-                  ]
+                  ],
+                  "user_monthly_budget_cny": null,
+                  "user_monthly_used_cost_cny": "0",
+                  "budget_warn_percent": 80
                 }
               }
             }
@@ -51444,6 +51743,16 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More",
+            "default": false
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -51452,7 +51761,7 @@
           "items"
         ],
         "title": "AnalysisExportList",
-        "description": "当前用户可见的可复核分析导出清单。"
+        "description": "当前用户可见的可复核分析导出清单（BL-046：显式标识受限扫描截断与是否有更多记录）。"
       },
       "AnalysisExportSourceEvidence": {
         "properties": {
@@ -52110,6 +52419,21 @@
             ],
             "title": "Description"
           },
+          "monthly_budget_cny": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Cny"
+          },
           "members": {
             "items": {
               "$ref": "#/components/schemas/AnalysisProjectMemberInput"
@@ -52150,6 +52474,22 @@
           },
           "status": {
             "$ref": "#/components/schemas/AnalysisProjectStatus"
+          },
+          "monthly_budget_cny": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Cny"
+          },
+          "current_month_used_cost_cny": {
+            "type": "string",
+            "title": "Current Month Used Cost Cny",
+            "default": "0"
           },
           "version": {
             "type": "integer",
@@ -52368,6 +52708,21 @@
                 "type": "null"
               }
             ]
+          },
+          "monthly_budget_cny": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Budget Cny"
           },
           "version": {
             "type": "integer",
@@ -64454,6 +64809,27 @@
         "title": "DerivedDatasetRefresh",
         "description": "按最新源数据重算并追加新快照版本的派生数据集刷新请求。"
       },
+      "DiagnosticErrorCode": {
+        "type": "string",
+        "enum": [
+          "sql_syntax_error",
+          "sql_forbidden_statement",
+          "sql_unknown_column",
+          "sql_person_reduction_required",
+          "python_syntax_error",
+          "python_forbidden_import",
+          "python_missing_compute",
+          "python_missing_return",
+          "python_person_reduction_required",
+          "python_runtime_error",
+          "formula_syntax_error",
+          "formula_unknown_column",
+          "formula_type_error",
+          "formula_division_by_zero",
+          "validation_failed",
+          "execution_failed"
+        ]
+      },
       "DictionaryItemColor": {
         "type": "string",
         "enum": [
@@ -70986,6 +71362,39 @@
             "type": "boolean",
             "title": "Can Audit Tenant",
             "default": false
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More",
+            "default": false
+          },
+          "total_is_estimated": {
+            "type": "boolean",
+            "title": "Total Is Estimated",
+            "default": false
+          },
+          "next_cursor_created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor Created At"
+          },
+          "next_cursor_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor Id"
           }
         },
         "additionalProperties": false,
@@ -70996,7 +71405,7 @@
           "page_size"
         ],
         "title": "ModelAccessRecordListResponse",
-        "description": "分页模型访问记录受权查询响应。"
+        "description": "分页模型访问记录受权查询响应（支持大租户游标分页与有界精确计数，BL-043）。"
       },
       "MoveDepartmentRequest": {
         "properties": {
@@ -76523,6 +76932,18 @@
             ],
             "title": "Draft Revision"
           },
+          "project_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Id"
+          },
           "dataset_id": {
             "anyOf": [
               {
@@ -76587,6 +77008,16 @@
               }
             ],
             "title": "Anchor Port"
+          },
+          "diagnostic_error_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DiagnosticErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "draft": {
             "$ref": "#/components/schemas/DraftContent"
@@ -85495,6 +85926,53 @@
         "title": "TenantAdminCandidateListResponse",
         "description": "初始租户管理员候选账号分页列表响应模型。"
       },
+      "TenantAiBudgetSettingsItem": {
+        "properties": {
+          "user_monthly_budget_cny": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Monthly Budget Cny",
+            "description": "单用户自然月 CNY 预算硬顶（留空表示不设单用户金额上限）"
+          },
+          "budget_warn_percent": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 50.0,
+            "title": "Budget Warn Percent",
+            "description": "达到项目/个人月度预算该百分比时主动发送站内预警通知（默认 80%）",
+            "default": 80
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Version",
+            "description": "乐观锁版本号（首次配置前为 0）",
+            "default": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At",
+            "description": "最近修改时间"
+          }
+        },
+        "type": "object",
+        "title": "TenantAiBudgetSettingsItem",
+        "description": "租户单用户月度 AI 金额预算与预警阈值配置项（BL-032D / Q54）。"
+      },
       "TenantAiKeyItem": {
         "properties": {
           "provider_code": {
@@ -85552,6 +86030,46 @@
         ],
         "title": "TenantAiKeyItem",
         "description": "租户自有密钥配置状态项（仅核准正式供应商，不含 dev_local）。"
+      },
+      "TenantAiModelTierGrantsResponse": {
+        "properties": {
+          "config_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Config Version",
+            "description": "最新租户系统参数版本号"
+          },
+          "allowed_model_access_levels": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetModelAccessLevel"
+            },
+            "type": "array",
+            "title": "Allowed Model Access Levels",
+            "description": "当前租户允许的模型数据访问档位集合（受平台上限收紧）"
+          },
+          "grants": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DatasetModelAccessLevel"
+            },
+            "type": "object",
+            "title": "Grants",
+            "description": "当前生效的模型 UUID -> 档位上限映射"
+          },
+          "corrupted": {
+            "type": "boolean",
+            "title": "Corrupted",
+            "description": "原有模型授权配置是否曾损坏（修复保存后为 false）",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "config_version",
+          "allowed_model_access_levels",
+          "grants"
+        ],
+        "title": "TenantAiModelTierGrantsResponse",
+        "description": "租户逐模型四档数据访问授权保存结果响应（BL-039 / Q16）。"
       },
       "TenantAiSceneRouteItem": {
         "properties": {
@@ -85719,6 +86237,39 @@
             "type": "array",
             "title": "Prompt Versions",
             "description": "各场景提示词版本只读清单（含全文）"
+          },
+          "allowed_model_access_levels": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetModelAccessLevel"
+            },
+            "type": "array",
+            "title": "Allowed Model Access Levels",
+            "description": "当前租户允许开启的分析模型数据访问档位集合"
+          },
+          "model_tier_grants": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DatasetModelAccessLevel"
+            },
+            "type": "object",
+            "title": "Model Tier Grants",
+            "description": "当前生效的逐模型分析数据访问档位授权（模型 UUID -> 档位上限；损坏时为空并置 corrupted=true）"
+          },
+          "model_tier_grants_corrupted": {
+            "type": "boolean",
+            "title": "Model Tier Grants Corrupted",
+            "description": "租户模型逐项授权配置是否损坏（为 true 时外发已 Fail-Fast 拦截，须管理员重新保存修复）",
+            "default": false
+          },
+          "config_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Config Version",
+            "description": "租户系统参数版本号（供模型逐项授权乐观锁使用）",
+            "default": 0
+          },
+          "budget_settings": {
+            "$ref": "#/components/schemas/TenantAiBudgetSettingsItem",
+            "description": "租户单用户月度 AI 金额预算与预警阈值配置"
           }
         },
         "type": "object",
@@ -85798,6 +86349,32 @@
             "type": "array",
             "title": "By Day",
             "description": "按日期与密钥来源分布"
+          },
+          "user_monthly_budget_cny": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Monthly Budget Cny",
+            "description": "当前租户配置的单用户自然月 CNY 预算上限（null 表示不限）"
+          },
+          "user_monthly_used_cost_cny": {
+            "type": "string",
+            "title": "User Monthly Used Cost Cny",
+            "description": "当前账号在所查自然月累计已用 AI 费用（元，含平台与自有密钥实际调用）",
+            "default": "0"
+          },
+          "budget_warn_percent": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 50.0,
+            "title": "Budget Warn Percent",
+            "description": "当前租户配置的预算预警百分比（50–99）",
+            "default": 80
           }
         },
         "type": "object",
@@ -88950,6 +89527,48 @@
         "title": "UpdateSodRuleRequest",
         "description": "更新职责分离规则请求体。"
       },
+      "UpdateTenantAiBudgetSettingsRequest": {
+        "properties": {
+          "user_monthly_budget_cny": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 10000000.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Monthly Budget Cny",
+            "description": "单用户自然月 CNY 预算硬顶（元，传 null 表示不限）"
+          },
+          "budget_warn_percent": {
+            "type": "integer",
+            "maximum": 99.0,
+            "minimum": 50.0,
+            "title": "Budget Warn Percent",
+            "description": "预算预警百分比（50–99，默认 80）",
+            "default": 80
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Version",
+            "description": "乐观锁版本号（首次配置为 0）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_version"
+        ],
+        "title": "UpdateTenantAiBudgetSettingsRequest",
+        "description": "更新租户单用户月度 AI 金额预算与预警阈值请求（BL-032D / Q54）。"
+      },
       "UpdateTenantAiKeyRequest": {
         "properties": {
           "api_key": {
@@ -88974,6 +89593,31 @@
         ],
         "title": "UpdateTenantAiKeyRequest",
         "description": "配置或更换本租户自有供应商 API 密钥请求。"
+      },
+      "UpdateTenantAiModelTierGrantsRequest": {
+        "properties": {
+          "grants": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/DatasetModelAccessLevel"
+            },
+            "type": "object",
+            "title": "Grants",
+            "description": "模型 UUID -> 获准数据访问档位上限映射（未列出的模型默认 none 禁止外发，禁止通配符 *）"
+          },
+          "expected_config_version": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Config Version",
+            "description": "租户系统参数乐观锁版本号"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_config_version"
+        ],
+        "title": "UpdateTenantAiModelTierGrantsRequest",
+        "description": "可视化更新租户逐模型四档数据访问授权请求（BL-039 / Q16）。"
       },
       "UpdateTenantAiSceneRouteRequest": {
         "properties": {

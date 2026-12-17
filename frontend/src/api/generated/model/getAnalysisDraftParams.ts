@@ -7,4 +7,5 @@
 
 export type GetAnalysisDraftParams = {
   canvas_id?: string | null;
+  project_id?: string | null;
 };

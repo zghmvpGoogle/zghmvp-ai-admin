@@ -675,6 +675,43 @@ def test_drop_with_cleanup_run_still_sweeps_run_when_target_drop_is_refused(
             _force_drop_test_db(platform_admin_url, db)
 
 
+def test_drop_with_cleanup_run_reports_both_errors_when_target_drop_and_sweep_both_fail(
+    platform_admin_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """BL-049 双故障回归：目标库拒删且 --cleanup-run 兜底扫尾同样失败时，返回非 0 并同时保留主错与扫尾错误。"""
+    monkeypatch.setenv(e2e_db.TEST_PG_ADMIN_URL_ENV, platform_admin_url)
+    run_id = f"dcf-both-{uuid4().hex[:8]}"
+    other_run = f"dcf-other-{uuid4().hex[:8]}"
+    foreign_db: str | None = None
+    try:
+        foreign_out = io.StringIO()
+        assert e2e_db.main(["create", "--prefix", "zghmvp_e2e_dcf2", "--run-id", other_run], stdout=foreign_out) == 0
+        foreign_db = json.loads(foreign_out.getvalue())["database"]
+
+        def _failing_sweep(*_args: object, **_kwargs: object) -> list[str]:
+            raise e2e_db.E2EDbError("模拟兜底扫尾连接失败")
+
+        monkeypatch.setattr(e2e_db, "cleanup_run_databases", _failing_sweep)
+
+        drop_out = io.StringIO()
+        drop_err = io.StringIO()
+        rc = e2e_db.main(
+            ["drop", "--database", foreign_db, "--run-id", run_id, "--cleanup-run"],
+            stdout=drop_out,
+            stderr=drop_err,
+        )
+        assert rc == 1
+        err_text = drop_err.getvalue()
+        assert foreign_db in err_text
+        assert "不匹配" in err_text
+        assert "模拟兜底扫尾连接失败" in err_text
+        assert _db_exists_and_comment(platform_admin_url, foreign_db)[0] is True
+    finally:
+        if foreign_db is not None:
+            _force_drop_test_db(platform_admin_url, foreign_db)
+
+
 def test_s2_conflict_tenant_db_and_platform_cascade_tenant_cleanup(
     platform_admin_url: str,
     monkeypatch: pytest.MonkeyPatch,

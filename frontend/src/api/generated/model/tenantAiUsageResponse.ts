@@ -47,4 +47,14 @@ export interface TenantAiUsageResponse {
   by_model: AiModelUsageItem[];
   /** 按日期与密钥来源分布 */
   by_day: AiDailyUsageItem[];
+  /** 当前租户配置的单用户自然月 CNY 预算上限（null 表示不限） */
+  user_monthly_budget_cny?: string | null;
+  /** 当前账号在所查自然月累计已用 AI 费用（元，含平台与自有密钥实际调用） */
+  user_monthly_used_cost_cny?: string;
+  /**
+     * 当前租户配置的预算预警百分比（50–99）
+     * @minimum 50
+     * @maximum 99
+     */
+  budget_warn_percent?: number;
 }

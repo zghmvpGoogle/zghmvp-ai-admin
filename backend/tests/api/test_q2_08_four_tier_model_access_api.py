@@ -39,11 +39,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY
 from app.db.tenant.ai import AiMessage
 from app.db.tenant.analysis import AnalysisAutonomousStep
 from app.db.tenant.employees import Employee
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -221,7 +223,9 @@ def test_q2_08_four_tier_model_access_chat_autonomous_and_all_counterexamples(
             return ModelResponse(parts=[TextPart(json.dumps({"intent": intent_val}))])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         t_engine = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             with TestClient(app) as client:

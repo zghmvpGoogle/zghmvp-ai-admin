@@ -60,11 +60,13 @@ from app.auth.permissions import (
     ORG_DEPARTMENT_READ,
     USER_EMPLOYEE_READ,
 )
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY
 from app.db.ai_enums import AiProviderCode
 from app.db.tenant.files import StoredFile
 from app.db.tenant.rbac import EmployeeRoleAssignment, Role, RolePermission, TenantDataScopeType
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -365,7 +367,7 @@ def test_scenario_1_synthetic_market_pricing_e2e(
             return _make_streaming_model(_dispatch), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = _inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, _inner_builder)
 
         t_engine = create_engine(tenant_db_url, poolclass=NullPool)
         try:
@@ -895,7 +897,9 @@ def test_scenario_2_synthetic_field_promotion_e2e(
             )
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_nl_respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_nl_respond), None)
+        )
 
         try:
             with TestClient(app, base_url="https://testserver") as client:
@@ -1625,7 +1629,7 @@ def test_scenario_3_synthetic_channel_sales_e2e(
             return _make_streaming_model(_respond), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = _inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, _inner_builder)
 
         plat_engine = create_engine(url, poolclass=NullPool)
         try:

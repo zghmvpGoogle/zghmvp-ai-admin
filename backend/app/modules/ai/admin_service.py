@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import math
 import re
 from calendar import monthrange
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -21,6 +22,11 @@ from pydantic import JsonValue
 from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.budget import (
+    get_tenant_budget_setting,
+    read_month_budget_usage_map,
+    upsert_tenant_budget_setting,
+)
 from app.ai.gateway import ConnectionTestResult, probe_provider_connection
 from app.ai.prompts import get_default_prompt_version, get_prompt_version, list_prompt_versions
 from app.ai.prompts.base import PromptVersion
@@ -40,6 +46,19 @@ from app.auth.authorization import TenantContext
 from app.auth.guard import UtcClock, enter_tenant_write_guard, utc_now
 from app.auth.permissions import AI_SETTING_EDIT
 from app.auth.tenant_audit import TenantAuditAction, write_tenant_audit
+from app.core.ai_deps import ConnectionProbeFn
+from app.core.config_registry import (
+    ANALYSIS_MODEL_ACCESS_LEVELS_KEY,
+    ANALYSIS_MODEL_TIER_GRANTS_KEY,
+)
+from app.core.config_store import (
+    ConfigChangeAction,
+    ConfigChangeInput,
+    ConfigLoadError,
+    ensure_tenant_config_loaded,
+    get_active_config_store,
+    get_config_value,
+)
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import SecretBox, SecretBoxDecryptError
 from app.core.settings import AppEnv
@@ -55,7 +74,9 @@ from app.db.platform.audit import AuditAction, AuditActorType, AuditOutcome, rec
 from app.db.platform.plans import Plan
 from app.db.platform.tenants import Tenant, TenantLifecycleStatus
 from app.db.tenant.ai import AiTenantKey, AiTenantSceneRoute
+from app.db.tenant.analysis import DatasetModelAccessLevel
 from app.db.tenant.audit import TenantAuditActorType, TenantAuditOutcome
+from app.db.tenant.config import TenantConfigOverride, TenantConfigState
 from app.modules.ai.schemas import (
     AiDailyUsageItem,
     AiKeyState,
@@ -73,7 +94,9 @@ from app.modules.ai.schemas import (
     PlatformAiSceneRoutesResponse,
     PlatformAiTenantUsageItem,
     PlatformAiUsageResponse,
+    TenantAiBudgetSettingsItem,
     TenantAiKeyItem,
+    TenantAiModelTierGrantsResponse,
     TenantAiSceneRouteItem,
     TenantAiSettingsResponse,
     TenantAiUsageResponse,
@@ -83,11 +106,96 @@ from app.modules.ai.schemas import (
     UpdatePlatformAiModelRequest,
     UpdatePlatformAiProviderRequest,
     UpdatePlatformAiSceneRouteRequest,
+    UpdateTenantAiBudgetSettingsRequest,
     UpdateTenantAiKeyRequest,
+    UpdateTenantAiModelTierGrantsRequest,
     UpdateTenantAiSceneRouteRequest,
+)
+from app.modules.analysis.service import (
+    inspect_tenant_model_tier_grants,
+    read_tenant_allowed_model_access_levels,
 )
 from app.modules.audit import service as audit_service
 from app.tenancy import TenantEnginePool, evaluate_tenant_access, get_tenant_schema_head, open_tenant_session
+
+_MODEL_ACCESS_LEVEL_ORDER: Final[tuple[DatasetModelAccessLevel, ...]] = (
+    DatasetModelAccessLevel.NONE,
+    DatasetModelAccessLevel.SCHEMA,
+    DatasetModelAccessLevel.SUMMARY,
+    DatasetModelAccessLevel.SAMPLE,
+    DatasetModelAccessLevel.DETAIL,
+)
+
+_logger = logging.getLogger(__name__)
+
+
+def _parse_allowed_levels_raw(raw: object) -> list[DatasetModelAccessLevel]:
+    allowed: set[DatasetModelAccessLevel] = set()
+    if isinstance(raw, str):
+        for token in raw.split(","):
+            cleaned = token.strip().lower()
+            if not cleaned:
+                continue
+            try:
+                allowed.add(DatasetModelAccessLevel(cleaned))
+            except ValueError:
+                continue
+    if not allowed:
+        allowed.add(DatasetModelAccessLevel.NONE)
+    return [lvl for lvl in _MODEL_ACCESS_LEVEL_ORDER if lvl in allowed]
+
+
+async def _load_tenant_tier_grants_for_admin(
+    tenant_id: UUID,
+    *,
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+) -> tuple[int, list[DatasetModelAccessLevel], dict[UUID, DatasetModelAccessLevel], bool]:
+    """加载租户逐模型授权配置供管理页展示与修复；若仅 model_tier_grants 损坏则降级返回待修复标记。"""
+    store = get_active_config_store()
+    try:
+        await ensure_tenant_config_loaded(
+            tenant_id,
+            platform_session=platform_session,
+            tenant_session=tenant_session,
+        )
+        _plat_snap, tenant_snap = await store.read_tenant_state(
+            tenant_id,
+            platform_session=platform_session,
+            tenant_session=tenant_session,
+        )
+    except ConfigLoadError as exc:
+        if ANALYSIS_MODEL_TIER_GRANTS_KEY not in str(exc):
+            raise
+        _logger.warning(
+            "检测到租户逐模型数据访问授权配置损坏，管理接口返回待修复状态",
+            extra={"tenant_id": str(tenant_id)},
+        )
+        version = (
+            await tenant_session.execute(select(TenantConfigState.version).where(TenantConfigState.id == 1))
+        ).scalar_one_or_none()
+        if version is None:
+            raise
+        override_row = (
+            await tenant_session.execute(
+                select(TenantConfigOverride.value_json).where(
+                    TenantConfigOverride.key == ANALYSIS_MODEL_ACCESS_LEVELS_KEY
+                )
+            )
+        ).scalar_one_or_none()
+        if override_row is not None:
+            raw_levels: object = override_row
+        else:
+            if not store.is_platform_loaded:
+                await store.load_platform_snapshot(session=platform_session)
+            raw_levels = get_config_value(ANALYSIS_MODEL_ACCESS_LEVELS_KEY)
+        return int(version), _parse_allowed_levels_raw(raw_levels), {}, True
+
+    allowed_levels_set = read_tenant_allowed_model_access_levels(tenant_id)
+    allowed_levels_ordered = [lvl for lvl in _MODEL_ACCESS_LEVEL_ORDER if lvl in allowed_levels_set]
+    raw_grants, grants_corrupted = inspect_tenant_model_tier_grants(tenant_id)
+    return tenant_snap.version, allowed_levels_ordered, raw_grants, grants_corrupted
+
 
 _MODEL_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z0-9._:/-]{1,100}$")
 _MIN_SECRET_LENGTH: Final[int] = 12
@@ -122,9 +230,6 @@ class _UsageAcc:
         self.call_count += int(row.call_count)
         self.fallback_count += int(row.fallback_count)
         self.failed_count += int(row.error_count)
-
-
-type ConnectionProbeFn = Callable[..., Awaitable[ConnectionTestResult]]
 
 
 def _version_conflict(current_version: int, message: str = "数据已被他人更新，请刷新后重试") -> AppError:
@@ -688,12 +793,12 @@ async def _validate_route_model_choice(
 
 def _route_prompt(scene: AiScene, version: str) -> PromptVersion:
     prompt = get_prompt_version(scene, version)
-    # 分析路由同时服务只读、提案、代码起草、自主探索、自然语言条件规划、规则推荐与多画布仪表盘提案，早期版本仅供查阅。
-    if scene is AiScene.ANALYSIS_CHAT and prompt.version in {"v1", "v2", "v3", "v4", "v5", "v6"}:
+    # 分析路由同时服务只读、提案、代码起草/解释/修复、自主探索、自然语言规划、规则推荐与 AI 仪表盘提案。
+    if scene is AiScene.ANALYSIS_CHAT and prompt.version in {"v1", "v2", "v3", "v4", "v5", "v6", "v7"}:
         raise _field_error(
             ["body", "prompt_version"],
             "ai_prompt_version_incompatible",
-            "该版本不支持自然语言条件提案、自主探索规划、规则映射推荐与 AI 仪表盘提案，请选择 v7。",
+            "该版本不支持自然语言条件提案、代码修复、自主探索规划、规则映射推荐与 AI 仪表盘提案，请选择 v8。",
         )
     return prompt
 
@@ -1042,9 +1147,10 @@ async def get_tenant_ai_settings(
     platform_session: AsyncSession,
     tenant_session: AsyncSession,
     *,
+    tenant_id: UUID,
     app_env: AppEnv,
 ) -> TenantAiSettingsResponse:
-    """获取本租户 AI 管理全量视图：可选模型、自有密钥状态、各场景生效路由与提示词版本只读清单。"""
+    """获取本租户 AI 管理全量视图：可选模型、自有密钥状态、各场景生效路由、逐模型四档授权与预算配置。"""
     visible_codes = [
         code for code, spec in APPROVED_PROVIDERS.items() if not spec.dev_only or app_env is AppEnv.DEVELOPMENT
     ]
@@ -1187,11 +1293,188 @@ async def get_tenant_ai_settings(
             )
         )
 
+    config_version, allowed_levels_ordered, raw_grants, grants_corrupted = await _load_tenant_tier_grants_for_admin(
+        tenant_id,
+        platform_session=platform_session,
+        tenant_session=tenant_session,
+    )
+    budget_snap = await get_tenant_budget_setting(tenant_session)
+
     return TenantAiSettingsResponse(
         available_models=available_models,
         keys=keys,
         scene_routes=scene_routes,
         prompt_versions=_build_prompt_version_items(),
+        allowed_model_access_levels=allowed_levels_ordered,
+        model_tier_grants={str(mid): lvl for mid, lvl in raw_grants.items()},
+        model_tier_grants_corrupted=grants_corrupted,
+        config_version=config_version,
+        budget_settings=TenantAiBudgetSettingsItem(
+            user_monthly_budget_cny=budget_snap.user_monthly_budget_cny,
+            budget_warn_percent=budget_snap.budget_warn_percent,
+            version=budget_snap.version,
+            updated_at=budget_snap.updated_at,
+        ),
+    )
+
+
+async def update_tenant_ai_budget_settings(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    payload: UpdateTenantAiBudgetSettingsRequest,
+    now: datetime | None = None,
+) -> TenantAiBudgetSettingsItem:
+    """更新本租户单用户月度 CNY 预算硬顶与预警百分比（BL-032D / Q54）。"""
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_SETTING_EDIT,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
+    snap = await upsert_tenant_budget_setting(
+        tenant_session,
+        user_monthly_budget_cny=payload.user_monthly_budget_cny,
+        budget_warn_percent=payload.budget_warn_percent,
+        expected_version=payload.expected_version,
+        updated_by_employee_id=fresh_ctx.employee_id,
+        now=effective_now,
+    )
+    await write_tenant_audit(
+        tenant_session,
+        action=TenantAuditAction.AI_BUDGET_SETTING_UPDATED,
+        actor_type=TenantAuditActorType.ACCOUNT,
+        actor_account_id=fresh_ctx.account_id,
+        actor_employee_id=fresh_ctx.employee_id,
+        outcome=TenantAuditOutcome.ALLOWED,
+        target_type="ai_tenant_budget_setting",
+        target_id=str(fresh_ctx.tenant_id),
+        detail={
+            "user_monthly_budget_cny": (
+                str(snap.user_monthly_budget_cny) if snap.user_monthly_budget_cny is not None else None
+            ),
+            "budget_warn_percent": snap.budget_warn_percent,
+            "version": snap.version,
+        },
+    )
+    return TenantAiBudgetSettingsItem(
+        user_monthly_budget_cny=snap.user_monthly_budget_cny,
+        budget_warn_percent=snap.budget_warn_percent,
+        version=snap.version,
+        updated_at=snap.updated_at,
+    )
+
+
+async def update_tenant_ai_model_tier_grants(
+    platform_session: AsyncSession,
+    tenant_session: AsyncSession,
+    *,
+    ctx: TenantContext,
+    payload: UpdateTenantAiModelTierGrantsRequest,
+    app_env: AppEnv,
+    now: datetime | None = None,
+) -> TenantAiModelTierGrantsResponse:
+    """可视化更新租户逐模型四档数据访问授权并同步重载配置快照（BL-039 / Q16）。"""
+    effective_now = datetime.now(UTC) if now is None else now.astimezone(UTC)
+    guard = await enter_tenant_write_guard(
+        ctx,
+        platform_session,
+        tenant_session,
+        required_permission=AI_SETTING_EDIT,
+        clock=lambda: effective_now,
+    )
+    fresh_ctx = guard.ctx
+    _cfg_ver, allowed_levels_ordered, _cur_grants, _cur_corrupted = await _load_tenant_tier_grants_for_admin(
+        fresh_ctx.tenant_id,
+        platform_session=platform_session,
+        tenant_session=tenant_session,
+    )
+    allowed_levels_set = set(allowed_levels_ordered)
+
+    normalized_grants: dict[str, str] = {}
+    parsed_model_ids: list[UUID] = []
+    for raw_key, level in payload.grants.items():
+        if raw_key == "*":
+            raise _field_error(
+                ["body", "grants", raw_key],
+                "model_tier_wildcard_forbidden",
+                "租户必须按具体模型逐项授权，禁止使用通配符 *",
+            )
+        try:
+            model_uuid = UUID(raw_key)
+        except ValueError:
+            raise _field_error(
+                ["body", "grants", raw_key],
+                "invalid_model_id",
+                f"无效的模型编号：{raw_key}",
+            ) from None
+        if level not in allowed_levels_set:
+            raise _field_error(
+                ["body", "grants", raw_key],
+                "model_access_level_not_allowed",
+                f"档位 {level.value} 超出当前租户允许的模型数据访问范围",
+            )
+        parsed_model_ids.append(model_uuid)
+        normalized_grants[str(model_uuid)] = level.value
+
+    if parsed_model_ids:
+        visible_codes = [
+            code for code, spec in APPROVED_PROVIDERS.items() if (not spec.dev_only) or (app_env is AppEnv.DEVELOPMENT)
+        ]
+        found_rows = (
+            (
+                await platform_session.execute(
+                    select(AiModel.id).where(
+                        AiModel.id.in_(parsed_model_ids),
+                        AiModel.provider_code.in_(visible_codes),
+                        AiModel.enabled.is_(True),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        found_set = set(found_rows)
+        missing_ids = [str(mid) for mid in parsed_model_ids if mid not in found_set]
+        if missing_ids:
+            raise _field_error(
+                ["body", "grants", missing_ids[0]],
+                "ai_model_not_found",
+                "包含不存在或已停用的模型编号，请刷新模型列表后重试",
+            )
+
+    canonical_json = json.dumps(
+        {k: normalized_grants[k] for k in sorted(normalized_grants)},
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    store = get_active_config_store()
+    save_res = await store.save_tenant_configs(
+        platform_session,
+        tenant_session,
+        tenant_id=fresh_ctx.tenant_id,
+        actor_account_id=fresh_ctx.require_human_account_id("服务账号不允许修改模型数据访问授权"),
+        actor_employee_id=fresh_ctx.employee_id,
+        expected_version=payload.expected_config_version,
+        changes=[
+            ConfigChangeInput(
+                key=ANALYSIS_MODEL_TIER_GRANTS_KEY,
+                action=ConfigChangeAction.SET,
+                value=canonical_json,
+            )
+        ],
+        now=effective_now,
+    )
+    saved_grants, corrupted = inspect_tenant_model_tier_grants(fresh_ctx.tenant_id)
+    return TenantAiModelTierGrantsResponse(
+        config_version=save_res.version,
+        allowed_model_access_levels=allowed_levels_ordered,
+        grants={str(mid): lvl for mid, lvl in saved_grants.items()},
+        corrupted=corrupted,
     )
 
 
@@ -1630,6 +1913,8 @@ async def get_tenant_ai_usage(
     platform_session: AsyncSession,
     *,
     tenant_id: UUID,
+    tenant_session: AsyncSession | None = None,
+    employee_id: UUID | None = None,
     raw_month: str | None = None,
     now: datetime | None = None,
 ) -> TenantAiUsageResponse:
@@ -1698,6 +1983,22 @@ async def get_tenant_ai_usage(
             failed_count=acc.failed_count,
         )
 
+    user_monthly_budget_cny: Decimal | None = None
+    user_monthly_used_cost_cny = Decimal("0")
+    budget_warn_percent = 80
+    if tenant_session is not None:
+        budget_snap = await get_tenant_budget_setting(tenant_session)
+        user_monthly_budget_cny = budget_snap.user_monthly_budget_cny
+        budget_warn_percent = budget_snap.budget_warn_percent
+        if employee_id is not None:
+            usage_map = await read_month_budget_usage_map(
+                tenant_session,
+                scope_type="user",
+                scope_ids=(employee_id,),
+                month_start=month_start,
+            )
+            user_monthly_used_cost_cny = usage_map.get(employee_id, Decimal("0"))
+
     return TenantAiUsageResponse(
         month=month_str,
         quota_tokens=quota_limit,
@@ -1742,6 +2043,9 @@ async def get_tenant_ai_usage(
             )
             for (day_val, ks), acc in sorted(by_day_map.items(), key=lambda item: (item[0][0], item[0][1].value))
         ],
+        user_monthly_budget_cny=user_monthly_budget_cny,
+        user_monthly_used_cost_cny=user_monthly_used_cost_cny,
+        budget_warn_percent=budget_warn_percent,
     )
 
 
@@ -1899,6 +2203,8 @@ __all__ = [
     "update_platform_ai_model",
     "update_platform_ai_provider",
     "update_platform_ai_scene_route",
+    "update_tenant_ai_budget_settings",
     "update_tenant_ai_key",
+    "update_tenant_ai_model_tier_grants",
     "update_tenant_ai_scene_route",
 ]

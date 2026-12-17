@@ -481,6 +481,12 @@ def _build_minimal_payload(
         "updateTenantAiKey": {"api_key": "sk-probe-never-used-1234567890"},
         "testTenantAiKey": {},
         "updateTenantAiSceneRoute": {"primary_provider": "deepseek", "primary_model": "deepseek-chat"},
+        "updateTenantAiBudgetSettings": {
+            "user_monthly_budget_cny": "50.00",
+            "budget_warn_percent": 80,
+            "expected_version": 0,
+        },
+        "updateTenantAiModelTierGrants": {"grants": {}, "expected_config_version": 0},
         "runAiFormFill": {"form_id": "employee_create", "instruction": "探测", "context": {}},
         "runAiListFilter": {"list_id": "employees", "instruction": "探测"},
         "runAiRecordSummary": {"record_type": "employee", "record_id": tb_emp},

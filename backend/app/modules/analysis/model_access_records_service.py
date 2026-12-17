@@ -59,6 +59,8 @@ from app.modules.analysis.validation import (
 )
 
 _SCAN_BATCH_SIZE: Final[int] = 200
+# 大租户有界精确计数上限：受权可见条数不超过该值时返回精确总数，超过后截停扫描并返回 has_more + 游标（BL-043）。
+_EXACT_COUNT_SCAN_CAP: Final[int] = 2000
 
 
 def _extract_dataset_ids(source_ids: object) -> list[UUID]:
@@ -241,9 +243,17 @@ async def list_model_access_records(
     employee_id: UUID | None = None,
     page: int = 1,
     page_size: int = 20,
+    cursor_created_at: datetime | None = None,
+    cursor_id: int | None = None,
     clock: UtcClock = utc_now,
 ) -> ModelAccessRecordListResponse:
     """按画布/任务/会话受权分页查询模型访问记录，强制实时复核画布读权与关联来源读权。"""
+    if (cursor_created_at is None) != (cursor_id is None):
+        raise AppError(
+            ErrorCode.VALIDATION_FAILED,
+            "游标分页必须同时提供 cursor_created_at 与 cursor_id",
+            detail={"reason": "invalid_cursor_pair"},
+        )
     now = read_clock(clock)
     fresh_ctx = await refresh_tenant_grants(ctx, db, platform_session=platform, now=now)
     require_permission(fresh_ctx, ANALYSIS_CANVAS_READ)
@@ -404,19 +414,26 @@ async def list_model_access_records(
             base_stmt = base_stmt.where(AnalysisModelAccessRecord.canvas_id.is_(None))
 
     # 游标分批扫描（绝不一次性将全租户历史全量读入内存），同时逐批预取数据集复核历史 source_ids 读权。
-    start = (page - 1) * page_size
-    end = start + page_size
+    # - 提供 keyset 游标时：仅收集 page_size + 1 条即停止（大租户稳定 O(page_size) 时延）；
+    # - 未提供游标时：在 _EXACT_COUNT_SCAN_CAP 内精确计数，超出后且已满足当前页 + 探测到下一页即停止扫描。
+    use_cursor = cursor_created_at is not None and cursor_id is not None
+    start = 0 if use_cursor else (page - 1) * page_size
+    end = page_size if use_cursor else start + page_size
+    exact_stop_threshold = (page_size + 1) if use_cursor else max(end + 1, _EXACT_COUNT_SCAN_CAP + 1)
     total = 0
+    has_more = False
+    total_is_estimated = use_cursor
     page_items: list[ModelAccessRecordItem] = []
-    cursor_ts: datetime | None = None
-    cursor_id: int | None = None
+    scan_ts: datetime | None = cursor_created_at
+    scan_id: int | None = cursor_id
 
+    stopped_early = False
     while True:
         chunk_stmt = base_stmt
-        if cursor_ts is not None and cursor_id is not None:
+        if scan_ts is not None and scan_id is not None:
             chunk_stmt = chunk_stmt.where(
                 sa.tuple_(AnalysisModelAccessRecord.created_at, AnalysisModelAccessRecord.id)
-                < sa.tuple_(cursor_ts, cursor_id)
+                < sa.tuple_(scan_ts, scan_id)
             )
         chunk_stmt = chunk_stmt.order_by(
             AnalysisModelAccessRecord.created_at.desc(),
@@ -483,19 +500,37 @@ async def list_model_access_records(
 
             if start <= total < end:
                 page_items.append(_serialize_record(row))
+            elif total >= end:
+                has_more = True
             total += 1
+            if total >= exact_stop_threshold:
+                stopped_early = True
+                break
 
+        if stopped_early:
+            total_is_estimated = True
+            if use_cursor:
+                has_more = True
+            break
         if len(chunk) < _SCAN_BATCH_SIZE:
             break
-        cursor_ts = chunk[-1].created_at
-        cursor_id = int(chunk[-1].id)
+        scan_ts = chunk[-1].created_at
+        scan_id = int(chunk[-1].id)
 
+    if not use_cursor and not stopped_early:
+        has_more = end < total
+
+    last_item = page_items[-1] if (page_items and has_more) else None
     return ModelAccessRecordListResponse(
         items=page_items,
-        total=total,
+        total=len(page_items) if use_cursor else (total - 1 if stopped_early else total),
         page=page,
         page_size=page_size,
         can_audit_tenant=can_audit_tenant,
+        has_more=has_more,
+        total_is_estimated=total_is_estimated,
+        next_cursor_created_at=last_item.created_at if last_item is not None else None,
+        next_cursor_id=last_item.id if last_item is not None else None,
     )
 
 

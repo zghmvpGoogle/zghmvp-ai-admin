@@ -38,4 +38,8 @@ export type ListAnalysisModelAccessRecordsParams = {
    * @maximum 100
    */
   page_size?: number;
+  /** 大租户游标分页时间锚点（须与 cursor_id 成对传递） */
+  cursor_created_at?: string | null;
+  /** 大租户游标分页记录编号锚点（须与 cursor_created_at 成对传递） */
+  cursor_id?: number | null;
 };

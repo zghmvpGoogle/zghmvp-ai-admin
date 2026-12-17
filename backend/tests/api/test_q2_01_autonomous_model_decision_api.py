@@ -26,6 +26,7 @@ from pydantic_ai.usage import RequestUsage
 from sqlalchemy.engine import make_url
 
 from app.ai.prompts import get_default_prompt_version, get_prompt_version
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
 from app.db.ai_enums import AiModelCallOutcome, AiScene
@@ -42,6 +43,7 @@ from app.db.tenant.analysis import (
 from app.db.tenant.audit import TenantAuditEvent
 from app.main import create_app
 from app.tenancy import TenantEnginePool, dispose_all_tenant_engines, open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.conftest import TEST_STORAGE_ROOT, temporary_platform_database
@@ -405,9 +407,13 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                         "rationale": "去重与分组均价汇总分支已构建完整，可交由分析师核查并应用至个人草稿。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _target, _timeout: (
-                    _make_structured_function_model(_decide_a),
-                    None,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _target, _timeout: (
+                        _make_structured_function_model(_decide_a),
+                        None,
+                    ),
                 )
 
                 shared_goal = "聚焦 region=华东 排查采集去重与按 brand 求 price 均价波动"
@@ -485,9 +491,13 @@ def test_q2_01_autonomous_steps_driven_by_approved_model_gateway_not_fixed_seque
                         "rationale": f"优先聚焦 {flt_val_code} 切片波动，先筛选 {flt_col} 等于 {flt_val_code}。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _target, _timeout: (
-                    _make_structured_function_model(_decide_b),
-                    None,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _target, _timeout: (
+                        _make_structured_function_model(_decide_b),
+                        None,
+                    ),
                 )
                 start_b = client.post(
                     "/api/v1/tenant/analysis/autonomous/tasks",
@@ -724,9 +734,13 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                         assert secret_hdr not in wire, f"Excel 表头/别名泄露: {secret_hdr}"
                     return {"action_kind": "profile_schema", "source_node": "N1", "rationale": "已盘点 N1 结构。"}
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_structured_function_model(_decide_excel),
-                    None,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_structured_function_model(_decide_excel),
+                        None,
+                    ),
                 )
                 excel_step = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{excel_task.json()['id']}/step",
@@ -745,9 +759,13 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                     local_model_called = True
                     return {"action_kind": "complete", "rationale": "不应调用"}
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_structured_function_model(_must_not_call),
-                    None,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_structured_function_model(_must_not_call),
+                        None,
+                    ),
                 )
                 for unresolvable_goal in ("帮我随便处理一下那个神秘东西", "计算各区域门店覆盖率"):
                     t_unres = client.post(
@@ -779,18 +797,22 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
 
                 # 反例 1：模型返回幻觉代号 F99 或未编码真实列名 ghost_col -> Fail-Fast 422 且工作副本零改动
                 for bad_group in ("F99", "ghost_col"):
-                    app.state.ai_inner_model_builder = lambda _t, _to, bg=bad_group: (
-                        _make_structured_function_model(
-                            lambda _m, _i, grp=bg: {
-                                "action_kind": "add_summary",
-                                "source_node": "N1",
-                                "group_by": [grp],
-                                "measure_columns": ["F5"],
-                                "agg_op": "avg",
-                                "rationale": "按幻觉字段分组",
-                            }
+                    set_ai_override(
+                        app,
+                        get_ai_inner_model_builder,
+                        lambda _t, _to, bg=bad_group: (
+                            _make_structured_function_model(
+                                lambda _m, _i, grp=bg: {
+                                    "action_kind": "add_summary",
+                                    "source_node": "N1",
+                                    "group_by": [grp],
+                                    "measure_columns": ["F5"],
+                                    "agg_op": "avg",
+                                    "rationale": "按幻觉字段分组",
+                                }
+                            ),
+                            None,
                         ),
-                        None,
                     )
                     bad_col = client.post(
                         f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
@@ -801,15 +823,19 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                     assert (bad_col.json().get("detail") or {}).get("reason") == "autonomous_field_not_found"
 
                 # 反例 2：模型输出 clarify -> 422 autonomous_field_clarification_required 附可选维度/度量
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_structured_function_model(
-                        lambda _m, _i: {
-                            "action_kind": "clarify",
-                            "clarification_question": "当前画布缺少目标门店全集分母，请明确分母口径与分组维度。",
-                            "rationale": "资料不足，禁止捏造覆盖率。",
-                        }
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_structured_function_model(
+                            lambda _m, _i: {
+                                "action_kind": "clarify",
+                                "clarification_question": "当前画布缺少目标门店全集分母，请明确分母口径与分组维度。",
+                                "rationale": "资料不足，禁止捏造覆盖率。",
+                            }
+                        ),
+                        None,
                     ),
-                    None,
                 )
                 clarify = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{task_id}/step",
@@ -829,18 +855,22 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                     json={"canvas_id": emp_canvas_id, "goal": "预测涉人员工趋势未来 3 期", "max_steps": 2},
                 )
                 assert emp_task.status_code == 200, emp_task.text
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_structured_function_model(
-                        lambda _m, _i: {
-                            "action_kind": "add_forecast",
-                            "source_node": "N1",
-                            "time_column": "F1",
-                            "measure_columns": ["F1"],
-                            "forecast_horizon": 3,
-                            "rationale": "尝试对涉人数据预测",
-                        }
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_structured_function_model(
+                            lambda _m, _i: {
+                                "action_kind": "add_forecast",
+                                "source_node": "N1",
+                                "time_column": "F1",
+                                "measure_columns": ["F1"],
+                                "forecast_horizon": 3,
+                                "rationale": "尝试对涉人数据预测",
+                            }
+                        ),
+                        None,
                     ),
-                    None,
                 )
                 emp_bad = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{emp_task.json()['id']}/step",
@@ -867,9 +897,13 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                         "rationale": "尝试对涉人数据明细去重",
                     },
                 ):
-                    app.state.ai_inner_model_builder = lambda _t, _to, p=person_bad_payload: (
-                        _make_structured_function_model(lambda _m, _i, payload=p: payload),
-                        None,
+                    set_ai_override(
+                        app,
+                        get_ai_inner_model_builder,
+                        lambda _t, _to, p=person_bad_payload: (
+                            _make_structured_function_model(lambda _m, _i, payload=p: payload),
+                            None,
+                        ),
                     )
                     emp_detail_bad = client.post(
                         f"/api/v1/tenant/analysis/autonomous/tasks/{emp_task.json()['id']}/step",
@@ -930,9 +964,13 @@ def test_q2_01_autonomous_model_counterexamples_hallucination_clarify_and_person
                         ],
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_structured_function_model(_proactive_decide),
-                    None,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_structured_function_model(_proactive_decide),
+                        None,
+                    ),
                 )
                 pro_resp = client.post(
                     f"/api/v1/tenant/analysis/canvases/{canvas_id}/proactive-insights",

@@ -15,10 +15,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import NullPool
 
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.db.ai_enums import AiRunStatus
 from app.db.tenant.ai import AiConversation, AiMessage, AiRun, AnalysisProposal
 from app.main import create_app
 from app.modules.analysis import validation
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -101,7 +103,9 @@ def test_multi_source_proposal(platform_admin_url: str, tmp_path: Path, kind: st
             return ModelResponse(parts=[TextPart(kind)])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 headers = _auth(
@@ -261,7 +265,9 @@ def test_bar_proposal_preserves_saved_base_on_tool_retry(platform_admin_url: str
             return ModelResponse(parts=[TextPart('{"intent":"bar"}')])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 headers = _auth(
@@ -395,7 +401,9 @@ def test_proposal_decision_and_independent_save(platform_admin_url: str, tmp_pat
             return ModelResponse(parts=[TextPart("summary")])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 headers = _auth(
@@ -605,7 +613,9 @@ def test_proposal_commit_failure_rolls_back_answer_and_allows_retry(platform_adm
                 ]
                 return ModelResponse(parts=[ToolCallPart("analysis_propose", {"operations": operations})])
 
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+            )
             with TestClient(app) as client:
                 headers = _auth(
                     _login_tenant(
@@ -737,7 +747,9 @@ def test_department_summary_and_bar_reject_non_department_external_and_keep_vali
             return ModelResponse(parts=[TextPart(current_intent)])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         try:
             with TestClient(app) as client:
                 headers = _auth(

@@ -37,10 +37,12 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.db.tenant.ai import AiConfirmation, AnalysisPlanConfirmation, AnalysisProposal
 from app.db.tenant.audit import TenantAuditEvent
 from app.db.tenant.employees import Employee
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -95,7 +97,9 @@ def test_q2_06_complex_plan_confirmation_end_to_end_and_all_counterexamples(
             return ModelResponse(parts=[TextPart(custom_intent_reply or '{"intent":"nl_proposal"}')])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         t_engine = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             with TestClient(app) as client:

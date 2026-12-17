@@ -8,4 +8,5 @@
 export type DiscardAnalysisDraftParams = {
   revision: string;
   canvas_id?: string | null;
+  project_id?: string | null;
 };

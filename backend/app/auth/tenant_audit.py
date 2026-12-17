@@ -155,6 +155,7 @@ class TenantAuditAction(StrEnum):
     AI_KEY_CLEARED = "ai.key_cleared"
     AI_SCENE_ROUTE_UPDATED = "ai.scene_route_updated"
     AI_SCENE_ROUTE_RESET = "ai.scene_route_reset"
+    AI_BUDGET_SETTING_UPDATED = "ai.budget_setting_updated"
     AI_CONNECTION_TESTED = "ai.connection_tested"
     AI_ANALYSIS_EGRESS = "ai.analysis_egress"
     AI_ANALYSIS_PROPOSAL = "ai.analysis_proposal"
@@ -1409,6 +1410,17 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
             category=TenantAuditCategory.OPERATION,
             allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
             detail_field_types=MappingProxyType({"scene": str}),
+        ),
+        TenantAuditAction.AI_BUDGET_SETTING_UPDATED: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.OPERATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "user_monthly_budget_cny": (str, type(None)),
+                    "budget_warn_percent": int,
+                    "version": int,
+                }
+            ),
         ),
         TenantAuditAction.AI_CONNECTION_TESTED: _TenantAuditActionPolicy(
             category=TenantAuditCategory.OPERATION,

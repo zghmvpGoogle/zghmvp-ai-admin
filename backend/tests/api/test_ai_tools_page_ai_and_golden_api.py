@@ -29,6 +29,7 @@ from sqlalchemy import select, update
 from app.ai.providers import build_provider_key_aad
 from app.auth.permissions import USER_EMPLOYEE_READ
 from app.auth.tenant_audit import TenantAuditAction
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.secret_box import SecretBox, generate_encryption_key
 from app.core.security import hash_password
 from app.core.settings import AppEnv, FileDeliveryMode, Settings
@@ -42,6 +43,7 @@ from app.db.tenant.delegations import Delegation, DelegationDepartment, Delegati
 from app.db.tenant.rbac import PolicyVersion
 from app.main import create_app
 from app.tenancy import TenantEnginePool, open_tenant_session
+from tests.ai_overrides import set_ai_override
 from tests.conftest import require_test_pg_admin_url, temporary_platform_database
 from tests.fixtures.permission_matrix_sample import (
     GOLDEN_ACCOUNT_PASSWORD,
@@ -276,7 +278,9 @@ def test_c1_golden_sample_four_exits_and_ai_egress_zero_pii(tmp_path: Path) -> N
                 return ModelResponse(parts=calls)
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_c1_model), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_c1_model), None)
+            )
 
             with TestClient(app) as client:
 
@@ -499,7 +503,9 @@ def test_c2_announcement_update_draft_adr0008_and_edge_cases(tmp_path: Path) -> 
                 return ModelResponse(parts=list(scripted_calls["calls"]))
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_c2_model), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_c2_model), None)
+            )
 
             with TestClient(app) as client:
                 adm_tok = _login_tenant(
@@ -920,7 +926,9 @@ def test_c3_page_ai_four_endpoints_and_permissions(tmp_path: Path) -> None:
                 )
 
             app = create_app(settings=settings)
-            app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(_page_model), None)
+            set_ai_override(
+                app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(_page_model), None)
+            )
 
             with TestClient(app) as client:
                 adm_tok = _login_tenant(

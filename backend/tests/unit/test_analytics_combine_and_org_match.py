@@ -26,9 +26,9 @@ from app.engine.analytics.nodes import (
 from app.engine.analytics.org_match import OrgMatchError, apply_org_match, empty_org_lookup
 from app.engine.analytics.plan import Plan, State
 from app.engine.analytics.sandbox import ROW_DEPARTMENT, Limits, View
-from app.modules.analysis.market_baseline import GoldenExpectation, golden_edge_case_tables, golden_market_batches
 from app.modules.analysis.schemas import Run
 from app.modules.analysis.validation import evaluate
+from tests.fixtures.market_baseline import GoldenExpectation, golden_edge_case_tables, golden_market_batches
 from tests.unit.test_analysis_plan import LIMITS, source
 
 TENANT_A = uuid4()

@@ -29,11 +29,13 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
 
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.db.ai_enums import AiScene
 from app.db.platform.ai import AiPlatformSceneRoute
 from app.db.platform.session import create_platform_engine, create_platform_session_factory
 from app.db.tenant.employees import Employee
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -310,7 +312,9 @@ def test_q2_05_nl_conditional_proposals_end_to_end_and_counterexamples(
             return ModelResponse(parts=[TextPart('{"intent":"nl_proposal"}')])
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = lambda _target, _timeout: (_make_streaming_model(respond), None)
+        set_ai_override(
+            app, get_ai_inner_model_builder, lambda _target, _timeout: (_make_streaming_model(respond), None)
+        )
         t_engine = create_engine(make_url(url).set(database=tenant.database_name), poolclass=NullPool)
         try:
             with TestClient(app) as client:

@@ -1,6 +1,6 @@
 """AI 租户库 ORM 模型（自有密钥、场景覆盖路由、会话、消息、运行、写入确认凭证、模型调用计量）。"""
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from enum import StrEnum
 from typing import Any
@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
+    Date,
     DateTime,
     Enum,
     ForeignKey,
@@ -250,6 +251,8 @@ class AnalysisProposal(TenantBase):
     operations: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     # 独立于会话正文与操作清理，防止换节点、另存或删历史后伪装为手写。
     code_fingerprint: Mapped[str | None] = mapped_column(String(64), index=True)
+    # 独立于 AiRun.usage_snapshot 的提案上下文元数据（版本/来源/模型档位/字段绑定，BL-039）。
+    analysis_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     state: Mapped[str] = mapped_column(String(20))
     decision_id: Mapped[UUID | None]
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
@@ -482,12 +485,116 @@ class AiModelCall(TenantBase):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class AiTenantBudgetSetting(TenantBase):
+    """租户单用户月度 AI 金额预算硬顶与主动预警阈值单例配置（BL-032D / Q54）。"""
+
+    __tablename__ = "ai_tenant_budget_settings"
+    __table_args__ = (
+        CheckConstraint("singleton_key = 'default'", name="singleton_key"),
+        CheckConstraint(
+            "user_monthly_budget_cny IS NULL OR user_monthly_budget_cny > 0",
+            name="user_budget_positive",
+        ),
+        CheckConstraint("budget_warn_percent >= 50 AND budget_warn_percent <= 99", name="warn_percent_range"),
+        CheckConstraint("version >= 1", name="version_positive"),
+    )
+
+    singleton_key: Mapped[str] = mapped_column(String(16), primary_key=True, default="default")
+    user_monthly_budget_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    budget_warn_percent: Mapped[int] = mapped_column(Integer, nullable=False, default=80, server_default=text("80"))
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    updated_by_employee_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AiBudgetMonth(TenantBase):
+    """租户内项目级与单用户月度（Asia/Shanghai）CNY 费用台账与原子预留/预警状态（BL-032D / Q54）。"""
+
+    __tablename__ = "ai_budget_months"
+    __table_args__ = (
+        CheckConstraint("scope_type IN ('project', 'user')", name="scope_type"),
+        CheckConstraint("EXTRACT(DAY FROM month) = 1", name="month_first_day"),
+        CheckConstraint("reserved_cost_cny >= 0", name="reserved_non_negative"),
+        CheckConstraint("used_cost_cny >= 0", name="used_non_negative"),
+    )
+
+    scope_type: Mapped[str] = mapped_column(String(16), primary_key=True)
+    scope_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    month: Mapped[date] = mapped_column(Date, primary_key=True)
+    reserved_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+    )
+    used_cost_cny: Mapped[Decimal] = mapped_column(
+        Numeric(14, 6),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+    )
+    warned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+        onupdate=func.now(),
+    )
+
+
+class AiBudgetReservation(TenantBase):
+    """项目级与单用户月度金额预算预留流水（单向前进 reserved -> settled / released / expired，
+    expired 可接收迟到结算，支持 10 分钟僵死回收）。"""
+
+    __tablename__ = "ai_budget_reservations"
+    __table_args__ = (
+        CheckConstraint("scope_type IN ('project', 'user')", name="scope_type"),
+        CheckConstraint("EXTRACT(DAY FROM month) = 1", name="month_first_day"),
+        CheckConstraint("estimated_cost_cny >= 0", name="estimated_non_negative"),
+        CheckConstraint("actual_cost_cny IS NULL OR actual_cost_cny >= 0", name="actual_non_negative"),
+        CheckConstraint("status IN ('reserved', 'settled', 'released', 'expired')", name="status_valid"),
+        Index("ix_ai_budget_reservations_status_created", "status", "created_at"),
+        Index("ix_ai_budget_reservations_run", "run_id"),
+    )
+
+    id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
+    scope_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    month: Mapped[date] = mapped_column(Date, nullable=False)
+    account_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        PG_UUID(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    run_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    estimated_cost_cny: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False)
+    actual_cost_cny: Mapped[Decimal | None] = mapped_column(Numeric(14, 6), nullable=True)
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="reserved", server_default=text("'reserved'")
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 __all__ = [
+    "AiBudgetMonth",
+    "AiBudgetReservation",
     "AiConfirmation",
     "AiConversation",
     "AiMessage",
     "AiModelCall",
     "AiRun",
+    "AiTenantBudgetSetting",
     "AiTenantKey",
     "AiTenantSceneRoute",
     "AnalysisPlanConfirmation",

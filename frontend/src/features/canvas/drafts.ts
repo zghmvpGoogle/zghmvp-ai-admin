@@ -75,9 +75,13 @@ export function contentOf(
   }
 }
 
-export function draftContentKey(content: DraftContent | null, canvasId?: string): string {
+export function draftContentKey(content: DraftContent | null, canvasId?: string, projectId?: string): string {
   if (!content) {
-    return JSON.stringify({ deleted: true, canvas_id: canvasId ?? null })
+    return JSON.stringify({
+      deleted: true,
+      canvas_id: canvasId ?? null,
+      project_id: canvasId ? null : (projectId ?? null),
+    })
   }
   return JSON.stringify(
     {
@@ -136,6 +140,7 @@ function createLinkedController(external?: AbortSignal) {
 export interface OpenOptions {
   preserveOfficial?: boolean
   specs?: Catalogue
+  projectId?: string
   onApplied?: () => void
 }
 
@@ -145,6 +150,7 @@ const UNLOADED = Symbol('unloaded')
 export function createDraftSession(store: Store) {
   const sessionVersion = sessionStore.getState().sessionVersion
   let revision: string | null = null
+  let activeProjectId: string | undefined
   let queue: Promise<void> = Promise.resolve()
   let lastSavedKey: string | null = null
   let generation = 0
@@ -170,7 +176,7 @@ export function createDraftSession(store: Store) {
   function schedule(content: DraftContent | null, plan: Plan, parameters?: Parameter[]) {
     cancelPending()
     const token = generation
-    const key = draftContentKey(content, content?.canvas_id ?? store.getState().saved?.id)
+    const key = draftContentKey(content, content?.canvas_id ?? store.getState().saved?.id, activeProjectId)
     pending = () => {
       void enqueue(content).then((outcome) => {
         if (token !== generation) return
@@ -192,7 +198,9 @@ export function createDraftSession(store: Store) {
   }
   function enqueue(content: DraftContent | null): Promise<{ written: boolean; saved: boolean }> {
     const token = generation
-    const key = draftContentKey(content, content?.canvas_id ?? store.getState().saved?.id)
+    const savedId = store.getState().saved?.id
+    const slotProjectId = savedId ? undefined : (content?.project_id ?? activeProjectId)
+    const key = draftContentKey(content, content?.canvas_id ?? savedId, slotProjectId ?? undefined)
     let outcome = { written: false, saved: false }
     writing += 1
     queue = queue
@@ -206,7 +214,11 @@ export function createDraftSession(store: Store) {
           lastSavedKey = key
           outcome = { written: true, saved: true }
         } else if (revision) {
-          await discardAnalysisDraft({ revision, canvas_id: store.getState().saved?.id })
+          await discardAnalysisDraft({
+            revision,
+            canvas_id: savedId,
+            ...(!savedId && slotProjectId ? { project_id: slotProjectId } : {}),
+          })
           revision = null
           lastSavedKey = key
           outcome = { written: true, saved: false }
@@ -241,8 +253,15 @@ export function createDraftSession(store: Store) {
     let draftUnavailable = false
     let conflict = false
     let nextRevision: string | null = null
+    const slotProjectId = item ? undefined : options?.projectId
     if (readDraft) {
-      const response = await getAnalysisDraft({ canvas_id: item?.id }, { signal })
+      const response = await getAnalysisDraft(
+        {
+          canvas_id: item?.id,
+          ...(!item?.id && slotProjectId ? { project_id: slotProjectId } : {}),
+        },
+        { signal },
+      )
       signal.throwIfAborted()
       if (token !== generation) return
       if (response.status !== 200) throw new Error('无法读取个人草稿')
@@ -260,6 +279,7 @@ export function createDraftSession(store: Store) {
 
     options?.onApplied?.()
     store.getState().open(item, keep)
+    activeProjectId = slotProjectId
     revision = nextRevision
 
     if (preserveOfficial) {
@@ -298,7 +318,9 @@ export function createDraftSession(store: Store) {
     }
 
     const restored = restoredResult.draft
-    lastSavedKey = restored ? draftContentKey(content, item?.id) : draftContentKey(null, item?.id)
+    lastSavedKey = restored
+      ? draftContentKey(content, item?.id, slotProjectId)
+      : draftContentKey(null, item?.id, slotProjectId)
     store.setState({
       ...(restored ? { current: restored } : {}),
       draftStatus: restored ? '已恢复个人草稿' : '',
@@ -432,9 +454,14 @@ export function createDraftSession(store: Store) {
       cancelPending()
       await queue
       const { saved } = store.getState()
+      const slotProjectId = saved?.id ? undefined : activeProjectId
       if (revision) {
         try {
-          await discardAnalysisDraft({ revision, canvas_id: saved?.id })
+          await discardAnalysisDraft({
+            revision,
+            canvas_id: saved?.id,
+            ...(!saved?.id && slotProjectId ? { project_id: slotProjectId } : {}),
+          })
         } catch (error: unknown) {
           if (isConflictError(error)) {
             throw new Error('个人草稿已在其他位置更新，请先重新打开画布后再确认是否丢弃。', { cause: error })
@@ -443,7 +470,7 @@ export function createDraftSession(store: Store) {
         }
       }
       revision = null
-      await open(saved, false, false)
+      await open(saved, false, false, undefined, { projectId: slotProjectId })
     },
   }
 }
@@ -457,10 +484,16 @@ export function useDraftSession(
   execute: boolean,
   onCanvasChange: (id?: string) => void,
   initialCanvasId?: string,
-  options?: { specs?: Catalogue; onVersionsChanged?: () => void; projectId?: string },
+  options?: {
+    specs?: Catalogue
+    onVersionsChanged?: () => void
+    onStaleCanvasRejected?: (canvasId: string) => void
+    projectId?: string
+  },
 ) {
   const [session] = useState(() => createDraftSession(store))
   const projectId = options?.projectId
+  const slotProjectId = initialCanvasId ? undefined : projectId
   const specsRef = useRef(options?.specs)
   const versionsRef = useRef(versions)
   useLayoutEffect(() => {
@@ -472,10 +505,12 @@ export function useDraftSession(
     options?.onVersionsChanged?.()
   })
   // 403 会触发权限校准和路由刷新，回调引用变化不应重启恢复请求。
-  const clearCanvasId = useEffectEvent(() => {
+  const clearCanvasId = useEffectEvent((rejectedId?: string) => {
+    if (rejectedId) options?.onStaleCanvasRejected?.(rejectedId)
     onCanvasChange()
   })
-  const prevInitialRef = useRef<string | undefined | typeof UNLOADED>(UNLOADED)
+  const slotKey = initialCanvasId ? `canvas:${initialCanvasId}` : `new:${slotProjectId ?? ''}`
+  const prevInitialRef = useRef<string | typeof UNLOADED>(UNLOADED)
   const {
     current: { plan, parameters },
     saved,
@@ -489,21 +524,23 @@ export function useDraftSession(
   useEffect(() => {
     if (!canRead) return
     const previous = prevInitialRef.current
-    const propChanged = previous !== UNLOADED && previous !== initialCanvasId
-    const storeMatches = draftReady && store.getState().saved?.id === initialCanvasId
+    const propChanged = previous !== UNLOADED && previous !== slotKey
+    const storeMatches =
+      draftReady && store.getState().saved?.id === initialCanvasId && (!propChanged || Boolean(initialCanvasId))
     if (propChanged) {
-      prevInitialRef.current = initialCanvasId
+      prevInitialRef.current = slotKey
       if (storeMatches) return
     } else if (draftReady || draftError) {
       return
     } else {
-      prevInitialRef.current = initialCanvasId
+      prevInitialRef.current = slotKey
     }
     const controller = new AbortController()
     let settled = false
     const targetId = initialCanvasId
     const loadOptions: OpenOptions = {
       specs: specsRef.current,
+      projectId: slotProjectId,
       onApplied: () => {
         settled = true
       },
@@ -524,7 +561,7 @@ export function useDraftSession(
         if (controller.signal.aborted) return
         if (targetId && error instanceof ApiError && (error.status === 403 || error.status === 404)) {
           // 路由清除失效编号后，由同一恢复流程读取新画布的个人草稿。
-          clearCanvasId()
+          clearCanvasId(targetId)
           return
         }
         store.setState({
@@ -540,7 +577,7 @@ export function useDraftSession(
         prevInitialRef.current = previous
       }
     }
-  }, [canRead, draftReady, draftError, initialCanvasId, session, store])
+  }, [canRead, draftReady, draftError, initialCanvasId, slotKey, slotProjectId, session, store])
 
   // 离开画布页时立即处理最后一次编辑。切换租户或退出时，队列会在发送前检查会话代次。
   useEffect(() => session.sendPending, [session])

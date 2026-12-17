@@ -220,6 +220,10 @@ class AnalysisProject(TenantBase):
         CheckConstraint("btrim(name) <> '' AND char_length(name) <= 80", name="name_not_blank"),
         CheckConstraint("status IN ('active', 'archived')", name="status"),
         CheckConstraint("version >= 1", name="version_positive"),
+        CheckConstraint(
+            "monthly_budget_cny IS NULL OR monthly_budget_cny > 0",
+            name="monthly_budget_cny_positive",
+        ),
         Index("ix_analysis_projects_owner", "owner_employee_id"),
         Index("ix_analysis_projects_status", "status"),
     )
@@ -238,6 +242,7 @@ class AnalysisProject(TenantBase):
         default=AnalysisProjectStatus.ACTIVE.value,
         server_default=text("'active'"),
     )
+    monthly_budget_cny: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
@@ -488,11 +493,21 @@ class AnalysisRun(TenantBase):
 class AnalysisDraft(TenantBase):
     __tablename__ = "analysis_drafts"
     __table_args__ = (
-        UniqueConstraint(
+        Index(
+            "uq_analysis_draft_owner_saved_canvas",
             "account_id",
             "employee_id",
             "canvas_id",
-            name="uq_analysis_draft_owner_canvas",
+            unique=True,
+            postgresql_where=text("canvas_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_analysis_draft_owner_new_project",
+            "account_id",
+            "employee_id",
+            "project_id",
+            unique=True,
+            postgresql_where=text("canvas_id IS NULL"),
             postgresql_nulls_not_distinct=True,
         ),
     )
@@ -500,6 +515,11 @@ class AnalysisDraft(TenantBase):
     account_id: Mapped[UUID]
     employee_id: Mapped[UUID] = mapped_column(ForeignKey("employees.id", ondelete="CASCADE"))
     canvas_id: Mapped[UUID | None] = mapped_column(ForeignKey("analysis_canvases.id", ondelete="CASCADE"))
+    project_id: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_projects.id", ondelete="CASCADE"),
+        nullable=True,
+    )
     content: Mapped[dict[str, Any]] = mapped_column(JSONB)
 
 

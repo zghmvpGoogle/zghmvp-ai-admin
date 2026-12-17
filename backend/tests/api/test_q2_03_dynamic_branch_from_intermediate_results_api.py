@@ -40,6 +40,7 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_READ,
 )
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.errors import AppError, ErrorCode
 from app.core.secret_box import generate_encryption_key
 from app.core.settings import AppEnv, Settings
@@ -50,6 +51,7 @@ from app.db.platform.tenants import Tenant
 from app.main import create_app
 from app.modules.analysis import autonomous_service
 from app.tenancy import build_tenant_database_url, dispose_all_tenant_engines
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import _seed_ai_chat_route
 from tests.api.test_analysis_chat import set_tenant_model_tier_grants
 from tests.api.test_q2_01_autonomous_model_decision_api import _headers, _login_tenant
@@ -368,7 +370,11 @@ def test_q2_03_east_vs_south_price_drop_drives_dynamic_branch_with_zero_raw_egre
                         "rationale": f"在已筛选分支 {flt_node['code']} 上按 {period_col} 复核 {price_col} 均价走势。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_evidence_driven_model), None)
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (_make_function_model(_evidence_driven_model), None),
+                )
 
                 shared_goal = "按 region 和 period 分析 price 均价变动，定位显著下降区域并下钻分析异常"
 
@@ -528,7 +534,9 @@ def test_q2_03_counterexamples_unexecuted_failed_cancelled_and_schema_ceiling(
                         "rationale": f"按 {dim} 汇总 {meas} 均价。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_profile_then_summary), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_profile_then_summary), None)
+                )
                 tid = str(
                     client.post(
                         "/api/v1/tenant/analysis/autonomous/tasks",
@@ -615,7 +623,9 @@ def test_q2_03_counterexamples_unexecuted_failed_cancelled_and_schema_ceiling(
                         }
                     return {"action_kind": "complete", "rationale": "schema 档位仅完成结构规划。"}
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_schema_probe), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_schema_probe), None)
+                )
                 tid_schema = str(
                     client.post(
                         "/api/v1/tenant/analysis/autonomous/tasks",
@@ -719,7 +729,9 @@ def test_q2_03_counterexample_person_small_sample_suppression_and_region_row_sco
                         }
                     return {"action_kind": "complete", "rationale": "核查完成。"}
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_emp_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_emp_decide), None)
+                )
                 emp_tid = str(
                     client.post(
                         "/api/v1/tenant/analysis/autonomous/tasks",
@@ -863,7 +875,9 @@ def test_q2_03_counterexample_person_small_sample_suppression_and_region_row_sco
                         }
                     return {"action_kind": "complete", "rationale": "区域受限汇总核查完成。"}
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_scoped_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_scoped_decide), None)
+                )
                 scoped_tid = str(
                     client.post(
                         "/api/v1/tenant/analysis/autonomous/tasks",
@@ -953,7 +967,9 @@ def test_q2_03_counterexample_temp_excel_zero_disk_write(
                         "rationale": f"配置按 {dim} 汇总 {meas} 均价的节点。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_excel_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_excel_decide), None)
+                )
 
                 tid = str(
                     client.post(
@@ -1155,9 +1171,13 @@ def test_q2_03_cross_step_evidence_invalidated_on_auth_version_ttl_and_toctou(
                         "rationale": f"按 {dim} 计算 {meas} 均价。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (
-                    _make_function_model(_summary_or_complete_decide),
-                    None,
+                set_ai_override(
+                    app,
+                    get_ai_inner_model_builder,
+                    lambda _t, _to: (
+                        _make_function_model(_summary_or_complete_decide),
+                        None,
+                    ),
                 )
 
                 # --- 场景 1：行级策略收窄（ALL_ROWS -> 仅「华东」） ---
@@ -1525,7 +1545,9 @@ def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_eviden
                         "rationale": f"按 {dim} 汇总 {meas}。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_step1_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_step1_decide), None)
+                )
                 tid = str(
                     client.post(
                         "/api/v1/tenant/analysis/autonomous/tasks",
@@ -1552,7 +1574,9 @@ def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_eviden
                         usage=RequestUsage(input_tokens=40, output_tokens=10),
                     )
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (FunctionModel(_invalid_then_narrow), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (FunctionModel(_invalid_then_narrow), None)
+                )
                 r_retry = client.post(
                     f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={}
                 )
@@ -1562,7 +1586,9 @@ def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_eviden
 
                 # 恢复 ALL_ROWS 并执行新一步，重新建立新鲜实测证据；再测主模型超时切备选窗口
                 _set_member_scope("all_rows")
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_step1_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_step1_decide), None)
+                )
                 r2 = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
                 assert r2.status_code == 200, r2.text
 
@@ -1586,7 +1612,7 @@ def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_eviden
 
                     return FunctionModel(_fn), None
 
-                app.state.ai_inner_model_builder = _failover_builder
+                set_ai_override(app, get_ai_inner_model_builder, _failover_builder)
                 r_fb = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
                 assert r_fb.status_code == 409, r_fb.text
                 assert r_fb.json()["detail"]["reason"] == "execution_context_stale"
@@ -1595,7 +1621,9 @@ def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_eviden
 
                 # 1C：无效输出重试窗口内超过 5 分钟 TTL -> 第 2 次重试发送前必须被拦
                 _set_member_scope("all_rows")
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_step1_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_step1_decide), None)
+                )
                 r3 = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
                 assert r3.status_code == 200, r3.text
 
@@ -1611,7 +1639,9 @@ def test_q2_03_blocker1_pre_send_recheck_blocks_retry_and_backup_on_stale_eviden
                         usage=RequestUsage(input_tokens=40, output_tokens=10),
                     )
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (FunctionModel(_invalid_then_expire_ttl), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (FunctionModel(_invalid_then_expire_ttl), None)
+                )
                 r_ttl = client.post(f"/api/v1/tenant/analysis/autonomous/tasks/{tid}/step", headers=member_hdr, json={})
                 assert r_ttl.status_code == 409, r_ttl.text
                 assert r_ttl.json()["detail"]["reason"] == "execution_context_stale"
@@ -1814,7 +1844,9 @@ def test_q2_03_blocker2_readback_redacts_consuming_steps_rationale_findings_and_
                         ],
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_rich_model_decide), None)
+                set_ai_override(
+                    app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_rich_model_decide), None)
+                )
                 tid = str(
                     client.post(
                         "/api/v1/tenant/analysis/autonomous/tasks",
@@ -2084,7 +2116,7 @@ def test_q2_03_blocker3_canvas_version_upgrade_and_working_plan_source_binding(
                         "rationale": f"按 {dim} 汇总 {meas}。",
                     }
 
-                app.state.ai_inner_model_builder = lambda _t, _to: (_make_function_model(_decide), None)
+                set_ai_override(app, get_ai_inner_model_builder, lambda _t, _to: (_make_function_model(_decide), None))
 
                 t_v1 = str(
                     client.post(

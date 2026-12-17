@@ -24,9 +24,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.pool import NullPool
 
 from app.ai.gateway import ResolvedModelTarget
+from app.core.ai_deps import get_ai_inner_model_builder
 from app.core.config_registry import ANALYSIS_MODEL_ACCESS_LEVELS_KEY
 from app.db.ai_enums import AiProviderCode
 from app.main import create_app
+from tests.ai_overrides import set_ai_override
 from tests.api.test_ai_chat_confirmations_and_retention_api import (
     _auth,
     _build_settings,
@@ -295,7 +297,7 @@ def test_q2_10_model_access_records_lifecycle_fallback_and_preflight_blocks(
             return _make_streaming_model(respond), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = _inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, _inner_builder)
         p_engine = create_engine(url, poolclass=NullPool)
         try:
             with TestClient(app, base_url="https://testserver") as client:
@@ -611,7 +613,7 @@ def test_q2_10_model_access_records_member_auditor_revocation_and_cross_tenant(
             return _make_streaming_model(respond), None
 
         app = create_app(settings=settings)
-        app.state.ai_inner_model_builder = _inner_builder
+        set_ai_override(app, get_ai_inner_model_builder, _inner_builder)
         try:
             with TestClient(app, base_url="https://testserver") as client:
                 admin_a_hdr = _auth(

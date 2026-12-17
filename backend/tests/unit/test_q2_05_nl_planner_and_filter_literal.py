@@ -438,7 +438,7 @@ def test_q2_05_nl_proposal_gateway_egress_never_leaks_columns_or_literals_and_re
         inner_model_builder=build,
     )
     gateway.analysis = turn
-    gateway._reserve_quota_if_platform = AsyncMock(return_value=uuid4())
+    gateway._reserve_all_quotas = AsyncMock(return_value=(uuid4(), ()))
     gateway._finalize_call = AsyncMock()
 
     asyncio.run(gateway.request([], None, ModelRequestParameters()))
