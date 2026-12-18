@@ -2342,6 +2342,109 @@ def test_phase3_schedule_security_and_real_triggers_regression(platform_admin_ur
                 assert q_exec_2.deduplicated is True
                 assert q_exec_2.id == q_exec_1.id
 
+                # 3b. 完整周期调度贯通回归：Procrastinate PeriodicDeferrer 注入 timestamp ->
+                #     worker 执行 analysis.dispatch_due_schedules -> 写 tenant_outbox ->
+                #     relay_all_ready_tenants_once 转交平台队列 -> worker 消费 analysis.run_schedule 成功交付
+                async def _exercise_periodic_worker_e2e() -> tuple[str, int, str, bool]:
+                    from procrastinate.periodic import PeriodicDeferrer
+
+                    from app.tasks.app import TASK_MODULE_PATHS, create_procrastinate_app, import_task_modules
+                    from app.tasks.outbox_relay import relay_all_ready_tenants_once
+                    from app.tasks.worker import drain_queued_tasks_once
+
+                    import_task_modules(TASK_MODULE_PATHS)
+
+                    eng_sync_e2e = create_engine(tenant_a_db_url, poolclass=NullPool)
+                    try:
+                        with eng_sync_e2e.begin() as conn:
+                            conn.execute(
+                                sa.update(AnalysisSchedule)
+                                .where(AnalysisSchedule.id == cron_sched.id)
+                                .values(next_run_at=datetime.now(UTC) - timedelta(minutes=2))
+                            )
+                    finally:
+                        eng_sync_e2e.dispose()
+
+                    proc_app = create_procrastinate_app(url)
+                    periodic_task = proc_app.periodic_registry.periodic_tasks[
+                        (dto.ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME, "")
+                    ]
+                    scheduled_ts = int(datetime.now(UTC).timestamp())
+                    async with proc_app.open_async():
+                        await PeriodicDeferrer(proc_app.periodic_registry).defer_jobs([(periodic_task, scheduled_ts)])
+
+                    await drain_queued_tasks_once(
+                        url,
+                        concurrency=1,
+                        file_storage_root=settings.file_storage_root,
+                        secret_box=box,
+                        app_env=AppEnv.TEST,
+                    )
+
+                    p_eng = create_async_engine(url, poolclass=NullPool)
+                    try:
+                        p_sf = async_sessionmaker(p_eng, expire_on_commit=False)
+                        relay_summary = await relay_all_ready_tenants_once(p_sf)
+                    finally:
+                        await p_eng.dispose()
+
+                    await drain_queued_tasks_once(
+                        url,
+                        concurrency=1,
+                        file_storage_root=settings.file_storage_root,
+                        secret_box=box,
+                        app_env=AppEnv.TEST,
+                    )
+
+                    p_sync = create_engine(url, poolclass=NullPool)
+                    try:
+                        with p_sync.connect() as conn:
+                            dispatch_job_status = str(
+                                conn.execute(
+                                    sa.text(
+                                        "SELECT status::text FROM procrastinate_jobs "
+                                        "WHERE task_name = :task_name ORDER BY id DESC LIMIT 1"
+                                    ),
+                                    {"task_name": dto.ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME},
+                                ).scalar_one()
+                            )
+                    finally:
+                        p_sync.dispose()
+
+                    t_sync = create_engine(tenant_a_db_url, poolclass=NullPool)
+                    try:
+                        with t_sync.connect() as conn:
+                            latest_run = conn.execute(
+                                sa.select(
+                                    AnalysisScheduleRun.id,
+                                    AnalysisScheduleRun.status,
+                                    AnalysisScheduleRun.delivered_at,
+                                )
+                                .where(
+                                    AnalysisScheduleRun.schedule_id == cron_sched.id,
+                                    AnalysisScheduleRun.id != q_exec_1.id,
+                                )
+                                .order_by(AnalysisScheduleRun.created_at.desc(), AnalysisScheduleRun.id.desc())
+                                .limit(1)
+                            ).one()
+                    finally:
+                        t_sync.dispose()
+
+                    return (
+                        dispatch_job_status,
+                        relay_summary.relayed_count,
+                        str(latest_run[1]),
+                        latest_run[2] is not None,
+                    )
+
+                e2e_dispatch_status, e2e_relayed, e2e_run_status, e2e_delivered = asyncio.run(
+                    _exercise_periodic_worker_e2e()
+                )
+                assert e2e_dispatch_status == "succeeded"
+                assert e2e_relayed >= 1
+                assert e2e_run_status == AnalysisScheduleRunStatus.SUCCEEDED.value
+                assert e2e_delivered is True
+
                 # 4. 阻塞项 2 验证 B：真实文件集追加批次 & 真实派生集刷新自动将匹配的 on_source_update 调度写入发件箱
                 derived_ds = asyncio.run(
                     _run_service_as(

@@ -5,10 +5,10 @@
 """
 
 from collections.abc import Awaitable, Callable
-from typing import Literal, Protocol
+from typing import Annotated, Literal, Protocol
 from uuid import UUID
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, StrictInt
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.errors import AppError, ErrorCode
@@ -66,9 +66,13 @@ class AnalysisScheduleTaskPayload(TenantTaskPayload):
 
 
 class PeriodicAnalysisScheduleDispatchPayload(TaskPayload):
-    """平台每分钟扫描到期分析 Cron 调度并按租户投递发件箱的周期任务载荷（v1）。"""
+    """平台每分钟扫描到期分析 Cron 调度并按租户投递发件箱的周期任务载荷（v1，兼容 Procrastinate 周期 timestamp）。"""
 
     payload_version: Literal[1] = Field(default=1, description="任务载荷版本号")
+    timestamp: Annotated[StrictInt, Field(ge=0)] | None = Field(
+        default=None,
+        description="Procrastinate 周期调度注入的非负整数 Unix 秒时间戳",
+    )
 
 
 class _ScheduleRunResultLike(Protocol):
