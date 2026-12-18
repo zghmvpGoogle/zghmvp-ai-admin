@@ -137,7 +137,7 @@ export function AiWritingAssist({
             size="sm"
             variant="ghost"
             data-testid={`ai-writing-mode-${m}`}
-            className="h-7 px-2 text-xs text-accent-soft-foreground"
+            className="px-2 text-xs text-accent-soft-foreground"
             onPress={() => {
               openWithMode(m)
             }}

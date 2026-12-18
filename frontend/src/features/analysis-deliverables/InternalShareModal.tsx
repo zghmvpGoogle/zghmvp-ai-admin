@@ -522,7 +522,7 @@ function InternalShareModalContent({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-xs"
+                    className="px-2 text-xs"
                     onPress={() => {
                       applyPreset('view')
                     }}
@@ -532,7 +532,7 @@ function InternalShareModalContent({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-xs"
+                    className="px-2 text-xs"
                     isDisabled={!myCaps?.can_interact && !myCaps?.can_run}
                     onPress={() => {
                       applyPreset('interact')
@@ -543,7 +543,7 @@ function InternalShareModalContent({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-xs"
+                    className="px-2 text-xs"
                     isDisabled={!myCaps?.can_export}
                     onPress={() => {
                       applyPreset('run_export')
@@ -554,7 +554,7 @@ function InternalShareModalContent({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-xs"
+                    className="px-2 text-xs"
                     isDisabled={!myCaps?.can_edit}
                     onPress={() => {
                       applyPreset('edit')
@@ -711,7 +711,7 @@ function InternalShareModalContent({
                               type="button"
                               size="sm"
                               variant="ghost"
-                              className="h-7 px-2 text-xs text-danger"
+                              className="px-2 text-xs text-danger"
                               aria-label={`移除分享对象 ${row.display_name}`}
                               onPress={() => {
                                 handleRemoveRow(idx)

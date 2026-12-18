@@ -115,7 +115,7 @@ describe('Antd 风格通用表单与筛选控件套件', () => {
     )
 
     const mdTrigger = screen.getByTestId('rich-select-md')
-    expect(mdTrigger.className).toContain('h-8')
+    expect(mdTrigger).toHaveClass('ui-field')
     expect(mdTrigger.className).toContain('pe-8')
     expect(mdTrigger.className).toContain('min-w-0')
     expect(mdTrigger).toHaveTextContent('查看全部员工档案与组织架构详情权限')
@@ -129,7 +129,7 @@ describe('Antd 风格通用表单与筛选控件套件', () => {
     expect(mdTrigger.querySelector('[data-slot="select-default-indicator"]')).not.toBeNull()
 
     const smTrigger = screen.getByTestId('rich-select-sm')
-    expect(smTrigger.className).toContain('h-7')
+    expect(smTrigger.className).toContain('ui-field--small')
     expect(smTrigger.className).toContain('pe-7')
     expect(smTrigger).not.toHaveTextContent('附加说明')
     expect(smTrigger.querySelector('[data-slot="select-clear-button"]')).not.toBeNull()

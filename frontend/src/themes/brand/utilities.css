@@ -28,3 +28,16 @@
   --color-chart-7: var(--chart-7);
   --color-chart-8: var(--chart-8);
 }
+
+@utility ui-field {
+  height: var(--ui-control);
+  min-height: var(--ui-control);
+  font-size: var(--ui-font);
+  padding-block: var(--ui-pad-y);
+}
+@utility ui-field--small {
+  height: var(--ui-small);
+  min-height: var(--ui-small);
+  font-size: 0.75rem;
+  padding-block: 0.125rem;
+}

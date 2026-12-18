@@ -105,7 +105,7 @@ export function ToastStack({ workspace, items, onDismiss, onOpenNotification }: 
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-xs text-link"
+                  className="px-2 text-xs text-link"
                   onPress={() => {
                     onOpenNotification(notification)
                     onDismiss(notification.id)

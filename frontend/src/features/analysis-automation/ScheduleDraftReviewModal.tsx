@@ -121,7 +121,7 @@ function DraftBlockPreviewCard({
             type="button"
             size="sm"
             variant="ghost"
-            className="h-6 px-1.5 text-xs text-link"
+            className="px-1.5 text-xs text-link"
             onPress={() => {
               if (block.canvas_id) {
                 onOpenCanvas(block.canvas_id)

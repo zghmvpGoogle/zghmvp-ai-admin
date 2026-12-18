@@ -1,10 +1,10 @@
-/* Button & ToggleButton - 消除胶囊大圆角，对齐 Ant Design 5 标准控件（32px / 6px 圆角） */
+/* Button & ToggleButton - 消除胶囊大圆角，对齐 Ant Design 5 标准控件（由密度令牌控制） */
 
 .button {
-  border-radius: var(--field-radius);
-  height: 2rem;
-  padding-inline: 0.75rem;
-  font-size: 0.875rem;
+  border-radius: var(--ui-radius);
+  height: var(--ui-control);
+  padding-inline: var(--ui-inset);
+  font-size: var(--ui-font);
   transition:
     transform 150ms var(--ease-smooth),
     background-color 120ms var(--ease-out),
@@ -15,30 +15,30 @@
 }
 
 .button--sm {
-  height: 1.5rem;
+  height: var(--ui-small);
   border-radius: var(--radius-sm);
   padding-inline: 0.5rem;
   font-size: 0.75rem;
 }
 
 .button--lg {
-  height: 2.5rem;
+  height: var(--ui-large);
   border-radius: var(--radius);
   padding-inline: 1rem;
   font-size: 0.9375rem;
 }
 
 .button--icon-only {
-  width: 2rem;
+  width: var(--ui-control);
   padding-inline: 0;
 }
 
 .button--icon-only.button--sm {
-  width: 1.5rem;
+  width: var(--ui-small);
 }
 
 .button--icon-only.button--lg {
-  width: 2.5rem;
+  width: var(--ui-large);
 }
 
 .button--primary {
@@ -80,42 +80,42 @@
 }
 
 .toggle-button {
-  border-radius: var(--field-radius);
-  height: 2rem;
-  padding-inline: 0.75rem;
-  font-size: 0.875rem;
+  border-radius: var(--ui-radius);
+  height: var(--ui-control);
+  padding-inline: var(--ui-inset);
+  font-size: var(--ui-font);
 }
 
 .toggle-button--sm {
-  height: 1.5rem;
+  height: var(--ui-small);
   border-radius: var(--radius-sm);
   padding-inline: 0.5rem;
   font-size: 0.75rem;
 }
 
 .toggle-button--lg {
-  height: 2.5rem;
+  height: var(--ui-large);
   border-radius: var(--radius);
   padding-inline: 1rem;
 }
 
 .toggle-button--icon-only {
-  width: 2rem;
+  width: var(--ui-control);
   padding-inline: 0;
 }
 
 .toggle-button--icon-only.toggle-button--sm {
-  width: 1.5rem;
+  width: var(--ui-small);
 }
 
 .toggle-button--icon-only.toggle-button--lg {
-  width: 2.5rem;
+  width: var(--ui-large);
 }
 
 /* ButtonGroup & ToggleButtonGroup - 覆盖 HeroUI 默认 rounded-3xl（24px）外侧圆角，默认/lg 严格保持 6px、sm 4px、内接角 0px */
 .button-group .button,
 .toggle-button-group .toggle-button {
-  --button-group-radius: var(--field-radius);
+  --button-group-radius: var(--ui-radius);
 }
 
 .button-group .button--sm,

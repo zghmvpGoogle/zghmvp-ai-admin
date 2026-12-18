@@ -84,7 +84,7 @@ export function CommandPalette({ commands, specs, canAddNodes, onAddNode, onClos
           className="flex max-h-[min(70dvh,520px)] w-full max-w-[540px] flex-col overflow-hidden rounded-lg border border-separator bg-overlay shadow-overlay"
         >
           <div className="flex items-center gap-2 border-b border-separator px-3 py-2.5">
-            <InputGroup className="h-9 flex-1 border-0 bg-transparent shadow-none">
+            <InputGroup className="flex-1 border-0 bg-transparent shadow-none">
               <InputGroup.Prefix className="border-e-0 pe-1.5 text-muted">
                 <Search size={15} aria-hidden />
               </InputGroup.Prefix>
@@ -118,7 +118,7 @@ export function CommandPalette({ commands, specs, canAddNodes, onAddNode, onClos
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="清空搜索"
                     onPress={() => {
                       setQuery('')

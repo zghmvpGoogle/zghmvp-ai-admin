@@ -76,7 +76,7 @@ function ColumnsPicker({
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-1.5 text-xs"
+              className="px-1.5 text-xs"
               onPress={() => {
                 applySelection([...new Set([...selected, ...visible])])
               }}
@@ -86,7 +86,7 @@ function ColumnsPicker({
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-1.5 text-xs"
+              className="px-1.5 text-xs"
               onPress={() => {
                 const toggled = visible.filter((c) => !selected.includes(c))
                 const rest = selected.filter((c) => !visible.includes(c))
@@ -98,7 +98,7 @@ function ColumnsPicker({
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-1.5 text-xs"
+              className="px-1.5 text-xs"
               onPress={() => {
                 applySelection(selected.filter((c) => !visible.includes(c)))
               }}
@@ -109,7 +109,7 @@ function ColumnsPicker({
         )}
       </div>
       {showTools && (
-        <InputGroup className="h-7">
+        <InputGroup>
           <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
             <Search size={13} aria-hidden />
           </InputGroup.Prefix>
@@ -128,7 +128,7 @@ function ColumnsPicker({
                 size="sm"
                 variant="ghost"
                 isIconOnly
-                className="size-6 min-w-6"
+
                 aria-label="清空列搜索"
                 onPress={() => {
                   setQuery('')
@@ -180,7 +180,7 @@ function MappingPicker({
     <div className="grid min-w-0 gap-2">
       {showTools && (
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <InputGroup className="h-7 min-w-36 flex-1">
+          <InputGroup className="min-w-36 flex-1">
             <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
               <Search size={13} aria-hidden />
             </InputGroup.Prefix>
@@ -199,7 +199,7 @@ function MappingPicker({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-6 px-1.5 text-xs"
+                className="px-1.5 text-xs"
                 onPress={() => {
                   const next = { ...columns }
                   for (const c of visible) if (!Object.hasOwn(next, c)) next[c] = c
@@ -211,7 +211,7 @@ function MappingPicker({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-6 px-1.5 text-xs"
+                className="px-1.5 text-xs"
                 onPress={() => {
                   const visibleSet = new Set(visible)
                   const kept = Object.entries(columns).filter(([name]) => !visibleSet.has(name))
@@ -657,7 +657,7 @@ export function SchemaForm(props: Props) {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="h-7 shrink-0 gap-1 px-2 text-xs"
+                    className="shrink-0 gap-1 px-2 text-xs"
                     onPress={props.onExpandCode}
                   >
                     <Maximize2 size={12} aria-hidden />

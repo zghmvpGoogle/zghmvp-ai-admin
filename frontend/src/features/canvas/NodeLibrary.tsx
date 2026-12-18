@@ -125,7 +125,7 @@ export function NodeLibrary({
   }
 
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-(--ui-gap)">
       <div className="flex shrink-0 items-center justify-between gap-2">
         <h2 className="text-xs font-semibold text-foreground">节点库</h2>
         <span aria-live="polite" className="text-[11px] text-muted tabular-nums">
@@ -133,7 +133,7 @@ export function NodeLibrary({
         </span>
       </div>
 
-      <InputGroup className="h-7 shrink-0">
+      <InputGroup className="shrink-0">
         <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
           <Search size={13} aria-hidden />
         </InputGroup.Prefix>
@@ -159,7 +159,7 @@ export function NodeLibrary({
               size="sm"
               variant="ghost"
               isIconOnly
-              className="size-5 min-w-5"
+
               aria-label="清空节点搜索"
               onPress={() => {
                 setQuery('')
@@ -173,7 +173,7 @@ export function NodeLibrary({
 
       {headerSlot}
 
-      <div className="grid min-h-0 min-w-0 flex-1 content-start gap-1.5 overflow-y-auto overscroll-contain pe-0.5">
+      <div className="grid min-h-0 min-w-0 flex-1 content-start gap-(--ui-gap) overflow-y-auto overscroll-contain pe-0.5">
         {!groups.size && (
           <p role="status" className="py-3 text-center text-xs text-muted">
             没有匹配的节点
@@ -187,7 +187,7 @@ export function NodeLibrary({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-6 w-full min-w-0 justify-start gap-1 px-1 text-[11px] font-medium text-muted"
+                  className="w-full min-w-0 justify-start gap-1 px-1 text-[11px] font-medium text-muted"
                   aria-expanded={expanded}
                   isDisabled={!!keyword}
                   onPress={() => {
@@ -233,7 +233,7 @@ export function NodeLibrary({
                         aria-label={spec.type === 'dataset' ? '添加空白数据源' : label}
                         aria-describedby={`desc-${spec.type}`}
                         variant="ghost"
-                        className={`flex h-[30px] w-full min-w-0 cursor-grab items-center justify-start gap-1.5 rounded-md border bg-surface px-1.5 text-start transition-colors hover:border-accent hover:bg-accent-soft/30 motion-reduce:transition-none ${
+                        className={`flex h-(--ui-control) w-full min-w-0 cursor-grab items-center justify-start gap-1.5 rounded-md border bg-surface px-1.5 text-start transition-colors hover:border-accent hover:bg-accent-soft/30 motion-reduce:transition-none ${
                           compatible ? 'border-separator/80' : 'border-dashed border-separator/70 opacity-65'
                         }`}
                         isDisabled={!enabled}

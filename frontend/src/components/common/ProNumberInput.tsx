@@ -51,7 +51,7 @@ export function ProNumberInput({
   'data-testid': testId,
 }: ProNumberInputProps) {
   const numericValue = value === null || Number.isNaN(value) ? Number.NaN : value
-  const groupHeightClass = size === 'sm' ? 'h-7 min-h-7 text-xs' : 'h-8 min-h-8 text-sm'
+  const groupHeightClass = size === 'sm' ? 'ui-field--small text-xs' : 'ui-field'
 
   return (
     <I18nProvider locale="zh-CN">
@@ -85,7 +85,7 @@ export function ProNumberInput({
             id={id}
             data-testid={testId}
             placeholder={placeholder}
-            className={`tabular-nums ${size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5 py-1 text-sm'} ${inputClassName}`.trim()}
+            className={`tabular-nums ${size === 'sm' ? 'px-2 py-0.5 text-xs' : 'px-2.5'} ${inputClassName}`.trim()}
           />
           <NumberField.IncrementButton aria-label="增加">
             <Plus className="size-3.5" aria-hidden="true" />

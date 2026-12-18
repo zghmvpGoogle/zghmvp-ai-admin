@@ -426,7 +426,7 @@ export function StandaloneAssetGovernanceModal({
                     onChange={setTypeFilter}
                   />
                 </div>
-                <InputGroup className="h-8 w-full sm:w-52">
+                <InputGroup className="w-full sm:w-52">
                   <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
                     <Search size={14} aria-hidden />
                   </InputGroup.Prefix>
@@ -456,7 +456,7 @@ export function StandaloneAssetGovernanceModal({
                         isIconOnly
                         size="sm"
                         variant="ghost"
-                        className="size-6 min-w-6"
+
                         aria-label="清空名称搜索"
                         onPress={() => {
                           setSearchInput('')

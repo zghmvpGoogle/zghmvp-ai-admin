@@ -300,7 +300,7 @@ export function CollabPresenceBar({
     <section
       aria-label="画布协同在线状态与节点软锁"
       data-testid="collab-presence-bar"
-      className="flex flex-col gap-2 rounded-lg border border-separator bg-surface px-3 py-2 text-xs"
+      className="flex flex-col gap-(--ui-gap) border-b border-separator bg-surface px-(--ui-inset) py-(--ui-gap) text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         {/* 左侧：实时协同状态、在线协作者列表与自动过期说明 */}
@@ -348,7 +348,7 @@ export function CollabPresenceBar({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-1.5 text-[11px]"
+                      className="px-1.5 text-[11px]"
                       data-testid="collab-crdt-reconnect-btn"
                       onPress={onCrdtReconnect}
                     >
@@ -383,7 +383,7 @@ export function CollabPresenceBar({
                     key={item.employee_id}
                     title={title}
                     data-testid={item.is_self ? 'collab-member-self' : `collab-member-${item.employee_id}`}
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 ${
+                    className={`inline-flex items-center gap-(--ui-gap) rounded-(--ui-radius) border px-1.5 py-0.5 ${
                       item.is_self
                         ? 'border-accent-border bg-accent-soft text-accent-soft-foreground'
                         : 'border-separator bg-surface-secondary text-foreground'
@@ -392,7 +392,7 @@ export function CollabPresenceBar({
                     <span
                       aria-hidden="true"
                       style={!item.is_self && item.tokenVar ? { boxShadow: `0 0 0 2px ${item.tokenVar}` } : undefined}
-                      className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
+                      className={`inline-flex size-(--ui-presence) shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                         item.is_self ? 'bg-accent text-accent-foreground' : 'bg-surface-tertiary text-foreground'
                       }`}
                     >

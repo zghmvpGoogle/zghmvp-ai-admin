@@ -120,7 +120,7 @@ function DownstreamSection({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 gap-1 px-2 text-xs"
+                  className="gap-1 px-2 text-xs"
                   onPress={() => {
                     onOpenCanvas(ref.asset_id)
                   }}
@@ -330,7 +330,7 @@ function LineageDrawerContent({
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                className="h-5 gap-1 px-1.5 text-[11px]"
+                                className="gap-1 px-1.5 text-[11px]"
                                 onPress={() => {
                                   const targetId = lineage.source_canvas_id
                                   if (targetId) {

@@ -566,7 +566,7 @@ function SubflowModalContent({
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-[260px_minmax(0,1fr)]">
                   {/* 左侧：子流程列表 */}
                   <div className="flex flex-col gap-2 rounded-lg border border-separator bg-surface-secondary/40 p-2.5">
-                    <InputGroup className="h-8">
+                    <InputGroup>
                       <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
                         <Search className="size-3.5" aria-hidden="true" />
                       </InputGroup.Prefix>
@@ -585,7 +585,7 @@ function SubflowModalContent({
                             size="sm"
                             variant="ghost"
                             isIconOnly
-                            className="size-5 min-w-5"
+
                             aria-label="清空搜索"
                             onPress={() => {
                               setQuery('')
@@ -892,7 +892,7 @@ function SubflowModalContent({
                                       size="sm"
                                       variant="ghost"
                                       isIconOnly
-                                      className="size-5 min-w-5 text-danger"
+                                      className="text-danger"
                                       aria-label={`移除插入列映射 ${src}`}
                                       onPress={() => {
                                         setInsertColMap((prev) =>
@@ -1029,7 +1029,7 @@ function SubflowModalContent({
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-6 gap-1 px-2 text-xs"
+                            className="gap-1 px-2 text-xs"
                             isDisabled={creating || createParams.length >= 32}
                             data-testid="subflow-add-param-btn"
                             onPress={() => {
@@ -1112,7 +1112,7 @@ function SubflowModalContent({
                                   size="sm"
                                   variant="ghost"
                                   isIconOnly
-                                  className="size-8 min-w-8 text-danger"
+                                  className="text-danger"
                                   isDisabled={creating}
                                   aria-label={`移除声明参数 ${formatNumber(idx + 1)}`}
                                   onPress={() => {

@@ -212,7 +212,7 @@ export function AiThoughtChain({ steps }: AiThoughtChainProps) {
             slot="trigger"
             size="sm"
             variant="ghost"
-            className="flex h-8 w-full items-center justify-between gap-2 rounded-md px-2.5 text-xs font-medium text-foreground"
+            className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 text-xs font-medium text-foreground"
           >
             <span className="flex min-w-0 items-center gap-2">
               <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${summaryDotClass}`} />

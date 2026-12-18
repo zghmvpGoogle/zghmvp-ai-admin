@@ -482,7 +482,7 @@ export function ProDateTimePicker({
   const hasErrorText = typeof error === 'string' && error.trim().length > 0
   const effectiveInvalid = isInvalid || hasErrorText || isIncomplete
   const showInlineClear = clearable && !required && !disabled && (value.trim() !== '' || isIncomplete)
-  const groupHeightClass = size === 'sm' ? 'h-7 min-h-7 text-xs' : 'h-8 min-h-8 text-sm'
+  const groupHeightClass = size === 'sm' ? 'ui-field--small text-xs' : 'ui-field'
 
   return (
     <I18nProvider locale="zh-CN">
@@ -627,7 +627,7 @@ export function ProMonthPicker({
   const [viewYear, setViewYear] = useState(parsed.year)
 
   const currentShanghai = today(DEFAULT_TIME_ZONE)
-  const sizeClass = size === 'sm' ? 'h-7 px-2 text-xs' : 'h-8 px-2.5 text-sm'
+  const sizeClass = size === 'sm' ? 'ui-field--small px-2' : 'ui-field px-2.5'
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {

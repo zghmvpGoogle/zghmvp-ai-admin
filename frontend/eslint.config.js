@@ -179,6 +179,11 @@ export default defineConfig([
       'no-restricted-syntax': [
         'error',
         {
+          selector:
+            "JSXOpeningElement[name.name=/^(Button|ToggleButton|Input|InputGroup)$/] > JSXAttribute[name.name='className'][value.value=/(^| )(h|min-h|size)-[678]( |$)/]",
+          message: '通用控件高度由主题密度管理，请使用组件 size 或公共尺寸令牌。',
+        },
+        {
           selector: "JSXOpeningElement[name.name='select']",
           message: '禁止使用原生 <select>，请改用 @/components/common 的 ProSelect。',
         },

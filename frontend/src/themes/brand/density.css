@@ -1,0 +1,44 @@
+/* 标准表单和高密度工作区共享尺寸。节点缩放、正文、图表和拖动热区独立。 */
+:root {
+  --ui-control: 2rem;
+  --ui-small: 1.75rem;
+  --ui-large: 2.5rem;
+  --ui-font: 0.875rem;
+  --ui-icon: 1rem;
+  --ui-gap: 0.5rem;
+  --ui-inset: 0.75rem;
+  --ui-pad-y: 0.25rem;
+  --ui-radius: 0.375rem;
+  --ui-tab: 2rem;
+  --ui-tab-pad: 0.25rem;
+  --ui-panel-gap: 0.75rem;
+  --ui-presence: 1.25rem;
+}
+
+@media (width >= 640px) and (not (pointer: coarse)) {
+  :root[data-ui-density='compact'],
+  :root:not([data-ui-density='standard']) [data-ui-workbench] {
+    --ui-control: 1.625rem;
+    --ui-small: 1.5rem;
+    --ui-large: 2rem;
+    --ui-font: 0.75rem;
+    --ui-icon: 0.875rem;
+    --ui-gap: 0.25rem;
+    --ui-inset: 0.5rem;
+    --ui-pad-y: 0.125rem;
+    --ui-radius: 0.25rem;
+    --ui-tab: 1.625rem;
+    --ui-tab-pad: 0.125rem;
+    --ui-panel-gap: 0.5rem;
+    --ui-presence: 1rem;
+  }
+}
+
+@media (width < 640px), (pointer: coarse) {
+  :root {
+    --ui-control: 2.25rem;
+    --ui-small: 2rem;
+    --ui-tab: 1.875rem;
+    --ui-tab-pad: 0.125rem;
+  }
+}

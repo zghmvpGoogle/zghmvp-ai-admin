@@ -125,7 +125,7 @@ function ColumnMultiCheckPicker({
           <Button
             size="sm"
             variant="ghost"
-            className="h-5 px-1.5 text-[11px]"
+            className="px-1.5 text-[11px]"
             onPress={() => {
               onChange([])
             }}
@@ -136,7 +136,7 @@ function ColumnMultiCheckPicker({
       </div>
 
       {showSearch && (
-        <InputGroup className="h-7">
+        <InputGroup>
           <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
             <Search size={12} aria-hidden />
           </InputGroup.Prefix>
@@ -155,7 +155,7 @@ function ColumnMultiCheckPicker({
                 size="sm"
                 variant="ghost"
                 isIconOnly
-                className="size-5 min-w-5"
+
                 aria-label="清空列搜索"
                 onPress={() => {
                   setQuery('')

@@ -1247,7 +1247,7 @@ function Conversation({
             data-testid="ai-mode-manual"
             aria-pressed={isManualMode}
             isDisabled={pending || streaming || planBusy}
-            className="h-6 min-w-0 px-2 text-xs"
+            className="min-w-0 px-2 text-xs"
             onPress={() => {
               setWorkMode('manual')
             }}
@@ -1260,7 +1260,7 @@ function Conversation({
             data-testid="ai-mode-collaborative"
             aria-pressed={!isManualMode}
             isDisabled={pending || streaming || planBusy}
-            className="h-6 min-w-0 px-2 text-xs"
+            className="min-w-0 px-2 text-xs"
             onPress={() => {
               setWorkMode('collaborative')
             }}
@@ -1273,7 +1273,7 @@ function Conversation({
             data-testid="ai-mode-autonomous"
             aria-pressed={false}
             isDisabled={!onSwitchToAutonomous || pending || streaming || planBusy}
-            className="h-6 min-w-0 px-2 text-xs"
+            className="min-w-0 px-2 text-xs"
             onPress={() => {
               onSwitchToAutonomous?.()
             }}

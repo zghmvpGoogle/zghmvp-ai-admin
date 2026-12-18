@@ -133,8 +133,8 @@ export function ProSelect({
 
   const triggerSizeClass =
     size === 'sm'
-      ? 'h-7 min-h-7 items-center gap-1 py-0.5 ps-2 pe-7 text-xs'
-      : 'h-8 min-h-8 items-center gap-1 py-1 ps-2.5 pe-8 text-sm'
+      ? 'ui-field--small items-center gap-1 py-0.5 ps-2 pe-7 text-xs'
+      : 'ui-field items-center gap-1 ps-2.5 pe-8'
 
   const listBoxNode = (
     <ListBox
@@ -232,7 +232,7 @@ export function ProSelect({
           <Autocomplete.Filter filter={contains}>
             <div className="border-b border-separator p-1.5">
               <SearchField aria-label="搜索选项" autoFocus variant="secondary">
-                <SearchField.Group className="h-8 min-h-8 rounded-md border border-border bg-surface">
+                <SearchField.Group className="ui-field rounded-md border border-border bg-surface">
                   <SearchField.SearchIcon />
                   <SearchField.Input placeholder={searchPlaceholder} className="text-xs" />
                   <SearchField.ClearButton />

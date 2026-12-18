@@ -5,6 +5,7 @@ import { type ReactNode, useEffect, useMemo, useState } from 'react'
 import { useStore } from 'zustand'
 
 import { SessionType, type SessionMenuItem } from '@/api/generated/model'
+import { UiDensityProvider } from '@/components/common/UiDensity'
 import { useWorkspaceNavigation } from '@/components/common/useWorkspaceNavigation'
 import { analysisBinding } from '@/features/ai/analysis-context'
 import { AiAssistantSidebar } from '@/features/ai/components/AiAssistantSidebar'
@@ -198,7 +199,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
+    <UiDensityProvider accountId={session?.account.account_id}>
       <a
         href="#main-content"
         onClick={(event) => {
@@ -253,7 +254,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
               variant={normalizedPathname === '/workspace' ? 'secondary' : 'ghost'}
               aria-current={normalizedPathname === '/workspace' ? 'page' : undefined}
               data-testid="tenant-workspace-overview-link"
-              className="hidden h-7 px-2 text-xs sm:inline-flex"
+              className="hidden px-2 text-xs sm:inline-flex"
               onPress={() => {
                 void router.navigate({ href: '/workspace' })
               }}
@@ -416,7 +417,7 @@ export function TenantLayout({ sessionManager, children }: TenantLayoutProps) {
 
         {!analysis && <AiAssistantSidebar sessionManager={sessionManager} />}
       </div>
-    </div>
+    </UiDensityProvider>
   )
 }
 

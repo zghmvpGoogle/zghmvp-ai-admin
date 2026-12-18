@@ -145,7 +145,7 @@ function UpstreamFieldPills({
         </span>
       </div>
       {columns.length >= 6 && (
-        <InputGroup className="h-7">
+        <InputGroup>
           <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
             <Search size={12} aria-hidden />
           </InputGroup.Prefix>
@@ -400,7 +400,7 @@ function SelectedNodeBody({
   }
 
   return (
-    <div className="grid min-w-0 gap-3">
+    <div className="grid min-w-0 gap-(--ui-panel-gap)">
       {/* 节点头信息与快捷弹窗入口 */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5">
@@ -416,7 +416,7 @@ function SelectedNodeBody({
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+          className="shrink-0 gap-1 px-1.5 text-xs"
           onPress={() => {
             onOpenModal(localNode)
           }}
@@ -587,7 +587,7 @@ function SelectedNodeBody({
 
       {/* 核心配置表单（实时防抖落草稿，无弹窗打断）；子流程节点在连线前即可展开查看内部步骤与端口 */}
       {(ready || effectiveNode.type === 'subflow') && !(readOnly && unconfigured(node)) && (
-        <div className="grid min-w-0 grid-cols-1 gap-3">
+        <div className="grid min-w-0 grid-cols-1 gap-(--ui-panel-gap)">
           {effectiveNode.type === 'standardize' ? (
             <StandardizeNodeEditor
               config={effectiveNode.config}
@@ -835,7 +835,10 @@ export function NodeInspector({
       style={panelWidth != null ? ({ '--canvas-right-width': `${String(panelWidth)}px` } as CSSProperties) : undefined}
       className={`${hidden ? 'hidden' : 'flex'} max-h-[55dvh] min-h-0 w-full shrink-0 flex-col overflow-hidden border-t border-separator bg-surface @min-[640px]:max-h-none @min-[640px]:w-(--canvas-right-width,340px) @min-[640px]:border-s @min-[640px]:border-t-0`}
     >
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-separator px-2.5">
+      <div
+        data-ui-toolbar-tabs=""
+        className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-separator px-2.5"
+      >
         <Tabs
           aria-label="属性面板页签"
           selectedKey={tab}
@@ -845,19 +848,19 @@ export function NodeInspector({
         >
           <Tabs.ListContainer>
             <Tabs.List aria-label="右侧面板视图" className="w-fit">
-              <Tabs.Tab id="props" className="h-7 px-2 text-xs whitespace-nowrap">
+              <Tabs.Tab id="props" className="px-2 text-xs whitespace-nowrap">
                 属性
                 <Tabs.Indicator />
               </Tabs.Tab>
               {aiPanel !== undefined && (
-                <Tabs.Tab id="ai" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
+                <Tabs.Tab id="ai" className="gap-1 px-2 text-xs whitespace-nowrap">
                   <Sparkles size={12} className="text-link" aria-hidden />
                   AI
                   <Tabs.Indicator />
                 </Tabs.Tab>
               )}
               {commentsPanel !== undefined && (
-                <Tabs.Tab id="comments" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
+                <Tabs.Tab id="comments" className="gap-1 px-2 text-xs whitespace-nowrap">
                   <MessageSquare size={12} className="text-muted" aria-hidden />
                   评论
                   {unresolvedCommentCount > 0 && (
@@ -868,7 +871,7 @@ export function NodeInspector({
                   <Tabs.Indicator />
                 </Tabs.Tab>
               )}
-              <Tabs.Tab id="problems" className="h-7 gap-1 px-2 text-xs whitespace-nowrap">
+              <Tabs.Tab id="problems" className="gap-1 px-2 text-xs whitespace-nowrap">
                 问题
                 {issues.length > 0 && (
                   <Chip size="sm" variant="soft" color="warning" className="h-4 px-1 text-[10px] tabular-nums">
@@ -885,7 +888,7 @@ export function NodeInspector({
           size="sm"
           variant="ghost"
           isIconOnly
-          className="size-6 min-w-6"
+
           aria-label="收起属性面板"
           onPress={onCollapse}
         >
@@ -1070,7 +1073,7 @@ export function NodeInspector({
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-6 px-1.5 text-[11px]"
+                              className="px-1.5 text-[11px]"
                               onPress={() => {
                                 onCommit(toggleNodeGroupCollapsed(draft, group.id))
                               }}
@@ -1080,7 +1083,7 @@ export function NodeInspector({
                             <Button
                               size="sm"
                               variant="ghost"
-                              className="h-6 px-1.5 text-[11px] text-danger"
+                              className="px-1.5 text-[11px] text-danger"
                               onPress={() => {
                                 onCommit(ungroupNodes(draft, group.id))
                               }}
@@ -1107,7 +1110,7 @@ export function NodeInspector({
                         size="sm"
                         variant="ghost"
                         isIconOnly
-                        className="size-6 min-w-6"
+
                         aria-label="刷新运行记录"
                         isDisabled={runsLoading}
                         onPress={onRefreshRuns}

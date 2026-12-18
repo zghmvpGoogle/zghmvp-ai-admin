@@ -30,6 +30,7 @@ export function AiAssistantFrame({
     <aside
       ref={attach}
       aria-label="全局 AI 助手"
+      data-ui-workbench=""
       data-testid="ai-assistant-sidebar"
       className="flex min-h-0 flex-1 flex-col overflow-y-auto bg-surface xl:sticky xl:top-[52px] xl:h-[calc(100dvh-52px)] xl:w-[328px] xl:flex-none xl:border-l xl:border-separator"
     />

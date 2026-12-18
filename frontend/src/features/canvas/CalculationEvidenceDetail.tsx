@@ -386,7 +386,7 @@ export function CalculationEvidenceDetail({
             <Button
               size="sm"
               variant={locateGuard.allowed ? 'secondary' : 'outline'}
-              className="h-6 px-2 text-[11px]"
+              className="px-2 text-[11px]"
               data-testid={`${testIdPrefix}-locate-btn`}
               isDisabled={!locateGuard.allowed}
               aria-label={locateGuard.allowed ? locateGuard.label : locateGuard.message}
@@ -401,7 +401,7 @@ export function CalculationEvidenceDetail({
           <Button
             size="sm"
             variant="ghost"
-            className="h-6 px-2 text-[11px]"
+            className="px-2 text-[11px]"
             data-testid={`${testIdPrefix}-toggle-btn`}
             aria-expanded={expanded}
             onPress={() => {

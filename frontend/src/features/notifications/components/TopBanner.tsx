@@ -143,7 +143,7 @@ export function TopBanner({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-6 px-2 text-xs text-link"
+                className="px-2 text-xs text-link"
                 onPress={() => {
                   const target = entry.href
                   if (target) {

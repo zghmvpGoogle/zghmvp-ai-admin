@@ -179,7 +179,7 @@ function CanvasCachePopoverBody({
           size="sm"
           variant="ghost"
           isIconOnly
-          className="size-6 min-w-6"
+
           aria-label="刷新缓存条目"
           isDisabled={cacheQuery.isFetching || purgeMutation.isPending}
           onPress={() => {
@@ -436,7 +436,7 @@ export function CanvasHeader({
 
         {showDraftPopover ? (
           <Popover>
-            <Button size="sm" variant="ghost" className="h-6 shrink-0 px-1.5" aria-label={`画布状态：${statusLabel}`}>
+            <Button size="sm" variant="ghost" className="shrink-0 px-1.5" aria-label={`画布状态：${statusLabel}`}>
               <Chip size="sm" variant="soft" color={statusColor}>
                 {statusLabel}
               </Chip>
@@ -478,7 +478,7 @@ export function CanvasHeader({
           <Button
             size="sm"
             variant="ghost"
-            className="h-6 shrink-0 gap-1 px-1.5 text-xs text-warning-soft-foreground"
+            className="shrink-0 gap-1 px-1.5 text-xs text-warning-soft-foreground"
             onPress={onLocateFirstProblem}
           >
             <AlertTriangle size={13} aria-hidden />
@@ -524,7 +524,7 @@ export function CanvasHeader({
                   <Button
                     size="sm"
                     variant={density === mode ? 'secondary' : 'ghost'}
-                    className="h-6 px-1.5 text-xs whitespace-nowrap"
+                    className="px-1.5 text-xs whitespace-nowrap"
                     aria-pressed={density === mode}
                     aria-label={mode === 'auto' ? autoLabel : undefined}
                     data-testid={`density-${mode}`}
@@ -545,7 +545,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="管理子流程"
               onPress={onOpenSubflows}
@@ -561,7 +561,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="分支对比"
               onPress={onOpenBranchCompare}
@@ -582,7 +582,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="版本历史"
               onPress={onOpenVersionHistory}
@@ -598,7 +598,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant={conflict ? 'secondary' : 'ghost'}
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="冲突合并"
               data-testid="open-conflict-merge-btn"
@@ -615,7 +615,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="成果审核"
               data-testid="open-canvas-review-btn"
@@ -632,7 +632,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="内部分享"
               data-testid="open-canvas-internal-share-btn"
@@ -649,7 +649,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant={useCache ? 'ghost' : 'secondary'}
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="节点缓存"
               data-testid="canvas-cache-trigger"
@@ -686,7 +686,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="自主探索"
               data-testid="open-autonomous-explore-btn"
@@ -703,7 +703,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               isDisabled={busy}
               aria-label="模型访问记录"
               data-testid="open-model-access-records-btn"
@@ -861,7 +861,7 @@ export function CanvasHeader({
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               aria-label="打开节点评论"
               onPress={onOpenComments}
             >

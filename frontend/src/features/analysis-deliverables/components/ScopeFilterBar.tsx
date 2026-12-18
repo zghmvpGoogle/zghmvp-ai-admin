@@ -56,7 +56,7 @@ export function ScopeFilterBar({
         </div>
 
         <div className="min-w-[200px] flex-1">
-          <InputGroup className="h-8 rounded-md border border-border bg-surface">
+          <InputGroup className="rounded-md border border-border bg-surface">
             <InputGroup.Prefix className="border-e-0 pe-0 text-muted">
               <Search className="size-3.5" aria-hidden="true" />
             </InputGroup.Prefix>
@@ -90,7 +90,7 @@ export function ScopeFilterBar({
                   size="sm"
                   variant="ghost"
                   aria-label="清空搜索词"
-                  className="size-6 min-w-6 text-muted"
+                  className="text-muted"
                   onPress={() => {
                     setDraftKeyword('')
                     onKeywordChange('')

@@ -851,6 +851,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
 
         {/* 右侧仪表盘实时看板与设计器（支持全屏演示模式） */}
         <div
+          data-ui-workbench=""
           ref={presentationRootRef}
           data-testid={isPresentationMode ? 'dashboard-presentation-fullscreen' : 'dashboard-workspace-panel'}
           className={
@@ -1297,7 +1298,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                 type="button"
                                 size="sm"
                                 variant="ghost"
-                                className="h-6 px-1.5 text-xs text-link"
+                                className="px-1.5 text-xs text-link"
                                 onPress={() => {
                                   if (widget.canvas_id) {
                                     onOpenCanvas(widget.canvas_id)
@@ -1318,7 +1319,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                   variant="ghost"
                                   aria-label={`前移组件 ${widget.title}`}
                                   isDisabled={index === 0}
-                                  className="size-6 min-w-6"
+
                                   onPress={() => {
                                     handleMoveWidget(index, -1)
                                   }}
@@ -1332,7 +1333,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                   variant="ghost"
                                   aria-label={`后移组件 ${widget.title}`}
                                   isDisabled={index === displayedWidgets.length - 1}
-                                  className="size-6 min-w-6"
+
                                   onPress={() => {
                                     handleMoveWidget(index, 1)
                                   }}
@@ -1345,7 +1346,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                   size="sm"
                                   variant="ghost"
                                   aria-label={`切换组件 ${widget.title} 宽度`}
-                                  className="size-6 min-w-6"
+
                                   onPress={() => {
                                     handleCycleWidth(widget.widget_id)
                                   }}
@@ -1358,7 +1359,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                   size="sm"
                                   variant="ghost"
                                   aria-label={`编辑组件 ${widget.title}`}
-                                  className="size-6 min-w-6"
+
                                   onPress={() => {
                                     setWidgetModal({ editing: widget })
                                   }}
@@ -1371,7 +1372,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                   size="sm"
                                   variant="ghost"
                                   aria-label={`移除组件 ${widget.title}`}
-                                  className="size-6 min-w-6 text-danger"
+                                  className="text-danger"
                                   onPress={() => {
                                     handleRemoveWidget(widget.widget_id)
                                   }}
@@ -1569,7 +1570,7 @@ export function DashboardsPage({ onOpenCanvas }: DashboardsPageProps) {
                                         size="sm"
                                         variant={active ? 'primary' : 'outline'}
                                         aria-pressed={active}
-                                        className="h-6 px-2 text-[11px]"
+                                        className="px-2 text-[11px]"
                                         onPress={() => {
                                           handleTriggerLinkage(widget, { [opt.key]: opt.value })
                                         }}

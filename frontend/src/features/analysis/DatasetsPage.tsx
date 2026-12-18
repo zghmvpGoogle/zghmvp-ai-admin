@@ -739,7 +739,7 @@ function TenantDatasets({
               />
             </div>
           )}
-          <InputGroup className="h-8 w-full min-w-[200px] sm:w-64">
+          <InputGroup className="w-full min-w-[200px] sm:w-64">
             <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
               <Search size={14} aria-hidden />
             </InputGroup.Prefix>
@@ -769,7 +769,7 @@ function TenantDatasets({
                   isIconOnly
                   size="sm"
                   variant="ghost"
-                  className="size-6 min-w-6"
+
                   aria-label="清空搜索"
                   onPress={() => {
                     setSearchInput('')

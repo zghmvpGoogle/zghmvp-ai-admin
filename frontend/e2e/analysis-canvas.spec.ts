@@ -80,7 +80,18 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     const go = async (name: string) => {
       await clickSidebarMenuLink(page, '租户工作区导航', '数据分析', name)
     }
+    const setUiDensity = async (label: string) => {
+      await page.getByTestId('tenant-current-employee').click()
+      await page.getByRole('menuitem', { name: /界面密度/ }).click()
+      await page.getByRole('menu', { name: '界面密度' }).locator('[data-key]').filter({ hasText: label }).click()
+      await expect(page.getByRole('menu', { name: '界面密度' })).toBeHidden()
+    }
     await go('数据集')
+    await expect(button('新建数据集')).toHaveCSS('height', '32px')
+    await setUiDensity('紧凑')
+    await expect(button('新建数据集')).toHaveCSS('height', '26px')
+    await setUiDensity('自动')
+    await expect(button('新建数据集')).toHaveCSS('height', '32px')
     await button('新建数据集').click()
     await dialog.getByLabel('数据集名称').fill('部门概况')
     await selectProOptionByText(page, dialog.getByRole('button', { name: /来源/ }), '部门')
@@ -228,6 +239,12 @@ test('分析画布 · 分支、节点预览、配方、协作与双栏亮暗布�
     await expect(library.getByRole('button', { name: /读取数据集/ })).toBeEnabled()
     await expect(page.getByText('从一个数据集开始分析')).toBeVisible()
     const search = library.getByRole('textbox', { name: '搜索节点' })
+    const searchGroup = library.locator('.input-group').filter({ has: page.getByRole('textbox', { name: '搜索节点' }) })
+    await expect(searchGroup).toHaveCSS('height', '26px')
+    await setUiDensity('标准')
+    await expect(searchGroup).toHaveCSS('height', '32px')
+    await setUiDensity('自动')
+    await expect(searchGroup).toHaveCSS('height', '26px')
     await search.fill('求平均')
     await expect(library.getByRole('button', { name: '分组汇总' })).toBeVisible()
     await expect(library.getByRole('button', { name: '排序' })).toHaveCount(0)

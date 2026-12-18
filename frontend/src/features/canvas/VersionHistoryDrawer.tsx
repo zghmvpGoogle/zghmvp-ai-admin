@@ -507,7 +507,7 @@ function VersionHistoryContent({
                             <Button
                               size="sm"
                               variant={fromVersion === item.version ? 'secondary' : 'ghost'}
-                              className="h-6 px-2 text-xs"
+                              className="px-2 text-xs"
                               onPress={() => {
                                 setFromVersion(item.version)
                               }}
@@ -517,7 +517,7 @@ function VersionHistoryContent({
                             <Button
                               size="sm"
                               variant={toVersion === item.version ? 'secondary' : 'ghost'}
-                              className="h-6 px-2 text-xs"
+                              className="px-2 text-xs"
                               onPress={() => {
                                 setToVersion(item.version)
                               }}
@@ -528,7 +528,7 @@ function VersionHistoryContent({
                               <Button
                                 size="sm"
                                 variant="outline"
-                                className="ms-auto h-6 gap-1 px-2 text-xs"
+                                className="ms-auto gap-1 px-2 text-xs"
                                 isDisabled={rollingBack}
                                 data-testid={`rollback-trigger-v${String(item.version)}`}
                                 onPress={() => {

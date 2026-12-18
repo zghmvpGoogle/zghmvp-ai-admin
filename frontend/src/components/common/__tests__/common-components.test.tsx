@@ -145,7 +145,7 @@ describe('ProTable / QueryFilter / FormField / ExportDialog 通用组件底座',
     expect(screen.getByRole('button', { name: '表格密度' }).className).not.toContain('button--sm')
     expect(screen.getByRole('button', { name: '列设置' }).className).not.toContain('button--sm')
     const pageSizeTrigger = screen.getByRole('button', { name: /每页条数/ })
-    expect(pageSizeTrigger.className).toContain('h-8')
+    expect(pageSizeTrigger).toHaveClass('ui-field')
     expect(pageSizeTrigger.className).toContain('tabular-nums')
     const paginationNav = screen.getByRole('navigation')
     expect(paginationNav.className).not.toContain('pagination--sm')

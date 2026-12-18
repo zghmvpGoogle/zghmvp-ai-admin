@@ -414,7 +414,7 @@ export function TenantWorkspaceOverviewPage({ sessionManager }: TenantWorkspaceO
               type="button"
               size="sm"
               variant="ghost"
-              className="h-6 px-1.5 text-xs text-link"
+              className="px-1.5 text-xs text-link"
               onPress={() => {
                 void router.navigate({ href: '/analysis/canvas' })
               }}
@@ -468,7 +468,7 @@ export function TenantWorkspaceOverviewPage({ sessionManager }: TenantWorkspaceO
               type="button"
               size="sm"
               variant="ghost"
-              className="h-6 px-1.5 text-xs text-link"
+              className="px-1.5 text-xs text-link"
               onPress={() => {
                 void router.navigate({ href: '/analysis/reports' })
               }}
@@ -525,7 +525,7 @@ export function TenantWorkspaceOverviewPage({ sessionManager }: TenantWorkspaceO
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="h-6 px-1.5 text-xs text-link"
+                className="px-1.5 text-xs text-link"
                 onPress={() => {
                   void router.navigate({ href: '/analysis/datasets' })
                 }}
