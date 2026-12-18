@@ -441,6 +441,10 @@ async def replace_internal_shares(
     grantee_names, emp_names = await _resolve_share_display_names(ctx, db, saved_rows, memberships=memberships)
     new_version = int(asset.version)
     await db.commit()
+    if asset_type is AnalysisShareAssetType.CANVAS:
+        from app.modules.analysis.crdt_service import notify_canvas_crdt_recheck
+
+        await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id, canvas_id=asset_id)
     return _build_response(
         asset_type=asset_type,
         asset_id=asset_id,

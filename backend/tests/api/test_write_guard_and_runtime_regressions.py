@@ -1401,6 +1401,13 @@ def test_c2_support_session_denied_on_analysis_dataset_rename_and_draft_discard(
                         None,
                         True,
                     ),
+                    "issueCanvasCollabWsTicket": (
+                        "POST",
+                        f"/api/v1/tenant/analysis/canvases/{canvas_id}/collab/ws-ticket",
+                        None,
+                        None,
+                        True,
+                    ),
                 }
                 expected_write_guard_ops = {
                     op_id

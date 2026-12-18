@@ -243,6 +243,7 @@ export * from './canvasCacheListResponse';
 export * from './canvasCachePurgeResponse';
 export * from './canvasChange';
 export * from './canvasCollaboratorPresenceItem';
+export * from './canvasCollabWsTicketResponse';
 export * from './canvasDataVersionDiffEntry';
 export * from './canvasDataVersionDiffEntryChangeType';
 export * from './canvasEdgeDiffEntry';

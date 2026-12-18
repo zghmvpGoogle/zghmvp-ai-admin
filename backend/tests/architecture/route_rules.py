@@ -6,7 +6,7 @@ from enum import StrEnum
 
 from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from starlette.routing import Mount, Route
 
 from app.auth.guard import get_tenant_context
@@ -103,14 +103,17 @@ def route_violations(
     whitelist: frozenset[str],
     *,
     tenant_non_get_read_whitelist: Mapping[str, str] | None = None,
+    signed_websocket_routes: Mapping[str, str] | None = None,
 ) -> list[str]:
     violations: list[str] = []
     seen_operation_ids: dict[str, str] = {}
     observed_public_or_limited: set[str] = set()
     observed_tenant_non_get_read: set[str] = set()
+    observed_signed_websockets: set[str] = set()
     non_get_read_whitelist: Mapping[str, str] = (
         tenant_non_get_read_whitelist if tenant_non_get_read_whitelist is not None else {}
     )
+    ws_whitelist: Mapping[str, str] = signed_websocket_routes if signed_websocket_routes is not None else {}
     seen_builtin_paths: set[str] = set()
     openapi = app.openapi()
     paths = openapi.get("paths", {})
@@ -123,6 +126,20 @@ def route_violations(
         route_path = ctx.path_format or ctx.path or str(getattr(route, "path", "<unknown>"))
 
         if not isinstance(route, APIRoute):
+            if isinstance(route, APIWebSocketRoute):
+                expected_name = ws_whitelist.get(route_path)
+                endpoint_module = getattr(route.endpoint, "__module__", "")
+                if (
+                    expected_name is not None
+                    and route.name == expected_name
+                    and _MODULE_ROUTER_RE.match(endpoint_module) is not None
+                ):
+                    observed_signed_websockets.add(route_path)
+                    continue
+                violations.append(
+                    f"[R1w] 未经签定白名单登记或端点模块不合法的 WebSocket 路由：{route_path}（name={route.name!r}）"
+                )
+                continue
             if isinstance(route, Route):
                 raw_methods = set(ctx.methods or route.methods or set())
                 if _matches_builtin_doc_route(app, route, route_path, raw_methods, builtin_specs, seen_builtin_paths):
@@ -331,6 +348,12 @@ def route_violations(
     violations.extend(
         f"[R1i] tenant 类非 GET :read 白名单中存在未匹配任何对应路由的残留项：{stale_op_id}"
         for stale_op_id in sorted(set(non_get_read_whitelist) - observed_tenant_non_get_read)
+    )
+
+    # R1w 反向检查：已签定 WebSocket 路由白名单不得残留未匹配条目
+    violations.extend(
+        f"[R1w] 已签定 WebSocket 白名单中存在未匹配任何对应路由的残留项：{stale_ws_path}"
+        for stale_ws_path in sorted(set(ws_whitelist) - observed_signed_websockets)
     )
 
     return violations

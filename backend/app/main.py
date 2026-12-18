@@ -34,6 +34,8 @@ from app.modules.access_reviews.router import router as access_reviews_router
 from app.modules.ai.router import router as ai_router
 from app.modules.analysis.router import public_router as analysis_public_router
 from app.modules.analysis.router import router as analysis_router
+from app.modules.analysis.router import ws_router as analysis_ws_router
+from app.modules.analysis.service import CanvasCrdtHub
 from app.modules.announcements.router import router as announcements_router
 from app.modules.approvals.router import router as approvals_router
 from app.modules.audit.router import router as audit_router
@@ -271,8 +273,17 @@ def create_app(
                 )
                 cleanup.push_async_callback(sse_hub.aclose)
                 sse_hub.register_on_listener(policy_runtime.listener)
+                canvas_crdt_hub = CanvasCrdtHub(
+                    platform_engine=engine,
+                    engine_pool=tenant_engine_pool,
+                    grants_cache=policy_runtime.cache,
+                    config_store=config_store,
+                )
+                cleanup.push_async_callback(canvas_crdt_hub.aclose)
+                canvas_crdt_hub.register_on_listener(policy_runtime.listener)
                 await policy_runtime.start()
                 await sse_hub.start()
+                await canvas_crdt_hub.start()
 
             application.state.settings = resolved
             application.state.migration_database_url = (
@@ -288,6 +299,7 @@ def create_app(
             application.state.config_store = config_store
             application.state.policy_runtime = policy_runtime
             application.state.sse_hub = sse_hub
+            application.state.canvas_crdt_hub = canvas_crdt_hub
             yield
 
     application = FastAPI(
@@ -301,6 +313,7 @@ def create_app(
     register_error_handlers(application)
     application.add_middleware(RequestIdMiddleware)
     application.include_router(api_router)
+    application.include_router(analysis_ws_router)
     original_openapi = application.openapi
 
     def _custom_openapi() -> dict[str, object]:

@@ -86,6 +86,22 @@ class CanvasPresenceResponse(Strict):
     items: list[CanvasCollaboratorPresenceItem] = Field(description="当前有效在线协作者列表")
 
 
+class CanvasCollabWsTicketResponse(Strict):
+    """画布实时 CRDT 协同 WebSocket 一次性握手票据响应（BL-032C / ADR 0026）。"""
+
+    ticket: str = Field(
+        min_length=16,
+        max_length=128,
+        description="一次性短效握手票据（仅通过子协议头提交，禁止放入 URL）",
+    )
+    protocol: Literal["zghmvp-crdt.v1"] = Field(default="zghmvp-crdt.v1", description="协商使用的 WebSocket 子协议名称")
+    ws_path: str = Field(description="同源 WebSocket 握手路径（不含查询串与凭据）")
+    expires_at: datetime = Field(description="票据过期时间（UTC，默认 30 秒内一次性消费）")
+    base_version: int = Field(ge=1, description="签发票据时画布对应的正式基线版本号")
+    server_epoch: int = Field(ge=1, description="当前画布协同文档代次（每次正式保存/回滚/合并递增）")
+    can_edit: bool = Field(description="当前账号在本次连接中是否具备画布草稿协同编辑权（只读协作者为 false）")
+
+
 # ---------------------------------------------------------------------------
 # 2. 确定性三方冲突合并预览与应用 DTO
 # ---------------------------------------------------------------------------
@@ -254,6 +270,7 @@ class DeliverableReviewListResponse(Strict):
 __all__ = [
     "AnalysisDeliverableKind",
     "AnalysisDeliverableReviewStatus",
+    "CanvasCollabWsTicketResponse",
     "CanvasCollaboratorPresenceItem",
     "CanvasPresenceAction",
     "CanvasPresenceHeartbeatRequest",

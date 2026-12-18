@@ -12,6 +12,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -2027,3 +2028,102 @@ class AnalysisAssetShare(TenantBase):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
+
+
+class AnalysisCanvasCrdtDoc(TenantBase):
+    """画布实时协同 CRDT 权威草稿文档快照与状态向量（BL-032C / ADR 0026）。"""
+
+    __tablename__ = "analysis_canvas_crdt_docs"
+    __table_args__ = (
+        CheckConstraint("base_version >= 1", name="base_version_positive"),
+        CheckConstraint("epoch >= 1", name="epoch_positive"),
+        CheckConstraint("last_seq >= 0", name="last_seq_non_negative"),
+        CheckConstraint("octet_length(snapshot_bytes) <= 4194304", name="snapshot_bytes_max_4m"),
+        CheckConstraint("octet_length(state_vector) <= 65536", name="state_vector_max_64k"),
+    )
+
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    epoch: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default=text("1"))
+    snapshot_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    state_vector: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    last_seq: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
+    )
+
+
+class AnalysisCanvasCrdtUpdate(TenantBase):
+    """画布实时协同 CRDT 增量帧日志（仅保存服务端洁净重编码帧，BL-032C / ADR 0026）。"""
+
+    __tablename__ = "analysis_canvas_crdt_updates"
+    __table_args__ = (
+        UniqueConstraint("canvas_id", "seq", name="uq_analysis_canvas_crdt_updates_canvas_seq"),
+        CheckConstraint("seq >= 1", name="seq_positive"),
+        CheckConstraint("epoch >= 1", name="epoch_positive"),
+        CheckConstraint(
+            "octet_length(update_bytes) >= 1 AND octet_length(update_bytes) <= 262144",
+            name="update_bytes_bounded",
+        ),
+        Index("ix_analysis_canvas_crdt_updates_canvas_epoch_seq", "canvas_id", "epoch", "seq"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    seq: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    epoch: Mapped[int] = mapped_column(Integer, nullable=False)
+    update_bytes: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    author_account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    author_employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class AnalysisCanvasWsTicket(TenantBase):
+    """画布实时协同一次性 WebSocket 短效握手票据（TTL 30 秒，仅存 SHA-256，BL-032C / ADR 0026）。"""
+
+    __tablename__ = "analysis_canvas_ws_tickets"
+    __table_args__ = (
+        UniqueConstraint("ticket_hash", name="uq_analysis_canvas_ws_tickets_ticket_hash"),
+        CheckConstraint(
+            "char_length(ticket_hash) = 64 AND ticket_hash ~ '^[0-9a-f]{64}$'",
+            name="ticket_hash_hex64",
+        ),
+        CheckConstraint("session_version >= 1", name="session_version_positive"),
+        CheckConstraint("base_version >= 1", name="base_version_positive"),
+        CheckConstraint("expires_at > created_at", name="expires_after_created"),
+        Index("ix_analysis_canvas_ws_tickets_canvas_expires", "canvas_id", "expires_at"),
+        Index("ix_analysis_canvas_ws_tickets_expires", "expires_at"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    ticket_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    canvas_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("analysis_canvases.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    account_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    employee_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("employees.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    session_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    session_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    base_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

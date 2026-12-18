@@ -10,7 +10,19 @@
 
 import { Button, Chip, Spinner } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Clock, GitMerge, Lock, Unlock, Users } from 'lucide-react'
+import {
+  AlertTriangle,
+  Clock,
+  Eye,
+  GitMerge,
+  Lock,
+  RefreshCw,
+  ShieldAlert,
+  Unlock,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
 import {
@@ -26,6 +38,7 @@ import {
 } from '@/api/generated/react-query/analysis/analysis'
 import { ApiError, isGloballyHandledClientError } from '@/lib/api-client'
 import { formatDateTime, formatNumber } from '@/lib/format'
+import type { CrdtSessionState } from './crdt-collab-types'
 
 const HEARTBEAT_INTERVAL_MS = 30_000
 
@@ -36,6 +49,11 @@ export interface CollabPresenceBarProps {
   canEdit: boolean
   onServerVersionChange?: (version: number) => void
   onOpenMergeModal?: () => void
+  crdtState?: CrdtSessionState
+  onCrdtReconnect?: () => void
+  privateDraftIsolated?: boolean
+  onJoinCollabWithPrivateDraft?: () => void
+  onDiscardPrivateDraftAndJoin?: () => void
 }
 
 function getAvatarInitial(displayName: string): string {
@@ -79,7 +97,11 @@ function buildCollaboratorTitle(item: CanvasCollaboratorPresenceItem): string {
   } else if (item.focused_node_id) {
     parts.push(`正在查看节点 ${item.focused_node_id}`)
   }
-  parts.push(`过期时间：${formatDateTime(item.expires_at)}`)
+  if (item.expires_at) {
+    parts.push(`过期时间：${formatDateTime(item.expires_at)}`)
+  } else {
+    parts.push('实时协同在线')
+  }
   return parts.join(' · ')
 }
 
@@ -90,6 +112,11 @@ export function CollabPresenceBar({
   canEdit,
   onServerVersionChange,
   onOpenMergeModal,
+  crdtState,
+  onCrdtReconnect,
+  privateDraftIsolated = false,
+  onJoinCollabWithPrivateDraft,
+  onDiscardPrivateDraftAndJoin,
 }: CollabPresenceBarProps) {
   const queryClient = useQueryClient()
   const [lockError, setLockError] = useState<string | null>(null)
@@ -178,13 +205,46 @@ export function CollabPresenceBar({
 
   const collaborators = useMemo(() => {
     const raw = presence?.items ?? []
-    return [...raw].sort((a, b) => {
+    const byEmployee = new Map<
+      string,
+      CanvasCollaboratorPresenceItem & { tokenVar?: string; liveDraggingNodeId?: string | null }
+    >()
+    for (const item of raw) {
+      byEmployee.set(item.employee_id, item)
+    }
+    if (crdtState?.status === 'connected') {
+      for (const peer of crdtState.peers) {
+        const existing = byEmployee.get(peer.employeeId)
+        if (existing) {
+          byEmployee.set(peer.employeeId, {
+            ...existing,
+            is_self: existing.is_self || peer.isSelf,
+            tokenVar: peer.tokenVar,
+            liveDraggingNodeId: peer.draggingNodeId,
+          })
+        } else {
+          byEmployee.set(peer.employeeId, {
+            employee_id: peer.employeeId,
+            display_name: peer.displayName,
+            base_version: crdtState.baseVersion ?? serverVersion,
+            focused_node_id: peer.selectedNodeId,
+            locked_node_id: null,
+            last_seen_at: '',
+            expires_at: '',
+            is_self: peer.isSelf,
+            tokenVar: peer.tokenVar,
+            liveDraggingNodeId: peer.draggingNodeId,
+          })
+        }
+      }
+    }
+    return [...byEmployee.values()].sort((a, b) => {
       if (a.is_self !== b.is_self) {
         return a.is_self ? -1 : 1
       }
       return a.display_name.localeCompare(b.display_name, 'zh-CN')
     })
-  }, [presence?.items])
+  }, [presence?.items, crdtState, serverVersion])
 
   const otherLockOwner = useMemo(() => {
     if (!selectedNodeId) {
@@ -200,7 +260,12 @@ export function CollabPresenceBar({
     return collaborators.some((item) => item.is_self && item.locked_node_id === selectedNodeId)
   }, [collaborators, selectedNodeId])
 
-  const hasVersionDrift = presence !== null && presence.server_version > serverVersion
+  const effectiveRemoteVersion = Math.max(
+    presence?.server_version ?? serverVersion,
+    crdtState?.baselineConflictVersion ?? serverVersion,
+  )
+  const hasVersionDrift = effectiveRemoteVersion > serverVersion
+  const effectiveCanEdit = canEdit && (crdtState ? crdtState.status !== 'revoked' && crdtState.canEdit : true)
 
   const handleToggleNodeLock = async (action: 'acquire' | 'release') => {
     if (!selectedNodeId || lockMutation.isPending) {
@@ -238,14 +303,70 @@ export function CollabPresenceBar({
       className="flex flex-col gap-2 rounded-lg border border-separator bg-surface px-3 py-2 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* 左侧：在线协作者列表与自动过期说明 */}
+        {/* 左侧：实时协同状态、在线协作者列表与自动过期说明 */}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground">
             <Users className="size-3.5 text-accent" aria-hidden="true" />
             <span className="tabular-nums">在线协作者（{formatNumber(collaborators.length)}）</span>
           </span>
 
-          {presenceQuery.isLoading && !presence ? (
+          {privateDraftIsolated ? (
+            <Chip size="sm" variant="soft" color="warning" data-testid="collab-crdt-status">
+              <Lock className="size-3 shrink-0" aria-hidden="true" />
+              <Chip.Label>个人草稿隔离（未共享）</Chip.Label>
+            </Chip>
+          ) : crdtState && crdtState.status !== 'idle' ? (
+            <div className="inline-flex shrink-0 items-center gap-1.5" data-testid="collab-crdt-status-area">
+              {crdtState.status === 'connected' ? (
+                <Chip
+                  size="sm"
+                  variant="soft"
+                  color={crdtState.canEdit ? 'success' : 'default'}
+                  data-testid="collab-crdt-status"
+                >
+                  {crdtState.canEdit ? (
+                    <Wifi className="size-3 shrink-0" aria-hidden="true" />
+                  ) : (
+                    <Eye className="size-3 shrink-0" aria-hidden="true" />
+                  )}
+                  <Chip.Label>{crdtState.canEdit ? '实时协同已连接' : '只读实时视图'}</Chip.Label>
+                </Chip>
+              ) : crdtState.status === 'connecting' ? (
+                <Chip size="sm" variant="soft" data-testid="collab-crdt-status">
+                  <Spinner size="sm" />
+                  <Chip.Label>正在连接实时协同…</Chip.Label>
+                </Chip>
+              ) : crdtState.status === 'reconnecting' ? (
+                <>
+                  <Chip size="sm" variant="soft" color="warning" data-testid="collab-crdt-status">
+                    <WifiOff className="size-3 shrink-0" aria-hidden="true" />
+                    <Chip.Label>
+                      {crdtState.pendingOfflineEdits ? '离线暂存 · 重连后自动合并' : '协同重连中…'}
+                    </Chip.Label>
+                  </Chip>
+                  {onCrdtReconnect ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-6 px-1.5 text-[11px]"
+                      data-testid="collab-crdt-reconnect-btn"
+                      onPress={onCrdtReconnect}
+                    >
+                      <RefreshCw className="size-3" aria-hidden="true" />
+                      立即重连
+                    </Button>
+                  ) : null}
+                </>
+              ) : crdtState.status === 'revoked' ? (
+                <Chip size="sm" variant="soft" color="danger" data-testid="collab-crdt-status">
+                  <ShieldAlert className="size-3 shrink-0" aria-hidden="true" />
+                  <Chip.Label>协同权限已撤销</Chip.Label>
+                </Chip>
+              ) : null}
+            </div>
+          ) : null}
+
+          {presenceQuery.isLoading && !presence && collaborators.length === 0 ? (
             <span className="inline-flex items-center gap-1.5 text-muted">
               <Spinner size="sm" />
               <span>正在同步在线状态…</span>
@@ -270,6 +391,7 @@ export function CollabPresenceBar({
                   >
                     <span
                       aria-hidden="true"
+                      style={!item.is_self && item.tokenVar ? { boxShadow: `0 0 0 2px ${item.tokenVar}` } : undefined}
                       className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full text-[11px] font-semibold ${
                         item.is_self ? 'bg-accent text-accent-foreground' : 'bg-surface-tertiary text-foreground'
                       }`}
@@ -311,7 +433,7 @@ export function CollabPresenceBar({
                 <Lock className="size-3.5 shrink-0" aria-hidden="true" />
                 <span>由 {otherLockOwner.display_name} 锁定中</span>
               </div>
-            ) : canEdit ? (
+            ) : effectiveCanEdit ? (
               selfHoldsSelectedLock ? (
                 <>
                   <Chip size="sm" variant="soft" color="accent" data-testid="collab-self-lock-chip">
@@ -356,6 +478,67 @@ export function CollabPresenceBar({
         ) : null}
       </div>
 
+      {/* 个人私有草稿隐私隔离警示：未经用户明确选择绝不将个人草稿自动广播或覆盖共享实时版本 */}
+      {privateDraftIsolated ? (
+        <div
+          role="status"
+          data-testid="collab-private-draft-isolation-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning-border bg-warning-soft px-3 py-1.5 text-xs text-warning-soft-foreground"
+        >
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>当前已恢复您的个人草稿，实时多人协同已自动暂停，避免未经确认共享给其他成员或覆盖共享草稿。</span>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {onJoinCollabWithPrivateDraft ? (
+              <Button
+                size="sm"
+                variant="primary"
+                data-testid="collab-join-with-private-draft-btn"
+                onPress={onJoinCollabWithPrivateDraft}
+              >
+                <Wifi className="size-3.5" aria-hidden="true" />
+                共享此草稿并加入协同
+              </Button>
+            ) : null}
+            {onDiscardPrivateDraftAndJoin ? (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="collab-discard-private-draft-btn"
+                onPress={onDiscardPrivateDraftAndJoin}
+              >
+                丢弃个人草稿并加入协同
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* 实时协同权限被撤销警示 */}
+      {crdtState?.status === 'revoked' && crdtState.revokedReason ? (
+        <div
+          role="alert"
+          data-testid="collab-crdt-revoked-alert"
+          className="flex items-center gap-1.5 rounded-md border border-danger-border bg-danger-soft px-2.5 py-1.5 text-xs text-danger-soft-foreground"
+        >
+          <ShieldAlert className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>{crdtState.revokedReason}</span>
+        </div>
+      ) : null}
+
+      {/* 实时协同非阻塞提示（如权限降级为只读或离线修改已无冲突合并） */}
+      {crdtState?.notice && crdtState.status !== 'revoked' && !hasVersionDrift ? (
+        <div
+          role="status"
+          data-testid="collab-crdt-notice"
+          className="flex items-center gap-1.5 rounded-md border border-separator bg-surface-secondary/70 px-2.5 py-1 text-xs text-foreground"
+        >
+          <Wifi className="size-3.5 shrink-0 text-accent" aria-hidden="true" />
+          <span>{crdtState.notice}</span>
+        </div>
+      ) : null}
+
       {/* 节点软锁冲突或错误提示 */}
       {lockError ? (
         <div
@@ -378,21 +561,23 @@ export function CollabPresenceBar({
           <div className="flex min-w-0 items-center gap-1.5">
             <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="tabular-nums">
-              服务端已更新至 v{formatNumber(presence.server_version)}（当前本地基于 v{formatNumber(serverVersion)}
+              服务端已更新至 v{formatNumber(effectiveRemoteVersion)}（当前本地基于 v{formatNumber(serverVersion)}
               ），建议先合并三方差异后再保存。
             </span>
           </div>
-          <Button
-            size="sm"
-            variant="primary"
-            data-testid="collab-open-merge-btn"
-            onPress={() => {
-              onOpenMergeModal?.()
-            }}
-          >
-            <GitMerge className="size-3.5" aria-hidden="true" />
-            合并冲突
-          </Button>
+          {onOpenMergeModal ? (
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="collab-open-merge-btn"
+              onPress={() => {
+                onOpenMergeModal()
+              }}
+            >
+              <GitMerge className="size-3.5" aria-hidden="true" />
+              合并冲突
+            </Button>
+          ) : null}
         </div>
       ) : null}
     </section>

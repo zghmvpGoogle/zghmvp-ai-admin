@@ -313,8 +313,13 @@ async def create_project(
         target_id=project.id,
         detail={"version": project.version, "status": project.status},
     )
+    updated_proj_id = project.id
+    updated_proj_version = project.version
     await db.commit()
-    return dto.AnalysisProjectChange(id=project.id, version=project.version)
+    from app.modules.analysis.crdt_service import notify_canvas_crdt_recheck
+
+    await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id)
+    return dto.AnalysisProjectChange(id=updated_proj_id, version=updated_proj_version)
 
 
 async def update_project(
@@ -373,8 +378,13 @@ async def update_project(
         target_id=project.id,
         detail={"version": project.version, "status": project.status},
     )
+    updated_proj_id = project.id
+    updated_proj_version = project.version
     await db.commit()
-    return dto.AnalysisProjectChange(id=project.id, version=project.version)
+    from app.modules.analysis.crdt_service import notify_canvas_crdt_recheck
+
+    await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id)
+    return dto.AnalysisProjectChange(id=updated_proj_id, version=updated_proj_version)
 
 
 async def replace_project_members(
@@ -457,8 +467,13 @@ async def replace_project_members(
         target_id=project.id,
         detail={"member_count": len(payload.members) + (0 if has_owner else 1)},
     )
+    updated_proj_id = project.id
+    updated_proj_version = project.version
     await db.commit()
-    return dto.AnalysisProjectChange(id=project.id, version=project.version)
+    from app.modules.analysis.crdt_service import notify_canvas_crdt_recheck
+
+    await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id)
+    return dto.AnalysisProjectChange(id=updated_proj_id, version=updated_proj_version)
 
 
 async def list_dataset_policies(
@@ -667,5 +682,9 @@ async def replace_dataset_policies(
         target_id=dataset.id,
         detail={"policy_count": len(payload.policies), "migration_status": dataset.scope_migration_status},
     )
+    updated_ds_id = dataset.id
     await db.commit()
-    return dto.DatasetChange(id=dataset.id)
+    from app.modules.analysis.crdt_service import notify_canvas_crdt_recheck
+
+    await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id)
+    return dto.DatasetChange(id=updated_ds_id)

@@ -172,7 +172,7 @@ export function CanvasBanners({
           <span>
             {pendingDraft.unavailable
               ? '当前查看正式版本。检测到一份已失效的个人草稿，丢弃不会影响正式版本。'
-              : '当前运行并查看正式版本。检测到您有一份未恢复的个人草稿。'}
+              : '当前运行并查看正式版本。检测到您有一份未恢复的个人草稿（恢复后将暂停实时协同，待您主动选择是否共享给其他成员）。'}
           </span>
           {!pendingDraft.unavailable && (
             <Button

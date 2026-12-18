@@ -16,6 +16,7 @@ import {
   canonical,
   inspectPlanIntegrity,
   isDatabaseInput,
+  isDraftDirty,
   issueList,
   type createWorkspace,
   type Draft,
@@ -318,6 +319,7 @@ export function createDraftSession(store: Store) {
     }
 
     const restored = restoredResult.draft
+    const shouldIsolatePrivateDraft = Boolean(restored && item && isDraftDirty(restored, item))
     lastSavedKey = restored
       ? draftContentKey(content, item?.id, slotProjectId)
       : draftContentKey(null, item?.id, slotProjectId)
@@ -328,6 +330,7 @@ export function createDraftSession(store: Store) {
       draftConflictError: false,
       draftCorrupted: restored ? '' : (officialIntegrity?.message ?? ''),
       pendingDraft: undefined,
+      privateDraftIsolated: shouldIsolatePrivateDraft,
       conflict,
       draftReady: true,
       draftUnavailable,
@@ -417,10 +420,14 @@ export function createDraftSession(store: Store) {
       })
       return
     }
+    const shouldIsolatePrivateDraft = Boolean(
+      restored.draft && state.saved && isDraftDirty(restored.draft, state.saved),
+    )
     lastSavedKey = draftContentKey(pendingInfo.draft, state.saved?.id)
     store.setState({
       ...(restored.draft ? { current: restored.draft } : {}),
       pendingDraft: undefined,
+      privateDraftIsolated: shouldIsolatePrivateDraft,
       conflict: pendingInfo.conflict,
       draftCorrupted: '',
       draftStatus: '已恢复个人草稿',
@@ -644,7 +651,9 @@ export function useDraftSession(
       !currentVersions ||
       !plan.nodes.length ||
       plan.nodes.some(isDatabaseInput) ||
-      inspectPlanIntegrity(plan, specsRef.current).length > 0
+      inspectPlanIntegrity(plan, specsRef.current).length > 0 ||
+      // 只读协同实时视图收到他人未发布草稿更新时，不得调用仅限可写用户的 /draft/validate 接口
+      (dirty && !editable)
     )
       return
     const controller = new AbortController()
@@ -680,7 +689,7 @@ export function useDraftSession(
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [conflict, draftCorrupted, dirty, plan, parameters, saved, projectId, store, versionsKey, execute])
+  }, [conflict, draftCorrupted, dirty, editable, plan, parameters, saved, projectId, store, versionsKey, execute])
 
   return session
 }
