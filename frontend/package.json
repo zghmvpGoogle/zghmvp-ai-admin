@@ -48,6 +48,8 @@
     "react-dom": "19.3.1",
     "react-hook-form": "7.92.0",
     "streamdown": "2.8.1",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33",
     "zod": "4.6.7",
     "zustand": "5.1.0"
   },

@@ -148,6 +148,34 @@ server {
         proxy_pass http://zghmvp_web;
     }
 
+    # 画布实时 CRDT 协同 WebSocket 入口（BL-032C / ADR 0026）：显式透传 Upgrade/Connection，关闭缓冲并维持 3600s 长连接
+    location ~ ^/api/v1/tenant/analysis/canvases/[^/]+/collab/ws$ {
+        if (-f /etc/nginx/runtime/maintenance.on) {
+            return 503;
+        }
+        error_page 429 = @rate_limited;
+        error_page 502 = @upstream_502;
+        error_page 504 = @upstream_504;
+        error_page 503 = @maintenance_api;
+        limit_req zone=api_zone burst=40 nodelay;
+        include /etc/nginx/security_headers.conf;
+        add_header X-Accel-Buffering "no" always;
+        add_header Cache-Control "no-store" always;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Request-ID $req_id;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_pass http://zghmvp_web;
+    }
+
     # AI 助手流式对话入口：彻底关闭代理缓冲与缓存，读超时覆盖 MAX_AI_AGENT_RUN_TIMEOUT_SECONDS (180s) + 余量
     location ~ ^/api/v1/tenant/ai/conversations/[^/]+/chat$ {
         if (-f /etc/nginx/runtime/maintenance.on) {

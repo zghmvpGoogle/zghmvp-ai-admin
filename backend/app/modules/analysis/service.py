@@ -158,6 +158,15 @@ from app.modules.analysis.conversation_context import (
     resolve_multi_turn_followup,
     validate_context_consistency,
 )
+from app.modules.analysis.crdt_service import (
+    CanvasCrdtHub,
+    advance_canvas_crdt_baseline_in_tx,
+    handle_canvas_collab_websocket,
+    issue_canvas_collab_ws_ticket,
+    notify_canvas_crdt_baseline_changed,
+    notify_canvas_crdt_deleted,
+    notify_canvas_crdt_recheck,
+)
 from app.modules.analysis.dashboards_service import (
     create_dashboard,
     delete_dashboard,
@@ -416,6 +425,7 @@ __all__ = [
     "NODE_TYPES_EXAMPLE",
     "ActiveAnalysisSpec",
     "AnalysisConversationContextPayload",
+    "CanvasCrdtHub",
     "ContextFieldRef",
     "ContextFilterState",
     "ContextValidationResult",
@@ -521,9 +531,11 @@ __all__ = [
     "get_schedule_run_draft",
     "get_subflow",
     "get_tenant_workspace_overview",
+    "handle_canvas_collab_websocket",
     "heartbeat_canvas_presence",
     "inspect_node_diff",
     "is_followup_question",
+    "issue_canvas_collab_ws_ticket",
     "iter_autonomous_task_stream",
     "level_allows",
     "list_analysis_exports",
@@ -1048,6 +1060,8 @@ async def save(
         )
     result = DatasetChange(id=row.id)
     await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_WRITE, row.id)
+    if payload.id is not None:
+        await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id)
     return result
 
 
@@ -1084,6 +1098,8 @@ async def change(
         await delete_object_grants(db, object_type=DATASET_OBJECT, object_id=row.id)
         await db.delete(row)
     await _audit(ctx, db, TenantAuditAction.ANALYSIS_DATASET_WRITE, dataset_id)
+    if not rename:
+        await notify_canvas_crdt_recheck(platform, tenant_id=ctx.tenant_id)
     return DatasetChange(id=dataset_id)
 
 
@@ -1756,7 +1772,21 @@ async def save_canvas(
             note=payload.note,
             created_at=read_clock(clock),
         )
-    return await _finish(ctx, db, row)
+    saved_canvas_id = row.id
+    crdt_baseline = (
+        await advance_canvas_crdt_baseline_in_tx(db, row, now=read_clock(clock)) if payload.id is not None else None
+    )
+    change_result = await _finish(ctx, db, row)
+    if crdt_baseline is not None:
+        await notify_canvas_crdt_baseline_changed(
+            platform,
+            tenant_id=ctx.tenant_id,
+            canvas_id=saved_canvas_id,
+            epoch=crdt_baseline[0],
+            base_version=crdt_baseline[1],
+            reason="saved",
+        )
+    return change_result
 
 
 async def modify_canvas(
@@ -1784,8 +1814,21 @@ async def modify_canvas(
         if not isinstance(node, PythonNode) or digest(node.config.code) != payload.code_sha256:
             raise AppError(ErrorCode.VALIDATION_FAILED, "节点或代码摘要不匹配")
         row.confirmations = {**row.confirmations, node.id: stamp_python_confirmation(ctx, node, row.version, clock)}
-        return await _finish(ctx, db, row, node)
+        confirmed_canvas_id = row.id
+        crdt_baseline = await advance_canvas_crdt_baseline_in_tx(db, row, now=read_clock(clock))
+        change_result = await _finish(ctx, db, row, node)
+        if crdt_baseline is not None:
+            await notify_canvas_crdt_baseline_changed(
+                platform,
+                tenant_id=ctx.tenant_id,
+                canvas_id=confirmed_canvas_id,
+                epoch=crdt_baseline[0],
+                base_version=crdt_baseline[1],
+                reason="confirmed",
+            )
+        return change_result
     # 先显式清除该画布全部成员的节点增量缓存行，待画布删除外键 flush 通过后再安全回收托管 Parquet 文件（BL-038）。
+    deleted_canvas_id = row.id
     detached_cache_files = await detach_canvas_cache_for_delete(db, canvas_id=row.id)
     await delete_asset_shares(db, asset_type=AnalysisShareAssetType.CANVAS, asset_id=row.id)
     await delete_object_grants(db, object_type=CANVAS_OBJECT, object_id=row.id)
@@ -1799,7 +1842,9 @@ async def modify_canvas(
             storage_root=storage_root,
             now=read_clock(clock),
         )
-    return await _finish(ctx, db, row)
+    change_result = await _finish(ctx, db, row)
+    await notify_canvas_crdt_deleted(platform, tenant_id=ctx.tenant_id, canvas_id=deleted_canvas_id)
+    return change_result
 
 
 async def _snapshot(

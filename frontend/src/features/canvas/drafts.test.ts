@@ -355,4 +355,65 @@ describe('工作副本', () => {
     expect(store.getState().draftReady).toBe(true)
     expect(store.getState().draftError).toBe('')
   })
+
+  it('已保存画布恢复旧个人草稿或点击恢复待恢复个人草稿时进入私有隔离态，无个人草稿时保持自动协同', async () => {
+    const store = createWorkspace()
+    const session = createDraftSession(store)
+    const savedCanvas: CanvasItem = {
+      id: '00000000-0000-4000-b000-000000000099',
+      name: '共享分析画布',
+      version: 2,
+      is_recipe: false,
+      definition: plan,
+      parameters: [],
+      python_provenance: {},
+      confirmations: {},
+      is_owner: true,
+      can_edit: true,
+      can_run: true,
+      can_export: true,
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+    const dirtyPersonalDraft: DraftContent = {
+      canvas_id: savedCanvas.id,
+      version: savedCanvas.version,
+      definition: {
+        schema_version: 2,
+        nodes: [
+          {
+            id: 'root',
+            type: 'dataset',
+            config_version: 1,
+            label: '我的私有草稿修改',
+            config: { dataset_id: first },
+          },
+        ],
+        edges: [],
+      },
+      parameters: [],
+      dataset_versions: { [first]: 1 },
+    }
+
+    // 1. 打开有未共享个人草稿的已保存画布 -> 自动进入 privateDraftIsolated=true，防止未经确认自动广播给协作者
+    vi.mocked(getAnalysisDraft).mockResolvedValueOnce(response(dirtyPersonalDraft, 'rev-private-1'))
+    await session.open(savedCanvas)
+    expect(store.getState().privateDraftIsolated).toBe(true)
+    expect(store.getState().current.plan.nodes[0]?.label).toBe('我的私有草稿修改')
+
+    // 2. 保留正式版打开（preserveOfficial）-> 无私有草稿激活时保持自动协同（privateDraftIsolated=false）
+    vi.mocked(getAnalysisDraft).mockResolvedValueOnce(response(dirtyPersonalDraft, 'rev-private-2'))
+    await session.open(savedCanvas, false, true, undefined, { preserveOfficial: true })
+    expect(store.getState().privateDraftIsolated).toBe(false)
+    expect(store.getState().pendingDraft?.draft).toEqual(dirtyPersonalDraft)
+
+    // 3. 用户点击恢复待恢复个人草稿 -> 立即切入 privateDraftIsolated=true（暂停实时协同待用户明确选择共享）
+    session.restorePendingDraft()
+    expect(store.getState().privateDraftIsolated).toBe(true)
+    expect(store.getState().current.plan.nodes[0]?.label).toBe('我的私有草稿修改')
+
+    // 4. 打开无个人草稿的已保存画布 -> privateDraftIsolated=false，直接自动加入实时协同
+    vi.mocked(getAnalysisDraft).mockResolvedValueOnce(response(null, null))
+    await session.open(savedCanvas)
+    expect(store.getState().privateDraftIsolated).toBe(false)
+  })
 })

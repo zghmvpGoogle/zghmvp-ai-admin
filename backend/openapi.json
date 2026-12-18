@@ -43706,6 +43706,65 @@
         "x-permission": "analysis:canvas:read"
       }
     },
+    "/api/v1/tenant/analysis/canvases/{canvas_id}/collab/ws-ticket": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "签发 30 秒一次性画布 CRDT 实时协同 WebSocket 握手票据（经子协议头提交，禁止放入 URL）",
+        "operationId": "issueCanvasCollabWsTicket",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "canvas_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Canvas Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CanvasCollabWsTicketResponse"
+                },
+                "example": {
+                  "ticket": "00000000000040008000000000000001.example_ephemeral_ws_ticket_token_32bytes",
+                  "protocol": "zghmvp-crdt.v1",
+                  "ws_path": "/api/v1/tenant/analysis/canvases/00000000-0000-4000-8000-000000000001/collab/ws",
+                  "expires_at": "2026-12-23T10:00:00Z",
+                  "base_version": 1,
+                  "server_epoch": 1,
+                  "can_edit": true
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:read"
+      }
+    },
     "/api/v1/tenant/analysis/canvases/{canvas_id}/merge-preview": {
       "post": {
         "tags": [
@@ -56544,6 +56603,64 @@
           "id"
         ],
         "title": "CanvasChange"
+      },
+      "CanvasCollabWsTicketResponse": {
+        "properties": {
+          "ticket": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 16,
+            "title": "Ticket",
+            "description": "一次性短效握手票据（仅通过子协议头提交，禁止放入 URL）"
+          },
+          "protocol": {
+            "type": "string",
+            "const": "zghmvp-crdt.v1",
+            "title": "Protocol",
+            "description": "协商使用的 WebSocket 子协议名称",
+            "default": "zghmvp-crdt.v1"
+          },
+          "ws_path": {
+            "type": "string",
+            "title": "Ws Path",
+            "description": "同源 WebSocket 握手路径（不含查询串与凭据）"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At",
+            "description": "票据过期时间（UTC，默认 30 秒内一次性消费）"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Base Version",
+            "description": "签发票据时画布对应的正式基线版本号"
+          },
+          "server_epoch": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Server Epoch",
+            "description": "当前画布协同文档代次（每次正式保存/回滚/合并递增）"
+          },
+          "can_edit": {
+            "type": "boolean",
+            "title": "Can Edit",
+            "description": "当前账号在本次连接中是否具备画布草稿协同编辑权（只读协作者为 false）"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "ticket",
+          "ws_path",
+          "expires_at",
+          "base_version",
+          "server_epoch",
+          "can_edit"
+        ],
+        "title": "CanvasCollabWsTicketResponse",
+        "description": "画布实时 CRDT 协同 WebSocket 一次性握手票据响应（BL-032C / ADR 0026）。"
       },
       "CanvasCollaboratorPresenceItem": {
         "properties": {

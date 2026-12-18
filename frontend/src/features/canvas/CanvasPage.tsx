@@ -32,6 +32,7 @@ import type {
 import {
   confirmAnalysisPython,
   deleteAnalysisCanvas,
+  getAnalysisCanvas,
   getListAnalysisCanvasRunsQueryKey,
   getListAnalysisDatasetsQueryKey,
   getListAnalysisNodeTypesQueryKey,
@@ -79,6 +80,12 @@ import {
 } from './CanvasPanelResizer'
 import { CommandPalette } from './CommandPalette'
 import { formatShortcut, isEditableShortcutTarget, type CanvasCommandMap } from './commands'
+import {
+  INITIAL_CRDT_SESSION_STATE,
+  type CrdtCursorPoint,
+  type CrdtSessionHandle,
+  type CrdtSessionState,
+} from './crdt-collab-types'
 import { Dialog } from './Dialogs'
 import { contentOf, useDraftSession } from './drafts'
 import { useExcelPreflight } from './ExcelPreflight'
@@ -87,6 +94,7 @@ import { Library, RunDialog, SaveDialog } from './Library'
 import {
   address,
   affectedByRemoveBranch,
+  canonical,
   cloneBranchAsComparison,
   codeLineage,
   createWorkspace,
@@ -387,6 +395,13 @@ export function CanvasPage({
     taskId?: string
     conversationId?: string
   } | null>(null)
+  const [crdtSessionState, setCrdtSessionState] = useState<{ canvasId: string; state: CrdtSessionState } | null>(null)
+  const [crdtRevokedCanvas, setCrdtRevokedCanvas] = useState<{ canvasId: string; message: string } | null>(null)
+  const [crdtResetNonce, setCrdtResetNonce] = useState(0)
+  const crdtSessionRef = useRef<CrdtSessionHandle | null>(null)
+  const sharePrivateDraftOnJoinRef = useRef(false)
+  const lastAppliedRemoteKeyRef = useRef('')
+  const lastPushedCrdtKeyRef = useRef('')
   const narrow = useRef<boolean | undefined>(undefined)
   const wideForInspector = useRef<boolean | undefined>(undefined)
 
@@ -514,6 +529,7 @@ export function CanvasPage({
     pendingDraft,
     draftReady,
     draftUnavailable,
+    privateDraftIsolated,
     conflict,
     validationError,
   } = useStore(store)
@@ -579,12 +595,38 @@ export function CanvasPage({
   )
   const hasDatabaseInput = plan.nodes.some(isDatabaseInput)
   const dirty = isDraftDirty(current, saved)
+  const isCrdtRevokedForSaved = Boolean(saved && crdtRevokedCanvas?.canvasId === saved.id)
+  const crdtCanvasId =
+    saved &&
+    draftReady &&
+    !corruptedMessage &&
+    Boolean(catalog) &&
+    !session?.support &&
+    canRead &&
+    Boolean(tenant) &&
+    !privateDraftIsolated &&
+    !isCrdtRevokedForSaved
+      ? saved.id
+      : null
+  const crdtState: CrdtSessionState = isCrdtRevokedForSaved
+    ? {
+        ...INITIAL_CRDT_SESSION_STATE,
+        status: 'revoked',
+        canEdit: false,
+        revokedReason: crdtRevokedCanvas?.message ?? '您的画布访问权限已撤销，实时协同连接已断开。',
+        notice: crdtRevokedCanvas?.message ?? '您的画布访问权限已撤销，实时协同连接已断开。',
+      }
+    : crdtCanvasId && crdtSessionState?.canvasId === crdtCanvasId
+      ? crdtSessionState.state
+      : INITIAL_CRDT_SESSION_STATE
+
   const editable =
     manage &&
     draftReady &&
     !draftUnavailable &&
     !conflict &&
     !corruptedMessage &&
+    crdtState.status !== 'revoked' &&
     (!saved || saved.can_edit) &&
     (author || !saved?.definition.nodes.some((n) => n.type === 'python'))
 
@@ -651,6 +693,10 @@ export function CanvasPage({
 
   useEffect(() => {
     return sessionManager.subscribeSessionReset(() => {
+      crdtSessionRef.current?.destroy()
+      crdtSessionRef.current = null
+      setCrdtSessionState(null)
+      setCrdtRevokedCanvas(null)
       pendingStaleCanvasNotice.delete(sessionManager)
       setStaleRejectedCanvasId(null)
       store.getState().clearRun()
@@ -764,6 +810,201 @@ export function CanvasPage({
       }),
     [drafts],
   )
+
+  // BL-032C：仅在打开已保存画布时动态懒加载 Yjs/y-protocols 协同引擎；切换画布、切租户或卸载时立即销毁，杜绝跨画布状态泄漏。
+  const crdtCallbacksRef = useRef({
+    announce,
+    showToast,
+    handleRevokedAccess,
+    queryClient,
+    manage,
+    author,
+  })
+  useLayoutEffect(() => {
+    crdtCallbacksRef.current = {
+      announce,
+      showToast,
+      handleRevokedAccess,
+      queryClient,
+      manage,
+      author,
+    }
+  })
+
+  useEffect(() => {
+    if (!crdtCanvasId) {
+      crdtSessionRef.current?.destroy()
+      crdtSessionRef.current = null
+      lastAppliedRemoteKeyRef.current = ''
+      lastPushedCrdtKeyRef.current = ''
+      return
+    }
+
+    let cancelled = false
+    let activeHandle: CrdtSessionHandle | null = null
+
+    void import('./crdt-collab').then(({ createCanvasCrdtSession }) => {
+      if (cancelled) return
+      const snap = store.getState()
+      if (!snap.saved || snap.saved.id !== crdtCanvasId) return
+
+      const sharePrivateDraft = sharePrivateDraftOnJoinRef.current
+      sharePrivateDraftOnJoinRef.current = false
+      const formalDraft = {
+        plan: snap.saved.definition,
+        parameters: snap.saved.parameters ?? [],
+        canvasName: snap.saved.name,
+      }
+      // 仅当用户主动点击「共享此草稿并加入协同」时，才把已恢复的个人草稿作为 initialLocalDraft 同步；
+      // 常规无个人草稿打开时严格以正式基线起步，绝不意外把私有草稿推送给协作者。
+      const initialLocalDraft = sharePrivateDraft
+        ? {
+            plan: snap.current.plan,
+            parameters: snap.current.parameters,
+            canvasName: snap.saved.name,
+          }
+        : formalDraft
+
+      const initialKey = JSON.stringify([snap.current.plan, snap.current.parameters, snap.saved.name], canonical)
+      lastAppliedRemoteKeyRef.current = ''
+      lastPushedCrdtKeyRef.current = initialKey
+
+      const initialCanEdit =
+        crdtCallbacksRef.current.manage &&
+        snap.saved.can_edit &&
+        (crdtCallbacksRef.current.author || !snap.saved.definition.nodes.some((n) => n.type === 'python'))
+
+      const handle = createCanvasCrdtSession({
+        canvasId: crdtCanvasId,
+        formalDraft,
+        initialLocalDraft,
+        canvasName: snap.saved.name,
+        initialCanEdit,
+        onStateChange: (nextState) => {
+          if (!cancelled) {
+            setCrdtSessionState({ canvasId: crdtCanvasId, state: nextState })
+          }
+        },
+        onRemoteDraft: (remoteDraft) => {
+          if (cancelled) return
+          const latest = store.getState()
+          if (!latest.saved || latest.saved.id !== crdtCanvasId) return
+          const currentKey = JSON.stringify(
+            [latest.current.plan, latest.current.parameters, latest.saved.name],
+            canonical,
+          )
+          const remoteKey = JSON.stringify(
+            [remoteDraft.plan, remoteDraft.parameters, remoteDraft.canvasName ?? latest.saved.name],
+            canonical,
+          )
+          if (currentKey === remoteKey) return
+          lastAppliedRemoteKeyRef.current = remoteKey
+          lastPushedCrdtKeyRef.current = remoteKey
+          latest.applyRemoteDraft({
+            plan: remoteDraft.plan,
+            parameters: remoteDraft.parameters,
+          })
+        },
+        onBaselineSynced: (newVersion, autoMergedOfflineEdits) => {
+          if (cancelled) return
+          void getAnalysisCanvas(crdtCanvasId)
+            .then((resp) => {
+              if (cancelled || resp.status !== 200) return
+              store.setState((s) => (s.saved?.id === crdtCanvasId ? { saved: resp.data } : s))
+              void crdtCallbacksRef.current.queryClient.invalidateQueries({
+                predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
+              })
+              const msg = autoMergedOfflineEdits
+                ? `画布已更新至正式版本 v${formatNumber(newVersion)}，您的离线修改已无冲突合并`
+                : `画布已同步至最新正式版本 v${formatNumber(newVersion)}`
+              crdtCallbacksRef.current.showToast(msg)
+              crdtCallbacksRef.current.announce(msg)
+            })
+            .catch(() => {
+              // 若刷新正式画布元信息瞬时失败，保留当前画布内容待下次校准
+            })
+        },
+        onBaselineConflict: (serverVersion) => {
+          if (cancelled) return
+          const msg = `画布已发布正式版本 v${formatNumber(serverVersion)}，与本地未保存修改存在冲突，请点击「合并冲突」逐项裁决`
+          crdtCallbacksRef.current.showToast(msg)
+          crdtCallbacksRef.current.announce(msg)
+        },
+        onCapabilityChanged: (nextCanEdit) => {
+          if (cancelled) return
+          store.setState((s) => (s.saved?.id === crdtCanvasId ? { saved: { ...s.saved, can_edit: nextCanEdit } } : s))
+          const msg = nextCanEdit ? '已恢复该画布的实时协同编辑权限' : '您的画布编辑权限已降级为只读视图'
+          crdtCallbacksRef.current.showToast(msg)
+          crdtCallbacksRef.current.announce(msg)
+        },
+        onAccessRevoked: (_reason, message) => {
+          if (cancelled) return
+          // 锁定当前画布的已撤权状态，防止 clearAnalysisCaches 引发 catalog 瞬时重建后循环重连
+          setCrdtRevokedCanvas({ canvasId: crdtCanvasId, message })
+          crdtCallbacksRef.current.handleRevokedAccess()
+          crdtCallbacksRef.current.showToast(message)
+          crdtCallbacksRef.current.announce(message)
+        },
+      })
+
+      activeHandle = handle
+      crdtSessionRef.current = handle
+      handle.updateAwareness({ selectedNodeId: snap.current.selected || null })
+    })
+
+    return () => {
+      cancelled = true
+      activeHandle?.destroy()
+      if (crdtSessionRef.current === activeHandle) {
+        crdtSessionRef.current = null
+      }
+      lastAppliedRemoteKeyRef.current = ''
+      lastPushedCrdtKeyRef.current = ''
+    }
+  }, [crdtCanvasId, identityKey, crdtResetNonce, store])
+
+  useEffect(() => {
+    if (!crdtCanvasId || !saved || saved.id !== crdtCanvasId) return
+    const draftKey = JSON.stringify([plan, parameters, saved.name], canonical)
+    if (draftKey === lastAppliedRemoteKeyRef.current) {
+      lastAppliedRemoteKeyRef.current = ''
+      return
+    }
+    if (draftKey === lastPushedCrdtKeyRef.current) return
+    if (!editable || !crdtState.canEdit || crdtState.status === 'revoked') return
+    const sessionHandle = crdtSessionRef.current
+    if (!sessionHandle) return
+    lastPushedCrdtKeyRef.current = draftKey
+    sessionHandle.pushLocalDraft({
+      plan,
+      parameters,
+      canvasName: saved.name,
+    })
+  }, [crdtCanvasId, saved, plan, parameters, editable, crdtState.canEdit, crdtState.status])
+
+  useEffect(() => {
+    if (!crdtCanvasId) return
+    crdtSessionRef.current?.updateAwareness({ selectedNodeId: selected || null })
+  }, [crdtCanvasId, selected])
+
+  const handleCanvasCursorMove = useCallback((point: CrdtCursorPoint | null) => {
+    crdtSessionRef.current?.updateAwareness({ cursor: point })
+  }, [])
+
+  const handleDraggingNodeChange = useCallback((nodeId: string | null) => {
+    crdtSessionRef.current?.updateAwareness({ draggingNodeId: nodeId })
+  }, [])
+
+  const handleCrdtReconnect = useCallback(() => {
+    crdtSessionRef.current?.reconnect()
+  }, [])
+
+  const handleJoinCollabWithPrivateDraft = useCallback(() => {
+    sharePrivateDraftOnJoinRef.current = true
+    store.setState({ privateDraftIsolated: false })
+    showToast('已确认共享当前草稿并加入实时协同')
+    announce('已确认共享当前草稿并加入实时协同')
+  }, [announce, showToast, store])
 
   const pending = planSafe ? plan.nodes.filter((n) => needsConfirmation(n, saved)) : []
   const isCodeChanged = (n: Step) =>
@@ -1141,6 +1382,7 @@ export function CanvasPage({
       ? await drafts.abandonAndLoad(id, keep, readDraft, undefined, loadOptions)
       : await drafts.load(id, keep, readDraft, undefined, loadOptions)
     if (!item) return
+    setCrdtRevokedCanvas(null)
     if (effectiveCanvasId !== id) syncRouteCanvasId(id)
     if (!keep) requestFit((n) => n + 1)
     setToastMessage('')
@@ -1149,6 +1391,18 @@ export function CanvasPage({
       if (item.parameters?.length) show({ type: 'run' })
       else await run({})
     }
+  }
+
+  const handleDiscardPrivateDraftAndJoin = () => {
+    const activeSaved = store.getState().saved
+    if (!activeSaved) return
+    action.mutate(async () => {
+      sharePrivateDraftOnJoinRef.current = false
+      await load(activeSaved.id, false, false, { abandon: true, readDraft: false })
+      setCrdtResetNonce((n) => n + 1)
+      showToast('已丢弃个人草稿并进入共享实时协同')
+      announce('已丢弃个人草稿并进入共享实时协同')
+    })
   }
 
   const replace = (item?: CanvasItem, start = false, abandon = false) => {
@@ -1597,7 +1851,7 @@ export function CanvasPage({
   )
 
   const catalogLoading = !tenant || !canRead || types.isPending
-  const catalogFailed = !catalogLoading && (!source || types.isError)
+  const catalogFailed = !catalogLoading && !source
   const removeTargetId = modal?.type === 'remove' ? modal.nodeId : ''
   const removeTargetNode = removeTargetId ? plan.nodes.find((n) => n.id === removeTargetId) : undefined
   const affectedNodes = removeTargetId ? affectedByRemoveBranch(plan, removeTargetId) : []
@@ -2364,6 +2618,11 @@ export function CanvasPage({
             serverVersion={saved.version}
             selectedNodeId={selected || null}
             canEdit={editable}
+            crdtState={crdtState}
+            onCrdtReconnect={handleCrdtReconnect}
+            privateDraftIsolated={privateDraftIsolated}
+            onJoinCollabWithPrivateDraft={editable ? handleJoinCollabWithPrivateDraft : undefined}
+            onDiscardPrivateDraftAndJoin={handleDiscardPrivateDraftAndJoin}
             onOpenMergeModal={
               editable
                 ? () => {
@@ -2421,8 +2680,10 @@ export function CanvasPage({
             return
           }
           action.mutate(async () => {
-            if (saved) await load(saved.id, false, false, { abandon: true })
-            else
+            if (saved) {
+              await load(saved.id, false, false, { abandon: true })
+              setCrdtResetNonce((n) => n + 1)
+            } else
               await drafts.abandonAndOpen(undefined, false, true, undefined, {
                 specs: catalog,
                 projectId: activeProjectId,
@@ -2945,6 +3206,9 @@ export function CanvasPage({
                             canRedo={commands.redo.enabled}
                             onAnnounce={announce}
                             onToast={showToast}
+                            collabPeers={crdtState.status === 'connected' ? crdtState.peers : undefined}
+                            onCanvasCursorMove={crdtCanvasId ? handleCanvasCursorMove : undefined}
+                            onDraggingNodeChange={crdtCanvasId ? handleDraggingNodeChange : undefined}
                           />
                         </div>
                         {toastMessage && !error && !corruptedMessage && (
@@ -3696,6 +3960,7 @@ export function CanvasPage({
               predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
             })
             await load(saved.id, false, false, { abandon: true, readDraft: false })
+            setCrdtResetNonce((n) => n + 1)
             showToast(
               `已安全回滚至 v${formatNumber(result.restored_from_version)}（新版本 v${formatNumber(result.new_version)}）`,
             )
@@ -3738,6 +4003,7 @@ export function CanvasPage({
                   predicate: (q) => q.queryKey[0] === '/api/v1/tenant/analysis/canvases',
                 })
                 await load(saved.id, false, false, { abandon: true, readDraft: false })
+                setCrdtResetNonce((n) => n + 1)
                 show(null)
                 const msg = result.python_confirmations_cleared
                   ? `三方合并已落盘至 v${formatNumber(result.merged_version)}；Python 节点已重置签章，请重新确认后再运行`

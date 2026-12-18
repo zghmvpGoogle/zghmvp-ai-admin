@@ -3,14 +3,23 @@ import babel from '@rolldown/plugin-babel'
 import tailwindcss from '@tailwindcss/vite'
 import { tanstackRouter } from '@tanstack/router-plugin/vite'
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, type ProxyOptions } from 'vite'
 
 const apiProxyTarget = process.env.VITE_API_PROXY_TARGET?.trim() || 'http://127.0.0.1:8000'
 
-const apiProxy = {
+const apiProxy: Record<string, ProxyOptions> = {
   '/api': {
     target: apiProxyTarget,
     changeOrigin: true,
+    ws: true,
+    // WebSocket 握手保留前端原始 Host，避免本地同源代理把 Host 改写为后端端口导致 Origin 同源校验误拒
+    configure: (proxy) => {
+      proxy.on('proxyReqWs', (proxyReq, req) => {
+        if (req.headers.host) {
+          proxyReq.setHeader('host', req.headers.host)
+        }
+      })
+    },
   },
 }
 

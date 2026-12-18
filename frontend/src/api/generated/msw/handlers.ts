@@ -6515,6 +6515,17 @@ export const responseExamples = {
       "detail": null
     }
   },
+  "issueCanvasCollabWsTicket": {
+    "200": {
+      "ticket": "00000000000040008000000000000001.example_ephemeral_ws_ticket_token_32bytes",
+      "protocol": "zghmvp-crdt.v1",
+      "ws_path": "/api/v1/tenant/analysis/canvases/00000000-0000-4000-8000-000000000001/collab/ws",
+      "expires_at": "2026-12-23T10:00:00Z",
+      "base_version": 1,
+      "server_epoch": 1,
+      "can_edit": true
+    }
+  },
   "listAccessReviewCampaigns": {
     "200": {
       "items": [
@@ -19952,6 +19963,7 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/rules/recommend-mappings", () => HttpResponse.json(responseExamples["recommendAnalysisRuleMappings"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/workspace/overview", () => HttpResponse.json(responseExamples["getTenantWorkspaceOverview"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/me/delegations/delegatable", () => HttpResponse.json(responseExamples["listDelegatablePermissions"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/collab/ws-ticket", () => HttpResponse.json(responseExamples["issueCanvasCollabWsTicket"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/diff", () => HttpResponse.json(responseExamples["diffCanvasVersions"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/canvases/:canvas_id/versions/rollback", () => HttpResponse.json(responseExamples["rollbackCanvasVersion"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/dictionaries/types/:type_id/items/order", () => HttpResponse.json(responseExamples["reorderDictionaryItems"]["200"], { status: 200 })),

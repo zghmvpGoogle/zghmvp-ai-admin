@@ -43,6 +43,8 @@ import {
 import { createElement, lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import type { CanvasItem, DatasetItem, NodeGroup, NodeStatus, Plan, Position, Sentence } from '@/api/generated/model'
 import { formatNumber } from '@/lib/format'
+import { CollabCursorsOverlay } from './CollabCursorsOverlay'
+import type { CrdtCursorPoint, CrdtRemotePeer } from './crdt-collab-types'
 import { formatShortcut, isEditableShortcutTarget } from './commands'
 import {
   address,
@@ -337,6 +339,9 @@ interface Props {
   specs: Catalogue
   onAnnounce?: (message: string) => void
   onToast?: (message: string) => void
+  collabPeers?: readonly CrdtRemotePeer[]
+  onCanvasCursorMove?: (point: CrdtCursorPoint | null) => void
+  onDraggingNodeChange?: (nodeId: string | null) => void
 }
 
 type ContextMenuState =
@@ -557,6 +562,7 @@ const Flow = lazy(async () => {
       issues: Issue[]
       pendingSource?: { nodeId: string; port: string }
       onHandleKeyConnect: (side: 'source' | 'target', nodeId: string, port: string) => void
+      remotePeers?: CrdtRemotePeer[]
     }
   }) {
     const { fitView } = useReactFlow()
@@ -594,11 +600,14 @@ const Flow = lazy(async () => {
     const handleClass =
       "rounded-full after:pointer-events-auto after:absolute after:top-1/2 after:left-1/2 after:size-6 after:-translate-1/2 after:rounded-full after:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
 
+    const primaryRemotePeer = data.remotePeers?.[0]
+    const remoteRingStyle = primaryRemotePeer ? { boxShadow: `0 0 0 2px ${primaryRemotePeer.tokenVar}` } : undefined
+
     return (
       <div
         data-density={data.density}
         data-testid={`canvas-node-card-${data.node.id}`}
-        style={{ width: data.size.width, minHeight: data.size.height }}
+        style={{ width: data.size.width, minHeight: data.size.height, ...remoteRingStyle }}
         className={`relative flex flex-col rounded-lg border bg-surface py-1.5 shadow-surface transition-colors hover:border-accent/70 motion-reduce:transition-none ${borderClass} ${selectedClass}`}
       >
         {/* 左侧 3px 语义色带 */}
@@ -607,6 +616,29 @@ const Flow = lazy(async () => {
           className="pointer-events-none absolute top-0 bottom-0 left-0 w-[3px] rounded-l-lg"
           style={{ background: ribbonColor }}
         />
+        {data.remotePeers && data.remotePeers.length > 0 && (
+          <div
+            data-testid={`canvas-node-collab-badge-${data.node.id}`}
+            className="pointer-events-none absolute -top-3 left-2 z-10 flex items-center gap-1"
+          >
+            {data.remotePeers.slice(0, 2).map((peer) => (
+              <span
+                key={peer.connectionId}
+                className="inline-flex max-w-28 items-center gap-1 rounded-full border border-separator bg-overlay/95 px-1.5 py-0.25 text-[10px] font-medium text-foreground shadow-surface"
+                style={{ borderColor: peer.tokenVar }}
+              >
+                <span
+                  className="size-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: peer.tokenVar }}
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  {peer.draggingNodeId === data.node.id ? `${peer.displayName} 拖拽中` : peer.displayName}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
         {data.change && (
           <span
             className={`absolute -top-3 right-2 rounded-md px-2 text-xs font-semibold ${data.change === '删除' ? 'bg-danger-soft text-danger-soft-foreground' : data.change === '新增' ? 'bg-success-soft text-success-soft-foreground' : 'bg-accent-soft text-accent-soft-foreground'}`}
@@ -1206,6 +1238,11 @@ const Flow = lazy(async () => {
     )
   }
 
+  function CollabCursorsLayer({ peers }: { peers: readonly CrdtRemotePeer[] }) {
+    const transform = useViewportStore((state) => state.transform)
+    return <CollabCursorsOverlay peers={peers} transform={transform} />
+  }
+
   function Graph({
     diff,
     density = 'standard',
@@ -1238,6 +1275,9 @@ const Flow = lazy(async () => {
     drop,
     onAnnounce,
     onToast,
+    collabPeers,
+    onCanvasCursorMove,
+    onDraggingNodeChange,
   }: Props) {
     const { plan, selected } = draft
     const containerRef = useRef<HTMLDivElement>(null)
@@ -1690,6 +1730,9 @@ const Flow = lazy(async () => {
             insight,
             pendingSource,
             onHandleKeyConnect: handleKeyConnect,
+            remotePeers: collabPeers?.filter(
+              (peer) => !peer.isSelf && (peer.draggingNodeId === node.id || peer.selectedNodeId === node.id),
+            ),
             select: (id = node.id, nextPort?: string) => {
               select(id, nextPort)
             },
@@ -1873,6 +1916,16 @@ const Flow = lazy(async () => {
       <div
         ref={containerRef}
         className="relative h-full w-full min-w-0"
+        onPointerMove={(event) => {
+          if (!flow || !onCanvasCursorMove) return
+          const pt = flow.screenToFlowPosition({ x: event.clientX, y: event.clientY })
+          if (Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
+            onCanvasCursorMove(pt)
+          }
+        }}
+        onPointerLeave={() => {
+          onCanvasCursorMove?.(null)
+        }}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || isEditableShortcutTarget(event.target)) return
           const mod = event.metaKey || event.ctrlKey
@@ -2068,12 +2121,14 @@ const Flow = lazy(async () => {
             setContextMenu(null)
             setQuickAdd(null)
             draggingRef.current = n.id
+            onDraggingNodeChange?.(n.id)
           }}
           onNodeDrag={(_, n) => {
             move({ id: n.id, point: n.position })
           }}
           onNodeDragStop={(_, n, draggedNodes) => {
             draggingRef.current = null
+            onDraggingNodeChange?.(null)
             move(null)
             if (Array.isArray(draggedNodes) && draggedNodes.length > 1) {
               commitPositions(draggedNodes.map((item) => ({ id: item.id, position: item.position })))
@@ -2170,6 +2225,7 @@ const Flow = lazy(async () => {
               })
             }}
           />
+          {collabPeers && collabPeers.length > 0 && <CollabCursorsLayer peers={collabPeers} />}
           {showMiniMap && (
             <MiniMap
               pannable

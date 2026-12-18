@@ -52,6 +52,7 @@ import type {
   CanvasCacheListResponse,
   CanvasCachePurgeResponse,
   CanvasChange,
+  CanvasCollabWsTicketResponse,
   CanvasItem,
   CanvasList,
   CanvasPresenceHeartbeatRequest,
@@ -13379,6 +13380,96 @@ export const useHeartbeatCanvasPresence = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getHeartbeatCanvasPresenceMutationOptions(options), queryClient);
+    }
+    export type issueCanvasCollabWsTicketResponse200 = {
+  data: CanvasCollabWsTicketResponse
+  status: 200
+}
+
+export type issueCanvasCollabWsTicketResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type issueCanvasCollabWsTicketResponseSuccess = (issueCanvasCollabWsTicketResponse200) & {
+  headers: Headers;
+};
+export type issueCanvasCollabWsTicketResponseError = (issueCanvasCollabWsTicketResponseDefault) & {
+  headers: Headers;
+};
+
+export type issueCanvasCollabWsTicketResponse = (issueCanvasCollabWsTicketResponseSuccess | issueCanvasCollabWsTicketResponseError)
+
+export const getIssueCanvasCollabWsTicketUrl = (canvasId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/canvases/${canvasId}/collab/ws-ticket`
+}
+
+/**
+ * @summary 签发 30 秒一次性画布 CRDT 实时协同 WebSocket 握手票据（经子协议头提交，禁止放入 URL）
+ */
+export const issueCanvasCollabWsTicket = async (canvasId: string, options?: RequestInit): Promise<issueCanvasCollabWsTicketResponse> => {
+
+  return apiFetch<issueCanvasCollabWsTicketResponse>(getIssueCanvasCollabWsTicketUrl(canvasId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getIssueCanvasCollabWsTicketMutationKey = () => ['issueCanvasCollabWsTicket'] as const;
+
+export const getIssueCanvasCollabWsTicketMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueCanvasCollabWsTicket>>, TError,IssueCanvasCollabWsTicketMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof issueCanvasCollabWsTicket>>, TError,IssueCanvasCollabWsTicketMutationVariables, TContext> => {
+
+const mutationKey = getIssueCanvasCollabWsTicketMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof issueCanvasCollabWsTicket>>, IssueCanvasCollabWsTicketMutationVariables> = (props) => {
+          const {canvasId} = props ?? {};
+
+          return  issueCanvasCollabWsTicket(canvasId,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type IssueCanvasCollabWsTicketMutationResult = NonNullable<Awaited<ReturnType<typeof issueCanvasCollabWsTicket>>>
+
+    export type IssueCanvasCollabWsTicketMutationError = ErrorResponse
+    export type IssueCanvasCollabWsTicketMutationVariables = {canvasId: string}
+
+    /** @summary 签发 30 秒一次性画布 CRDT 实时协同 WebSocket 握手票据（经子协议头提交，禁止放入 URL） */
+export const useIssueCanvasCollabWsTicket = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof issueCanvasCollabWsTicket>>, TError,IssueCanvasCollabWsTicketMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof issueCanvasCollabWsTicket>>,
+        TError,
+        IssueCanvasCollabWsTicketMutationVariables,
+        TContext
+      > => {
+      return useMutation(getIssueCanvasCollabWsTicketMutationOptions(options), queryClient);
     }
     export type previewCanvasThreeWayMergeResponse200 = {
   data: CanvasThreeWayMergePreviewResponse

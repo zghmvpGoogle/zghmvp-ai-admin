@@ -61,6 +61,7 @@ test('第四阶段企业协作与规模全链路 · 套餐 Q55 与配额总览�
 
   const errors: string[] = []
   let allowExpectedConflict409 = false
+  let allowExpectedOffline = false
   let allowExpectedRevoked404 = false
   const watchPageErrors = (target: Page, label: string) => {
     target.on('pageerror', (err) => {
@@ -75,6 +76,15 @@ test('第四阶段企业协作与规模全链路 · 套餐 Q55 与配额总览�
         allowExpectedConflict409 &&
         (label === 'admin' || label === 'reviewer') &&
         (text.includes('409') || text.includes('Conflict'))
+      ) {
+        return
+      }
+      if (
+        allowExpectedOffline &&
+        label === 'admin' &&
+        (text.includes('ERR_INTERNET_DISCONNECTED') ||
+          text.includes('Failed to load resource') ||
+          text.includes('WebSocket'))
       ) {
         return
       }
@@ -407,8 +417,23 @@ test('第四阶段企业协作与规模全链路 · 套餐 Q55 与配额总览�
     await reviewerPage.goto(`/analysis/canvas/${canvasId}`)
     await expect(reviewerPage.getByTestId('collab-presence-bar')).toBeVisible({ timeout: 15_000 })
 
-    // 制造真实三方冲突：员工甲一在服务端将 agg1 推进到 v2，同时管理员在本地基于 v1 修改同一节点别名
+    // 等待双端实时协同均接入 v1 基线
+    await expect(page.getByTestId('collab-crdt-status')).toContainText('实时协同已连接', { timeout: 15_000 })
+    await expect(reviewerPage.getByTestId('collab-crdt-status')).toContainText('实时协同已连接', { timeout: 15_000 })
+
+    // 制造真实三方冲突：管理员真实断网并基于 v1 本地修改 agg1，同时在线员工甲一在服务端将 agg1 推进到 v2
     allowExpectedConflict409 = true
+    allowExpectedOffline = true
+    await adminCtx.setOffline(true)
+    await expect(page.getByTestId('collab-crdt-status')).toContainText(/重连中|离线暂存/, { timeout: 10_000 })
+
+    const aliasInput = page.getByLabel('节点别名')
+    await expect(aliasInput).toBeVisible({ timeout: 10_000 })
+    await aliasInput.fill('本地口径汇总')
+    await expect(page.getByTestId('collab-crdt-status')).toContainText('离线暂存 · 重连后自动合并', {
+      timeout: 10_000,
+    })
+
     const r1Headers = { Authorization: `Bearer ${r1Token}`, 'X-Requested-With': 'XMLHttpRequest' }
     const serverV2Def = {
       ...initialDefinition,
@@ -427,17 +452,41 @@ test('第四阶段企业协作与规模全链路 · 套餐 Q55 与配额总览�
     })
     expect(serverUpdateRes.ok(), await serverUpdateRes.text()).toBe(true)
 
-    // 管理员在本地基于 v1 修改 agg1 别名并等待去抖落入本地状态
-    const aliasInput = page.getByLabel('节点别名')
-    await expect(aliasInput).toBeVisible({ timeout: 10_000 })
-    await aliasInput.fill('本地口径汇总')
-    await page.waitForTimeout(600)
+    // 管理员恢复联网重连：服务端 v2 基线到达后严禁静默覆盖本地未保存修改，必须保留本地值并展示 v2 冲突合并入口
+    await adminCtx.setOffline(false)
+    const gateAlert = page.getByTestId('announcement-gate-unavailable')
+    if (
+      await gateAlert
+        .waitFor({ state: 'visible', timeout: 2_000 })
+        .then(() => true)
+        .catch(() => false)
+    ) {
+      await gateAlert.getByRole('button', { name: '重试' }).click()
+      await expect(gateAlert).toBeHidden({ timeout: 10_000 })
+    }
+    const reconnectBtn = page.getByTestId('collab-crdt-reconnect-btn')
+    if (
+      await reconnectBtn
+        .waitFor({ state: 'visible', timeout: 1_500 })
+        .then(() => true)
+        .catch(() => false)
+    ) {
+      await reconnectBtn.click()
+    }
+    await expect(page.getByTestId('collab-version-drift-banner')).toContainText('v2', { timeout: 15_000 })
+    await expect(page.getByTestId('collab-open-merge-btn')).toBeVisible({ timeout: 10_000 })
+    await expect(aliasInput).toHaveValue('本地口径汇总')
+    allowExpectedOffline = false
 
-    // 打开三方冲突合并弹窗 -> 核验基线 v1 vs 服务端 v2 冲突 -> 选择保留本地 -> 落盘至 v3
+    // 打开三方冲突合并弹窗 -> 核验基线 v1 vs 服务端 v2 冲突且 UI 同时保留双方冲突值 -> 选择保留本地 -> 落盘至 v3
     await page.getByTestId('open-conflict-merge-btn').click()
     await expect(page.getByTestId('merge-summary-section')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByTestId('merge-summary-section')).toContainText(/基线 v1\s*vs\s*服务端最新 v2/)
     await expect(page.getByTestId('merge-conflicts-list')).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByTestId('merge-conflict-item-node:agg1')).toBeVisible()
+    const aggConflictItem = page.getByTestId('merge-conflict-item-node:agg1')
+    await expect(aggConflictItem).toBeVisible()
+    await expect(aggConflictItem).toContainText('本地口径汇总')
+    await expect(aggConflictItem).toContainText('服务端口径汇总')
     await page.getByTestId('conflict-use-local-node:agg1').click()
     await shot(page, 'p4-conflict-merge-light')
     await page.getByTestId('merge-apply-submit-btn').click()

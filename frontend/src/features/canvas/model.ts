@@ -1799,6 +1799,8 @@ interface Workspace {
   draftStatus: string
   draftReady: boolean
   draftUnavailable: boolean
+  /** 个人私有草稿隔离态：打开旧个人草稿或点击恢复个人草稿时暂停实时协同，经用户主动选择后才加入共享 */
+  privateDraftIsolated: boolean
   draftError: string
   draftConflictError: boolean
   draftCorrupted: string
@@ -1830,6 +1832,7 @@ interface Workspace {
   issues: Issue[]
   select: (id: string, port?: string) => void
   edit: (draft: Draft, proposalId?: string, options?: { mergeHistory?: boolean }) => void
+  applyRemoteDraft: (incoming: { plan: Plan; parameters: Parameter[] }) => void
   undo: () => void
   redo: () => void
   open: (item?: CanvasItem, keepHistory?: boolean) => void
@@ -1908,6 +1911,7 @@ export function createWorkspace() {
     conflict: false,
     draftReady: false,
     draftUnavailable: false,
+    privateDraftIsolated: false,
     past: [],
     future: [],
     schema: {},
@@ -1990,6 +1994,44 @@ export function createWorkspace() {
         future: [],
       }))
     },
+    applyRemoteDraft: (incoming) => {
+      set((s) => {
+        const prev = s.current
+        const prevPlan = prev.plan
+        const nextPlan = incoming.plan
+        const sameTopology =
+          JSON.stringify([prevPlan.nodes, prevPlan.edges, prev.parameters], canonical) ===
+          JSON.stringify([nextPlan.nodes, nextPlan.edges, incoming.parameters], canonical)
+        const preservedSelected = nextPlan.nodes.some((n) => n.id === prev.selected)
+          ? prev.selected
+          : (nextPlan.nodes.at(-1)?.id ?? '')
+        const preservedPort = preservedSelected === prev.selected ? prev.port : undefined
+        const nextGroups = nextPlan.groups ?? []
+        const prevGroups = prevPlan.groups ?? []
+        const sameGroups =
+          nextGroups.length === 0 && prevGroups.length === 0
+            ? true
+            : JSON.stringify(prevGroups, canonical) === JSON.stringify(nextGroups, canonical)
+        const nextDraft: Draft = sameTopology
+          ? {
+              plan: {
+                ...prevPlan,
+                positions: nextPlan.positions,
+                ...(sameGroups ? {} : { groups: nextGroups }),
+              },
+              parameters: prev.parameters,
+              selected: preservedSelected,
+              port: preservedPort,
+            }
+          : {
+              plan: nextPlan,
+              parameters: incoming.parameters,
+              selected: preservedSelected,
+              port: preservedPort,
+            }
+        return invalidate(s, nextDraft)
+      })
+    },
     undo: () => {
       set((s) => {
         const current = s.past.at(-1)
@@ -2020,6 +2062,7 @@ export function createWorkspace() {
           draftConflictError: false,
           draftCorrupted: '',
           pendingDraft: undefined,
+          privateDraftIsolated: false,
           ...(keepHistory ? {} : { past: [], future: [] }),
           schema: {},
           sqlPending: undefined,

@@ -407,6 +407,12 @@ describe('第 3 批交付整改前端控制与流式保护回归', () => {
           unavailable: false,
         }),
       ),
+      http.post('*/api/v1/tenant/analysis/canvases/:canvasId/collab/ws-ticket', () =>
+        HttpResponse.json(
+          { code: 'SERVICE_UNAVAILABLE', message: '当前单测不开启实时协同 WebSocket' },
+          { status: 503 },
+        ),
+      ),
       http.get('*/api/v1/tenant/analysis/autonomous/tasks', () =>
         HttpResponse.json({ items: [runningTask], total: 1 }),
       ),
@@ -425,33 +431,42 @@ describe('第 3 批交付整改前端控制与流式保护回归', () => {
     )
 
     const queryClient = createAppQueryClient()
-    render(
+    const { unmount } = render(
       <QueryClientProvider client={queryClient}>
         <CanvasPage initialCanvasId={CANVAS_ID} onCanvasChange={vi.fn()} />
       </QueryClientProvider>,
     )
 
-    // 打开有界自主探索工作台（触发左侧工作副本实时预览顶栏）
-    const openAutonomousBtn = await screen.findByRole('button', { name: /自主探索/ })
-    await user.click(openAutonomousBtn)
+    try {
+      // 打开有界自主探索工作台（等待按钮实际出现并可交互后再点击，触发左侧工作副本实时预览顶栏）
+      const openAutonomousBtn = await screen.findByRole('button', { name: /自主探索/ })
+      await waitFor(() => {
+        expect(openAutonomousBtn).toBeEnabled()
+      })
+      await user.click(openAutonomousBtn)
 
-    const previewPauseBtn = await screen.findByTestId('canvas-preview-pause-btn')
-    const previewStopBtn = screen.getByTestId('canvas-preview-stop-btn')
-    expect(previewPauseBtn).toBeEnabled()
-    expect(previewStopBtn).toBeEnabled()
+      const previewPauseBtn = await screen.findByTestId('canvas-preview-pause-btn')
+      const previewStopBtn = await screen.findByTestId('canvas-preview-stop-btn')
+      expect(previewPauseBtn).toBeEnabled()
+      expect(previewStopBtn).toBeEnabled()
 
-    // 点击暂停后在请求未返回前（mutating === true），预览顶栏的暂停与终止按钮均立即禁用，避免并发双发
-    await user.click(previewPauseBtn)
-    await waitFor(() => {
-      expect(pauseRequests).toBe(1)
-      expect(previewPauseBtn).toBeDisabled()
-      expect(previewStopBtn).toBeDisabled()
-    })
+      // 点击暂停后在请求未返回前（mutating === true），预览顶栏的暂停与终止按钮均立即禁用，避免并发双发
+      await user.click(previewPauseBtn)
+      await waitFor(() => {
+        expect(pauseRequests).toBe(1)
+        expect(previewPauseBtn).toBeDisabled()
+        expect(previewStopBtn).toBeDisabled()
+      })
 
-    // 放行暂停请求后状态进入已暂停
-    pauseGate.release?.()
-    await waitFor(() => {
-      expect(screen.getByTestId('canvas-preview-status-chip')).toHaveTextContent('已暂停')
-    })
+      // 放行暂停请求后状态进入已暂停
+      pauseGate.release?.()
+      await waitFor(() => {
+        expect(screen.getByTestId('canvas-preview-status-chip')).toHaveTextContent('已暂停')
+      })
+    } finally {
+      pauseGate.release?.()
+      unmount()
+      queryClient.clear()
+    }
   })
 })

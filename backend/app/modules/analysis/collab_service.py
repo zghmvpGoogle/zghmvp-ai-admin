@@ -1419,6 +1419,14 @@ async def apply_canvas_three_way_merge(
         created_at=now,
     )
 
+    merged_canvas_id = canvas.id
+    from app.modules.analysis.crdt_service import (
+        advance_canvas_crdt_baseline_in_tx,
+        notify_canvas_crdt_baseline_changed,
+    )
+
+    crdt_baseline = await advance_canvas_crdt_baseline_in_tx(db, canvas, now=now)
+
     merge_strategy = "auto" if outcome.resolved_conflict_count == 0 else "manual_resolution"
     await write_tenant_audit(
         db,
@@ -1439,9 +1447,18 @@ async def apply_canvas_three_way_merge(
         },
     )
     await db.commit()
+    if crdt_baseline is not None:
+        await notify_canvas_crdt_baseline_changed(
+            platform,
+            tenant_id=ctx.tenant_id,
+            canvas_id=merged_canvas_id,
+            epoch=crdt_baseline[0],
+            base_version=crdt_baseline[1],
+            reason="merged",
+        )
 
     return dto.CanvasThreeWayMergeApplyResponse(
-        canvas_id=canvas.id,
+        canvas_id=merged_canvas_id,
         base_version=payload.base_version,
         previous_server_version=prev_ver,
         merged_version=merged_version,

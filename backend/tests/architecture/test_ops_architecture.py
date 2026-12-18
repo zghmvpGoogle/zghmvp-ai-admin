@@ -200,6 +200,10 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
         "location ^~ /_protected_files/",
         "internal;",
         "location = /api/v1/events/stream",
+        "location ~ ^/api/v1/tenant/analysis/canvases/[^/]+/collab/ws$",
+        "proxy_set_header Upgrade $http_upgrade;",
+        'proxy_set_header Connection "upgrade";',
+        "proxy_set_header X-Forwarded-Host $host;",
         "proxy_buffering off;",
         "proxy_read_timeout 3600s;",
         "X-Accel-Buffering",
@@ -237,6 +241,7 @@ def test_nginx_templates_enforce_security_headers_csp_ratelimit_and_internal_fil
     # 凡是局部声明 error_page 503 的 API location 必须显式保留 429/502/504 JSON 处理器
     for api_location_header in (
         "location = /api/v1/events/stream {",
+        "location ~ ^/api/v1/tenant/analysis/canvases/[^/]+/collab/ws$ {",
         "location ~ ^/api/v1/session/(login|refresh|password|platform)$ {",
         "location ~ ^/api/v1/tenant/ai/conversations/[^/]+/chat$ {",
         "location /api/ {",

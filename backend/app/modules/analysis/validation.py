@@ -2466,7 +2466,7 @@ async def verify_standardize_rule_binding_entries(
 async def collect_verified_asset_ref_ids(
     ctx: TenantContext,
     db: AsyncSession,
-    plan: Plan,
+    plan: Plan | dto.DraftPlan,
 ) -> set[UUID]:
     """核验画布中引用的 rule_set_id / subflow_id 真实存在且对调用者可见，防止伪造含手机号片段的 UUID 绕过常量防护。"""
     rule_ids, subflow_ids = _extract_asset_ref_uuids(plan.model_dump(mode="json"))
@@ -2516,7 +2516,7 @@ def _strip_validated_uuid_refs(value: object, *, verified_ref_ids: set[UUID]) ->
 
 
 def check_constants(
-    plan: Plan,
+    plan: Plan | dto.DraftPlan,
     parameters: list[Parameter],
     name: str = "",
     *,

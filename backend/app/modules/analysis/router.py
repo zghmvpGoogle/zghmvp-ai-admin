@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Query, Request, Response, WebSocket
 from fastapi.responses import StreamingResponse
 from pydantic import ValidationError
 
@@ -63,6 +63,7 @@ from app.modules.analysis.schemas import (
 
 router = APIRouter(prefix="/tenant/analysis", tags=["analysis"])
 public_router = APIRouter(prefix="/public/analysis-shares", tags=["analysis"])
+ws_router = APIRouter(prefix="/api/v1/tenant/analysis")
 logger = logging.getLogger(__name__)
 _CHANGE = DatasetChange(id=UUID(int=1))
 
@@ -3736,6 +3737,43 @@ async def heartbeat_canvas_presence(
     clock: ClockDep,
 ) -> p4c.CanvasPresenceResponse:
     return await service.heartbeat_canvas_presence(ctx, db, platform, canvas_id, payload, clock)
+
+
+_SAMPLE_WS_TICKET_RESPONSE = p4c.CanvasCollabWsTicketResponse(
+    ticket="00000000000040008000000000000001.example_ephemeral_ws_ticket_token_32bytes",
+    protocol="zghmvp-crdt.v1",
+    ws_path="/api/v1/tenant/analysis/canvases/00000000-0000-4000-8000-000000000001/collab/ws",
+    expires_at=_P4_EXPIRES,
+    base_version=1,
+    server_epoch=1,
+    can_edit=True,
+)
+
+
+@router.post(
+    "/canvases/{canvas_id}/collab/ws-ticket",
+    operation_id="issueCanvasCollabWsTicket",
+    summary="签发 30 秒一次性画布 CRDT 实时协同 WebSocket 握手票据（经子协议头提交，禁止放入 URL）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
+    responses=contract_examples(_SAMPLE_WS_TICKET_RESPONSE),
+)
+async def issue_canvas_collab_ws_ticket(
+    canvas_id: UUID,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> p4c.CanvasCollabWsTicketResponse:
+    return await service.issue_canvas_collab_ws_ticket(ctx, db, platform, canvas_id, clock)
+
+
+@ws_router.websocket("/canvases/{canvas_id}/collab/ws", name="canvas_collab_ws")
+async def canvas_collab_ws(
+    websocket: WebSocket,
+    canvas_id: UUID,
+    clock: ClockDep,
+) -> None:
+    await service.handle_canvas_collab_websocket(websocket, canvas_id, clock=clock)
 
 
 @router.post(

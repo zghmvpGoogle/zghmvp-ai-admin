@@ -1057,6 +1057,15 @@ async def rollback_canvas_version(
         created_at=now,
     )
 
+    rolled_canvas_id = canvas.id
+    rolled_plan_sha256 = new_snapshot.plan_sha256
+    from app.modules.analysis.crdt_service import (
+        advance_canvas_crdt_baseline_in_tx,
+        notify_canvas_crdt_baseline_changed,
+    )
+
+    crdt_baseline = await advance_canvas_crdt_baseline_in_tx(db, canvas, now=now)
+
     await write_tenant_audit(
         db,
         action=TenantAuditAction.ANALYSIS_CANVAS_ROLLBACK,
@@ -1074,14 +1083,23 @@ async def rollback_canvas_version(
         },
     )
     await db.commit()
+    if crdt_baseline is not None:
+        await notify_canvas_crdt_baseline_changed(
+            platform,
+            tenant_id=ctx.tenant_id,
+            canvas_id=rolled_canvas_id,
+            epoch=crdt_baseline[0],
+            base_version=crdt_baseline[1],
+            reason="rolled_back",
+        )
 
     return p2.CanvasRollbackResult(
-        canvas_id=canvas.id,
+        canvas_id=rolled_canvas_id,
         from_version=from_version,
         new_version=new_version,
         restored_from_version=payload.target_version,
         cleared_python_confirmations=had_confirmations,
-        plan_sha256=new_snapshot.plan_sha256,
+        plan_sha256=rolled_plan_sha256,
     )
 
 

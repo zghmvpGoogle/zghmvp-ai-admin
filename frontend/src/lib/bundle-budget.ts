@@ -54,6 +54,8 @@ export const DEFAULT_BUNDLE_BUDGET: BundleBudgetConfig = {
     'zrender',
     '@xyflow/react',
     'elkjs',
+    'yjs',
+    'y-protocols',
     '@antv/s2',
     'monaco-editor',
     'src/features/canvas/',

@@ -79,10 +79,18 @@ TENANT_NON_GET_READ_OPERATIONS: Mapping[str, TenantNonGetReadMode] = MappingProx
         "deleteAnalysisNodeComment": TenantNonGetReadMode.WRITE_GUARD,
         "deriveAnalysisSchema": TenantNonGetReadMode.READ_ONLY,
         "heartbeatCanvasPresence": TenantNonGetReadMode.WRITE_GUARD,
+        "issueCanvasCollabWsTicket": TenantNonGetReadMode.WRITE_GUARD,
         "createAnalysisDeliverableReview": TenantNonGetReadMode.WRITE_GUARD,
         "decideAnalysisDeliverableReview": TenantNonGetReadMode.WRITE_GUARD,
         "revokeAnalysisShareLink": TenantNonGetReadMode.WRITE_GUARD,
         "replaceAnalysisInternalShares": TenantNonGetReadMode.WRITE_GUARD,
+    }
+)
+
+# 安全网白名单：已签定的 WebSocket 路由（ADR 0026 / BL-032C），只随签定契约变更，不得为通过测试而放宽。
+SIGNED_WEBSOCKET_ROUTES: Mapping[str, str] = MappingProxyType(
+    {
+        "/api/v1/tenant/analysis/canvases/{canvas_id}/collab/ws": "canvas_collab_ws",
     }
 )
 
@@ -101,6 +109,7 @@ def test_app_routes_are_declared() -> None:
             app,
             PUBLIC_OR_LIMITED_OPERATIONS,
             tenant_non_get_read_whitelist=TENANT_NON_GET_READ_OPERATIONS,
+            signed_websocket_routes=SIGNED_WEBSOCKET_ROUTES,
         )
         == []
     )
@@ -801,5 +810,41 @@ def test_route_guard_r1i_whitelists_tenant_non_get_read_routes(
         "cancelTenantApproval",
         "renameAnalysisDataset",
         "discardAnalysisDraft",
+        "issueCanvasCollabWsTicket",
     ):
         assert TENANT_NON_GET_READ_OPERATIONS[write_op] is TenantNonGetReadMode.WRITE_GUARD
+
+
+def test_route_guard_r1w_whitelists_signed_websocket_routes() -> None:
+    """R1w 安全网：未登记或模块不合法的 WebSocket 路由以及残留白名单项均必须被拦截。"""
+    probe = FastAPI()
+
+    async def ws_endpoint() -> None:
+        return None
+
+    _bind_module(ws_endpoint)
+    probe.add_api_websocket_route("/api/v1/sample/ws", ws_endpoint, name="sample_ws")
+
+    # 1) 未登记白名单 -> 必须拦截
+    unlisted = route_violations(probe, frozenset())
+    assert any("[R1w]" in item and "/api/v1/sample/ws" in item for item in unlisted)
+
+    # 2) 名称不匹配或存在残留白名单 -> 必须拦截
+    stale = route_violations(
+        probe,
+        frozenset(),
+        signed_websocket_routes={
+            "/api/v1/sample/ws": "wrong_name",
+            "/api/v1/stale/ws": "stale_ws",
+        },
+    )
+    assert any("[R1w]" in item and "/api/v1/sample/ws" in item for item in stale)
+    assert any("[R1w]" in item and "/api/v1/stale/ws" in item and "残留" in item for item in stale)
+
+    # 3) 精确匹配路径、名称与路由模块 -> 零违规
+    ok = route_violations(
+        probe,
+        frozenset(),
+        signed_websocket_routes={"/api/v1/sample/ws": "sample_ws"},
+    )
+    assert ok == []
