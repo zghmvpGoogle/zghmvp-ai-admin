@@ -21,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
 } from 'react'
 import type { ChartConfig, DatasetItem, NodeStatus } from '@/api/generated/model'
@@ -35,10 +36,12 @@ import {
   rowSummary,
   safeAncestors,
   structure,
+  unconfigured,
   type Display,
   type Draft,
   type PortResult,
   type Results,
+  type Step,
 } from './model'
 import {
   SUPPORTED_NODE_DIFF_TYPES,
@@ -73,10 +76,11 @@ interface WorkbenchControlState {
 
 const WorkbenchContext = createContext<WorkbenchControlState | null>(null)
 
-// 最大化只覆盖工作区，保留画布实例、相机、面板高度与键盘焦点。
+// 最大化只覆盖工作区（含画布与右侧栏），保留画布实例、相机、面板高度与键盘焦点。
 export function Workbench({
   children,
   dock,
+  side,
   defaultCollapsed = false,
   autoExpandSignal = 0,
   toggleSignal = 0,
@@ -84,6 +88,7 @@ export function Workbench({
 }: {
   children: ReactNode
   dock: ReactNode
+  side?: ReactNode
   defaultCollapsed?: boolean
   autoExpandSignal?: number
   toggleSignal?: number
@@ -133,15 +138,36 @@ export function Workbench({
   }
   return (
     <WorkbenchContext.Provider value={controls}>
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface">
-        <div inert={maximized} className="flex min-h-0 min-w-0 flex-1">
+      <div
+        data-testid="canvas-workbench"
+        style={
+          {
+            '--workbench-dock-row': collapsed ? 'auto' : `minmax(0, ${String(size)}%)`,
+          } as CSSProperties
+        }
+        className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface @min-[640px]:grid @min-[640px]:grid-cols-[minmax(0,1fr)_auto] @min-[640px]:grid-rows-[minmax(0,1fr)_var(--workbench-dock-row)]"
+      >
+        <div
+          data-testid="canvas-workbench-stage"
+          inert={maximized}
+          className="flex min-h-0 min-w-0 flex-1 @min-[640px]:col-start-1 @min-[640px]:row-start-1"
+        >
           {children}
         </div>
+        {side && (
+          <div
+            data-testid="canvas-workbench-side"
+            inert={maximized}
+            className="flex min-h-0 shrink-0 flex-col @min-[640px]:col-start-2 @min-[640px]:row-span-2 @min-[640px]:row-start-1 @min-[640px]:flex-row"
+          >
+            {side}
+          </div>
+        )}
         <section
           id={id}
           aria-label="节点结果"
           style={maximized ? undefined : collapsed ? { flexBasis: 'auto' } : { flexBasis: `${String(size)}%` }}
-          className={`flex min-h-0 min-w-0 flex-col border-t border-separator bg-surface ${maximized ? 'absolute inset-0 z-20 border-t-0' : 'relative shrink-0'}`}
+          className={`flex min-h-0 min-w-0 flex-col border-t border-separator bg-surface ${maximized ? 'absolute inset-0 z-20 border-t-0' : 'relative shrink-0 @min-[640px]:col-start-1 @min-[640px]:row-start-2'}`}
         >
           {!maximized && !collapsed && (
             <div
@@ -274,6 +300,25 @@ function DockWindowActions() {
       </Button>
     </div>
   )
+}
+
+function resolveAdditiveColumns(plan: Draft['plan'], source: Step): ReadonlySet<string> | undefined {
+  if (unconfigured(source)) return undefined
+  let target: Step | undefined = source
+  if (target.type === 'chart') {
+    const upstreamEdge = plan.edges.find((item) => item.target === target?.id)
+    target = upstreamEdge ? plan.nodes.find((item) => item.id === upstreamEdge.source) : undefined
+  }
+  if (
+    !target ||
+    target.type !== 'aggregate' ||
+    unconfigured(target) ||
+    !Array.isArray(target.config.measures) ||
+    target.config.measures.length === 0
+  ) {
+    return undefined
+  }
+  return extractAdditiveAggregateColumns(plan, source.id)
 }
 
 interface Props {
@@ -557,243 +602,256 @@ export function ResultDock({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {/* 唯一单行 Header（38px）：左侧端口 + 视图切换，中部状态与摘要，右侧展示模式 + 定位/预览/窗口控制 */}
-      <div className="flex h-[38px] shrink-0 items-center gap-2 overflow-x-auto border-b border-separator bg-surface px-2.5">
+      {/* 唯一单行 Header（38px，ADR 0023）：左侧端口/视图/摘要/操作窄宽横向滚动可达，最右固定折叠与最大化入口 */}
+      <div
+        data-testid="result-dock-toolbar"
+        className="flex h-[38px] shrink-0 items-center border-b border-separator bg-surface"
+      >
         <h2 className="sr-only">
           {label} · {edge ? '输入来源' : '节点结果'}
         </h2>
-        <Tabs
-          key={selected}
-          aria-label="节点端口"
-          selectedKey={active}
-          className="shrink-0"
-          onSelectionChange={(id) => {
-            const value = String(id)
-            setView('数据')
-            if (value.startsWith('in:')) inspectInput(value.slice(3))
-            else select(selected, value.slice(4))
-          }}
+        <div
+          data-testid="result-dock-toolbar-scroll"
+          className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-x-auto px-2.5"
         >
-          <Tabs.ListContainer>
-            <Tabs.List aria-label="选择输入或输出端口" className="h-7 p-0.5">
-              {ports.map((p) => (
-                <Tabs.Tab key={p.id} id={p.id} className="h-6 px-2 text-xs whitespace-nowrap">
-                  {p.label}
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-              ))}
-            </Tabs.List>
-          </Tabs.ListContainer>
-        </Tabs>
-
-        <span className="h-4 w-px shrink-0 bg-separator" aria-hidden />
-
-        <Tabs
-          aria-label="结果视图"
-          selectedKey={effectiveView}
-          className="shrink-0"
-          onSelectionChange={(id) => {
-            setView(String(id) as ResultView)
-          }}
-        >
-          <Tabs.ListContainer>
-            <Tabs.List aria-label="结果视图" className="h-7 p-0.5">
-              {visibleTabs.map((tab) => (
-                <Tabs.Tab key={tab} id={tab} className="h-6 px-2 text-xs whitespace-nowrap">
-                  {tab}
-                  <Tabs.Indicator />
-                </Tabs.Tab>
-              ))}
-            </Tabs.List>
-          </Tabs.ListContainer>
-        </Tabs>
-
-        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-          {summaryText && (
-            <span className="truncate text-xs text-muted tabular-nums" title={summaryText}>
-              {summaryText}
-            </span>
-          )}
-          {Boolean(activeResult?.cache_hit) && !stale.has(source.id) && !scopedFailure && (
-            <Chip
-              size="sm"
-              variant="soft"
-              color="success"
-              data-testid="node-cache-hit-badge"
-              className="h-5 shrink-0 gap-1 px-1.5 text-[11px] whitespace-nowrap"
-            >
-              <Zap size={11} aria-hidden />
-              增量缓存命中
-            </Chip>
-          )}
-          {!!candidate && !!result && (
-            <span
-              role="status"
-              className="shrink-0 rounded-sm bg-accent-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-accent-soft-foreground"
-            >
-              候选预览 · 尚未正式保存
-            </span>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1">
-          {effectiveView === '数据' &&
-            !edge &&
-            source.type === 'chart' &&
-            onQuickChartChange &&
-            !disabled &&
-            activeResult &&
-            !hidden &&
-            !info.personal &&
-            !activeResult.schema_only &&
-            info.grouped &&
-            (() => {
-              const colNames = Object.keys(activeResult.columns)
-              const chartAvailable = {
-                dimensions: activeResult.dimensions,
-                measures: colNames.filter((c) => !activeResult.dimensions.includes(c)),
-              }
-              const quickOptions = (
-                [
-                  { id: 'bar', label: '柱状' },
-                  { id: 'line', label: '折线' },
-                  { id: 'pie', label: '饼图' },
-                  { id: 'table', label: '表格' },
-                ] as const
-              ).filter((item) =>
-                isValidChartConfig({ ...source.config, chart_type: item.id, secondary_axis: null }, chartAvailable),
-              )
-              if (quickOptions.length === 0) return null
-              return (
-                <div
-                  className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5"
-                  role="group"
-                  aria-label="快速切换图表类型"
-                  data-testid="quick-chart-type-switcher"
-                >
-                  {quickOptions.map((item) => {
-                    const activeChartType = (source.config.chart_type ?? 'bar') === item.id
-                    return (
-                      <Button
-                        key={item.id}
-                        size="sm"
-                        variant={activeChartType ? 'secondary' : 'ghost'}
-                        className="h-5 px-1.5 text-xs"
-                        aria-pressed={activeChartType}
-                        data-testid={`quick-chart-type-${item.id}`}
-                        onPress={() => {
-                          setDisplay('chart')
-                          onQuickChartChange(source.id, { chart_type: item.id, secondary_axis: null })
-                        }}
-                      >
-                        {item.label}
-                      </Button>
-                    )
-                  })}
-                </div>
-              )
-            })()}
-          {effectiveView === '数据' && canToggleChartTable && (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="h-6 px-2 text-xs"
-              onPress={() => {
-                setDisplay(display === 'chart' ? 'table' : 'chart')
-              }}
-            >
-              {display === 'chart' ? '查看数据表' : '返回图表'}
-            </Button>
-          )}
-          {effectiveView === '数据' && switchable && (
-            <div className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5">
-              {(['table', 'chart', 'pivot'] as const).map((mode) => (
-                <Button
-                  key={mode}
-                  size="sm"
-                  variant={display === mode ? 'secondary' : 'ghost'}
-                  className="h-5 px-1.5 text-xs"
-                  aria-pressed={display === mode}
-                  isDisabled={mode === 'pivot' && (!activeResult || !!issue)}
-                  onPress={() => {
-                    setDisplay(mode)
-                  }}
-                >
-                  {modes[mode]}
-                </Button>
-              ))}
-            </div>
-          )}
-          {locateNode && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
-              aria-label={`回到计算步骤 · 定位${sourceName}`}
-              onPress={() => {
-                locateNode(source.id)
-              }}
-            >
-              <Crosshair size={13} aria-hidden />
-              <span>回到计算步骤</span>
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 px-2 text-xs"
-            isDisabled={disabled}
-            onPress={() => {
-              preview(source.id, output)
+          <Tabs
+            key={selected}
+            aria-label="节点端口"
+            selectedKey={active}
+            className="shrink-0"
+            onSelectionChange={(id) => {
+              const value = String(id)
+              setView('数据')
+              if (value.startsWith('in:')) inspectInput(value.slice(3))
+              else select(selected, value.slice(4))
             }}
           >
-            <Eye size={13} aria-hidden />
-            {edge ? '预览上游' : '预览节点'}
-          </Button>
-          {onOpenBranchCompare && Object.values(results).filter(Boolean).length >= 2 && (
-            <Button
-              size="sm"
-              variant="ghost"
-              className="h-7 gap-1 px-2 text-xs"
-              aria-label="并排对比分支结果"
-              onPress={() => {
-                onOpenBranchCompare(key)
-              }}
-            >
-              <GitCompareArrows size={13} aria-hidden />
-              分支对比
-            </Button>
-          )}
-          {onSaveDerived && (
+            <Tabs.ListContainer>
+              <Tabs.List aria-label="选择输入或输出端口" className="h-7 p-0.5">
+                {ports.map((p) => (
+                  <Tabs.Tab key={p.id} id={p.id} className="h-6 px-2 text-xs whitespace-nowrap">
+                    {p.label}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+
+          <span className="h-4 w-px shrink-0 bg-separator" aria-hidden />
+
+          <Tabs
+            aria-label="结果视图"
+            selectedKey={effectiveView}
+            className="shrink-0"
+            onSelectionChange={(id) => {
+              setView(String(id) as ResultView)
+            }}
+          >
+            <Tabs.ListContainer>
+              <Tabs.List aria-label="结果视图" className="h-7 p-0.5">
+                {visibleTabs.map((tab) => (
+                  <Tabs.Tab key={tab} id={tab} className="h-6 px-2 text-xs whitespace-nowrap">
+                    {tab}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+            {summaryText && (
+              <span className="truncate text-xs text-muted tabular-nums" title={summaryText}>
+                {summaryText}
+              </span>
+            )}
+            {Boolean(activeResult?.cache_hit) && !stale.has(source.id) && !scopedFailure && (
+              <Chip
+                size="sm"
+                variant="soft"
+                color="success"
+                data-testid="node-cache-hit-badge"
+                className="h-5 shrink-0 gap-1 px-1.5 text-[11px] whitespace-nowrap"
+              >
+                <Zap size={11} aria-hidden />
+                增量缓存命中
+              </Chip>
+            )}
+            {!!candidate && !!result && (
+              <span
+                role="status"
+                className="shrink-0 rounded-sm bg-accent-soft px-1.5 py-0.5 text-[11px] whitespace-nowrap text-accent-soft-foreground"
+              >
+                候选预览 · 尚未正式保存
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {effectiveView === '数据' &&
+              !edge &&
+              source.type === 'chart' &&
+              onQuickChartChange &&
+              !disabled &&
+              activeResult &&
+              !hidden &&
+              !info.personal &&
+              !activeResult.schema_only &&
+              info.grouped &&
+              (() => {
+                const colNames = Object.keys(activeResult.columns)
+                const chartAvailable = {
+                  dimensions: activeResult.dimensions,
+                  measures: colNames.filter((c) => !activeResult.dimensions.includes(c)),
+                }
+                const quickOptions = (
+                  [
+                    { id: 'bar', label: '柱状' },
+                    { id: 'line', label: '折线' },
+                    { id: 'pie', label: '饼图' },
+                    { id: 'table', label: '表格' },
+                  ] as const
+                ).filter((item) =>
+                  isValidChartConfig({ ...source.config, chart_type: item.id, secondary_axis: null }, chartAvailable),
+                )
+                if (quickOptions.length === 0) return null
+                return (
+                  <div
+                    className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5"
+                    role="group"
+                    aria-label="快速切换图表类型"
+                    data-testid="quick-chart-type-switcher"
+                  >
+                    {quickOptions.map((item) => {
+                      const activeChartType = (source.config.chart_type ?? 'bar') === item.id
+                      return (
+                        <Button
+                          key={item.id}
+                          size="sm"
+                          variant={activeChartType ? 'secondary' : 'ghost'}
+                          className="h-5 px-1.5 text-xs"
+                          aria-pressed={activeChartType}
+                          data-testid={`quick-chart-type-${item.id}`}
+                          onPress={() => {
+                            setDisplay('chart')
+                            onQuickChartChange(source.id, { chart_type: item.id, secondary_axis: null })
+                          }}
+                        >
+                          {item.label}
+                        </Button>
+                      )
+                    })}
+                  </div>
+                )
+              })()}
+            {effectiveView === '数据' && canToggleChartTable && (
+              <Button
+                size="sm"
+                variant="secondary"
+                className="h-6 px-2 text-xs"
+                onPress={() => {
+                  setDisplay(display === 'chart' ? 'table' : 'chart')
+                }}
+              >
+                {display === 'chart' ? '查看数据表' : '返回图表'}
+              </Button>
+            )}
+            {effectiveView === '数据' && switchable && (
+              <div className="flex items-center gap-0.5 rounded-md border border-separator/70 bg-surface-secondary/50 p-0.5">
+                {(['table', 'chart', 'pivot'] as const).map((mode) => (
+                  <Button
+                    key={mode}
+                    size="sm"
+                    variant={display === mode ? 'secondary' : 'ghost'}
+                    className="h-5 px-1.5 text-xs"
+                    aria-pressed={display === mode}
+                    isDisabled={mode === 'pivot' && (!activeResult || !!issue)}
+                    onPress={() => {
+                      setDisplay(mode)
+                    }}
+                  >
+                    {modes[mode]}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {locateNode && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                aria-label={`回到计算步骤 · 定位${sourceName}`}
+                onPress={() => {
+                  locateNode(source.id)
+                }}
+              >
+                <Crosshair size={13} aria-hidden />
+                <span>回到计算步骤</span>
+              </Button>
+            )}
             <Button
               size="sm"
               variant="outline"
-              className="h-7 gap-1 px-2 text-xs"
-              isDisabled={saveDerivedDisabled}
-              aria-label={`将节点「${sourceName}」结果保存为派生数据集`}
+              className="h-7 shrink-0 px-2 text-xs whitespace-nowrap"
+              isDisabled={disabled}
               onPress={() => {
-                onSaveDerived(source.id, output)
+                preview(source.id, output)
               }}
             >
-              <Database size={13} aria-hidden />
-              存为派生集
+              <Eye size={13} aria-hidden />
+              {edge ? '预览上游' : '预览节点'}
             </Button>
-          )}
-          {onExport && (
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-7 gap-1 px-2 text-xs"
-              isDisabled={exportDisabled}
-              aria-label={`导出节点「${sourceName}」分析结果`}
-              onPress={() => {
-                onExport(source.id, output)
-              }}
-            >
-              <Download size={13} aria-hidden />
-              导出结果
-            </Button>
-          )}
+            {onOpenBranchCompare && Object.values(results).filter(Boolean).length >= 2 && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                aria-label="并排对比分支结果"
+                onPress={() => {
+                  onOpenBranchCompare(key)
+                }}
+              >
+                <GitCompareArrows size={13} aria-hidden />
+                分支对比
+              </Button>
+            )}
+            {onSaveDerived && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                isDisabled={saveDerivedDisabled}
+                aria-label={`将节点「${sourceName}」结果保存为派生数据集`}
+                onPress={() => {
+                  onSaveDerived(source.id, output)
+                }}
+              >
+                <Database size={13} aria-hidden />
+                存为派生集
+              </Button>
+            )}
+            {onExport && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                isDisabled={exportDisabled}
+                aria-label={`导出节点「${sourceName}」分析结果`}
+                onPress={() => {
+                  onExport(source.id, output)
+                }}
+              >
+                <Download size={13} aria-hidden />
+                导出结果
+              </Button>
+            )}
+          </div>
+        </div>
+        <div
+          data-testid="result-dock-window-actions"
+          className="flex h-full shrink-0 items-center border-s border-separator/70 bg-surface px-1.5"
+        >
           <DockWindowActions />
         </div>
       </div>
@@ -809,7 +867,7 @@ export function ResultDock({
         onDisplayChange={setDisplay}
         diffContext={nodeDiffContext}
         inspectDiffApi={inspectDiffApi}
-        additiveColumns={extractAdditiveAggregateColumns(plan, source.id)}
+        additiveColumns={resolveAdditiveColumns(plan, source)}
         onCreateBranchFromSelection={
           onCreateBranchFromSelection
             ? (selection) => {

@@ -398,5 +398,33 @@ describe('BL-016 画布全屏专注与左右侧栏宽度拖拽', () => {
     // 超限拖拽夹紧至 MAX_RIGHT_PANEL_WIDTH
     fireEvent.keyDown(rightHandle, { key: 'End' })
     expect(rightHandle).toHaveAttribute('aria-valuenow', String(MAX_RIGHT_PANEL_WIDTH))
+
+    // 结构核验：工作台保持「节点库+画布 → 右栏 → 节点结果」原窄屏 DOM 顺序，宽屏由 2 列 Grid 让右栏跨两行直达底部、结果区（含高度拖动条）仅占第 1 列
+    const workbench = screen.getByTestId('canvas-workbench')
+    const stage = screen.getByTestId('canvas-workbench-stage')
+    const sideCol = screen.getByTestId('canvas-workbench-side')
+    const resultRegion = screen.getByRole('region', { name: '节点结果' })
+    expect(Array.from(workbench.children)).toEqual([stage, sideCol, resultRegion])
+    expect(stage).toContainElement(leftAside)
+    expect(stage).toContainElement(screen.getByRole('region', { name: '分析计划' }))
+    expect(sideCol).toContainElement(rightHandle)
+    expect(sideCol).toContainElement(rightAside)
+    expect(stage).not.toContainElement(rightAside)
+    expect(sideCol).not.toContainElement(resultRegion)
+
+    // 底部高度与左右侧栏宽度各自独立调整，不互相挤压覆盖
+    const heightHandle = screen.getByRole('separator', { name: '调整结果区高度' })
+    expect(resultRegion).toContainElement(heightHandle)
+    fireEvent.keyDown(heightHandle, { key: 'ArrowUp' })
+    expect(heightHandle).toHaveAttribute('aria-valuenow', '45')
+    expect(rightHandle).toHaveAttribute('aria-valuenow', String(MAX_RIGHT_PANEL_WIDTH))
+    expect(leftHandle).toHaveAttribute('aria-valuenow', String(MIN_LEFT_PANEL_WIDTH + 50))
+
+    // 收起右栏后，右栏拖拽条移除、属性面板隐藏，结果区继续可用并自动占满工作区宽度
+    if (!rightAside) throw new Error('未找到右侧属性面板')
+    await user.click(within(rightAside).getByRole('button', { name: '收起属性面板' }))
+    expect(screen.queryByTestId('canvas-right-resize-handle')).not.toBeInTheDocument()
+    expect(rightAside).toHaveAttribute('hidden')
+    expect(workbench).toContainElement(resultRegion)
   })
 })

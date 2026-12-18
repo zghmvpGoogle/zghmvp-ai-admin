@@ -2807,6 +2807,212 @@ export function CanvasPage({
               hint={hint}
             />
           }
+          side={
+            autonomousWorkbenchOpen && saved ? (
+              <>
+                <CanvasPanelResizer
+                  side="right"
+                  value={effectivePanels.right}
+                  min={MIN_RIGHT_PANEL_WIDTH}
+                  max={effectivePanels.maxRight}
+                  defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
+                  label="调整右侧自主探索面板宽度"
+                  testId="canvas-right-resize-handle"
+                  className="hidden @min-[640px]:flex"
+                  onChange={updateRightPanelWidth}
+                  onCommit={commitRightPanelWidth}
+                />
+                <Suspense
+                  fallback={
+                    <aside className="flex w-full shrink-0 items-center justify-center border-s border-separator bg-surface p-6 text-xs text-muted @min-[640px]:w-(--canvas-right-width,376px)">
+                      <Spinner size="sm" />
+                    </aside>
+                  }
+                >
+                  <AutonomousExploreDrawer
+                    isOpen
+                    presentation="side"
+                    panelWidth={effectivePanels.right}
+                    onClose={() => {
+                      setAutonomousLive(null)
+                      setAutonomousPreviewDismissedForTask(null)
+                      show(null)
+                    }}
+                    canvasId={saved.id}
+                    canvasName={saved.name}
+                    projectId={saved.project_id ?? activeProjectId}
+                    tenant={tenant}
+                    canExecute={execute}
+                    canApplyDraft={editable && !busy}
+                    onLocateNode={locateNode}
+                    currentPlanDigest={currentFormalPlanDigest}
+                    savedCanvasVersion={saved.version}
+                    isDraftDirty={dirty}
+                    canvasNodeIds={currentNodeIds}
+                    isWorkingPlanPreview={showAutonomousCanvasPreview}
+                    previewTaskId={showAutonomousCanvasPreview ? (autonomousLive?.task.id ?? null) : null}
+                    previewWorkingPlanJson={showAutonomousCanvasPreview ? autonomousLive?.task.working_plan_json : null}
+                    onOpenModelAccessRecords={openModelAccessRecords}
+                    onSwitchToChatMode={(nextMode) => {
+                      setAiWorkMode(nextMode)
+                      setAutonomousLive(null)
+                      setAutonomousPreviewDismissedForTask(null)
+                      show(null)
+                      setInspectorOpen(true)
+                      setInspectorTab('ai')
+                    }}
+                    onPreviewStateChange={setAutonomousLive}
+                    onAppliedDraft={async () => {
+                      await load(saved.id, false, false, { readDraft: true })
+                      setAutonomousPreviewDismissedForTask(autonomousLive?.task.id ?? null)
+                      showToast('已将自主探索工作副本应用到个人草稿（正式画布未改动）')
+                      announce('已将自主探索工作副本应用到个人草稿')
+                    }}
+                  />
+                </Suspense>
+              </>
+            ) : !corruptedMessage && planSafe ? (
+              <>
+                {inspectorOpen && (
+                  <CanvasPanelResizer
+                    side="right"
+                    value={effectivePanels.right}
+                    min={MIN_RIGHT_PANEL_WIDTH}
+                    max={effectivePanels.maxRight}
+                    defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
+                    label="调整右侧属性面板宽度"
+                    testId="canvas-right-resize-handle"
+                    className="hidden @min-[640px]:flex"
+                    onChange={updateRightPanelWidth}
+                    onCommit={commitRightPanelWidth}
+                  />
+                )}
+                <NodeInspector
+                  hidden={!inspectorOpen}
+                  panelWidth={effectivePanels.right}
+                  saved={saved}
+                  specs={specs}
+                  formulaFunctions={formulaFunctions}
+                  draft={current}
+                  datasets={datasets}
+                  schema={known}
+                  results={visibleResults}
+                  issues={problems}
+                  editable={editable && (node?.type !== 'python' || author)}
+                  busy={busy}
+                  activeTab={inspectorTab}
+                  onTabChange={setInspectorTab}
+                  comparisonActive={Boolean(comparison)}
+                  runs={recentRuns}
+                  runsLoading={runsQuery.isFetching}
+                  onRefreshRuns={
+                    saved
+                      ? () => {
+                          void refetchRuns()
+                        }
+                      : undefined
+                  }
+                  excelSession={
+                    execute
+                      ? {
+                          cachedFiles: excel.cachedFiles,
+                          onConfigure: async (nodeId) => {
+                            try {
+                              const columns = await excel.configureNode(plan, nodeId, catalog)
+                              if (columns) {
+                                const latestDraft = store.getState().current
+                                const currentNode = latestDraft.plan.nodes.find((n) => n.id === nodeId)
+                                if (currentNode && currentNode.type === 'excel' && editable) {
+                                  edit(updateNode(latestDraft, { ...currentNode, config: { columns } }))
+                                }
+                                const label = nodeDisplayName(plan, nodeId, specs)
+                                const notice = `已挂载本地表格到「${label}」（${formatNumber(Object.keys(columns).length)} 列），可直接连接下游节点并实时预览`
+                                showToast(notice)
+                                announce(notice)
+                              }
+                            } catch (err) {
+                              const message = err instanceof Error ? err.message : '无法打开表格文件选择弹窗'
+                              showToast(message)
+                              announce(message)
+                            }
+                          },
+                          onOpenManualTable: editable
+                            ? (nodeId) => {
+                                show({ type: 'manual_table', targetNodeId: nodeId })
+                              }
+                            : undefined,
+                          onClear: (nodeId) => {
+                            excel.clearNode(nodeId)
+                            showToast('已清除本页表格文件引用')
+                            announce('已清除本页表格文件引用')
+                          },
+                          onPreview: blocked
+                            ? undefined
+                            : (nodeId) => {
+                                preview(nodeId, 'output')
+                              },
+                        }
+                      : undefined
+                  }
+                  aiPanel={
+                    !session?.support && tenant && can('ai:assistant:use') && can('analysis:dataset:read') ? (
+                      <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
+                        <AnalysisChatPanel
+                          sessionManager={sessionManager}
+                          tenant={tenant}
+                          embedded
+                          workMode={aiWorkMode}
+                          onChangeWorkMode={setAiWorkMode}
+                          onSwitchToAutonomous={
+                            saved && !comparison && !session?.support
+                              ? () => {
+                                  if (libraryVisible) commands.toggleLibrary.run()
+                                  show({ type: 'autonomous_explore' })
+                                }
+                              : undefined
+                          }
+                        />
+                      </Suspense>
+                    ) : (
+                      <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
+                    )
+                  }
+                  unresolvedCommentCount={commentCounts.unresolved}
+                  commentsPanel={
+                    <NodeCommentsPanel
+                      canvasId={saved?.id}
+                      tenant={tenant}
+                      plan={plan}
+                      specs={specs}
+                      selectedNodeId={selected || undefined}
+                      savedNodeIds={savedNodeIds}
+                      enabled={canRead}
+                      onLocateNode={locateNode}
+                      onRevoked={handleRevokedAccess}
+                      onCountsChange={handleCommentCountsChange}
+                    />
+                  }
+                  onCommit={(next, options) => {
+                    edit(next, undefined, options)
+                  }}
+                  projectId={activeProjectId}
+                  onOpenSubflowPicker={
+                    editable && !comparison
+                      ? (nodeId) => {
+                          show({ type: 'subflow', replaceNodeId: nodeId })
+                        }
+                      : undefined
+                  }
+                  onOpenModal={configure}
+                  onLocateNode={locateNode}
+                  onCollapse={() => {
+                    setInspectorOpen(false)
+                  }}
+                  onToast={showToast}
+                />
+              </>
+            ) : undefined
+          }
         >
           <div className="flex min-h-0 min-w-0 flex-1 flex-col @min-[640px]:flex-row">
             {showLibraryPanel && (
@@ -3296,214 +3502,6 @@ export function CanvasPage({
                 </>
               )}
             </section>
-
-            {autonomousWorkbenchOpen && saved ? (
-              <>
-                <CanvasPanelResizer
-                  side="right"
-                  value={effectivePanels.right}
-                  min={MIN_RIGHT_PANEL_WIDTH}
-                  max={effectivePanels.maxRight}
-                  defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
-                  label="调整右侧自主探索面板宽度"
-                  testId="canvas-right-resize-handle"
-                  className="hidden @min-[640px]:flex"
-                  onChange={updateRightPanelWidth}
-                  onCommit={commitRightPanelWidth}
-                />
-                <Suspense
-                  fallback={
-                    <aside className="flex w-full shrink-0 items-center justify-center border-s border-separator bg-surface p-6 text-xs text-muted @min-[640px]:w-(--canvas-right-width,376px)">
-                      <Spinner size="sm" />
-                    </aside>
-                  }
-                >
-                  <AutonomousExploreDrawer
-                    isOpen
-                    presentation="side"
-                    panelWidth={effectivePanels.right}
-                    onClose={() => {
-                      setAutonomousLive(null)
-                      setAutonomousPreviewDismissedForTask(null)
-                      show(null)
-                    }}
-                    canvasId={saved.id}
-                    canvasName={saved.name}
-                    projectId={saved.project_id ?? activeProjectId}
-                    tenant={tenant}
-                    canExecute={execute}
-                    canApplyDraft={editable && !busy}
-                    onLocateNode={locateNode}
-                    currentPlanDigest={currentFormalPlanDigest}
-                    savedCanvasVersion={saved.version}
-                    isDraftDirty={dirty}
-                    canvasNodeIds={currentNodeIds}
-                    isWorkingPlanPreview={showAutonomousCanvasPreview}
-                    previewTaskId={showAutonomousCanvasPreview ? (autonomousLive?.task.id ?? null) : null}
-                    previewWorkingPlanJson={showAutonomousCanvasPreview ? autonomousLive?.task.working_plan_json : null}
-                    onOpenModelAccessRecords={openModelAccessRecords}
-                    onSwitchToChatMode={(nextMode) => {
-                      setAiWorkMode(nextMode)
-                      setAutonomousLive(null)
-                      setAutonomousPreviewDismissedForTask(null)
-                      show(null)
-                      setInspectorOpen(true)
-                      setInspectorTab('ai')
-                    }}
-                    onPreviewStateChange={setAutonomousLive}
-                    onAppliedDraft={async () => {
-                      await load(saved.id, false, false, { readDraft: true })
-                      setAutonomousPreviewDismissedForTask(autonomousLive?.task.id ?? null)
-                      showToast('已将自主探索工作副本应用到个人草稿（正式画布未改动）')
-                      announce('已将自主探索工作副本应用到个人草稿')
-                    }}
-                  />
-                </Suspense>
-              </>
-            ) : (
-              !corruptedMessage &&
-              planSafe && (
-                <>
-                  {inspectorOpen && (
-                    <CanvasPanelResizer
-                      side="right"
-                      value={effectivePanels.right}
-                      min={MIN_RIGHT_PANEL_WIDTH}
-                      max={effectivePanels.maxRight}
-                      defaultWidth={DEFAULT_RIGHT_PANEL_WIDTH}
-                      label="调整右侧属性面板宽度"
-                      testId="canvas-right-resize-handle"
-                      className="hidden @min-[640px]:flex"
-                      onChange={updateRightPanelWidth}
-                      onCommit={commitRightPanelWidth}
-                    />
-                  )}
-                  <NodeInspector
-                    hidden={!inspectorOpen}
-                    panelWidth={effectivePanels.right}
-                    saved={saved}
-                    specs={specs}
-                    formulaFunctions={formulaFunctions}
-                    draft={current}
-                    datasets={datasets}
-                    schema={known}
-                    results={visibleResults}
-                    issues={problems}
-                    editable={editable && (node?.type !== 'python' || author)}
-                    busy={busy}
-                    activeTab={inspectorTab}
-                    onTabChange={setInspectorTab}
-                    comparisonActive={Boolean(comparison)}
-                    runs={recentRuns}
-                    runsLoading={runsQuery.isFetching}
-                    onRefreshRuns={
-                      saved
-                        ? () => {
-                            void refetchRuns()
-                          }
-                        : undefined
-                    }
-                    excelSession={
-                      execute
-                        ? {
-                            cachedFiles: excel.cachedFiles,
-                            onConfigure: async (nodeId) => {
-                              try {
-                                const columns = await excel.configureNode(plan, nodeId, catalog)
-                                if (columns) {
-                                  const latestDraft = store.getState().current
-                                  const currentNode = latestDraft.plan.nodes.find((n) => n.id === nodeId)
-                                  if (currentNode && currentNode.type === 'excel' && editable) {
-                                    edit(updateNode(latestDraft, { ...currentNode, config: { columns } }))
-                                  }
-                                  const label = nodeDisplayName(plan, nodeId, specs)
-                                  const notice = `已挂载本地表格到「${label}」（${formatNumber(Object.keys(columns).length)} 列），可直接连接下游节点并实时预览`
-                                  showToast(notice)
-                                  announce(notice)
-                                }
-                              } catch (err) {
-                                const message = err instanceof Error ? err.message : '无法打开表格文件选择弹窗'
-                                showToast(message)
-                                announce(message)
-                              }
-                            },
-                            onOpenManualTable: editable
-                              ? (nodeId) => {
-                                  show({ type: 'manual_table', targetNodeId: nodeId })
-                                }
-                              : undefined,
-                            onClear: (nodeId) => {
-                              excel.clearNode(nodeId)
-                              showToast('已清除本页表格文件引用')
-                              announce('已清除本页表格文件引用')
-                            },
-                            onPreview: blocked
-                              ? undefined
-                              : (nodeId) => {
-                                  preview(nodeId, 'output')
-                                },
-                          }
-                        : undefined
-                    }
-                    aiPanel={
-                      !session?.support && tenant && can('ai:assistant:use') && can('analysis:dataset:read') ? (
-                        <Suspense fallback={<p role="status">正在加载分析对话…</p>}>
-                          <AnalysisChatPanel
-                            sessionManager={sessionManager}
-                            tenant={tenant}
-                            embedded
-                            workMode={aiWorkMode}
-                            onChangeWorkMode={setAiWorkMode}
-                            onSwitchToAutonomous={
-                              saved && !comparison && !session?.support
-                                ? () => {
-                                    if (libraryVisible) commands.toggleLibrary.run()
-                                    show({ type: 'autonomous_explore' })
-                                  }
-                                : undefined
-                            }
-                          />
-                        </Suspense>
-                      ) : (
-                        <p className="text-xs text-muted">分析对话需要助手使用、画布读取和数据集读取权限。</p>
-                      )
-                    }
-                    unresolvedCommentCount={commentCounts.unresolved}
-                    commentsPanel={
-                      <NodeCommentsPanel
-                        canvasId={saved?.id}
-                        tenant={tenant}
-                        plan={plan}
-                        specs={specs}
-                        selectedNodeId={selected || undefined}
-                        savedNodeIds={savedNodeIds}
-                        enabled={canRead}
-                        onLocateNode={locateNode}
-                        onRevoked={handleRevokedAccess}
-                        onCountsChange={handleCommentCountsChange}
-                      />
-                    }
-                    onCommit={(next, options) => {
-                      edit(next, undefined, options)
-                    }}
-                    projectId={activeProjectId}
-                    onOpenSubflowPicker={
-                      editable && !comparison
-                        ? (nodeId) => {
-                            show({ type: 'subflow', replaceNodeId: nodeId })
-                          }
-                        : undefined
-                    }
-                    onOpenModal={configure}
-                    onLocateNode={locateNode}
-                    onCollapse={() => {
-                      setInspectorOpen(false)
-                    }}
-                    onToast={showToast}
-                  />
-                </>
-              )
-            )}
           </div>
         </Workbench>
       )}
