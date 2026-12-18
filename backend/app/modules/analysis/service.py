@@ -195,6 +195,18 @@ from app.modules.analysis.file_datasets_service import (
     list_dataset_batches,
     release_all_dataset_file_batches,
 )
+from app.modules.analysis.governance_service import (
+    list_standalone_governance_assets as list_standalone_governance_assets,
+)
+from app.modules.analysis.governance_service import (
+    list_standalone_governance_datasets as list_standalone_governance_datasets,
+)
+from app.modules.analysis.governance_service import (
+    transfer_standalone_asset_owner as transfer_standalone_asset_owner,
+)
+from app.modules.analysis.governance_service import (
+    transfer_standalone_dataset_owner as transfer_standalone_dataset_owner,
+)
 from app.modules.analysis.internal_shares_service import (
     list_internal_shares as list_internal_shares,
 )
@@ -559,6 +571,8 @@ __all__ = [
     "list_schedules",
     "list_share_link_access_logs",
     "list_share_links",
+    "list_standalone_governance_assets",
+    "list_standalone_governance_datasets",
     "list_subflows",
     "min_model_access_level",
     "model_access_label_zh",
@@ -614,6 +628,8 @@ __all__ = [
     "start_autonomous_task",
     "step_autonomous_task",
     "stop_autonomous_task",
+    "transfer_standalone_asset_owner",
+    "transfer_standalone_dataset_owner",
     "trigger_on_source_update_schedules",
     "trigger_schedule_run",
     "undo_last_step",
@@ -785,6 +801,8 @@ async def list_datasets(
             department_sets=dept_sets,
             prefetched_policies=policies_by_dataset.get(row.id, ()),
         )
+        is_private_standalone = row.project_id is None and definition.kind in {"file", "derived"}
+        is_owner = row.owner_employee_id == ctx.employee_id
         can_manage_this = manage and (not binding or has_permission(ctx, DATA_SOURCE_MANAGE))
         owner_proj_can_read = True
         owner_proj_can_edit = True
@@ -796,11 +814,13 @@ async def list_datasets(
             else:
                 owner_proj_can_read = False
                 owner_proj_can_edit = False
+        # BL-056：独立私有文件集/派生集在 manage_view 下仅对所有者可见，普通全局管理码不得看到他人私有数据集。
         can_manage_in_scope = (
             manage_view
             and can_manage_this
             and owner_proj_can_read
             and (project_id is None or row.project_id == project_id)
+            and (not is_private_standalone or is_owner)
         )
         if not policy_access.allowed:
             if not can_manage_in_scope:
@@ -824,14 +844,20 @@ async def list_datasets(
                     can_edit_item = owner_proj_can_edit
                 else:
                     can_edit_item = access.can_edit
+            elif is_private_standalone:
+                can_edit_item = (is_owner and manage) or ("edit" in policy_access.allowed_operations)
             else:
                 can_edit_item = (manage and owner_proj_can_edit) or (
-                    row.owner_employee_id == ctx.employee_id and "edit" in policy_access.allowed_operations
+                    is_owner and "edit" in policy_access.allowed_operations
                 )
             if not readable(ctx, definition, policy_access=policy_access) and not can_manage_in_scope:
                 continue
             fields = visible_fields_for_definition(definition, policy_access=policy_access)
             masked = sorted(col for col in policy_access.masked_columns if col in fields)
+        can_manage_policies_item = (
+            (is_owner and manage) if is_private_standalone else (can_manage_this and owner_proj_can_edit)
+        )
+        can_delete_item = (is_owner and manage) if is_private_standalone else (can_manage_this and owner_proj_can_edit)
         management = None
         if can_manage_this and owner_proj_can_read and definition.kind not in ("file", "derived"):
             grants = await grant_names(ctx, db, DATASET_OBJECT, row.id)
@@ -878,6 +904,8 @@ async def list_datasets(
                 filterable=[] if person else list(fields),
                 masked_columns=masked,
                 can_edit=can_edit_item,
+                can_manage_policies=can_manage_policies_item,
+                can_delete=can_delete_item,
                 management=management,
             )
         )
@@ -888,7 +916,13 @@ async def list_datasets(
     return result
 
 
-async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> AnalysisDataset:
+async def _locked(
+    db: AsyncSession,
+    dataset_id: UUID,
+    ctx: TenantContext,
+    *,
+    for_delete: bool = False,
+) -> AnalysisDataset:
     row = await db.get(AnalysisDataset, dataset_id, with_for_update=True)
     if row is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
@@ -903,7 +937,8 @@ async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> Ana
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许修改数据集")
 
-    # 2. 五级策略与旧对象授权分流：仅独立旧契约数据集沿用 object_access，其余一律按五级 edit 策略或有效管理权限判定。
+    # 2. 五级策略与旧对象授权分流：仅独立旧契约数据集沿用 object_access；
+    #    BL-056（ADR 0027）：独立私有文件集/派生集禁止非所有者凭全局管理码直接改名/编辑/删除。
     read_access = await evaluate_dataset_access(
         db,
         ctx=ctx,
@@ -936,6 +971,20 @@ async def _locked(db: AsyncSession, dataset_id: UUID, ctx: TenantContext) -> Ana
         required_operation="edit",
         all_columns=all_cols,
     )
+    if row.project_id is None and definition.kind in {"file", "derived"}:
+        is_owner = row.owner_employee_id == ctx.employee_id
+        if not is_owner:
+            if not read_access.allowed:
+                raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+            if for_delete:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "仅所有者可删除私有独立数据集")
+            if not edit_access.allowed:
+                raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改他人私有独立数据集")
+            return row
+        if not has_manage and not edit_access.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权修改数据集")
+        return row
+
     if not read_access.allowed and not has_manage:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
     if not edit_access.allowed and not has_manage:
@@ -1076,7 +1125,7 @@ async def change(
 ) -> DatasetChange:
     permission = ANALYSIS_DATASET_READ if rename else ANALYSIS_DATASET_MANAGE
     ctx = (await enter_tenant_write_guard(ctx, platform, db, required_permission=permission, clock=clock)).ctx
-    row = await _locked(db, dataset_id, ctx)
+    row = await _locked(db, dataset_id, ctx, for_delete=(rename is None))
     _check_version(row, version)
     if rename:
         row.name = rename.name

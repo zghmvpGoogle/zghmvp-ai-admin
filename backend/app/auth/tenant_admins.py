@@ -17,12 +17,14 @@
 import hashlib
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Final
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.auth.authorization import TenantContext
 from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.policy_version import lock_policy_version
 from app.core.errors import AppError, ErrorCode
@@ -196,6 +198,46 @@ def ensure_tenant_admin_remains(
         raise AppError(ErrorCode.LAST_TENANT_ADMIN, LAST_TENANT_ADMIN_MESSAGE)
 
 
+async def is_active_tenant_admin(
+    ctx: TenantContext,
+    tenant_session: AsyncSession,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """核验当前调用者是否为本租户有效在职且持有未过期内置 tenant_admin 角色的人类成员（BL-056）。
+
+    严禁仅凭普通管理权限码（如 ANALYSIS_DATASET_MANAGE / ANALYSIS_CANVAS_MANAGE）或自定义角色推定租户管理员身份；
+    排障只读会话与服务账号一律返回 False。
+    """
+    if ctx.is_support_session or ctx.is_service_account or ctx.employee_id is None or ctx.account_id is None:
+        return False
+    effective_now = now if now is not None else datetime.now(UTC)
+    matched = await tenant_session.scalar(
+        select(EmployeeRoleAssignment.id)
+        .join(
+            Role,
+            (Role.id == EmployeeRoleAssignment.role_id)
+            & (Role.code == TENANT_ADMIN_ROLE_CODE)
+            & Role.is_builtin.is_(True),
+        )
+        .join(
+            Employee,
+            (Employee.id == EmployeeRoleAssignment.employee_id)
+            & (Employee.id == ctx.employee_id)
+            & (Employee.account_id == ctx.account_id)
+            & (Employee.employee_type == EmployeeType.MEMBER.value),
+        )
+        .where(
+            or_(
+                EmployeeRoleAssignment.expires_at.is_(None),
+                EmployeeRoleAssignment.expires_at > effective_now,
+            )
+        )
+        .limit(1)
+    )
+    return matched is not None
+
+
 __all__ = [
     "LAST_TENANT_ADMIN_MESSAGE",
     "TENANT_ADMIN_GUARD_LOCK_NAMESPACE",
@@ -203,6 +245,7 @@ __all__ = [
     "AvailableTenantAdmins",
     "count_available_tenant_admins",
     "ensure_tenant_admin_remains",
+    "is_active_tenant_admin",
     "lock_tenant_membership_guard",
     "query_available_tenant_admins_under_locks",
     "tenant_admin_guard_lock_key",

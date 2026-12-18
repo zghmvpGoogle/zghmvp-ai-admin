@@ -102,6 +102,7 @@ from app.engine.analytics.nodes import (
     ExcelNode,
     JoinNode,
     Node,
+    OrgMatchNode,
     PythonNode,
     SourceNode,
     SqlNode,
@@ -640,7 +641,10 @@ async def _authorize_dataset(
             )
             can_combine_op = combine_access.allowed and access_covers_baseline(combine_access, policy_access)
         if require_combine_operation and not can_combine_op and not structure_only and not is_person_source:
-            raise AppError(ErrorCode.PERMISSION_DENIED, "所选数据源缺少跨来源组合授权（combine），无法关联或追加合并")
+            raise AppError(
+                ErrorCode.PERMISSION_DENIED,
+                "所选数据源缺少跨来源组合授权（combine），无法关联、追加合并或执行组织匹配",
+            )
     return row, definition, policy_access, can_code, can_combine_op, is_person_source
 
 
@@ -1256,7 +1260,7 @@ def code_contributing_sources(graph: PlanGraph) -> set[UUID]:
 
 
 def combine_contributing_sources(graph: PlanGraph) -> set[UUID]:
-    """计算参与任一跨来源关联/追加组合节点（JoinNode/UnionNode，来源数 > 1）的全部上游数据集编号。"""
+    """计算参与跨来源组合（Join/Union 来源数 > 1）或组织匹配（OrgMatchNode）左侧的全部上游数据集编号。"""
     node_sources: dict[str, set[UUID]] = {}
     node_datasets: dict[str, set[UUID]] = {}
     combine_dataset_ids: set[UUID] = set()
@@ -1275,7 +1279,7 @@ def combine_contributing_sources(graph: PlanGraph) -> set[UUID]:
                 ds_ids.update(node_datasets.get(edge.source, ()))
             node_sources[node.id] = srcs
             node_datasets[node.id] = ds_ids
-            if isinstance(node, JoinNode | UnionNode) and len(srcs) > 1:
+            if (isinstance(node, JoinNode | UnionNode) and len(srcs) > 1) or isinstance(node, OrgMatchNode):
                 combine_dataset_ids.update(ds_ids)
     return combine_dataset_ids
 
@@ -2133,7 +2137,7 @@ async def load_canvas(
 
 _PERMISSION_ISSUE_MESSAGES: dict[str, str] = {
     "code_forbidden": "缺少依赖来源数据集的代码分析权限（code）",
-    "combine_forbidden": "所选数据源缺少跨来源组合授权（combine），无法关联或追加合并",
+    "combine_forbidden": "所选数据源缺少跨来源组合授权（combine），无法关联、追加合并或执行组织匹配",
     "org_match_employee_denied": "经办工号匹配需要员工读取权限（user:employee:read）",
     "org_match_department_denied": "部门或当前主部门匹配需要部门读取权限（org:department:read）",
 }

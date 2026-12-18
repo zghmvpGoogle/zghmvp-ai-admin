@@ -160,6 +160,10 @@ class CurrentSessionResponse(BaseModel):
     session_version: int = Field(ge=1, description="服务端会话版本号")
     password_change_required: bool = Field(description="是否需要完成首次强制改密")
     can_enter_platform: bool = Field(description="当前账号是否具备可用的平台管理员身份")
+    is_tenant_admin: bool = Field(
+        default=False,
+        description="当前租户工作会话是否持有有效内置租户管理员角色（tenant_admin）",
+    )
     account: SessionAccountInfo = Field(description="当前登录账号基本信息")
     tenant: SessionTenantInfo | None = Field(default=None, description="当前租户信息（仅租户工作会话返回）")
     employee: SessionEmployeeInfo | None = Field(default=None, description="当前租户员工资料（仅租户工作会话返回）")

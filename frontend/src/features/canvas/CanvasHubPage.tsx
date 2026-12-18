@@ -42,6 +42,7 @@ import { hasPermission } from '@/components/common/Can'
 import { ProSelect } from '@/components/common/ProSelect'
 import { ProTable } from '@/components/common/ProTable'
 import { CreateProjectModal, PROJECT_ROLE_LABELS, ProjectSharingModal } from '@/features/analysis/ProjectSharingModal'
+import { StandaloneAssetGovernanceModal } from '@/features/analysis/StandaloneAssetGovernanceModal'
 import { ApiError } from '@/lib/api-client'
 import { formatDateTimeMinute, formatNumber } from '@/lib/format'
 import { withTenantQueryKey } from '@/lib/query-client'
@@ -64,6 +65,7 @@ type HubModal =
   | { type: 'discard_draft'; revision: string }
   | { type: 'create_project' }
   | { type: 'project_sharing'; project: AnalysisProjectItem }
+  | { type: 'governance' }
 
 export interface CanvasHubPageProps {
   onOpenCanvas?: (id: string, autoRun?: boolean) => void
@@ -128,7 +130,10 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
   const execute = can('analysis:canvas:execute')
   const author = can('analysis:python:author')
   const canReadDatasets = can('analysis:dataset:read')
+  const canManageDatasets = can('analysis:dataset:manage')
   const canReadDataSources = can('data_source:read')
+  const isTenantAdmin = Boolean(session?.is_tenant_admin)
+  const canOpenStandaloneGovernance = isTenantAdmin && (manage || canManageDatasets)
 
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('all')
   const [selectedProjectId, setSelectedProjectId] = useState<string>('')
@@ -465,6 +470,19 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
           </div>
 
           <div className="flex items-center gap-1.5">
+            {canOpenStandaloneGovernance && (
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="open-standalone-governance-btn"
+                onPress={() => {
+                  setModal({ type: 'governance' })
+                }}
+              >
+                <Shield size={14} aria-hidden />
+                独立资产治理
+              </Button>
+            )}
             {canCreateProject && (
               <Button
                 size="sm"
@@ -1294,6 +1312,20 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
             setSelectedProjectId('')
             setModal(null)
             setFeedback('您的项目或画布访问权限已变更，已清理本地缓存。')
+          }}
+        />
+      )}
+
+      {modal?.type === 'governance' && tenant && (
+        <StandaloneAssetGovernanceModal
+          isOpen
+          tenant={tenant}
+          canManageDatasets={canManageDatasets}
+          canManageCanvases={manage}
+          initialTab={manage ? 'assets' : 'datasets'}
+          onClose={closeModal}
+          onTransferred={(msg) => {
+            setFeedback(msg)
           }}
         />
       )}

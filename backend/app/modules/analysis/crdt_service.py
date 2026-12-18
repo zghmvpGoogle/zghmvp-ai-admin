@@ -1009,6 +1009,42 @@ async def ensure_crdt_doc_locked(
     return doc_row, extract_draft_from_snapshot(doc_row.snapshot_bytes)
 
 
+async def has_unpublished_crdt_edits_locked(
+    db: AsyncSession,
+    canvas: AnalysisCanvas,
+) -> bool:
+    """在已锁画布事务内锁读协同文档，判断是否存在尚未发布至正式画布的在线协同草稿改动（BL-056 防丢草稿）。"""
+    doc_row = (
+        await db.execute(
+            sa.select(AnalysisCanvasCrdtDoc)
+            .where(AnalysisCanvasCrdtDoc.canvas_id == canvas.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if doc_row is None:
+        return False
+    try:
+        live_draft = extract_draft_from_snapshot(doc_row.snapshot_bytes)
+        _snap, _sv, formal_draft = build_authoritative_snapshot(
+            definition=canvas.definition,
+            parameters=canvas.parameters or [],
+            name=canvas.name,
+        )
+    except Exception:
+        # 协同文档状态不可解析时保守视为存在未发布改动，拒绝静默重置。
+        return True
+    if live_draft.root_maps() != formal_draft.root_maps():
+        return True
+    has_uncompacted_updates = (
+        await db.scalar(
+            sa.select(AnalysisCanvasCrdtUpdate.seq).where(AnalysisCanvasCrdtUpdate.canvas_id == canvas.id).limit(1)
+        )
+        is not None
+    )
+    return has_uncompacted_updates and int(doc_row.base_version) != int(canvas.version)
+
+
 async def advance_canvas_crdt_baseline_in_tx(
     db: AsyncSession,
     canvas: AnalysisCanvas,
@@ -1088,7 +1124,7 @@ async def notify_canvas_crdt_baseline_changed(
     canvas_id: UUID,
     epoch: int,
     base_version: int,
-    reason: Literal["saved", "rolled_back", "merged", "confirmed"],
+    reason: Literal["saved", "rolled_back", "merged", "confirmed", "owner_transferred"],
 ) -> None:
     await emit_canvas_crdt_notify(
         platform_target,

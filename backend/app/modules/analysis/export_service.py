@@ -19,6 +19,7 @@ import io
 import json
 import logging
 import math
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from decimal import Decimal
@@ -299,7 +300,120 @@ def _resolve_snapshot_extra_operations_by_source(ev: Mapping[str, Any]) -> dict[
     return {ds_id: tuple(sorted(ops)) for ds_id, ops in by_source.items()}
 
 
-async def _caller_covers_export_baseline(
+_VALID_EXPORT_SOURCE_KINDS: frozenset[str] = frozenset({"file", "derived", "external", "employees", "departments"})
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _parse_valid_field_levels_map(raw: object, *, require_non_empty: bool) -> dict[str, FieldPolicyLevel] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    if require_non_empty and not raw:
+        return None
+    parsed: dict[str, FieldPolicyLevel] = {}
+    for raw_col, raw_lvl in raw.items():
+        if not isinstance(raw_col, str) or not raw_col.strip() or not isinstance(raw_lvl, str):
+            return None
+        try:
+            parsed[raw_col] = FieldPolicyLevel(raw_lvl)
+        except ValueError:
+            return None
+    return parsed
+
+
+def _is_valid_row_scope_detail(raw: object) -> bool:
+    """按导出证据真实契约严格校验 row_scope_detail 与逐 grant 字段等级枚举，杜绝残缺放行或非法枚举 500。"""
+    if not isinstance(raw, Mapping) or not raw:
+        return False
+    raw_mode = raw.get("row_scope_mode")
+    if not isinstance(raw_mode, str):
+        return False
+    try:
+        mode = DatasetRowScopeMode(raw_mode)
+    except ValueError:
+        return False
+    if mode is DatasetRowScopeMode.NONE:
+        return False
+    raw_grants = raw.get("grants")
+    if raw_grants is not None:
+        if not isinstance(raw_grants, list) or not raw_grants:
+            return False
+        for grant in raw_grants:
+            if not isinstance(grant, Mapping):
+                return False
+            g_raw_mode = grant.get("row_scope_mode")
+            if not isinstance(g_raw_mode, str):
+                return False
+            try:
+                g_mode = DatasetRowScopeMode(g_raw_mode)
+            except ValueError:
+                return False
+            if g_mode is DatasetRowScopeMode.NONE:
+                return False
+            if (
+                "field_levels" in grant
+                and _parse_valid_field_levels_map(grant.get("field_levels"), require_non_empty=False) is None
+            ):
+                return False
+    if mode is DatasetRowScopeMode.BUSINESS_KEY:
+        raw_groups = raw.get("allowed_row_groups")
+        has_groups = isinstance(raw_groups, list) and len(raw_groups) > 0
+        has_grants = isinstance(raw_grants, list) and len(raw_grants) > 0
+        if not (has_groups or has_grants):
+            return False
+    return True
+
+
+def _has_complete_source_evidence(
+    snap_sources: list[Any],
+    extra_ops_by_source: Mapping[UUID, tuple[str, ...]],
+) -> bool:
+    """按导出证据真实契约封闭核验来源清单完整性（fail-closed，零异常 500）。"""
+    if not snap_sources:
+        return False
+    seen_ids: set[UUID] = set()
+    for snap in snap_sources:
+        if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
+            return False
+        try:
+            ds_id = UUID(str(snap["dataset_id"]))
+        except ValueError:
+            return False
+        seen_ids.add(ds_id)
+
+        raw_kind = snap.get("kind")
+        if not isinstance(raw_kind, str) or raw_kind not in _VALID_EXPORT_SOURCE_KINDS:
+            return False
+        if raw_kind in {"file", "derived"} and parse_positive_int(snap.get("input_version")) is None:
+            return False
+        if raw_kind == "file":
+            raw_shas = snap.get("active_batch_sha256s")
+            if (
+                not isinstance(raw_shas, list)
+                or not raw_shas
+                or any(not isinstance(item, str) or _HEX64_RE.fullmatch(item) is None for item in raw_shas)
+            ):
+                return False
+
+        parsed_fields = _parse_valid_field_levels_map(snap.get("field_levels"), require_non_empty=True)
+        if parsed_fields is None:
+            return False
+        if "declared_columns" in snap:
+            raw_declared = snap.get("declared_columns")
+            if (
+                not isinstance(raw_declared, list)
+                or not raw_declared
+                or any(not isinstance(col, str) or not col.strip() for col in raw_declared)
+            ):
+                return False
+            if not set(raw_declared).issubset(parsed_fields):
+                return False
+
+        if not _is_valid_row_scope_detail(snap.get("row_scope_detail")):
+            return False
+    return set(extra_ops_by_source).issubset(seen_ids)
+
+
+async def _evaluate_export_list_visibility(
     ctx: TenantContext,
     db: AsyncSession,
     *,
@@ -307,23 +421,28 @@ async def _caller_covers_export_baseline(
     project_id: UUID | None,
     source_cache: dict[tuple[UUID, UUID | None, int | None], EvaluatedSource | None],
     org_cache: dict[tuple[bool, bool], dict[str, Any]],
-) -> bool:
-    """判定非发起人当前实时数据权限（读/执行、code/combine、行范围、字段级别与 Q56 组织范围）是否覆盖导出基线。"""
+) -> tuple[bool, bool]:
+    """判定调用者（含原发起人与非发起人）实时导出权限是否完整覆盖导出基线（BL-055 / ADR 0027）。
+
+    返回 `(visible, can_download)`：
+    - 任一来源缺少 `run ∩ export`、字段策略降权、行范围收窄、`code`/`combine` 撤权、组织匹配收窄
+      或证据快照损坏/残缺时，一律返回 `(False, False)`，在列表中完全隐藏文件名、行数、哈希与证据明细；
+    - 实时权限完整覆盖基线但源文件/派生版本已更新时，返回 `(True, False)`（可见且标记为需重算复核/不可下载旧文件）。
+    """
+    if not has_permission(ctx, ANALYSIS_DATASET_READ):
+        return False, False
     ev = record.evidence_json or {}
     snap_sources = ev.get("sources")
     if not isinstance(snap_sources, list) or not snap_sources:
-        return False
+        return False, False
     extra_ops_by_source = _resolve_snapshot_extra_operations_by_source(ev)
-    if extra_ops_by_source is None:
-        return False
+    if extra_ops_by_source is None or not _has_complete_source_evidence(snap_sources, extra_ops_by_source):
+        return False, False
 
+    can_download = True
     for snap in snap_sources:
-        if not isinstance(snap, Mapping) or not snap.get("dataset_id"):
-            return False
         ds_id = UUID(str(snap["dataset_id"]))
         pinned_derived_ver = parse_positive_int(snap.get("input_version"))
-        if snap.get("kind") == "derived" and pinned_derived_ver is None:
-            return False
         cache_key = (ds_id, project_id, pinned_derived_ver)
         if cache_key in source_cache:
             evaluated = source_cache[cache_key]
@@ -337,32 +456,34 @@ async def _caller_covers_export_baseline(
                     db,
                     ds,
                     project_id=project_id,
-                    require_export_operation=False,
+                    require_export_operation=True,
                     derived_snapshot_version=pinned_derived_ver,
                     require_pinned_derived_snapshot=True,
                 )
             source_cache[cache_key] = evaluated
         if evaluated is None:
-            return False
+            return False, False
+        if str(snap["kind"]) != evaluated.definition.kind:
+            return False, False
 
-        snap_field_levels = snap.get("field_levels") or {}
+        snap_field_levels = snap["field_levels"]
         for col, raw_snap_lvl in snap_field_levels.items():
             snap_lvl = FieldPolicyLevel(str(raw_snap_lvl))
             if snap_lvl is FieldPolicyLevel.HIDE:
                 continue
             cur_lvl = evaluated.field_levels.get(str(col), FieldPolicyLevel.HIDE)
             if not is_field_level_at_least(cur_lvl, snap_lvl):
-                return False
+                return False, False
 
-        snap_scope_detail = snap.get("row_scope_detail") or {}
+        snap_scope_detail = snap["row_scope_detail"]
         if not is_row_scope_at_least(evaluated.row_scope_detail, snap_scope_detail):
-            return False
+            return False, False
 
         extra_ops = extra_ops_by_source.get(ds_id, ())
         if extra_ops:
             ds_obj = await db.get(AnalysisDataset, ds_id)
             if ds_obj is None:
-                return False
+                return False, False
             op_ok, _ = await verify_extra_operations_cover_scope(
                 ctx,
                 db,
@@ -374,10 +495,25 @@ async def _caller_covers_export_baseline(
                 uses_legacy_object_grants=evaluated.policy_access.uses_legacy_object_grants,
             )
             if not op_ok:
-                return False
+                return False, False
+
+        if can_download:
+            snap_input_ver = snap.get("input_version")
+            cur_input_ver = (
+                evaluated.definition.file.input_version
+                if evaluated.definition.file
+                else (evaluated.definition.derived.snapshot_version if evaluated.definition.derived else None)
+            )
+            if (snap_input_ver is not None and cur_input_ver != snap_input_ver) or (
+                evaluated.definition.file is not None
+                and tuple(str(x) for x in snap["active_batch_sha256s"]) != evaluated.active_batch_sha256s
+            ):
+                can_download = False
 
     covers_org, _ = await org_match_scope_status(ctx, db, ev, scope_cache=org_cache)
-    return covers_org
+    if not covers_org:
+        return False, False
+    return True, can_download
 
 
 def _check_python_confirmed(row: AnalysisCanvas, plan: Plan) -> None:
@@ -746,7 +882,7 @@ def _project_evidence_summary(row: AnalysisExport) -> dto.AnalysisExportEvidence
     )
 
 
-def _to_export_item(row: AnalysisExport) -> dto.AnalysisExportItem:
+def _to_export_item(row: AnalysisExport, *, can_download: bool = True) -> dto.AnalysisExportItem:
     ev = row.evidence_json or {}
     export_fmt = AnalysisExportFormat(row.export_format)
     file_name = str(ev.get("file_name") or _build_download_filename("analysis", row.node_id, export_fmt))
@@ -767,6 +903,7 @@ def _to_export_item(row: AnalysisExport) -> dto.AnalysisExportItem:
         row_count=row.row_count,
         result_sha256=row.result_sha256,
         evidence=_project_evidence_summary(row),
+        can_download=can_download,
         created_at=row.created_at,
     )
 
@@ -1143,10 +1280,10 @@ async def list_analysis_exports(
     project_id: UUID | None = None,
     limit: int = 50,
 ) -> dto.AnalysisExportList:
-    """列出当前用户有权查看的可复核分析导出记录与证据摘要。"""
+    """列出当前用户有权查看的可复核分析导出记录与证据摘要（BL-055：原发起人与非发起人统一实时校验，撤权即隐藏敏感元数据）。"""
     if ctx.is_support_session:
         raise AppError(ErrorCode.PERMISSION_DENIED, "排障只读会话不可查看分析导出记录")
-    actor_account_id = ctx.require_human_account_id("分析导出仅供员工使用")
+    ctx.require_human_account_id("分析导出仅供员工使用")
 
     await db.execute(sa.text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
     ctx = await align_read_grants_to_snapshot(ctx, db, platform_session=platform)
@@ -1168,44 +1305,47 @@ async def list_analysis_exports(
     scan_hit_cap = len(raw_rows) > scan_limit
     rows = raw_rows[:scan_limit]
 
+    # canvas_cache: canvas_id -> (can_view_and_export, project_id)
     canvas_cache: dict[UUID, tuple[bool, UUID | None]] = {}
     source_cache: dict[tuple[UUID, UUID | None, int | None], EvaluatedSource | None] = {}
     org_cache: dict[tuple[bool, bool], dict[str, Any]] = {}
     items: list[dto.AnalysisExportItem] = []
     has_extra_authorized = False
     for row in rows:
-        if row.owner_account_id != actor_account_id:
-            if row.canvas_id is None:
-                continue
-            canvas_info = canvas_cache.get(row.canvas_id)
-            if canvas_info is None:
-                cv = await db.get(AnalysisCanvas, row.canvas_id)
-                cv_caps = await canvas_access(ctx, db, cv) if cv is not None else None
-                if cv is not None and cv_caps is not None and cv_caps.can_view:
-                    proj_ok = True
-                    if cv.project_id is not None and not cv_caps.via_internal_share:
-                        proj_ok = (await evaluate_project_access(db, ctx=ctx, project_id=cv.project_id)).can_read
-                    canvas_info = (proj_ok, cv.project_id)
-                else:
-                    canvas_info = (False, None)
-                canvas_cache[row.canvas_id] = canvas_info
-            can_read_canvas, cv_project_id = canvas_info
-            if not can_read_canvas:
-                continue
-            # 严禁非发起人经列表接口绕过 verify 防泄露获取超范围导出的行数、哈希与证据明细
-            if not await _caller_covers_export_baseline(
-                ctx,
-                db,
-                record=row,
-                project_id=cv_project_id,
-                source_cache=source_cache,
-                org_cache=org_cache,
-            ):
-                continue
+        if row.canvas_id is None:
+            continue
+        canvas_info = canvas_cache.get(row.canvas_id)
+        if canvas_info is None:
+            cv = await db.get(AnalysisCanvas, row.canvas_id)
+            cv_caps = await canvas_access(ctx, db, cv) if cv is not None else None
+            # BL-055（ADR 0027）：撤销画布查看权或导出权均须在列表隐藏导出敏感元数据（重算复核仍经 verify 端点保留）。
+            if cv is not None and cv_caps is not None and cv_caps.can_view and cv_caps.can_export:
+                proj_ok = True
+                if cv.project_id is not None and not cv_caps.via_internal_share:
+                    proj_res = await evaluate_project_access(db, ctx=ctx, project_id=cv.project_id)
+                    proj_ok = proj_res.can_read and proj_res.can_run
+                canvas_info = (proj_ok, cv.project_id)
+            else:
+                canvas_info = (False, None)
+            canvas_cache[row.canvas_id] = canvas_info
+        can_access_canvas_exports, cv_project_id = canvas_info
+        if not can_access_canvas_exports:
+            continue
+        # BL-055（ADR 0027）：原发起人与非发起人统一按当前实时导出权限与基线覆盖校验，撤权或收窄即隐藏全部敏感元数据
+        visible, can_download = await _evaluate_export_list_visibility(
+            ctx,
+            db,
+            record=row,
+            project_id=cv_project_id,
+            source_cache=source_cache,
+            org_cache=org_cache,
+        )
+        if not visible:
+            continue
         if len(items) >= clamped_limit:
             has_extra_authorized = True
             break
-        items.append(_to_export_item(row))
+        items.append(_to_export_item(row, can_download=can_download))
 
     truncated = scan_hit_cap and not has_extra_authorized
     has_more = has_extra_authorized or scan_hit_cap
@@ -1271,19 +1411,12 @@ async def download_analysis_export(
     canvas_caps = await canvas_access(fresh_ctx, db, canvas) if canvas is not None else None
     canvas_readable = bool(canvas_caps is not None and canvas_caps.can_view)
 
-    # ADR 0024 第六节：下载前必须复核导出发起人当前授权，严禁非发起人绕过发起人撤权下载他人文件
-    if record.owner_account_id != actor_account_id:
-        if not canvas_readable:
-            raise AppError(ErrorCode.NOT_FOUND, "导出记录不存在")
-        await _commit_download_denial(
-            fresh_ctx,
-            db,
-            platform,
-            record=record,
-            reason="only_owner_can_download",
-            error_code=ErrorCode.PERMISSION_DENIED,
-            message="仅导出发起人可下载该导出文件，其他授权成员可查看证据、重算复核或按本人权限重新导出",
-        )
+    # BL-055（ADR 0027）：已有合规导出按实际下载者当前实时权限判定，不因原发起人离职/撤权连坐阻断合法接任者；
+    # 对无权查看原画布的非发起人返回 404 防导出编号枚举。
+    if record.owner_account_id != actor_account_id and (
+        not has_permission(fresh_ctx, ANALYSIS_CANVAS_READ) or canvas is None or not canvas_readable
+    ):
+        raise AppError(ErrorCode.NOT_FOUND, "导出记录不存在")
 
     if not has_permission(fresh_ctx, ANALYSIS_CANVAS_READ) or not has_permission(fresh_ctx, ANALYSIS_DATASET_READ):
         await _commit_download_denial(
@@ -1327,7 +1460,7 @@ async def download_analysis_export(
             record=record,
             reason="canvas_export_revoked",
             error_code=ErrorCode.PERMISSION_DENIED,
-            message="您对原画布的导出权限已撤销，无法下载该导出文件",
+            message="您对原画布的导出权限已撤销或未开放，无法下载该导出文件",
         )
 
     if canvas.project_id is not None and not canvas_caps.via_internal_share:
@@ -1341,6 +1474,16 @@ async def download_analysis_export(
                 reason="project_access_revoked",
                 error_code=ErrorCode.PERMISSION_DENIED,
                 message="您已失去所属分析项目的访问权限，无法下载该导出文件",
+            )
+        if not proj.can_run:
+            await _commit_download_denial(
+                fresh_ctx,
+                db,
+                platform,
+                record=record,
+                reason="canvas_export_revoked",
+                error_code=ErrorCode.PERMISSION_DENIED,
+                message="当前项目角色无权下载该画布导出文件",
             )
 
     ev = record.evidence_json or {}
@@ -1366,9 +1509,18 @@ async def download_analysis_export(
             error_code=ErrorCode.EXPORT_STALE,
             message="导出记录缺少完整计划快照依据，无法完成下载前操作授权复核",
         )
-
     assert isinstance(snap_sources, list)
     assert extra_ops_by_source is not None
+    if not _has_complete_source_evidence(snap_sources, extra_ops_by_source):
+        await _commit_download_denial(
+            fresh_ctx,
+            db,
+            platform,
+            record=record,
+            reason="missing_source_evidence",
+            error_code=ErrorCode.EXPORT_STALE,
+            message="导出记录的来源范围或字段基线不完整，无法完成下载前授权复核",
+        )
     for snap in snap_sources:
         ds_id = UUID(str(snap["dataset_id"]))
         ds = await db.get(AnalysisDataset, ds_id)
@@ -1414,6 +1566,16 @@ async def download_analysis_export(
                 message="依赖来源数据集的访问或导出授权已撤销，无法下载该导出文件",
             )
         assert evaluated is not None
+        if str(snap["kind"]) != evaluated.definition.kind:
+            await _commit_download_denial(
+                fresh_ctx,
+                db,
+                platform,
+                record=record,
+                reason="missing_source_evidence",
+                error_code=ErrorCode.EXPORT_STALE,
+                message="导出记录的来源类型与当前数据集定义不一致，无法完成下载授权复核",
+            )
 
         # 核对持久文件或派生数据集输入/快照版本是否变更
         snap_input_ver = snap.get("input_version")
@@ -1431,6 +1593,20 @@ async def download_analysis_export(
                 reason="source_input_version_changed",
                 error_code=ErrorCode.EXPORT_STALE,
                 message="导出依赖的持久文件或派生数据集已更新版本，请按最新数据重新导出",
+            )
+        if (
+            evaluated.definition.file is not None
+            and isinstance(snap.get("active_batch_sha256s"), list)
+            and tuple(str(x) for x in snap["active_batch_sha256s"]) != evaluated.active_batch_sha256s
+        ):
+            await _commit_download_denial(
+                fresh_ctx,
+                db,
+                platform,
+                record=record,
+                reason="source_input_version_changed",
+                error_code=ErrorCode.EXPORT_STALE,
+                message="导出依赖的持久文件批次摘要已发生变化，请按最新数据重新导出",
             )
 
         # 核对字段策略未被降权或隐藏（plain -> mask/hide 或 mask -> hide 一律拒绝）

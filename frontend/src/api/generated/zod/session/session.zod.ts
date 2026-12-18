@@ -108,6 +108,7 @@ export const RefreshSessionDefaultResponse = zod.object({
  */
 export const getCurrentSession200ResponseSessionVersionMin = 1;
 
+export const getCurrentSession200ResponseIsTenantAdminDefault = false;
 export const getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsDefault = 60;
 export const getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsMin = 0;
 export const getCurrentSession200ResponseDisplayOneAnnouncementMaxMinReadSecondsMax = 300;
@@ -119,6 +120,7 @@ export const GetCurrentSession200Response = zod.object({
   "session_version": zod.int().min(getCurrentSession200ResponseSessionVersionMin).describe('服务端会话版本号'),
   "password_change_required": zod.boolean().describe('是否需要完成首次强制改密'),
   "can_enter_platform": zod.boolean().describe('当前账号是否具备可用的平台管理员身份'),
+  "is_tenant_admin": zod.boolean().default(getCurrentSession200ResponseIsTenantAdminDefault).describe('当前租户工作会话是否持有有效内置租户管理员角色（tenant_admin）'),
   "account": zod.object({
   "account_id": zod.uuid().describe('平台账号编号'),
   "username": zod.string().describe('用户名'),

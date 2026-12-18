@@ -204,6 +204,8 @@ def operation_issue(node: Node, upstream: PortState) -> tuple[str, str | None] |
                 return "partition_not_department", "groups"
     if isinstance(node, SqlNode | PythonNode) and not upstream.code_allowed:
         return "code_forbidden", None
+    if isinstance(node, OrgMatchNode) and (not upstream.combine_allowed or not upstream.cross_source_combine):
+        return "combine_forbidden", None
     if node.info.requires_grouped and upstream.grain != "group":
         return "requires_grouped", None
     return None

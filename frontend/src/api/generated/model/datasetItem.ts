@@ -28,5 +28,7 @@ export interface DatasetItem {
   batch_count?: number | null;
   total_rows?: number | null;
   can_edit: boolean;
+  can_manage_policies?: boolean;
+  can_delete?: boolean;
   management?: DatasetSave | null;
 }

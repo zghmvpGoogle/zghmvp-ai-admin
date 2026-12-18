@@ -66,7 +66,7 @@
 ## 六、分析结果导出与复核证据（Q45、Q48；已签定；第一阶段 Excel/CSV 已验收签定）
 
 - 沿用 ADR 0004“正式导出一律由后端生成、禁止浏览器生成、下载前按当前授权复核”原则。
-- 第一阶段优先开放经后端生成、可复核的 **Excel 与 CSV** 分析结果导出：生成时绑定导出证据（画布版本、节点、输入与规则版本、参数引用、指标口径与运行标识）；下载前复核发起人当前授权、依赖来源与字段策略，**无法完成授权复核或撤权后一律拒绝交付**；含未持久化临时输入且无法完成复核边界的结果不得伪造持久可复核导出。
+- 第一阶段优先开放经后端生成、可复核的 **Excel 与 CSV** 分析结果导出：生成时绑定导出证据（画布版本、节点、输入与规则版本、参数引用、指标口径与运行标识）；下载前按当前实时授权、依赖来源与字段策略复核，**无法完成授权复核或撤权后一律拒绝交付**；含未持久化临时输入且无法完成复核边界的结果不得伪造持久可复核导出。（注：非发起人实时下载复核与撤权后列表敏感元数据隐藏细则见已签定补充决策 [ADR 0027](0027-analysis-governance-export-org-match-and-batch-delete-policies.md)。）
 - 其余格式（JSON/Parquet/图片/文档/画布定义）、动态/静态报告归档、历史回滚、外链与嵌入归入二至四阶段另定实施细则。
 
 ## 七、迁移、恢复与规模验证边界（Q35、Q57–Q58）
@@ -89,3 +89,4 @@
 | ADR 0008、0010、0011、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md) | 核准网关、一次性写入确认、最小外发与审计 | 字段绑定提案、模型访问四档（默认汇总、主备重验）与三类协作模式（自主进三期） | 第一、三阶段 | 第一、三阶段已验收闭环（`4ce7ef79`），`#376`–`#385` 已闭环真实模型自主协作与四档追溯 |
 | ADR 0004、[ADR 0018](0018-v3-analytics-scope-privacy-and-suppression.md)、[ADR 0019](0019-v3-canvas-ai-nodes-and-python-sandbox.md)、[ADR 0021](0021-analysis-canvas-dataflow.md)、[ADR 0023](0023-analysis-canvas-hub-and-studio-ux.md) | 后端生成导出、下载复核、画布主入口与专注编辑器 | 先开放可复核 Excel/CSV 表格导出与项目/独立双入口；报告/回滚/外链归二至四阶段 | 第一至四阶段 | 第一至四阶段均已验收闭环（`e52a0d14`），`#375` 后续整改已完成 58 项决定终审 |
 | [ADR 0006](0006-v1-maintenance-window-upgrades.md)、[ADR 0012](0012-backend-domain-modules-and-dev-phase-rules.md) 与工程规则 | 维护窗口、租户续跑、一步到位、Fail-Fast、契约闭环、安全网测试、高风险独立审核 | agy Neon XHigh 统一承担开发、测试、提交与合并，高风险经 Claude Opus 5.5（high）独立审核，阶段终审交 GPT-6.3-Astra（medium） | 全阶段 | 规则已生效 |
+| [ADR 0027](0027-analysis-governance-export-org-match-and-batch-delete-policies.md) | 既有五级授权、Q56 组织读权、可复核导出证据与内部分享/审计底座 | 补齐 BL-018 删批触发调度、BL-055 导出按实际下载者实时复核与撤权隐藏、BL-054B `org_match` 左表 `combine` 强制校验、BL-056 私有独立资产边界与真实租户管理员治理移交 | 交付收尾签定 | 已签定（`#429`） |

@@ -1067,6 +1067,7 @@ export const responseExamples = {
         "suppressed": false,
         "sources": []
       },
+      "can_download": true,
       "created_at": "2026-12-15T00:00:00Z"
     }
   },
@@ -4795,6 +4796,7 @@ export const responseExamples = {
       "session_version": 1,
       "password_change_required": true,
       "can_enter_platform": true,
+      "is_tenant_admin": false,
       "account": {
         "account_id": "00000000-0000-4000-8000-000000000001",
         "username": "admin",
@@ -6871,6 +6873,7 @@ export const responseExamples = {
             "suppressed": false,
             "sources": []
           },
+          "can_download": true,
           "created_at": "2026-12-15T00:00:00Z"
         }
       ],
@@ -13736,6 +13739,42 @@ export const responseExamples = {
       }
     }
   },
+  "listStandaloneGovernanceAssets": {
+    "200": {
+      "items": [
+        {
+          "asset_type": "dashboard",
+          "asset_id": "00000000-0000-4000-8000-000000000401",
+          "name": "华东渠道经营全景仪表盘",
+          "version": 2,
+          "owner_employee_id": "00000000-0000-4000-8000-000000000301",
+          "owner_display_name": "员工甲一",
+          "owner_active": true,
+          "share_or_policy_count": 1,
+          "updated_at": "2026-12-18T10:00:00Z"
+        }
+      ],
+      "total": 1
+    }
+  },
+  "listStandaloneGovernanceDatasets": {
+    "200": {
+      "items": [
+        {
+          "asset_type": "file_dataset",
+          "asset_id": "00000000-0000-4000-8000-000000000501",
+          "name": "华东门店历史台账",
+          "version": 2,
+          "owner_employee_id": "00000000-0000-4000-8000-000000000301",
+          "owner_display_name": "员工甲一",
+          "owner_active": true,
+          "share_or_policy_count": 1,
+          "updated_at": "2026-12-18T10:00:00Z"
+        }
+      ],
+      "total": 1
+    }
+  },
   "listSupportAccessCandidates": {
     "200": {
       "items": [
@@ -16651,6 +16690,28 @@ export const responseExamples = {
           }
         ]
       }
+    }
+  },
+  "transferStandaloneAssetOwner": {
+    "200": {
+      "asset_type": "dashboard",
+      "asset_id": "00000000-0000-4000-8000-000000000401",
+      "name": "华东渠道经营全景仪表盘",
+      "previous_owner_employee_id": "00000000-0000-4000-8000-000000000301",
+      "new_owner_employee_id": "00000000-0000-4000-8000-000000000302",
+      "version": 3,
+      "transferred_at": "2026-12-18T10:05:00Z"
+    }
+  },
+  "transferStandaloneDatasetOwner": {
+    "200": {
+      "asset_type": "file_dataset",
+      "asset_id": "00000000-0000-4000-8000-000000000501",
+      "name": "华东门店历史台账",
+      "previous_owner_employee_id": "00000000-0000-4000-8000-000000000301",
+      "new_owner_employee_id": "00000000-0000-4000-8000-000000000302",
+      "version": 3,
+      "transferred_at": "2026-12-18T10:05:00Z"
     }
   },
   "triggerAnalysisSchedule": {
@@ -19940,6 +20001,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/stop", () => HttpResponse.json(responseExamples["stopAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/stream", () => HttpResponse.json(responseExamples["streamAnalysisAutonomousTask"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/autonomous/tasks/:task_id/undo", () => HttpResponse.json(responseExamples["undoAnalysisAutonomousStep"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/governance/standalone-datasets/:dataset_id/transfer-owner", () => HttpResponse.json(responseExamples["transferStandaloneDatasetOwner"]["200"], { status: 200 })),
+  http.post("*/api/v1/tenant/analysis/governance/standalone-assets/:asset_type/:asset_id/transfer-owner", () => HttpResponse.json(responseExamples["transferStandaloneAssetOwner"]["200"], { status: 200 })),
   http.delete("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => new HttpResponse(null, { status: 204 })),
   http.get("*/api/v1/tenant/ai/analysis/conversations/:conversation_id", () => HttpResponse.json(responseExamples["getAnalysisConversation"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/autonomous/tasks/:task_id", () => HttpResponse.json(responseExamples["getAnalysisAutonomousTask"]["200"], { status: 200 })),
@@ -19956,6 +20019,8 @@ export const handlers = [
   http.post("*/api/v1/tenant/analysis/draft/preview", () => HttpResponse.json(responseExamples["previewAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/draft/validate", () => HttpResponse.json(responseExamples["validateAnalysisDraft"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/excel/inspect", () => HttpResponse.json(responseExamples["inspectAnalysisExcel"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/governance/standalone-assets", () => HttpResponse.json(responseExamples["listStandaloneGovernanceAssets"]["200"], { status: 200 })),
+  http.get("*/api/v1/tenant/analysis/governance/standalone-datasets", () => HttpResponse.json(responseExamples["listStandaloneGovernanceDatasets"]["200"], { status: 200 })),
   http.post("*/api/v1/tenant/analysis/reports/append-finding", () => HttpResponse.json(responseExamples["appendFindingToAnalysisReport"]["200"], { status: 200 })),
   http.get("*/api/v1/tenant/analysis/reports/brand-settings", () => HttpResponse.json(responseExamples["getAnalysisReportBrandSettings"]["200"], { status: 200 })),
   http.put("*/api/v1/tenant/analysis/reports/brand-settings", () => HttpResponse.json(responseExamples["updateAnalysisReportBrandSettings"]["200"], { status: 200 })),

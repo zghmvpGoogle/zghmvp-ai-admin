@@ -57,6 +57,7 @@ from app.auth.permissions import (
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_READ,
 )
+from app.auth.tenant_admins import is_active_tenant_admin
 from app.auth.tenant_audit import TenantAuditActorType, TenantAuditOutcome
 from app.core.config_registry import (
     ANALYSIS_EXTERNAL_SHARE_MAX_TTL_DAYS_KEY,
@@ -1501,9 +1502,17 @@ async def _evaluate_share_link_management_access(
     link: AnalysisShareLink,
     *,
     project_cache: dict[UUID, tuple[bool, bool]] | None = None,
+    is_admin_manager: bool | None = None,
 ) -> tuple[bool, bool]:
-    """返回当前员工对指定外链的 (can_view, can_revoke)。"""
-    can_manage_all = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+    """返回当前员工对指定外链的 (can_view, can_revoke)。
+
+    BL-056：仅真实有效内置 tenant_admin + ANALYSIS_CANVAS_MANAGE 拥有租户级外链治理/撤销权；
+    普通创作者持有全局管理码不得查看或撤销他人私有独立资产外链。
+    """
+    if is_admin_manager is None:
+        can_manage_all = has_permission(ctx, ANALYSIS_CANVAS_MANAGE) and await is_active_tenant_admin(ctx, db)
+    else:
+        can_manage_all = is_admin_manager
     is_creator = link.creator_employee_id == ctx.employee_id
 
     if link.project_id is not None:
@@ -1518,8 +1527,22 @@ async def _evaluate_share_link_management_access(
         can_revoke = can_manage_all or is_creator or is_project_owner
         return can_view, can_revoke
 
-    can_view = can_manage_all or is_creator
-    return can_view, can_view
+    if can_manage_all or is_creator:
+        return True, True
+
+    # 独立私有资产若已通过受控治理移交所有权，当前资产所有者同样拥有查看与撤销既有外链的权限
+    is_target_owner = False
+    if link.target_kind == AnalysisShareTargetKind.REPORT_SNAPSHOT.value:
+        report = await db.get(AnalysisReport, link.target_id)
+        if report is not None:
+            rep_caps = await reports_service.evaluate_report_capabilities(ctx, db, report)
+            is_target_owner = rep_caps.is_owner
+    elif link.target_kind == AnalysisShareTargetKind.DASHBOARD.value:
+        dashboard = await db.get(AnalysisDashboard, link.target_id)
+        if dashboard is not None:
+            dash_caps = await dashboards_service.evaluate_dashboard_capabilities(ctx, db, dashboard)
+            is_target_owner = dash_caps.is_owner
+    return is_target_owner, is_target_owner
 
 
 async def create_share_link(
@@ -1791,6 +1814,7 @@ async def list_share_links(
     rows = (await db.scalars(stmt)).all()
     now = read_clock(clock)
     project_cache: dict[UUID, tuple[bool, bool]] = {}
+    is_admin_manager = has_permission(ctx, ANALYSIS_CANVAS_MANAGE) and await is_active_tenant_admin(ctx, db, now=now)
     items: list[dto.ShareLinkItem] = []
     for row in rows:
         can_view, _can_revoke = await _evaluate_share_link_management_access(
@@ -1798,6 +1822,7 @@ async def list_share_links(
             db,
             row,
             project_cache=project_cache,
+            is_admin_manager=is_admin_manager,
         )
         if not can_view:
             continue

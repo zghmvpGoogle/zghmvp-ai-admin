@@ -262,6 +262,7 @@ TENANT_ACTION_LABELS: Final[Mapping[TenantAuditAction, str]] = MappingProxyType(
         TenantAuditAction.ANALYSIS_SHARE_LINK_REVOKE: "撤销分析外部只读分享链接",
         TenantAuditAction.ANALYSIS_SHARE_LINK_ACCESS: "外部只读分享链接访问复核",
         TenantAuditAction.ANALYSIS_INTERNAL_SHARE_WRITE: "维护分析资产细粒度内部分享",
+        TenantAuditAction.ANALYSIS_ASSET_OWNERSHIP_TRANSFER: "移交独立分析资产所有权",
     }
 )
 
@@ -273,7 +274,11 @@ AUDIT_DETAIL_FIELD_LABELS: Final[Mapping[str, str]] = MappingProxyType(
     {
         "access_partitions_dropped": "删除数据访问审计分区数",
         "asset_id": "资产编号",
+        "asset_name": "资产名称",
         "asset_type": "资产类型",
+        "new_owner_employee_id": "新所有者员工编号",
+        "previous_owner_employee_id": "原所有者员工编号",
+        "previous_version": "变更前版本",
         "grantee_types": "受权主体类型",
         "has_logo": "是否配置品牌图标",
         "report_template_id": "分析报告模板编号",

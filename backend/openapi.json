@@ -1109,6 +1109,7 @@
                   "session_version": 1,
                   "password_change_required": true,
                   "can_enter_platform": true,
+                  "is_tenant_admin": false,
                   "account": {
                     "account_id": "00000000-0000-4000-8000-000000000001",
                     "username": "admin",
@@ -36140,6 +36141,7 @@
                     "suppressed": false,
                     "sources": []
                   },
+                  "can_download": true,
                   "created_at": "2026-12-15T00:00:00Z"
                 }
               }
@@ -36278,6 +36280,7 @@
                         "suppressed": false,
                         "sources": []
                       },
+                      "can_download": true,
                       "created_at": "2026-12-15T00:00:00Z"
                     }
                   ],
@@ -44706,6 +44709,403 @@
         "x-permission": "analysis:canvas:read"
       }
     },
+    "/api/v1/tenant/analysis/governance/standalone-datasets": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容）",
+        "operationId": "listStandaloneGovernanceDatasets",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "file_dataset",
+                    "derived_dataset"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Type"
+            }
+          },
+          {
+            "name": "owner_employee_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner Employee Id"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneGovernanceAssetListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "asset_type": "file_dataset",
+                      "asset_id": "00000000-0000-4000-8000-000000000501",
+                      "name": "华东门店历史台账",
+                      "version": 2,
+                      "owner_employee_id": "00000000-0000-4000-8000-000000000301",
+                      "owner_display_name": "员工甲一",
+                      "owner_active": true,
+                      "share_or_policy_count": 1,
+                      "updated_at": "2026-12-18T10:00:00Z"
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/governance/standalone-datasets/{dataset_id}/transfer-owner": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "租户管理员受控移交独立私有文件集或派生集所有权（保留既有策略不自动撤销，强制乐观锁与审计）",
+        "operationId": "transferStandaloneDatasetOwner",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Dataset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandaloneAssetOwnershipTransferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneAssetOwnershipTransferResponse"
+                },
+                "example": {
+                  "asset_type": "file_dataset",
+                  "asset_id": "00000000-0000-4000-8000-000000000501",
+                  "name": "华东门店历史台账",
+                  "previous_owner_employee_id": "00000000-0000-4000-8000-000000000301",
+                  "new_owner_employee_id": "00000000-0000-4000-8000-000000000302",
+                  "version": 3,
+                  "transferred_at": "2026-12-18T10:05:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:dataset:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/governance/standalone-assets": {
+      "get": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容）",
+        "operationId": "listStandaloneGovernanceAssets",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "canvas",
+                    "dashboard",
+                    "report"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asset Type"
+            }
+          },
+          {
+            "name": "owner_employee_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner Employee Id"
+            }
+          },
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Keyword"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneGovernanceAssetListResponse"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "asset_type": "dashboard",
+                      "asset_id": "00000000-0000-4000-8000-000000000401",
+                      "name": "华东渠道经营全景仪表盘",
+                      "version": 2,
+                      "owner_employee_id": "00000000-0000-4000-8000-000000000301",
+                      "owner_display_name": "员工甲一",
+                      "owner_active": true,
+                      "share_or_policy_count": 1,
+                      "updated_at": "2026-12-18T10:00:00Z"
+                    }
+                  ],
+                  "total": 1
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
+    "/api/v1/tenant/analysis/governance/standalone-assets/{asset_type}/{asset_id}/transfer-owner": {
+      "post": {
+        "tags": [
+          "analysis"
+        ],
+        "summary": "租户管理员受控移交独立画布、仪表盘或报告所有权（保留既有显式分享，强制乐观锁与审计）",
+        "operationId": "transferStandaloneAssetOwner",
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "asset_type",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "canvas",
+                "dashboard",
+                "report"
+              ],
+              "type": "string",
+              "title": "Asset Type"
+            }
+          },
+          {
+            "name": "asset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Asset Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StandaloneAssetOwnershipTransferRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StandaloneAssetOwnershipTransferResponse"
+                },
+                "example": {
+                  "asset_type": "dashboard",
+                  "asset_id": "00000000-0000-4000-8000-000000000401",
+                  "name": "华东渠道经营全景仪表盘",
+                  "previous_owner_employee_id": "00000000-0000-4000-8000-000000000301",
+                  "new_owner_employee_id": "00000000-0000-4000-8000-000000000302",
+                  "version": 3,
+                  "transferred_at": "2026-12-18T10:05:00Z"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "错误：按 code 分支处理，message 可直接展示",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "x-route-category": "tenant",
+        "x-permission": "analysis:canvas:manage"
+      }
+    },
     "/api/v1/tenant/analysis/quotas": {
       "get": {
         "tags": [
@@ -51771,6 +52171,11 @@
           },
           "evidence": {
             "$ref": "#/components/schemas/AnalysisExportEvidenceSummary"
+          },
+          "can_download": {
+            "type": "boolean",
+            "title": "Can Download",
+            "default": true
           },
           "created_at": {
             "type": "string",
@@ -61229,6 +61634,12 @@
             "title": "Can Enter Platform",
             "description": "当前账号是否具备可用的平台管理员身份"
           },
+          "is_tenant_admin": {
+            "type": "boolean",
+            "title": "Is Tenant Admin",
+            "description": "当前租户工作会话是否持有有效内置租户管理员角色（tenant_admin）",
+            "default": false
+          },
           "account": {
             "$ref": "#/components/schemas/SessionAccountInfo",
             "description": "当前登录账号基本信息"
@@ -63027,6 +63438,16 @@
           "can_edit": {
             "type": "boolean",
             "title": "Can Edit"
+          },
+          "can_manage_policies": {
+            "type": "boolean",
+            "title": "Can Manage Policies",
+            "default": false
+          },
+          "can_delete": {
+            "type": "boolean",
+            "title": "Can Delete",
+            "default": false
           },
           "management": {
             "anyOf": [
@@ -83941,6 +84362,207 @@
         ],
         "title": "Stamp",
         "description": "版本记录确认发生时的画布版本。后续版本仅在节点不变时沿用，执行另核对代码摘要。"
+      },
+      "StandaloneAssetOwnershipTransferRequest": {
+        "properties": {
+          "target_owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Target Owner Employee Id"
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Expected Version"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 2,
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "target_owner_employee_id",
+          "expected_version",
+          "reason"
+        ],
+        "title": "StandaloneAssetOwnershipTransferRequest",
+        "description": "受控移交独立私有资产所有权请求（强制乐观锁与审计原因）。"
+      },
+      "StandaloneAssetOwnershipTransferResponse": {
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "enum": [
+              "file_dataset",
+              "derived_dataset",
+              "canvas",
+              "dashboard",
+              "report"
+            ],
+            "title": "Asset Type"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "previous_owner_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Owner Employee Id"
+          },
+          "new_owner_employee_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "New Owner Employee Id"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "transferred_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Transferred At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_type",
+          "asset_id",
+          "name",
+          "new_owner_employee_id",
+          "version",
+          "transferred_at"
+        ],
+        "title": "StandaloneAssetOwnershipTransferResponse",
+        "description": "受控移交独立私有资产所有权结果。"
+      },
+      "StandaloneGovernanceAssetItem": {
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "enum": [
+              "file_dataset",
+              "derived_dataset",
+              "canvas",
+              "dashboard",
+              "report"
+            ],
+            "title": "Asset Type"
+          },
+          "asset_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Asset Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "owner_employee_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Employee Id"
+          },
+          "owner_display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Display Name"
+          },
+          "owner_active": {
+            "type": "boolean",
+            "title": "Owner Active"
+          },
+          "share_or_policy_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Share Or Policy Count"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "asset_type",
+          "asset_id",
+          "name",
+          "version",
+          "owner_active",
+          "share_or_policy_count"
+        ],
+        "title": "StandaloneGovernanceAssetItem",
+        "description": "单条独立私有资产治理元数据摘要（不含任何私有内容定义或业务行）。"
+      },
+      "StandaloneGovernanceAssetListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/StandaloneGovernanceAssetItem"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "StandaloneGovernanceAssetListResponse",
+        "description": "租户管理员独立私有资产治理清单响应。"
       },
       "StandardizationRuleEntry": {
         "properties": {

@@ -415,7 +415,11 @@ async def list_dataset_batches(
         required_operation="read",
         all_columns=list(definition.file.columns),
     )
-    if not access.allowed and not _has_perm(ctx, ANALYSIS_DATASET_MANAGE):
+    if dataset.project_id is None:
+        # BL-056：独立私有文件数据集仅所有者或显式获授 read 策略者可查看批次清单，普通全局管理码不得绕过。
+        if not access.allowed and dataset.owner_employee_id != ctx.employee_id:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    elif not access.allowed and not _has_perm(ctx, ANALYSIS_DATASET_MANAGE):
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
 
     batches = (
@@ -490,18 +494,40 @@ async def append_dataset_batch(
     dataset = await db.get(AnalysisDataset, dataset_id, with_for_update=True)
     if dataset is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    definition = dto.DatasetDefinition.model_validate(dataset.definition)
+    if definition.file is None:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "仅持久化文件数据集支持追加批次")
     if dataset.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=dataset.project_id)
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权向该项目下的文件数据集追加批次")
+    elif dataset.owner_employee_id != ctx.employee_id:
+        # BL-056：非所有者不得仅凭 ANALYSIS_DATASET_MANAGE 直接追加他人私有独立文件数据集批次。
+        file_cols = list(definition.file.columns)
+        read_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="read",
+            all_columns=file_cols,
+        )
+        if not read_access.allowed:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        edit_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="edit",
+            all_columns=file_cols,
+        )
+        if not edit_access.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权向他人私有独立文件数据集追加批次")
     if dataset.version != payload.expected_version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集版本已变更，请刷新后重试")
-
-    definition = dto.DatasetDefinition.model_validate(dataset.definition)
-    if definition.file is None:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "仅持久化文件数据集支持追加批次")
 
     # 1. 结构冲突检测（支持列顺序颠倒，但列名与角色必须完全一致）
     declared_cols = dict(definition.file.columns)
@@ -690,18 +716,40 @@ async def delete_dataset_batch(
     dataset = await db.get(AnalysisDataset, dataset_id, with_for_update=True)
     if dataset is None:
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    definition = dto.DatasetDefinition.model_validate(dataset.definition)
+    if definition.file is None:
+        raise AppError(ErrorCode.VALIDATION_FAILED, "仅持久化文件数据集支持批次删除")
     if dataset.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=dataset.project_id)
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "无权管理该项目下的文件数据集批次")
+    elif dataset.owner_employee_id != ctx.employee_id:
+        # BL-056：非所有者不得仅凭 ANALYSIS_DATASET_MANAGE 删除他人私有独立文件数据集批次。
+        file_cols = list(definition.file.columns)
+        read_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="read",
+            all_columns=file_cols,
+        )
+        if not read_access.allowed:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        edit_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="edit",
+            all_columns=file_cols,
+        )
+        if not edit_access.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权删除他人私有独立文件数据集批次")
     if dataset.version != version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集版本已变更，请刷新后重试")
-
-    definition = dto.DatasetDefinition.model_validate(dataset.definition)
-    if definition.file is None:
-        raise AppError(ErrorCode.VALIDATION_FAILED, "仅持久化文件数据集支持批次删除")
 
     active_batches = (
         await db.scalars(
@@ -758,6 +806,16 @@ async def delete_dataset_batch(
             "input_version": next_input_version,
             "stored_file_id": str(target.stored_file_id),
         },
+    )
+    # BL-018（ADR 0027）：删除批次递增 input_version 视为有效数据源变更，在同事务提交前幂等触发下游 source_update 调度。
+    await enqueue_source_update_schedules_in_tx(
+        db,
+        tenant_id=ctx.tenant_id,
+        dataset_id=dataset_id,
+        source_version=next_input_version,
+        actor_account_id=ctx.require_human_account_id(),
+        actor_employee_id=ctx.employee_id,
+        clock=clock,
     )
     await db.commit()
     return dto.FileBatchChange(

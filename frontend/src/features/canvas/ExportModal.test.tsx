@@ -308,21 +308,21 @@ describe('ExportModal（后端可复核分析结果导出弹窗）', () => {
     )
 
     // 权限撤销（403 PERMISSION_DENIED）：严格按错误码映射提示，不透出后端 raw message
-    await user.click(screen.getByTestId('download-analysis-export-btn'))
+    await user.click(await screen.findByTestId('download-analysis-export-btn'))
     const err403 = await screen.findByTestId('export-error-alert')
     expect(err403).toHaveTextContent('二次复核未通过：当前权限已撤销或已降权')
     expect(err403).not.toHaveTextContent('RAW_INTERNAL_DETAIL_DO_NOT_SHOW')
     expect(triggerDownload).not.toHaveBeenCalled()
 
     // 来源/策略变化（409 EXPORT_STALE）
-    await user.click(screen.getByTestId('download-analysis-export-btn'))
+    await user.click(await screen.findByTestId('download-analysis-export-btn'))
     const err409 = await screen.findByTestId('export-error-alert')
     expect(err409).toHaveTextContent('二次复核未通过：来源数据集版本、字段策略或行级范围已变化')
     expect(err409).not.toHaveTextContent('RAW_STALE_DETAIL_DO_NOT_SHOW')
     expect(triggerDownload).not.toHaveBeenCalled()
 
     // 权限更窄用户复核：展示 scope_narrower 且不渲染任何行数对比
-    await user.click(screen.getByTestId('verify-analysis-export-btn'))
+    await user.click(await screen.findByTestId('verify-analysis-export-btn'))
     expect(await screen.findByTestId('verify-status-chip')).toHaveTextContent('权限范围更窄')
     const verifyAlert = screen.getByTestId('export-verify-result')
     expect(verifyAlert).toHaveTextContent('哈希比对：不一致')
@@ -477,5 +477,218 @@ describe('ExportModal（后端可复核分析结果导出弹窗）', () => {
       )
     })
     expect(await screen.findByText('门店均价分析_agg_city_v3.docx')).toBeVisible()
+  })
+
+  it('BL-055：当历史导出 can_download 为 false 时禁用下载并提示来源已更新，但保留源数据重算复核能力', async () => {
+    const user = userEvent.setup()
+    const staleItem = makeExportItem({
+      can_download: false,
+      file_name: '华东历史台账_v3.xlsx',
+    })
+    const api = makeMockApi({
+      listExports: vi.fn<AnalysisExportApi['listExports']>().mockResolvedValue({ items: [staleItem] }),
+      verifyExport: vi.fn<AnalysisExportApi['verifyExport']>().mockResolvedValue({
+        export_id: SAMPLE_EXPORT_ID,
+        verified: false,
+        status: 'data_changed',
+        reason: '来源文件数据集版本已变化，重算结果与原导出不一致',
+        hash_matched: false,
+        row_count_matched: false,
+        metrics_matched: false,
+        expected_row_count: 128,
+        recomputed_row_count: 140,
+        expected_result_sha256: SAMPLE_SHA256,
+        recomputed_result_sha256: 'c'.repeat(64),
+        verified_at: '2026-12-16T09:00:00Z',
+      }),
+    })
+
+    render(
+      <ExportModal
+        isOpen
+        onClose={vi.fn()}
+        canvasId={SAMPLE_CANVAS_ID}
+        canvasName="华东门店均价分析"
+        canvasVersion={3}
+        nodeId="agg_city"
+        api={api}
+      />,
+    )
+
+    const notice = await screen.findByTestId('export-stale-download-notice')
+    expect(notice).toHaveTextContent('来源数据已更新，旧导出文件已不可继续下载')
+    expect(screen.getByText('来源已变')).toBeVisible()
+
+    const downloadBtn = screen.getByTestId('download-analysis-export-btn')
+    expect(downloadBtn).toBeDisabled()
+    expect(api.downloadExport).not.toHaveBeenCalled()
+
+    const verifyBtn = screen.getByTestId('verify-analysis-export-btn')
+    expect(verifyBtn).toBeEnabled()
+    await user.click(verifyBtn)
+    await waitFor(() => {
+      expect(api.verifyExport).toHaveBeenCalledWith(SAMPLE_EXPORT_ID)
+    })
+    expect(await screen.findByTestId('verify-status-chip')).toHaveTextContent('源数据已变化')
+  })
+
+  it('BL-055：撤权后刷新返回空列表时立即清空旧选中详情、复核结果与下载成功提示，且不信任过期的 initialExport，同时兼顾新建导出', async () => {
+    const user = userEvent.setup()
+    const secretFile = '华东机密营收台账_v3.xlsx'
+    const existing = makeExportItem({ file_name: secretFile, row_count: 888 })
+    const newlyCreated = makeExportItem({
+      id: '00000000-0000-4000-8000-000000000999',
+      file_name: '最新合规导出_v3.xlsx',
+      row_count: 42,
+    })
+    const listExportsMock = vi
+      .fn<AnalysisExportApi['listExports']>()
+      .mockResolvedValueOnce({ items: [existing] })
+      .mockResolvedValueOnce({ items: [] })
+    const triggerDownload = vi.fn<(blob: Blob, fileName: string) => void>()
+    const api = makeMockApi({
+      listExports: listExportsMock,
+      createExport: vi.fn<AnalysisExportApi['createExport']>().mockResolvedValue(newlyCreated),
+    })
+
+    const { unmount } = render(
+      <ExportModal
+        isOpen
+        onClose={vi.fn()}
+        canvasId={SAMPLE_CANVAS_ID}
+        canvasName="华东门店均价分析"
+        canvasVersion={3}
+        nodeId="agg_city"
+        initialExport={existing}
+        api={api}
+        triggerBrowserDownload={triggerDownload}
+      />,
+    )
+
+    // 1. 首次有权态：正常展示详情、下载成功提示与复核结果
+    expect(await screen.findByTestId('export-evidence-panel')).toHaveTextContent(SAMPLE_SHA256)
+    await user.click(screen.getByTestId('download-analysis-export-btn'))
+    expect(await screen.findByTestId('export-download-success')).toBeVisible()
+    await user.click(screen.getByTestId('verify-analysis-export-btn'))
+    expect(await screen.findByTestId('export-verify-result')).toBeVisible()
+
+    // 2. 撤权后手动刷新返回 [] -> 必须彻底清除选中详情、复核结果与下载成功提示，不残留旧文件名/行数/哈希
+    await user.click(screen.getByRole('button', { name: '刷新' }))
+    await waitFor(() => {
+      expect(listExportsMock).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.queryByTestId('export-evidence-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('export-verify-result')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('export-download-success')).not.toBeInTheDocument()
+    expect(screen.queryByText(secretFile)).not.toBeInTheDocument()
+    expect(screen.queryByText(SAMPLE_SHA256)).not.toBeInTheDocument()
+    expect(screen.queryByText('888 行')).not.toBeInTheDocument()
+
+    // 3. 新建导出成功态仍正常展示最新导出记录
+    await user.click(screen.getByTestId('create-analysis-export-btn'))
+    expect(await screen.findByTestId('export-evidence-panel')).toHaveTextContent('42 行')
+    expect(screen.getByText('最新合规导出_v3.xlsx')).toBeVisible()
+    unmount()
+
+    // 4. 初始打开即带过期 initialExport 但实时列表返回 [] -> 绝不渲染旧敏感元数据
+    const emptyApi = makeMockApi({
+      listExports: vi.fn<AnalysisExportApi['listExports']>().mockResolvedValue({ items: [] }),
+    })
+    render(
+      <ExportModal
+        isOpen
+        onClose={vi.fn()}
+        canvasId={SAMPLE_CANVAS_ID}
+        canvasName="华东门店均价分析"
+        canvasVersion={3}
+        nodeId="agg_city"
+        initialExport={existing}
+        api={emptyApi}
+      />,
+    )
+    await waitFor(() => {
+      expect(emptyApi.listExports).toHaveBeenCalledTimes(1)
+    })
+    expect(screen.queryByTestId('export-evidence-panel')).not.toBeInTheDocument()
+    expect(screen.queryByText(secretFile)).not.toBeInTheDocument()
+    expect(screen.queryByText(SAMPLE_SHA256)).not.toBeInTheDocument()
+  })
+
+  it('BL-055：下载或复核被 403/404 拒绝时立即清空旧敏感详情、复核/下载反馈并触发实时列表刷新', async () => {
+    const user = userEvent.setup()
+    const secretFile = '待撤权敏感台账_v3.xlsx'
+    const existing = makeExportItem({ file_name: secretFile, row_count: 666 })
+
+    // 场景 A：下载返回 403 PERMISSION_DENIED，刷新列表返回 []
+    const listAfter403 = vi
+      .fn<AnalysisExportApi['listExports']>()
+      .mockResolvedValueOnce({ items: [existing] })
+      .mockResolvedValueOnce({ items: [] })
+    const api403 = makeMockApi({
+      listExports: listAfter403,
+      downloadExport: vi
+        .fn<AnalysisExportApi['downloadExport']>()
+        .mockRejectedValueOnce(new ApiError(403, { code: ErrorCode.PERMISSION_DENIED, message: 'revoked' })),
+    })
+    const { unmount } = render(
+      <ExportModal
+        isOpen
+        onClose={vi.fn()}
+        canvasId={SAMPLE_CANVAS_ID}
+        canvasVersion={3}
+        nodeId="agg_city"
+        api={api403}
+      />,
+    )
+
+    expect(await screen.findByTestId('export-evidence-panel')).toHaveTextContent(SAMPLE_SHA256)
+    // 先产生一条旧复核结果，验证 403 拒绝后一并清空
+    await user.click(screen.getByTestId('verify-analysis-export-btn'))
+    expect(await screen.findByTestId('export-verify-result')).toBeVisible()
+
+    await user.click(screen.getByTestId('download-analysis-export-btn'))
+    const err403 = await screen.findByTestId('export-error-alert')
+    expect(err403).toHaveTextContent('二次复核未通过：当前权限已撤销或已降权')
+    await waitFor(() => {
+      expect(listAfter403).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.queryByTestId('export-evidence-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('export-verify-result')).not.toBeInTheDocument()
+    expect(screen.queryByText(secretFile)).not.toBeInTheDocument()
+    expect(screen.queryByText(SAMPLE_SHA256)).not.toBeInTheDocument()
+    unmount()
+
+    // 场景 B：复核返回 404 NOT_FOUND，刷新列表返回 []
+    const listAfter404 = vi
+      .fn<AnalysisExportApi['listExports']>()
+      .mockResolvedValueOnce({ items: [existing] })
+      .mockResolvedValueOnce({ items: [] })
+    const api404 = makeMockApi({
+      listExports: listAfter404,
+      verifyExport: vi
+        .fn<AnalysisExportApi['verifyExport']>()
+        .mockRejectedValueOnce(new ApiError(404, { code: ErrorCode.NOT_FOUND, message: 'not found' })),
+    })
+    render(
+      <ExportModal
+        isOpen
+        onClose={vi.fn()}
+        canvasId={SAMPLE_CANVAS_ID}
+        canvasVersion={3}
+        nodeId="agg_city"
+        api={api404}
+      />,
+    )
+
+    expect(await screen.findByTestId('export-evidence-panel')).toHaveTextContent(SAMPLE_SHA256)
+    await user.click(screen.getByTestId('verify-analysis-export-btn'))
+    const err404 = await screen.findByTestId('export-error-alert')
+    expect(err404).toHaveTextContent('目标导出记录、画布或依赖数据源不存在，或当前账号无权查看')
+    await waitFor(() => {
+      expect(listAfter404).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.queryByTestId('export-evidence-panel')).not.toBeInTheDocument()
+    expect(screen.queryByText(secretFile)).not.toBeInTheDocument()
+    expect(screen.queryByText(SAMPLE_SHA256)).not.toBeInTheDocument()
   })
 })

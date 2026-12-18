@@ -42,6 +42,7 @@ from app.engine.analytics.graph import Issue, PortState
 from app.engine.analytics.nodes import ExcelConfig, Scalar
 from app.engine.analytics.plan import GraphFields, Parameter, Plan
 from app.engine.analytics.registry import FieldName, NodeLabel, NodeSpec, Strict
+from app.modules.analysis import governance_schemas as governance_schemas
 from app.modules.analysis import phase2_assets_schemas as p2_assets
 from app.modules.analysis import phase2_deliverables_schemas as p2_deliverables
 from app.modules.analysis import phase3_autonomous_schemas as p3_autonomous
@@ -193,6 +194,8 @@ class DatasetItem(BaseModel):
     batch_count: int | None = None
     total_rows: int | None = None
     can_edit: bool
+    can_manage_policies: bool = False
+    can_delete: bool = False
     management: DatasetSave | None = None
 
 
@@ -1131,6 +1134,7 @@ class AnalysisExportItem(Strict):
     row_count: int = Field(ge=0)
     result_sha256: str = Field(pattern="^[a-f0-9]{64}$")
     evidence: AnalysisExportEvidenceSummary
+    can_download: bool = True
     created_at: datetime
 
 
@@ -1176,6 +1180,7 @@ __all_phase2_exports__ = (
     AnalysisReportMode,
     AnalysisRuleKind,
     AnalysisShareTargetKind,
+    governance_schemas,
     p2_assets,
     p2_deliverables,
     p3_autonomous,

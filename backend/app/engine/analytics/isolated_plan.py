@@ -323,6 +323,8 @@ def execute(
                 elif isinstance(node, OrgMatchNode):
                     (edge,) = graph.inputs[node.id]
                     upstream = cache.states[cache.keys[edge.source, edge.source_port]]
+                    if not upstream.view.combine_allowed or not upstream.view.cross_source_combine:
+                        raise ValueError("所选数据源缺少组合授权（combine），禁止执行组织匹配")
                     if node.id not in lookups:
                         raise ValueError("缺少经办/部门匹配查找表")
                     try:
@@ -492,6 +494,8 @@ def worker_node_diff(pipe: Pipe) -> None:
                 elif isinstance(node, OrgMatchNode):
                     (edge,) = graph.inputs[node.id]
                     upstream = cache.states[cache.keys[edge.source, edge.source_port]]
+                    if not upstream.view.combine_allowed or not upstream.view.cross_source_combine:
+                        raise ValueError("所选数据源缺少组合授权（combine），禁止执行组织匹配")
                     if node.id not in lookups:
                         raise ValueError("缺少经办/部门匹配查找表")
                     try:
