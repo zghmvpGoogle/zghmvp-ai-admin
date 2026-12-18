@@ -96,7 +96,7 @@ const CAPABILITY_TOGGLES: ReadonlyArray<{ key: ToggleKey; label: string; hint: s
   { key: 'can_interact', label: '交互', hint: '允许筛选联动、参数填写与节点批注' },
   { key: 'can_run', label: '运行', hint: '允许按本人数据权限触发实时计算或刷新' },
   { key: 'can_edit', label: '编辑', hint: '允许修改资产配置与保存新版本' },
-  { key: 'can_export', label: '导出', hint: '允许导出表格或静态报告快照' },
+  { key: 'can_export', label: '导出', hint: '允许导出分析结果或静态报告快照' },
   { key: 'can_reshare', label: '再次分享', hint: '允许在不超出自身能力范围内继续向他人分享' },
 ]
 

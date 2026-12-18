@@ -441,3 +441,32 @@ def test_app_startup_fails_fast_when_settings_missing_or_short_key(
     monkeypatch.setenv("FILE_STORAGE_ROOT", str(tmp_path / "nonexistent_dir"))
     with pytest.raises(SettingsError, match="FILE_STORAGE_ROOT 不存在"), TestClient(create_app(env_file=None)):
         pass
+
+
+def test_renderer_service_url_validation_accepts_sidecar_and_rejects_untrusted_hosts(tmp_path: Path) -> None:
+    base = {
+        "PLATFORM_DATABASE_URL": _VALID_URL,
+        "TOKEN_SIGNING_KEY": _VALID_KEY,
+        "CONFIG_ENCRYPTION_KEY": _VALID_ENC_KEY,
+        "APP_ENV": "production",
+        "FILE_STORAGE_ROOT": str(tmp_path),
+        "FILE_DELIVERY_MODE": "direct",
+    }
+    valid = load_settings(env={**base, "RENDERER_SERVICE_URL": "http://renderer:8090/"}, env_file=None)
+    assert valid.renderer_service_url == "http://renderer:8090"
+
+    loopback = load_settings(env={**base, "RENDERER_SERVICE_URL": "http://127.0.0.1:8090"}, env_file=None)
+    assert loopback.renderer_service_url == "http://127.0.0.1:8090"
+
+    empty = load_settings(env={**base, "RENDERER_SERVICE_URL": "   "}, env_file=None)
+    assert empty.renderer_service_url is None
+
+    for bad_url in (
+        "https://renderer:8090",
+        "http://evil.example.com:8090",
+        "http://user:pass@renderer:8090",
+        "http://renderer:8090/render/png",
+        "http://renderer:8090?foo=bar",
+    ):
+        with pytest.raises(SettingsError, match="RENDERER_SERVICE_URL"):
+            load_settings(env={**base, "RENDERER_SERVICE_URL": bad_url}, env_file=None)

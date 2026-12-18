@@ -112,7 +112,7 @@ function makeMockApi(overrides?: Partial<AnalysisExportApi>): AnalysisExportApi 
   }
 }
 
-describe('ExportModal（后端可复核表格导出弹窗）', () => {
+describe('ExportModal（后端可复核分析结果导出弹窗）', () => {
   it('节点依赖未持久化临时表格输入时提前提示并禁止生成后端导出', async () => {
     const planWithTempExcel: Plan = {
       schema_version: 2,
@@ -417,20 +417,33 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
     ).rejects.toBeInstanceOf(ContractError)
   })
 
-  it('FORMAT_OPTIONS 完整支持全部 7 种后端可复核导出格式并提交所选格式', async () => {
-    const expectedFormats = ['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json'] as const
+  it('FORMAT_OPTIONS 完整支持全部 12 种后端可复核导出格式（含静态图与办公文档）并提交所选格式', async () => {
+    const expectedFormats = [
+      'xlsx',
+      'csv',
+      'json',
+      'parquet',
+      'html',
+      'md',
+      'canvas_json',
+      'svg',
+      'png',
+      'pdf',
+      'docx',
+      'pptx',
+    ] as const
     expect(FORMAT_OPTIONS.map((opt) => opt.value)).toEqual([...expectedFormats])
     for (const fmt of expectedFormats) {
       expect(EXPORT_FORMAT_LABELS[fmt]).toBeTruthy()
     }
 
     const user = userEvent.setup()
-    const createdParquet = makeExportItem({
-      export_format: 'parquet',
-      file_name: '门店均价分析_agg_city_v3.parquet',
+    const createdDocx = makeExportItem({
+      export_format: 'docx',
+      file_name: '门店均价分析_agg_city_v3.docx',
     })
     const api = makeMockApi({
-      createExport: vi.fn<AnalysisExportApi['createExport']>().mockResolvedValue(createdParquet),
+      createExport: vi.fn<AnalysisExportApi['createExport']>().mockResolvedValue(createdDocx),
     })
 
     render(
@@ -450,7 +463,7 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
     })
 
     const selectBtn = screen.getByRole('button', { name: /导出文件格式/ })
-    await selectProOption(user, selectBtn, /Parquet/)
+    await selectProOption(user, selectBtn, /Word 可编辑文档/)
 
     await user.click(screen.getByTestId('create-analysis-export-btn'))
     await waitFor(() => {
@@ -459,10 +472,10 @@ describe('ExportModal（后端可复核表格导出弹窗）', () => {
         expect.objectContaining({
           version: 3,
           node_id: 'agg_city',
-          export_format: 'parquet',
+          export_format: 'docx',
         }),
       )
     })
-    expect(await screen.findByText('门店均价分析_agg_city_v3.parquet')).toBeVisible()
+    expect(await screen.findByText('门店均价分析_agg_city_v3.docx')).toBeVisible()
   })
 })

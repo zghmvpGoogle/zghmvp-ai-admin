@@ -4180,7 +4180,7 @@ export const getCreateAnalysisExportUrl = (canvasId: string,) => {
 }
 
 /**
- * @summary 在服务端全量计算目标节点并生成多格式可复核导出（xlsx/csv/json/parquet/html/md/canvas_json）
+ * @summary 在服务端全量计算目标节点并生成多格式可复核导出（含表格、静态图与 PDF/Word/PPT）
  */
 export const createAnalysisExport = async (canvasId: string,
     analysisExportCreate: AnalysisExportCreate, options?: RequestInit): Promise<createAnalysisExportResponse> => {
@@ -4232,7 +4232,7 @@ const {mutation: mutationOptions} = options ?
     export type CreateAnalysisExportMutationError = ErrorResponse
     export type CreateAnalysisExportMutationVariables = {canvasId: string;data: AnalysisExportCreate}
 
-    /** @summary 在服务端全量计算目标节点并生成多格式可复核导出（xlsx/csv/json/parquet/html/md/canvas_json） */
+    /** @summary 在服务端全量计算目标节点并生成多格式可复核导出（含表格、静态图与 PDF/Word/PPT） */
 export const useCreateAnalysisExport = <TError = ErrorResponse,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAnalysisExport>>, TError,CreateAnalysisExportMutationVariables, TContext>, }
  , queryClient?: QueryClient): UseMutationResult<
@@ -9379,7 +9379,7 @@ export const getExportAnalysisReportSnapshotUrl = (reportId: string,
 }
 
 /**
- * @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON）
+ * @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT）
  */
 export const exportAnalysisReportSnapshot = async (reportId: string,
     publishVersion: number,
@@ -9431,7 +9431,7 @@ export type ExportAnalysisReportSnapshotQueryResult = NonNullable<Awaited<Return
 export type ExportAnalysisReportSnapshotQueryError = ErrorResponse
 
 
-/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON） */
+/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT） */
 export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeof exportAnalysisReportSnapshot>>, TError = ErrorResponse>(
  reportId: string,
     publishVersion: number,
@@ -9444,7 +9444,7 @@ export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeo
       >, }
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON） */
+/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT） */
 export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeof exportAnalysisReportSnapshot>>, TError = ErrorResponse>(
  reportId: string,
     publishVersion: number,
@@ -9457,14 +9457,14 @@ export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeo
       >, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON） */
+/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT） */
 export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeof exportAnalysisReportSnapshot>>, TError = ErrorResponse>(
  reportId: string,
     publishVersion: number,
     params?: ExportAnalysisReportSnapshotParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof exportAnalysisReportSnapshot>>, TError, TData>>, }
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON） */
+/** @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT） */
 export function useExportAnalysisReportSnapshot<TData = Awaited<ReturnType<typeof exportAnalysisReportSnapshot>>, TError = ErrorResponse>(
  reportId: string,
     publishVersion: number,

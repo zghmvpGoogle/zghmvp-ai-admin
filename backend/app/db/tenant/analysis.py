@@ -84,7 +84,7 @@ class AnalysisFileBatchStatus(StrEnum):
 
 
 class AnalysisExportFormat(StrEnum):
-    """分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。"""
+    """分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。"""
 
     XLSX = "xlsx"
     CSV = "csv"
@@ -93,6 +93,11 @@ class AnalysisExportFormat(StrEnum):
     HTML = "html"
     MD = "md"
     CANVAS_JSON = "canvas_json"
+    SVG = "svg"
+    PNG = "png"
+    PDF = "pdf"
+    DOCX = "docx"
+    PPTX = "pptx"
 
 
 class AnalysisRuleKind(StrEnum):
@@ -608,7 +613,8 @@ class AnalysisExport(TenantBase):
         CheckConstraint("btrim(node_id) <> '' AND char_length(node_id) <= 64", name="node_id_not_blank"),
         CheckConstraint("btrim(port) <> '' AND char_length(port) <= 64", name="port_not_blank"),
         CheckConstraint(
-            "export_format IN ('xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json')",
+            "export_format IN ('xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json', "
+            "'svg', 'png', 'pdf', 'docx', 'pptx')",
             name="export_format",
         ),
         CheckConstraint("row_count >= 0", name="row_count_non_negative"),

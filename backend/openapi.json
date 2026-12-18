@@ -36055,7 +36055,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "在服务端全量计算目标节点并生成多格式可复核导出（xlsx/csv/json/parquet/html/md/canvas_json）",
+        "summary": "在服务端全量计算目标节点并生成多格式可复核导出（含表格、静态图与 PDF/Word/PPT）",
         "operationId": "createAnalysisExport",
         "security": [
           {
@@ -36328,7 +36328,7 @@
         ],
         "responses": {
           "200": {
-            "description": "经二次授权复核后的可复核分析导出文件流（.xlsx/.csv/.json/.parquet/.html/.md/画布 .json）",
+            "description": "经二次授权复核后的可复核分析导出文件流（.xlsx/.csv/.json/.parquet/.html/.md/画布 .json/.svg/.png/.pdf/.docx/.pptx）",
             "headers": {
               "Content-Disposition": {
                 "description": "RFC 5987 中文附件下载头",
@@ -39740,7 +39740,7 @@
         "tags": [
           "analysis"
         ],
-        "summary": "按实时权限复核并导出静态报告快照（HTML / Markdown / JSON）",
+        "summary": "按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT）",
         "operationId": "exportAnalysisReportSnapshot",
         "security": [
           {
@@ -51619,10 +51619,15 @@
           "parquet",
           "html",
           "md",
-          "canvas_json"
+          "canvas_json",
+          "svg",
+          "png",
+          "pdf",
+          "docx",
+          "pptx"
         ],
         "title": "AnalysisExportFormat",
-        "description": "分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。"
+        "description": "分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。"
       },
       "AnalysisExportItem": {
         "properties": {
@@ -78886,10 +78891,13 @@
         "enum": [
           "html",
           "md",
-          "json"
+          "json",
+          "pdf",
+          "docx",
+          "pptx"
         ],
         "title": "ReportExportFormat",
-        "description": "静态分析报告快照导出格式枚举（Q45 / Q48）。"
+        "description": "静态分析报告快照导出格式枚举（Q45 / Q48 / ADR 0025）。"
       },
       "ReportFromTemplateCreate": {
         "properties": {

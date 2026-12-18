@@ -1037,7 +1037,10 @@ _SAMPLE_VERIFY = dto.AnalysisExportVerifyResponse.model_validate(
 
 _EXPORT_DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
     200: {
-        "description": ("经二次授权复核后的可复核分析导出文件流（.xlsx/.csv/.json/.parquet/.html/.md/画布 .json）"),
+        "description": (
+            "经二次授权复核后的可复核分析导出文件流"
+            "（.xlsx/.csv/.json/.parquet/.html/.md/画布 .json/.svg/.png/.pdf/.docx/.pptx）"
+        ),
         "headers": {
             "Content-Disposition": {
                 "description": "RFC 5987 中文附件下载头",
@@ -1095,7 +1098,7 @@ _EXPORT_DOWNLOAD_RESPONSES: dict[int | str, dict[str, object]] = {
 @router.post(
     "/canvases/{canvas_id}/exports",
     operation_id="createAnalysisExport",
-    summary="在服务端全量计算目标节点并生成多格式可复核导出（xlsx/csv/json/parquet/html/md/canvas_json）",
+    summary="在服务端全量计算目标节点并生成多格式可复核导出（含表格、静态图与 PDF/Word/PPT）",
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_EXECUTE),
     responses=contract_examples(_SAMPLE_EXPORT_ITEM),
 )
@@ -2458,7 +2461,7 @@ async def get_report_snapshot(
 @router.get(
     "/reports/{report_id}/snapshots/{publish_version}/export",
     operation_id="exportAnalysisReportSnapshot",
-    summary="按实时权限复核并导出静态报告快照（HTML / Markdown / JSON）",
+    summary="按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT）",
     response_class=Response,
     openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_READ),
     responses=_REPORT_EXPORT_RESPONSES,
@@ -2482,6 +2485,7 @@ async def export_report_snapshot(
         export_format=export_format,
         clock=clock,
         storage_root=settings.file_storage_root,
+        settings=settings,
     )
 
 

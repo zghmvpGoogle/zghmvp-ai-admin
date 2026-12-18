@@ -14,12 +14,14 @@ import {
   BrushComponent,
   GridComponent,
   LegendComponent,
+  TitleComponent,
   ToolboxComponent,
   TooltipComponent,
   type AriaComponentOption,
   type BrushComponentOption,
   type GridComponentOption,
   type LegendComponentOption,
+  type TitleComponentOption,
   type ToolboxComponentOption,
   type TooltipComponentOption,
 } from 'echarts/components'
@@ -44,6 +46,7 @@ export type AppChartOption = ComposeOption<
   | TooltipComponentOption
   | GridComponentOption
   | LegendComponentOption
+  | TitleComponentOption
   | BrushComponentOption
   | ToolboxComponentOption
   | AriaComponentOption
@@ -58,6 +61,7 @@ registerEChartsModules([
   GridComponent,
   TooltipComponent,
   LegendComponent,
+  TitleComponent,
   BrushComponent,
   ToolboxComponent,
   AriaComponent,

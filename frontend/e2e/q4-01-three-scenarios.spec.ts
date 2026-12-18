@@ -797,8 +797,8 @@ test.describe.serial('Q4-01（#389）市场采价、地推采集、渠道销售�
 
       // 触发后端可复核 CSV 导出并点击复核按钮验证「复核一致」
       const analystDialog = analystPage.getByRole('dialog')
-      await analystPage.getByRole('button', { name: /导出节点.*结果表格/ }).click()
-      await expect(analystDialog).toContainText('可复核表格导出')
+      await analystPage.getByRole('button', { name: /导出节点.*分析结果/ }).click()
+      await expect(analystDialog).toContainText('导出分析结果')
       await selectProOptionByText(analystPage, analystPage.getByTestId('export-format-select'), /CSV 表格/)
       await analystPage.getByTestId('create-analysis-export-btn').click()
       await expect(analystPage.getByTestId('export-evidence-panel')).toBeVisible({ timeout: 20_000 })
