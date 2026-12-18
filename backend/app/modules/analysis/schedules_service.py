@@ -42,6 +42,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.auth import TenantAuditAction, TenantContext, write_tenant_audit
 from app.auth.analysis_access import (
     EffectiveDatasetAccess,
+    evaluate_dataset_access,
     evaluate_project_access,
     list_accessible_project_ids,
 )
@@ -186,10 +187,10 @@ async def _evaluate_schedule_access(
             return False, False
         return True, (not proj.archived) and proj.can_edit_assets and has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
 
+    # BL-056：独立私有调度仅归属所有者可见/维护，普通全局管理码不得查看、修改或触发他人私有调度。
     is_owner = row.owner_employee_id == ctx.employee_id
-    has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-    if is_owner or has_manage:
-        return True, True
+    if is_owner:
+        return True, has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
     return False, False
 
 
@@ -469,6 +470,32 @@ async def _validate_schedule_target_on_write(
                 raise AppError(ErrorCode.NOT_FOUND, "调度目标派生数据集不存在")
             if ds_proj.archived or not ds_proj.can_edit_assets:
                 raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许调度该派生数据集")
+        else:
+            # BL-056：独立私有派生数据集仅所有者或显式获授 edit 策略者可绑定刷新调度。
+            if ds.owner_employee_id != ctx.employee_id:
+                raw_derived = ds.definition.get("derived") if isinstance(ds.definition, Mapping) else None
+                raw_cols = raw_derived.get("columns") if isinstance(raw_derived, Mapping) else None
+                ds_cols = list(raw_cols) if isinstance(raw_cols, Mapping) else []
+                edit_acc = await evaluate_dataset_access(
+                    db,
+                    ctx=ctx,
+                    dataset=ds,
+                    target_project_id=None,
+                    required_operation="edit",
+                    all_columns=ds_cols,
+                )
+                if not edit_acc.allowed:
+                    read_acc = await evaluate_dataset_access(
+                        db,
+                        ctx=ctx,
+                        dataset=ds,
+                        target_project_id=None,
+                        required_operation="read",
+                        all_columns=ds_cols,
+                    )
+                    if not read_acc.allowed:
+                        raise AppError(ErrorCode.NOT_FOUND, "调度目标派生数据集不存在")
+                    raise AppError(ErrorCode.PERMISSION_DENIED, "当前账号无权调度刷新该独立私有派生数据集")
         if scope_verify._parse_derived_binding(ds) is None:
             raise AppError(ErrorCode.VALIDATION_FAILED, "仅显式派生数据集支持配置刷新调度")
         latest_snap = await db.scalar(
@@ -1601,6 +1628,24 @@ async def _verify_schedule_owner_live_access(
             ds_proj = await evaluate_project_access(db, ctx=owner_ctx, project_id=ds.project_id)
             if not ds_proj.can_read or ds_proj.archived or not ds_proj.can_edit_assets:
                 return None, "project_membership_revoked", "调度负责人已失去派生数据集所属项目的编辑权限，调度已阻断"
+        elif ds.owner_employee_id != owner_ctx.employee_id:
+            raw_derived = ds.definition.get("derived") if isinstance(ds.definition, Mapping) else None
+            raw_cols = raw_derived.get("columns") if isinstance(raw_derived, Mapping) else None
+            ds_cols = list(raw_cols) if isinstance(raw_cols, Mapping) else []
+            edit_acc = await evaluate_dataset_access(
+                db,
+                ctx=owner_ctx,
+                dataset=ds,
+                target_project_id=None,
+                required_operation="edit",
+                all_columns=ds_cols,
+            )
+            if not edit_acc.allowed:
+                return (
+                    None,
+                    "derived_edit_revoked",
+                    "调度负责人已失去独立私有派生数据集的所有权或编辑授权，调度已阻断",
+                )
         # 复核派生数据集自身及其现有血缘上游权限
         own_eval, own_reason = await scope_verify.evaluate_source_for_export(
             owner_ctx,

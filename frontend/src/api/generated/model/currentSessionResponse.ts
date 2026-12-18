@@ -24,6 +24,8 @@ export interface CurrentSessionResponse {
   password_change_required: boolean;
   /** 当前账号是否具备可用的平台管理员身份 */
   can_enter_platform: boolean;
+  /** 当前租户工作会话是否持有有效内置租户管理员角色（tenant_admin） */
+  is_tenant_admin?: boolean;
   /** 当前登录账号基本信息 */
   account: SessionAccountInfo;
   /** 当前租户信息（仅租户工作会话返回） */

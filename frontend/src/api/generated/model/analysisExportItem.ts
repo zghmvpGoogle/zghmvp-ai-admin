@@ -30,5 +30,6 @@ export interface AnalysisExportItem {
   /** @pattern ^[a-f0-9]{64}$ */
   result_sha256: string;
   evidence: AnalysisExportEvidenceSummary;
+  can_download?: boolean;
   created_at: string;
 }

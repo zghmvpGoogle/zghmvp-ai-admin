@@ -228,6 +228,7 @@ class TenantAuditAction(StrEnum):
     ANALYSIS_SHARE_LINK_REVOKE = "analysis_share_link.revoke"
     ANALYSIS_SHARE_LINK_ACCESS = "analysis_share_link.access"
     ANALYSIS_INTERNAL_SHARE_WRITE = "analysis_internal_share.write"
+    ANALYSIS_ASSET_OWNERSHIP_TRANSFER = "analysis_asset.ownership_transfer"
 
 
 # 租户审计代理人与 AI 执行保留键：对全部租户审计动作放行（委托、排障、经由 AI 写入、服务账号 API 密钥）
@@ -2253,6 +2254,22 @@ _TENANT_AUDIT_POLICIES: Final[Mapping[TenantAuditAction, _TenantAuditActionPolic
                     "asset_id": str,
                     "share_count": int,
                     "grantee_types": str,
+                }
+            ),
+        ),
+        TenantAuditAction.ANALYSIS_ASSET_OWNERSHIP_TRANSFER: _TenantAuditActionPolicy(
+            category=TenantAuditCategory.AUTHORIZATION,
+            allowed_actor_types=frozenset({TenantAuditActorType.ACCOUNT}),
+            detail_field_types=MappingProxyType(
+                {
+                    "asset_type": str,
+                    "asset_id": str,
+                    "asset_name": str,
+                    "previous_owner_employee_id": (str, type(None)),
+                    "new_owner_employee_id": str,
+                    "previous_version": int,
+                    "new_version": int,
+                    "reason": str,
                 }
             ),
         ),

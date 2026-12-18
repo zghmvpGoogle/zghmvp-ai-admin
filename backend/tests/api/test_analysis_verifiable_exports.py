@@ -764,16 +764,19 @@ def test_external_market_export_revocation_field_hiding_verify_and_cross_tenant_
                 full_hash = full_exp.json()["result_sha256"]
                 assert full_exp.json()["row_count"] == 2  # 华东一城 + 华南二城
 
-                # 第二位授权充分用户（王芳）可在列表看到该画布导出并从源数据重算验证一致；
-                # 按 ADR 0024 第六节，非发起人不可直接下载他人导出文件（需查看证据、重算复核或按本人权限重新导出）。
+                # 第二位用户（王芳）仅持数据集 read/run、缺少 export（BL-055 / ADR 0027）：
+                # 1) 导出列表必须隐藏该导出以防无导出权时暴露文件名/行数/哈希；
+                # 2) 直接下载返回 403（缺少来源 export 授权）；
+                # 3) 合法运行者仍可通过 verify 端点从源数据重算复核一致性。
                 list_for_a2 = client.get(f"{ANALYSIS}/exports", headers=a2_headers, params={"canvas_id": canvas_id})
                 assert list_for_a2.status_code == 200, list_for_a2.text
-                assert any(item["id"] == full_export_id for item in list_for_a2.json()["items"])
+                assert all(item["id"] != full_export_id for item in list_for_a2.json()["items"])
+                assert full_hash not in list_for_a2.text
 
                 a2_dl = client.get(f"{ANALYSIS}/exports/{full_export_id}/download", headers=a2_headers)
                 assert a2_dl.status_code == 403, a2_dl.text
                 assert a2_dl.json()["code"] == ErrorCode.PERMISSION_DENIED.value
-                assert a2_dl.json()["detail"]["reason"] == "only_owner_can_download"
+                assert a2_dl.json()["detail"]["reason"] != "only_owner_can_download"
 
                 # 行范围更窄用户（张明）与隐藏字段用户（陈静）调用列表接口不得看到超范围全量导出，
                 # 防止绕过 verify 泄露行数或哈希
@@ -1094,7 +1097,7 @@ def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
                             "row_scope_mode": "all_rows",
                             "row_scope_config": {},
                             "field_policies": {},
-                            "allowed_operations": ["read", "run", "export"],
+                            "allowed_operations": ["read", "run", "combine", "export"],
                             "model_access_level": "summary",
                         },
                         {
@@ -1105,7 +1108,7 @@ def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
                             "row_scope_mode": "all_rows",
                             "row_scope_config": {},
                             "field_policies": {},
-                            "allowed_operations": ["read", "run"],
+                            "allowed_operations": ["read", "run", "combine"],
                             "model_access_level": "summary",
                         },
                     ]
@@ -1174,7 +1177,7 @@ def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
                             "row_scope_mode": "all_rows",
                             "row_scope_config": {},
                             "field_policies": {},
-                            "allowed_operations": ["read", "run", "export"],
+                            "allowed_operations": ["read", "run", "combine", "export"],
                             "model_access_level": "summary",
                         },
                         {
@@ -1185,7 +1188,7 @@ def test_legacy_object_grant_export_forbidden_and_org_match_scope_narrowing(
                             "row_scope_mode": "all_rows",
                             "row_scope_config": {},
                             "field_policies": {},
-                            "allowed_operations": ["read", "run"],
+                            "allowed_operations": ["read", "run", "combine"],
                             "model_access_level": "summary",
                         },
                     ]

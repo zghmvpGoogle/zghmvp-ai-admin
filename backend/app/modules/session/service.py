@@ -21,6 +21,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.authorization import TenantGrants, load_tenant_grants
+from app.auth.catalog_sync import TENANT_ADMIN_ROLE_CODE
 from app.auth.field_policy import FieldPolicyLevel
 from app.auth.guard import AuthenticatedSession, UtcClock, read_clock, utc_now
 from app.auth.permission_engine import build_support_subject_grants
@@ -106,6 +107,7 @@ from app.db.platform.support_access import SupportAccessGrant
 from app.db.platform.tenants import Tenant, TenantMembership, TenantMembershipStatus
 from app.db.tenant.departments import Department
 from app.db.tenant.employees import Employee, EmployeeType
+from app.db.tenant.rbac import EmployeeRoleAssignment, Role
 from app.modules.session.schemas import (
     ChangePasswordResponse,
     CurrentSessionResponse,
@@ -950,6 +952,7 @@ async def get_current_session_info(
     tenant_info: SessionTenantInfo | None = None
     employee_info: SessionEmployeeInfo | None = None
     support_info: SessionSupportInfo | None = None
+    is_tenant_admin = False
 
     if auth_session.session_type is SessionType.PLATFORM and not auth_session.password_change_required:
         subject = resolve_platform_subject(
@@ -1075,6 +1078,24 @@ async def get_current_session_info(
                     cache=policy_cache,
                     now=now,
                 )
+                admin_assign = await tenant_session.scalar(
+                    select(EmployeeRoleAssignment.id)
+                    .join(
+                        Role,
+                        (Role.id == EmployeeRoleAssignment.role_id)
+                        & (Role.code == TENANT_ADMIN_ROLE_CODE)
+                        & Role.is_builtin.is_(True),
+                    )
+                    .where(
+                        EmployeeRoleAssignment.employee_id == employee.id,
+                        or_(
+                            EmployeeRoleAssignment.expires_at.is_(None),
+                            EmployeeRoleAssignment.expires_at > now,
+                        ),
+                    )
+                    .limit(1)
+                )
+                is_tenant_admin = admin_assign is not None
                 await ensure_tenant_config_loaded(tenant.id, tenant_session=tenant_session)
 
             if employee.employee_no is None:
@@ -1118,6 +1139,7 @@ async def get_current_session_info(
         session_version=auth_session.session_version,
         password_change_required=auth_session.password_change_required,
         can_enter_platform=can_enter_platform,
+        is_tenant_admin=is_tenant_admin,
         account=SessionAccountInfo(
             account_id=auth_session.account_id,
             username=auth_session.username,

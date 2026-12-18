@@ -151,6 +151,8 @@ import type {
   ListAnalysisSchedulesParams,
   ListAnalysisShareLinksParams,
   ListAnalysisSubflowsParams,
+  ListStandaloneGovernanceAssetsParams,
+  ListStandaloneGovernanceDatasetsParams,
   ModelAccessRecordListResponse,
   NodeDiffInspectRequest,
   NodeDiffInspectResponse,
@@ -204,6 +206,9 @@ import type {
   ShareLinkAccessLogListResponse,
   ShareLinkItem,
   ShareLinkListResponse,
+  StandaloneAssetOwnershipTransferRequest,
+  StandaloneAssetOwnershipTransferResponse,
+  StandaloneGovernanceAssetListResponse,
   StartAutonomousTaskRequest,
   StepAutonomousTaskRequest,
   StreamAutonomousTaskRequest,
@@ -14605,6 +14610,442 @@ export const useReplaceAnalysisInternalShares = <TError = ErrorResponse,
         TContext
       > => {
       return useMutation(getReplaceAnalysisInternalSharesMutationOptions(options), queryClient);
+    }
+    export type listStandaloneGovernanceDatasetsResponse200 = {
+  data: StandaloneGovernanceAssetListResponse
+  status: 200
+}
+
+export type listStandaloneGovernanceDatasetsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listStandaloneGovernanceDatasetsResponseSuccess = (listStandaloneGovernanceDatasetsResponse200) & {
+  headers: Headers;
+};
+export type listStandaloneGovernanceDatasetsResponseError = (listStandaloneGovernanceDatasetsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listStandaloneGovernanceDatasetsResponse = (listStandaloneGovernanceDatasetsResponseSuccess | listStandaloneGovernanceDatasetsResponseError)
+
+export const getListStandaloneGovernanceDatasetsUrl = (params?: ListStandaloneGovernanceDatasetsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/governance/standalone-datasets?${stringifiedParams}` : `/api/v1/tenant/analysis/governance/standalone-datasets`
+}
+
+/**
+ * @summary 租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容）
+ */
+export const listStandaloneGovernanceDatasets = async (params?: ListStandaloneGovernanceDatasetsParams, options?: RequestInit): Promise<listStandaloneGovernanceDatasetsResponse> => {
+
+  return apiFetch<listStandaloneGovernanceDatasetsResponse>(getListStandaloneGovernanceDatasetsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListStandaloneGovernanceDatasetsQueryKey = (params?: ListStandaloneGovernanceDatasetsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/governance/standalone-datasets`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListStandaloneGovernanceDatasetsQueryOptions = <TData = Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError = ErrorResponse>(params?: ListStandaloneGovernanceDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListStandaloneGovernanceDatasetsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>> = ({ signal }) => listStandaloneGovernanceDatasets(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListStandaloneGovernanceDatasetsQueryResult = NonNullable<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>>
+export type ListStandaloneGovernanceDatasetsQueryError = ErrorResponse
+
+
+/** @summary 租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceDatasets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError = ErrorResponse>(
+ params: undefined |  ListStandaloneGovernanceDatasetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>,
+          TError,
+          Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceDatasets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError = ErrorResponse>(
+ params?: ListStandaloneGovernanceDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>,
+          TError,
+          Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceDatasets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError = ErrorResponse>(
+ params?: ListStandaloneGovernanceDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceDatasets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError = ErrorResponse>(
+ params?: ListStandaloneGovernanceDatasetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceDatasets>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListStandaloneGovernanceDatasetsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type transferStandaloneDatasetOwnerResponse200 = {
+  data: StandaloneAssetOwnershipTransferResponse
+  status: 200
+}
+
+export type transferStandaloneDatasetOwnerResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type transferStandaloneDatasetOwnerResponseSuccess = (transferStandaloneDatasetOwnerResponse200) & {
+  headers: Headers;
+};
+export type transferStandaloneDatasetOwnerResponseError = (transferStandaloneDatasetOwnerResponseDefault) & {
+  headers: Headers;
+};
+
+export type transferStandaloneDatasetOwnerResponse = (transferStandaloneDatasetOwnerResponseSuccess | transferStandaloneDatasetOwnerResponseError)
+
+export const getTransferStandaloneDatasetOwnerUrl = (datasetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/governance/standalone-datasets/${datasetId}/transfer-owner`
+}
+
+/**
+ * @summary 租户管理员受控移交独立私有文件集或派生集所有权（保留既有策略不自动撤销，强制乐观锁与审计）
+ */
+export const transferStandaloneDatasetOwner = async (datasetId: string,
+    standaloneAssetOwnershipTransferRequest: StandaloneAssetOwnershipTransferRequest, options?: RequestInit): Promise<transferStandaloneDatasetOwnerResponse> => {
+
+  return apiFetch<transferStandaloneDatasetOwnerResponse>(getTransferStandaloneDatasetOwnerUrl(datasetId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(standaloneAssetOwnershipTransferRequest)
+  }
+);}
+
+
+
+
+
+export const getTransferStandaloneDatasetOwnerMutationKey = () => ['transferStandaloneDatasetOwner'] as const;
+
+export const getTransferStandaloneDatasetOwnerMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transferStandaloneDatasetOwner>>, TError,TransferStandaloneDatasetOwnerMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof transferStandaloneDatasetOwner>>, TError,TransferStandaloneDatasetOwnerMutationVariables, TContext> => {
+
+const mutationKey = getTransferStandaloneDatasetOwnerMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof transferStandaloneDatasetOwner>>, TransferStandaloneDatasetOwnerMutationVariables> = (props) => {
+          const {datasetId,data} = props ?? {};
+
+          return  transferStandaloneDatasetOwner(datasetId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TransferStandaloneDatasetOwnerMutationResult = NonNullable<Awaited<ReturnType<typeof transferStandaloneDatasetOwner>>>
+    export type TransferStandaloneDatasetOwnerMutationBody = StandaloneAssetOwnershipTransferRequest
+    export type TransferStandaloneDatasetOwnerMutationError = ErrorResponse
+    export type TransferStandaloneDatasetOwnerMutationVariables = {datasetId: string;data: StandaloneAssetOwnershipTransferRequest}
+
+    /** @summary 租户管理员受控移交独立私有文件集或派生集所有权（保留既有策略不自动撤销，强制乐观锁与审计） */
+export const useTransferStandaloneDatasetOwner = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transferStandaloneDatasetOwner>>, TError,TransferStandaloneDatasetOwnerMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof transferStandaloneDatasetOwner>>,
+        TError,
+        TransferStandaloneDatasetOwnerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTransferStandaloneDatasetOwnerMutationOptions(options), queryClient);
+    }
+    export type listStandaloneGovernanceAssetsResponse200 = {
+  data: StandaloneGovernanceAssetListResponse
+  status: 200
+}
+
+export type listStandaloneGovernanceAssetsResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type listStandaloneGovernanceAssetsResponseSuccess = (listStandaloneGovernanceAssetsResponse200) & {
+  headers: Headers;
+};
+export type listStandaloneGovernanceAssetsResponseError = (listStandaloneGovernanceAssetsResponseDefault) & {
+  headers: Headers;
+};
+
+export type listStandaloneGovernanceAssetsResponse = (listStandaloneGovernanceAssetsResponseSuccess | listStandaloneGovernanceAssetsResponseError)
+
+export const getListStandaloneGovernanceAssetsUrl = (params?: ListStandaloneGovernanceAssetsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tenant/analysis/governance/standalone-assets?${stringifiedParams}` : `/api/v1/tenant/analysis/governance/standalone-assets`
+}
+
+/**
+ * @summary 租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容）
+ */
+export const listStandaloneGovernanceAssets = async (params?: ListStandaloneGovernanceAssetsParams, options?: RequestInit): Promise<listStandaloneGovernanceAssetsResponse> => {
+
+  return apiFetch<listStandaloneGovernanceAssetsResponse>(getListStandaloneGovernanceAssetsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListStandaloneGovernanceAssetsQueryKey = (params?: ListStandaloneGovernanceAssetsParams,) => {
+    return [
+    `/api/v1/tenant/analysis/governance/standalone-assets`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListStandaloneGovernanceAssetsQueryOptions = <TData = Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError = ErrorResponse>(params?: ListStandaloneGovernanceAssetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError, TData>>, }
+) => {
+
+const {query: queryOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListStandaloneGovernanceAssetsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>> = ({ signal }) => listStandaloneGovernanceAssets(params, { signal });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListStandaloneGovernanceAssetsQueryResult = NonNullable<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>>
+export type ListStandaloneGovernanceAssetsQueryError = ErrorResponse
+
+
+/** @summary 租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceAssets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError = ErrorResponse>(
+ params: undefined |  ListStandaloneGovernanceAssetsParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>,
+          TError,
+          Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceAssets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError = ErrorResponse>(
+ params?: ListStandaloneGovernanceAssetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>,
+          TError,
+          Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>
+        > , 'initialData'
+      >, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceAssets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError = ErrorResponse>(
+ params?: ListStandaloneGovernanceAssetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError, TData>>, }
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/** @summary 租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容） */
+export function useListStandaloneGovernanceAssets<TData = Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError = ErrorResponse>(
+ params?: ListStandaloneGovernanceAssetsParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listStandaloneGovernanceAssets>>, TError, TData>>, }
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListStandaloneGovernanceAssetsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export type transferStandaloneAssetOwnerResponse200 = {
+  data: StandaloneAssetOwnershipTransferResponse
+  status: 200
+}
+
+export type transferStandaloneAssetOwnerResponseDefault = {
+  data: ErrorResponse
+  status: Exclude<HTTPStatusCodes, 200>
+}
+
+export type transferStandaloneAssetOwnerResponseSuccess = (transferStandaloneAssetOwnerResponse200) & {
+  headers: Headers;
+};
+export type transferStandaloneAssetOwnerResponseError = (transferStandaloneAssetOwnerResponseDefault) & {
+  headers: Headers;
+};
+
+export type transferStandaloneAssetOwnerResponse = (transferStandaloneAssetOwnerResponseSuccess | transferStandaloneAssetOwnerResponseError)
+
+export const getTransferStandaloneAssetOwnerUrl = (assetType: 'canvas' | 'dashboard' | 'report',
+    assetId: string,) => {
+
+
+
+
+  return `/api/v1/tenant/analysis/governance/standalone-assets/${assetType}/${assetId}/transfer-owner`
+}
+
+/**
+ * @summary 租户管理员受控移交独立画布、仪表盘或报告所有权（保留既有显式分享，强制乐观锁与审计）
+ */
+export const transferStandaloneAssetOwner = async (assetType: 'canvas' | 'dashboard' | 'report',
+    assetId: string,
+    standaloneAssetOwnershipTransferRequest: StandaloneAssetOwnershipTransferRequest, options?: RequestInit): Promise<transferStandaloneAssetOwnerResponse> => {
+
+  return apiFetch<transferStandaloneAssetOwnerResponse>(getTransferStandaloneAssetOwnerUrl(assetType,assetId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(standaloneAssetOwnershipTransferRequest)
+  }
+);}
+
+
+
+
+
+export const getTransferStandaloneAssetOwnerMutationKey = () => ['transferStandaloneAssetOwner'] as const;
+
+export const getTransferStandaloneAssetOwnerMutationOptions = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transferStandaloneAssetOwner>>, TError,TransferStandaloneAssetOwnerMutationVariables, TContext>, }
+): UseMutationOptions<Awaited<ReturnType<typeof transferStandaloneAssetOwner>>, TError,TransferStandaloneAssetOwnerMutationVariables, TContext> => {
+
+const mutationKey = getTransferStandaloneAssetOwnerMutationKey();
+const {mutation: mutationOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof transferStandaloneAssetOwner>>, TransferStandaloneAssetOwnerMutationVariables> = (props) => {
+          const {assetType,assetId,data} = props ?? {};
+
+          return  transferStandaloneAssetOwner(assetType,assetId,data,)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TransferStandaloneAssetOwnerMutationResult = NonNullable<Awaited<ReturnType<typeof transferStandaloneAssetOwner>>>
+    export type TransferStandaloneAssetOwnerMutationBody = StandaloneAssetOwnershipTransferRequest
+    export type TransferStandaloneAssetOwnerMutationError = ErrorResponse
+    export type TransferStandaloneAssetOwnerMutationVariables = {assetType: 'canvas' | 'dashboard' | 'report';assetId: string;data: StandaloneAssetOwnershipTransferRequest}
+
+    /** @summary 租户管理员受控移交独立画布、仪表盘或报告所有权（保留既有显式分享，强制乐观锁与审计） */
+export const useTransferStandaloneAssetOwner = <TError = ErrorResponse,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transferStandaloneAssetOwner>>, TError,TransferStandaloneAssetOwnerMutationVariables, TContext>, }
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof transferStandaloneAssetOwner>>,
+        TError,
+        TransferStandaloneAssetOwnerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getTransferStandaloneAssetOwnerMutationOptions(options), queryClient);
     }
     export type getAnalysisQuotasResponse200 = {
   data: AnalysisQuotasSummaryResponse

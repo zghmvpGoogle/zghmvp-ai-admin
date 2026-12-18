@@ -39,7 +39,6 @@ from app.auth.guard import UtcClock, enter_tenant_write_guard, read_clock
 from app.auth.object_access import check_object_access
 from app.auth.permissions import (
     ANALYSIS_CANVAS_EXECUTE,
-    ANALYSIS_CANVAS_MANAGE,
     ANALYSIS_CANVAS_READ,
     ANALYSIS_DATASET_MANAGE,
     ANALYSIS_DATASET_READ,
@@ -739,6 +738,29 @@ async def refresh_derived_dataset(
             raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if proj.archived or not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许刷新派生数据集")
+    elif dataset.owner_employee_id != ctx.employee_id:
+        # BL-056：非所有者不得仅凭 ANALYSIS_DATASET_MANAGE 直接刷新他人私有独立派生数据集。
+        derived_cols = list(binding.columns)
+        read_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="read",
+            all_columns=derived_cols,
+        )
+        if not read_access.allowed:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        edit_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="edit",
+            all_columns=derived_cols,
+        )
+        if not edit_access.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权刷新他人私有独立派生数据集")
 
     if dataset.version != payload.expected_version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集版本已变更，请刷新后重试")
@@ -820,6 +842,29 @@ async def refresh_derived_dataset(
             raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if live_proj.archived or not live_proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许刷新派生数据集")
+    elif live_ds.owner_employee_id != ctx.employee_id:
+        live_binding = _parse_derived_binding(live_ds)
+        live_cols = list(live_binding.columns) if live_binding is not None else []
+        live_read = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=live_ds,
+            target_project_id=None,
+            required_operation="read",
+            all_columns=live_cols,
+        )
+        if not live_read.allowed:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        live_edit = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=live_ds,
+            target_project_id=None,
+            required_operation="edit",
+            all_columns=live_cols,
+        )
+        if not live_edit.allowed:
+            raise AppError(ErrorCode.PERMISSION_DENIED, "无权刷新他人私有独立派生数据集")
     if live_ds.version != payload.expected_version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集版本已变更，请刷新后重试")
 
@@ -1051,7 +1096,11 @@ async def get_lineage_and_impact(
             manage_permission=ANALYSIS_DATASET_MANAGE,
         )
         can_view_dataset = obj_access.can_read
-    if not can_view_dataset and not has_permission(ctx, ANALYSIS_DATASET_MANAGE):
+    raw_kind = str((dataset.definition or {}).get("kind", "unknown"))
+    if dataset.project_id is None and raw_kind in {"file", "derived"}:
+        if not can_view_dataset and dataset.owner_employee_id != ctx.employee_id:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+    elif not can_view_dataset and not has_permission(ctx, ANALYSIS_DATASET_MANAGE):
         raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
 
     accessible_projects = await list_accessible_project_ids(db, ctx=ctx)
@@ -1250,22 +1299,23 @@ async def get_lineage_and_impact(
                 )
             )
 
-    # 4. 下游受影响的可见仪表盘（仅传播可见画布，且仪表盘本身须属于可见项目或本人/管理权可见）
+    # 4. 下游受影响的可见仪表盘（严格复用仪表盘细粒度能力判定，独立私有仪表盘不因全局管理码泄露）
     downstream_dashboards: list[p2.LineageDownstreamAssetRef] = []
     if visible_affected_canvas_ids and has_permission(ctx, ANALYSIS_CANVAS_READ):
-        dash_rows = (
-            await db.scalars(
-                sa.select(AnalysisDashboard).order_by(AnalysisDashboard.updated_at.desc(), AnalysisDashboard.id.asc())
-            )
-        ).all()
+        from app.modules.analysis import dashboards_service
+
+        dash_rows = list(
+            (
+                await db.scalars(
+                    sa.select(AnalysisDashboard).order_by(
+                        AnalysisDashboard.updated_at.desc(), AnalysisDashboard.id.asc()
+                    )
+                )
+            ).all()
+        )
+        dash_caps = await dashboards_service.evaluate_dashboards_capabilities_batch(ctx, db, dash_rows)
         for dash in dash_rows:
-            if not _proj_visible(dash.project_id):
-                continue
-            if (
-                dash.project_id is None
-                and dash.owner_employee_id != ctx.employee_id
-                and not has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-            ):
+            if not dash_caps[dash.id].can_view:
                 continue
             ref_cids: set[UUID] = set()
             for raw_cid in dash.canvas_ids or []:
@@ -1284,22 +1334,21 @@ async def get_lineage_and_impact(
                     )
                 )
 
-    # 5. 下游受影响的可见分析报告
+    # 5. 下游受影响的可见分析报告（严格复用报告细粒度能力判定，独立私有报告不因全局管理码泄露）
     downstream_reports: list[p2.LineageDownstreamAssetRef] = []
     if visible_affected_canvas_ids and has_permission(ctx, ANALYSIS_CANVAS_READ):
-        report_rows = (
-            await db.scalars(
-                sa.select(AnalysisReport).order_by(AnalysisReport.updated_at.desc(), AnalysisReport.id.asc())
-            )
-        ).all()
+        from app.modules.analysis import reports_service
+
+        report_rows = list(
+            (
+                await db.scalars(
+                    sa.select(AnalysisReport).order_by(AnalysisReport.updated_at.desc(), AnalysisReport.id.asc())
+                )
+            ).all()
+        )
+        report_caps = await reports_service.evaluate_reports_capabilities_batch(ctx, db, report_rows)
         for report in report_rows:
-            if not _proj_visible(report.project_id):
-                continue
-            if (
-                report.project_id is None
-                and report.owner_employee_id != ctx.employee_id
-                and not has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-            ):
+            if not report_caps[report.id].can_view:
                 continue
             ref_cids = set()
             for raw_cid in report.canvas_ids or []:

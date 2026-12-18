@@ -49,6 +49,8 @@ const marketDataset: DatasetItem = {
   batch_count: 1,
   total_rows: 120,
   can_edit: true,
+  can_manage_policies: true,
+  can_delete: true,
 }
 
 const employeeDataset: DatasetItem = {
@@ -64,6 +66,8 @@ const employeeDataset: DatasetItem = {
   person_related: true,
   has_department_mapping: true,
   can_edit: true,
+  can_manage_policies: true,
+  can_delete: true,
   management: {
     id: DATASET_EMP_ID,
     version: 1,
@@ -318,6 +322,8 @@ test('外部表在缺少 data_source:manage 时隐藏「五级授权」，且新
     kind: 'external',
     scope_migration_status: 'pending_manual_review',
     project_id: null,
+    can_manage_policies: false,
+    can_delete: false,
   }
 
   server.use(

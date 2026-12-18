@@ -197,6 +197,18 @@ export function detectTempExcelDependency(plan: Plan | null | undefined, nodeId:
   return safeAncestors(plan, nodeId).some((node) => node.type === 'excel')
 }
 
+function isAccessDeniedError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) {
+    return false
+  }
+  return (
+    error.code === ErrorCode.PERMISSION_DENIED ||
+    error.code === ErrorCode.NOT_FOUND ||
+    error.status === 403 ||
+    error.status === 404
+  )
+}
+
 function resolveActionErrorMessage(error: unknown, context: 'create' | 'list' | 'download' | 'verify'): string | null {
   if (isGloballyHandledClientError(error)) {
     return null
@@ -307,7 +319,8 @@ function ExportModalContent({
   const [exportsList, setExportsList] = useState<AnalysisExportItem[]>([])
   const [listHasMore, setListHasMore] = useState(false)
   const [listTruncated, setListTruncated] = useState(false)
-  const [selectedExport, setSelectedExport] = useState<AnalysisExportItem | null>(initialExport)
+  // 严禁在实时受权列表返回前直接信任外部传入的旧导出快照，避免撤权后残留文件名/行数/哈希。
+  const [selectedExport, setSelectedExport] = useState<AnalysisExportItem | null>(null)
   const [verifyResult, setVerifyResult] = useState<AnalysisExportVerifyResponse | null>(null)
   const [loadingList, setLoadingList] = useState(true)
   const [creating, setCreating] = useState(false)
@@ -317,6 +330,8 @@ function ExportModalContent({
   const [downloadSuccessFile, setDownloadSuccessFile] = useState<string | null>(null)
 
   const sessionTokenRef = useRef(0)
+  const selectedExportRef = useRef<AnalysisExportItem | null>(null)
+  const initialPreferredIdRef = useRef<string | null>(initialExport?.id ?? null)
 
   const tempExcelBlocked = useMemo(
     () => hasTempExcelDependency ?? detectTempExcelDependency(plan, nodeId),
@@ -325,49 +340,87 @@ function ExportModalContent({
 
   const busy = creating || downloading || verifying
 
-  const applyExportsListResult = useCallback(
-    (response: AnalysisExportList) => {
-      const items = response.items
-      setExportsList(items)
-      setListHasMore(Boolean(response.has_more))
-      setListTruncated(Boolean(response.truncated))
-      setSelectedExport((prev) => {
-        if (prev) {
-          const matched = items.find((item) => item.id === prev.id)
-          return matched ?? prev
-        }
-        return initialExport ?? items[0] ?? null
-      })
+  const clearSensitiveDetailState = useCallback((removeExportId?: string) => {
+    selectedExportRef.current = null
+    initialPreferredIdRef.current = null
+    setSelectedExport(null)
+    setVerifyResult(null)
+    setDownloadSuccessFile(null)
+    if (removeExportId) {
+      setExportsList((prev) => prev.filter((item) => item.id !== removeExportId))
+    } else {
+      setExportsList([])
+      setListHasMore(false)
+      setListTruncated(false)
+    }
+  }, [])
+
+  const applyExportsListResult = useCallback((response: AnalysisExportList) => {
+    const items = response.items
+    setExportsList(items)
+    setListHasMore(Boolean(response.has_more))
+    setListTruncated(Boolean(response.truncated))
+
+    const prevSelected = selectedExportRef.current
+    const preferredId = prevSelected?.id ?? initialPreferredIdRef.current
+    initialPreferredIdRef.current = null
+
+    const matched = preferredId ? items.find((item) => item.id === preferredId) : undefined
+    const nextSelected = matched ?? items[0] ?? null
+    const selectionChanged = (prevSelected?.id ?? null) !== (nextSelected?.id ?? null)
+
+    selectedExportRef.current = nextSelected
+    setSelectedExport(nextSelected)
+
+    if (!matched || selectionChanged || nextSelected === null) {
+      setVerifyResult(null)
+      setDownloadSuccessFile(null)
+    } else if (nextSelected.can_download === false) {
+      setDownloadSuccessFile(null)
+    }
+  }, [])
+
+  const refreshExportsList = useCallback(
+    (options?: { preserveError?: boolean }) => {
+      const token = sessionTokenRef.current
+      setLoadingList(true)
+      if (!options?.preserveError) {
+        setActionError(null)
+      }
+      void api
+        .listExports({ canvas_id: canvasId, limit: 20 })
+        .then((response) => {
+          if (sessionTokenRef.current !== token) {
+            return
+          }
+          applyExportsListResult(response)
+        })
+        .catch((error: unknown) => {
+          if (sessionTokenRef.current !== token) {
+            return
+          }
+          if (isAccessDeniedError(error)) {
+            clearSensitiveDetailState()
+          }
+          if (!options?.preserveError) {
+            const message = resolveActionErrorMessage(error, 'list')
+            if (message) {
+              setActionError(message)
+            }
+          }
+        })
+        .finally(() => {
+          if (sessionTokenRef.current === token) {
+            setLoadingList(false)
+          }
+        })
     },
-    [initialExport],
+    [api, applyExportsListResult, canvasId, clearSensitiveDetailState],
   )
 
   const handleManualRefresh = useCallback(() => {
-    const token = sessionTokenRef.current
-    setLoadingList(true)
-    void api
-      .listExports({ canvas_id: canvasId, limit: 20 })
-      .then((response) => {
-        if (sessionTokenRef.current !== token) {
-          return
-        }
-        applyExportsListResult(response)
-      })
-      .catch((error: unknown) => {
-        if (sessionTokenRef.current !== token) {
-          return
-        }
-        const message = resolveActionErrorMessage(error, 'list')
-        if (message) {
-          setActionError(message)
-        }
-      })
-      .finally(() => {
-        if (sessionTokenRef.current === token) {
-          setLoadingList(false)
-        }
-      })
-  }, [api, applyExportsListResult, canvasId])
+    refreshExportsList()
+  }, [refreshExportsList])
 
   useEffect(() => {
     let active = true
@@ -385,6 +438,9 @@ function ExportModalContent({
         if (!active || sessionTokenRef.current !== token) {
           return
         }
+        if (isAccessDeniedError(error)) {
+          clearSensitiveDetailState()
+        }
         const message = resolveActionErrorMessage(error, 'list')
         if (message) {
           setActionError(message)
@@ -399,7 +455,7 @@ function ExportModalContent({
       active = false
       sessionTokenRef.current += 1
     }
-  }, [api, applyExportsListResult, canvasId])
+  }, [api, applyExportsListResult, canvasId, clearSensitiveDetailState])
 
   const handleCreateExport = useCallback(async () => {
     if (tempExcelBlocked || hasUnsavedChanges || missingRunParameters || busy) {
@@ -421,6 +477,8 @@ function ExportModalContent({
       if (sessionTokenRef.current !== token) {
         return
       }
+      selectedExportRef.current = created
+      initialPreferredIdRef.current = null
       setSelectedExport(created)
       setExportsList((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
       onExportCreated?.(created)
@@ -453,19 +511,21 @@ function ExportModalContent({
   ])
 
   const handleDownload = useCallback(async () => {
-    if (!selectedExport || busy) {
+    if (!selectedExport || selectedExport.can_download === false || busy) {
       return
     }
+    const targetExportId = selectedExport.id
+    const targetFileName = selectedExport.file_name
     const token = sessionTokenRef.current
     setDownloading(true)
     setActionError(null)
     setDownloadSuccessFile(null)
     try {
-      const payload = await api.downloadExport(selectedExport.id)
+      const payload = await api.downloadExport(targetExportId)
       if (sessionTokenRef.current !== token) {
         return
       }
-      const resolvedFileName = payload.fileName?.trim() || selectedExport.file_name
+      const resolvedFileName = payload.fileName?.trim() || targetFileName
       triggerBrowserDownload(payload.blob, resolvedFileName)
       setDownloadSuccessFile(resolvedFileName)
     } catch (error) {
@@ -476,22 +536,30 @@ function ExportModalContent({
       if (message) {
         setActionError(message)
       }
+      if (isAccessDeniedError(error)) {
+        clearSensitiveDetailState(targetExportId)
+        refreshExportsList({ preserveError: true })
+      } else if (error instanceof ApiError && error.code === ErrorCode.EXPORT_STALE) {
+        setDownloadSuccessFile(null)
+        refreshExportsList({ preserveError: true })
+      }
     } finally {
       if (sessionTokenRef.current === token) {
         setDownloading(false)
       }
     }
-  }, [api, busy, selectedExport, triggerBrowserDownload])
+  }, [api, busy, clearSensitiveDetailState, refreshExportsList, selectedExport, triggerBrowserDownload])
 
   const handleVerify = useCallback(async () => {
     if (!selectedExport || busy) {
       return
     }
+    const targetExportId = selectedExport.id
     const token = sessionTokenRef.current
     setVerifying(true)
     setActionError(null)
     try {
-      const result = await api.verifyExport(selectedExport.id)
+      const result = await api.verifyExport(targetExportId)
       if (sessionTokenRef.current !== token) {
         return
       }
@@ -504,14 +572,19 @@ function ExportModalContent({
       if (message) {
         setActionError(message)
       }
+      if (isAccessDeniedError(error)) {
+        clearSensitiveDetailState(targetExportId)
+        refreshExportsList({ preserveError: true })
+      }
     } finally {
       if (sessionTokenRef.current === token) {
         setVerifying(false)
       }
     }
-  }, [api, busy, selectedExport])
+  }, [api, busy, clearSensitiveDetailState, refreshExportsList, selectedExport])
 
   const handleSelectHistoryItem = useCallback((item: AnalysisExportItem) => {
+    selectedExportRef.current = item
     setSelectedExport(item)
     setVerifyResult(null)
     setActionError(null)
@@ -763,12 +836,25 @@ function ExportModalContent({
                     )}
                   </div>
 
+                  {/* 来源数据变化导致旧导出不可下载时的清晰提示（保留源数据重算复核入口） */}
+                  {selectedExport.can_download === false && (
+                    <Alert status="warning" data-testid="export-stale-download-notice">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Title>来源数据已更新，旧导出文件已不可继续下载</Alert.Title>
+                        <Alert.Description className="text-xs">
+                          当前账号仍具备核验权限，可点击「源数据重算复核」核对差异，或上方重新生成最新导出文件。
+                        </Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  )}
+
                   {/* 下载与源数据重算复核操作 */}
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <Button
                       variant="primary"
                       size="sm"
-                      isDisabled={busy}
+                      isDisabled={busy || selectedExport.can_download === false}
                       isPending={downloading}
                       onPress={() => {
                         void handleDownload()
@@ -872,6 +958,11 @@ function ExportModalContent({
                               <Chip size="sm" variant="soft" color={isActive ? 'accent' : 'default'}>
                                 {item.export_format.toUpperCase()}
                               </Chip>
+                              {item.can_download === false && (
+                                <Chip size="sm" variant="soft" color="warning">
+                                  来源已变
+                                </Chip>
+                              )}
                               <span className="truncate font-medium text-foreground">{item.file_name}</span>
                               <span className="shrink-0 tabular-nums">
                                 v{formatNumber(item.canvas_version)} · {formatNumber(item.row_count)} 行

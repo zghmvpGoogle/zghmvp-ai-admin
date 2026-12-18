@@ -43,6 +43,7 @@ import { DatasetPoliciesModal } from '@/features/analysis/DatasetPoliciesModal'
 import { DataSourcePicker } from '@/features/analysis/DataSourcePicker'
 import { CreateFileDatasetModal, FileBatchesModal } from '@/features/analysis/FileDatasetModals'
 import { LineageDrawer } from '@/features/analysis/LineageDrawer'
+import { StandaloneAssetGovernanceModal } from '@/features/analysis/StandaloneAssetGovernanceModal'
 import { ManualTableBuilderModal } from '@/features/canvas/ManualTableBuilderModal'
 import { DATA_SOURCE_PERMISSIONS } from '@/features/data-sources/constants'
 import { useDataSourceTablesQuery } from '@/features/data-sources/hooks'
@@ -67,6 +68,7 @@ type Dialog =
   | { mode: '新建'; initialSourceId?: string }
   | { mode: '保存文件' }
   | { mode: '手工建表' }
+  | { mode: '独立资产治理' }
   | {
       mode: '编辑' | '删除' | '查看结构' | '重命名' | '引用画布' | '批次管理' | '五级授权' | '血缘与影响'
       item: DatasetItem
@@ -391,6 +393,7 @@ function Editor({
     | { mode: '引用画布' }
     | { mode: '保存文件' }
     | { mode: '手工建表' }
+    | { mode: '独立资产治理' }
     | { mode: '批次管理' }
     | { mode: '五级授权' }
     | { mode: '血缘与影响' }
@@ -592,11 +595,13 @@ function TenantDatasets({
   onOpenCanvas?: (canvasId: string) => void
 }) {
   const permissions = useStore(sessionManager.store, (s) => s.session?.permissions)
+  const isTenantAdmin = useStore(sessionManager.store, (s) => Boolean(s.session?.is_tenant_admin))
   const canReadCanvas = hasPermission(permissions, 'analysis:canvas:read')
   const canManageCanvas = hasPermission(permissions, 'analysis:canvas:manage')
   const canExecuteCanvas = hasPermission(permissions, 'analysis:canvas:execute')
   const canManageDatasets = hasPermission(permissions, 'analysis:dataset:manage')
   const canManageDataSource = hasPermission(permissions, DATA_SOURCE_PERMISSIONS.manage)
+  const canOpenStandaloneGovernance = isTenantAdmin && (canManageDatasets || canManageCanvas)
   const [refreshFeedback, setRefreshFeedback] = useState<{ tone: 'success' | 'danger'; text: string } | null>(null)
   const [refreshingId, setRefreshingId] = useState<string | null>(null)
   const [projectScopeFilter, setProjectScopeFilter] = useState<string>(STANDALONE_PROJECT)
@@ -809,34 +814,50 @@ function TenantDatasets({
         }
         onRefresh={() => void query.refetch()}
         primaryActions={
-          data?.can_manage && (
+          (data?.can_manage || canOpenStandaloneGovernance) && (
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                onPress={() => {
-                  show({ mode: '手工建表' })
-                }}
-              >
-                <Table2 size={16} aria-hidden />
-                手工建表 / 粘贴
-              </Button>
-              <Button
-                variant="outline"
-                onPress={() => {
-                  show({ mode: '保存文件' })
-                }}
-              >
-                <FileSpreadsheet size={16} aria-hidden />
-                保存文件数据集
-              </Button>
-              <Button
-                onPress={() => {
-                  show({ mode: '新建' })
-                }}
-              >
-                <Plus size={16} aria-hidden />
-                新建数据集
-              </Button>
+              {canOpenStandaloneGovernance && (
+                <Button
+                  variant="outline"
+                  data-testid="open-standalone-governance-btn"
+                  onPress={() => {
+                    show({ mode: '独立资产治理' })
+                  }}
+                >
+                  <Shield size={16} aria-hidden />
+                  独立资产治理
+                </Button>
+              )}
+              {data?.can_manage && (
+                <>
+                  <Button
+                    variant="outline"
+                    onPress={() => {
+                      show({ mode: '手工建表' })
+                    }}
+                  >
+                    <Table2 size={16} aria-hidden />
+                    手工建表 / 粘贴
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onPress={() => {
+                      show({ mode: '保存文件' })
+                    }}
+                  >
+                    <FileSpreadsheet size={16} aria-hidden />
+                    保存文件数据集
+                  </Button>
+                  <Button
+                    onPress={() => {
+                      show({ mode: '新建' })
+                    }}
+                  >
+                    <Plus size={16} aria-hidden />
+                    新建数据集
+                  </Button>
+                </>
+              )}
             </div>
           )
         }
@@ -951,7 +972,7 @@ function TenantDatasets({
                       <Network size={14} aria-hidden />
                       查看血缘
                     </Button>
-                    {canReadCanvas && canExecuteCanvas && (canManageDatasets || item.can_edit) && (
+                    {canReadCanvas && canExecuteCanvas && item.can_edit && (
                       <Button
                         size="sm"
                         variant="ghost"
@@ -978,7 +999,7 @@ function TenantDatasets({
                     血缘
                   </Button>
                 )}
-                {data?.can_manage && (item.kind !== 'external' || canManageDataSource) && (
+                {Boolean(item.can_manage_policies) && (item.kind !== 'external' || canManageDataSource) && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1010,8 +1031,7 @@ function TenantDatasets({
                     {item.management ? '编辑' : '重命名'}
                   </Button>
                 )}
-                {(item.management ||
-                  ((item.kind === 'file' || item.kind === 'derived') && (data?.can_manage || item.can_edit))) && (
+                {Boolean(item.can_delete) && (
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1062,11 +1082,24 @@ function TenantDatasets({
               void query.refetch()
             }}
           />
+        ) : activeDialog.mode === '独立资产治理' ? (
+          <StandaloneAssetGovernanceModal
+            isOpen
+            tenant={tenant}
+            canManageDatasets={canManageDatasets}
+            canManageCanvases={canManageCanvas}
+            initialTab={canManageDatasets ? 'datasets' : 'assets'}
+            onClose={closeDialog}
+            onTransferred={(msg) => {
+              setRefreshFeedback({ tone: 'success', text: msg })
+              void query.refetch()
+            }}
+          />
         ) : activeDialog.mode === '批次管理' ? (
           <FileBatchesModal
             tenant={tenant}
             dataset={activeDialog.item}
-            canManage={Boolean(data?.can_manage)}
+            canManage={activeDialog.item.can_edit}
             close={closeDialog}
             onChanged={() => {
               void query.refetch()
@@ -1088,10 +1121,7 @@ function TenantDatasets({
             isOpen
             dataset={activeDialog.item}
             canRefresh={
-              activeDialog.item.kind === 'derived' &&
-              canReadCanvas &&
-              canExecuteCanvas &&
-              (canManageDatasets || activeDialog.item.can_edit)
+              activeDialog.item.kind === 'derived' && canReadCanvas && canExecuteCanvas && activeDialog.item.can_edit
             }
             onOpenCanvas={onOpenCanvas}
             onRefreshed={() => {

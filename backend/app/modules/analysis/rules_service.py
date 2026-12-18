@@ -952,15 +952,14 @@ async def explain_rule_impact(
             if rs.report_id not in snap_by_report:
                 snap_by_report[rs.report_id] = rs
 
+    from app.modules.analysis import reports_service
+
+    report_caps = await reports_service.evaluate_reports_capabilities_batch(ctx, db, report_rows) if report_rows else {}
+
     affected_reports: list[p2.RuleImpactAssetRef] = []
     for report in report_rows:
-        if not _proj_visible(report.project_id):
-            continue
-        if (
-            report.project_id is None
-            and report.owner_employee_id != ctx.employee_id
-            and not has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-        ):
+        # BL-056：严格复用分析报告细粒度能力判定，独立私有报告不得因全局管理码泄露到规则影响清单。
+        if not report_caps[report.id].can_view:
             continue
 
         vers_set = set()

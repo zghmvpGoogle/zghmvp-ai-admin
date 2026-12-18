@@ -394,6 +394,7 @@ def test_get_current_session_returns_full_fields_and_reflects_platform_admin_sta
         "session_version": 1,
         "password_change_required": True,
         "can_enter_platform": True,
+        "is_tenant_admin": False,
         "account": {
             "account_id": str(created.account_id),
             "username": created.username,
@@ -1329,6 +1330,7 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
             "session_version": 2,
             "password_change_required": False,
             "can_enter_platform": True,
+            "is_tenant_admin": False,
             "account": {
                 "account_id": str(created.account_id),
                 "username": created.username,
@@ -1406,6 +1408,7 @@ def test_change_password_and_enter_platform_full_flow_with_session_isolation_and
             "session_version": 3,
             "password_change_required": False,
             "can_enter_platform": True,
+            "is_tenant_admin": False,
             "account": {
                 "account_id": str(created.account_id),
                 "username": created.username,

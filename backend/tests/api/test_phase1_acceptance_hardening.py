@@ -2156,7 +2156,61 @@ def test_r2_blockers_a_and_b_same_row_stitching_and_export_op_revocation_api(
                     dl = client.get(f"{ANALYSIS}/exports/{eid}/download", headers=mgr_headers)
                     assert dl.status_code == 200, dl.text
 
-                # 非发起人张明具备 read/run/combine 但无 code：列表不可见 exp_sql，可见 exp_join 与 exp_plain
+                # 非发起人张明仅有 read/run/combine 而无 export（ADR 0027 / BL-055）：列表隐藏全部导出元数据
+                peer_list_no_export = client.get(
+                    f"{ANALYSIS}/exports",
+                    headers=peer_headers,
+                    params={"canvas_id": canvas_id},
+                )
+                assert peer_list_no_export.status_code == 200, peer_list_no_export.text
+                assert {item["id"] for item in peer_list_no_export.json()["items"]} == set()
+
+                # 为张明在两来源补齐 export（仍不给 code）：列表不可见 exp_sql，可见 exp_join 与 exp_plain
+                _put_policies(
+                    f1_id,
+                    [
+                        full_mgr_policy,
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(peer_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine", "export"],
+                            "model_access_level": "summary",
+                        },
+                    ],
+                )
+                _put_policies(
+                    f2_id,
+                    [
+                        full_mgr_policy,
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(analyst_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine", "code", "export"],
+                            "model_access_level": "summary",
+                        },
+                        {
+                            "project_id": None,
+                            "grantee_type": "employee",
+                            "grantee_id": str(peer_emp_id),
+                            "effect": "allow",
+                            "row_scope_mode": "all_rows",
+                            "row_scope_config": {},
+                            "field_policies": {},
+                            "allowed_operations": ["read", "run", "combine", "export"],
+                            "model_access_level": "summary",
+                        },
+                    ],
+                )
                 peer_list = client.get(
                     f"{ANALYSIS}/exports",
                     headers=peer_headers,

@@ -37,6 +37,9 @@ from app.modules.analysis.schemas import (
     DatasetSave,
 )
 from app.modules.analysis.schemas import (
+    governance_schemas as gov,
+)
+from app.modules.analysis.schemas import (
     p2_assets as p2,
 )
 from app.modules.analysis.schemas import (
@@ -4039,6 +4042,170 @@ async def replace_internal_shares(
     clock: ClockDep,
 ) -> p4s.InternalShareListResponse:
     return await service.replace_internal_shares(
+        ctx,
+        db,
+        platform,
+        asset_type=asset_type,
+        asset_id=asset_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/governance/standalone-datasets",
+    operation_id="listStandaloneGovernanceDatasets",
+    summary="租户管理员只读查看本租户独立私有文件集与派生集治理元数据清单（不含私有内容）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(
+        gov.StandaloneGovernanceAssetListResponse(
+            items=[
+                gov.StandaloneGovernanceAssetItem(
+                    asset_type="file_dataset",
+                    asset_id=UUID("00000000-0000-4000-8000-000000000501"),
+                    name="华东门店历史台账",
+                    version=2,
+                    owner_employee_id=UUID("00000000-0000-4000-8000-000000000301"),
+                    owner_display_name="员工甲一",
+                    owner_active=True,
+                    share_or_policy_count=1,
+                    updated_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+                )
+            ],
+            total=1,
+        )
+    ),
+)
+async def list_standalone_governance_datasets(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    asset_type: gov.StandaloneGovernanceDatasetType | None = None,
+    owner_employee_id: UUID | None = None,
+    keyword: Annotated[str | None, Query(max_length=80)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> gov.StandaloneGovernanceAssetListResponse:
+    return await service.list_standalone_governance_datasets(
+        ctx,
+        db,
+        platform,
+        asset_type=asset_type,
+        owner_employee_id=owner_employee_id,
+        keyword=keyword,
+        limit=limit,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/governance/standalone-datasets/{dataset_id}/transfer-owner",
+    operation_id="transferStandaloneDatasetOwner",
+    summary="租户管理员受控移交独立私有文件集或派生集所有权（保留既有策略不自动撤销，强制乐观锁与审计）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_DATASET_MANAGE),
+    responses=contract_examples(
+        gov.StandaloneAssetOwnershipTransferResponse(
+            asset_type="file_dataset",
+            asset_id=UUID("00000000-0000-4000-8000-000000000501"),
+            name="华东门店历史台账",
+            previous_owner_employee_id=UUID("00000000-0000-4000-8000-000000000301"),
+            new_owner_employee_id=UUID("00000000-0000-4000-8000-000000000302"),
+            version=3,
+            transferred_at=datetime(2026, 12, 18, 10, 5, tzinfo=UTC),
+        )
+    ),
+)
+async def transfer_standalone_dataset_owner(
+    dataset_id: UUID,
+    payload: gov.StandaloneAssetOwnershipTransferRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> gov.StandaloneAssetOwnershipTransferResponse:
+    return await service.transfer_standalone_dataset_owner(
+        ctx,
+        db,
+        platform,
+        dataset_id=dataset_id,
+        payload=payload,
+        clock=clock,
+    )
+
+
+@router.get(
+    "/governance/standalone-assets",
+    operation_id="listStandaloneGovernanceAssets",
+    summary="租户管理员只读查看本租户独立画布、仪表盘与报告治理元数据清单（不含私有内容）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(
+        gov.StandaloneGovernanceAssetListResponse(
+            items=[
+                gov.StandaloneGovernanceAssetItem(
+                    asset_type="dashboard",
+                    asset_id=UUID("00000000-0000-4000-8000-000000000401"),
+                    name="华东渠道经营全景仪表盘",
+                    version=2,
+                    owner_employee_id=UUID("00000000-0000-4000-8000-000000000301"),
+                    owner_display_name="员工甲一",
+                    owner_active=True,
+                    share_or_policy_count=1,
+                    updated_at=datetime(2026, 12, 18, 10, 0, tzinfo=UTC),
+                )
+            ],
+            total=1,
+        )
+    ),
+)
+async def list_standalone_governance_assets(
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+    asset_type: gov.StandaloneGovernanceCanvasAssetType | None = None,
+    owner_employee_id: UUID | None = None,
+    keyword: Annotated[str | None, Query(max_length=80)] = None,
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+) -> gov.StandaloneGovernanceAssetListResponse:
+    return await service.list_standalone_governance_assets(
+        ctx,
+        db,
+        platform,
+        asset_type=asset_type,
+        owner_employee_id=owner_employee_id,
+        keyword=keyword,
+        limit=limit,
+        clock=clock,
+    )
+
+
+@router.post(
+    "/governance/standalone-assets/{asset_type}/{asset_id}/transfer-owner",
+    operation_id="transferStandaloneAssetOwner",
+    summary="租户管理员受控移交独立画布、仪表盘或报告所有权（保留既有显式分享，强制乐观锁与审计）",
+    openapi_extra=route_policy(RouteCategory.TENANT, ANALYSIS_CANVAS_MANAGE),
+    responses=contract_examples(
+        gov.StandaloneAssetOwnershipTransferResponse(
+            asset_type="dashboard",
+            asset_id=UUID("00000000-0000-4000-8000-000000000401"),
+            name="华东渠道经营全景仪表盘",
+            previous_owner_employee_id=UUID("00000000-0000-4000-8000-000000000301"),
+            new_owner_employee_id=UUID("00000000-0000-4000-8000-000000000302"),
+            version=3,
+            transferred_at=datetime(2026, 12, 18, 10, 5, tzinfo=UTC),
+        )
+    ),
+)
+async def transfer_standalone_asset_owner(
+    asset_type: gov.StandaloneGovernanceCanvasAssetType,
+    asset_id: UUID,
+    payload: gov.StandaloneAssetOwnershipTransferRequest,
+    ctx: TenantContextDep,
+    db: TenantWriteSession,
+    platform: PlatformSessionDep,
+    clock: ClockDep,
+) -> gov.StandaloneAssetOwnershipTransferResponse:
+    return await service.transfer_standalone_asset_owner(
         ctx,
         db,
         platform,

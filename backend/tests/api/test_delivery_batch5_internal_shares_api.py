@@ -572,13 +572,12 @@ def test_bl020_internal_shares_full_matrix_four_subjects_six_capabilities_and_re
                 assert li_exp.status_code == 200, li_exp.text
                 li_exp_id = str(li_exp.json()["id"])
 
-                # 发起人可下载；非发起人赵磊受 BL-055 策略仍返回 403 only_owner_can_download
+                # BL-055（ADR 0027）：发起人与具备完整画布/来源导出权的非发起人赵磊均可按实时权限下载
                 assert client.get(f"{ANALYSIS}/exports/{li_exp_id}/download", headers=li_h).status_code == 200
                 zhao_dl = client.get(f"{ANALYSIS}/exports/{li_exp_id}/download", headers=zhao_h)
-                assert zhao_dl.status_code == 403
-                assert zhao_dl.json()["detail"]["reason"] == "only_owner_can_download"
+                assert zhao_dl.status_code == 200, zhao_dl.text
 
-                # 撤销李华 can_export，仅保留 view+run -> 下载旧文件返回 403 canvas_export_revoked
+                # 撤销李华 can_export，仅保留 view+run -> 下载旧文件返回 403 canvas_export_revoked 且列表隐藏敏感元数据
                 s3 = client.put(
                     f"{ANALYSIS}/internal-shares/canvas/{cv_id}",
                     headers=admin_h,
@@ -604,6 +603,9 @@ def test_bl020_internal_shares_full_matrix_four_subjects_six_capabilities_and_re
                 li_dl_revoked = client.get(f"{ANALYSIS}/exports/{li_exp_id}/download", headers=li_h)
                 assert li_dl_revoked.status_code == 403, li_dl_revoked.text
                 assert li_dl_revoked.json()["detail"]["reason"] == "canvas_export_revoked"
+                li_list_revoked = client.get(f"{ANALYSIS}/exports", headers=li_h, params={"canvas_id": cv_id})
+                assert li_list_revoked.status_code == 200, li_list_revoked.text
+                assert all(item["id"] != li_exp_id for item in li_list_revoked.json()["items"])
 
                 # 3. 部门含下级（east -> sales_2 赵磊）、角色（父角色继承 + 过期角色忽略）、分析项目主体分享
                 dept_east = tenant_a.departments["east"]
@@ -1532,9 +1534,15 @@ def test_bl020_dashboard_report_publish_external_shares_and_project_ceiling_cons
                     )
                     assert ep_rev.headers["x-share-frame-options"] == "DENY"
 
-                # BL-056 保留：非所有者的全局 MANAGE 管理员仍可访问独立报告与仪表盘
-                assert client.get(f"{ANALYSIS}/reports/{r_zhao_id}", headers=admin_h).status_code == 200
-                assert client.get(f"{ANALYSIS}/dashboards/{d_zhao_id}", headers=admin_h).status_code == 200
+                # BL-056（ADR 0027）：非所有者即便持全局 MANAGE，未获显式分享时不可直接读取他人私有独立报告与仪表盘，
+                # 须经租户管理员专属治理清单查看元数据（不含私有内容）。
+                assert client.get(f"{ANALYSIS}/reports/{r_zhao_id}", headers=admin_h).status_code == 404
+                assert client.get(f"{ANALYSIS}/dashboards/{d_zhao_id}", headers=admin_h).status_code == 404
+                gov_assets = client.get(f"{ANALYSIS}/governance/standalone-assets", headers=admin_h)
+                assert gov_assets.status_code == 200, gov_assets.text
+                gov_ids = {item["asset_id"] for item in gov_assets.json()["items"]}
+                assert r_zhao_id in gov_ids
+                assert d_zhao_id in gov_ids
 
                 # --- Part B: 项目内三类资产硬上限（viewer 降级 + 归档）vs 跨项目显式分享一致性 ---
                 proj_p = client.post(

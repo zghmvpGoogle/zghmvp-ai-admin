@@ -493,6 +493,25 @@ async def list_dataset_policies(
         if not proj.can_read:
             raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
     definition = dto.DatasetDefinition.model_validate(dataset.definition)
+    if (
+        dataset.project_id is None
+        and definition.kind in {"file", "derived"}
+        and dataset.owner_employee_id != ctx.employee_id
+    ):
+        # BL-056：非所有者不得仅凭 ANALYSIS_DATASET_MANAGE 查看他人私有独立文件集/派生集的策略配置。
+        from app.auth.analysis_access import evaluate_dataset_access
+
+        read_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="read",
+            all_columns=all_columns_for_definition(definition),
+        )
+        if not read_access.allowed:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        raise AppError(ErrorCode.PERMISSION_DENIED, "仅所有者可查看或维护私有独立数据集的授权策略")
     if (definition.external is not None or dataset.source_id is not None) and not has_permission(
         ctx, DATA_SOURCE_MANAGE
     ):
@@ -557,10 +576,29 @@ async def replace_dataset_policies(
             raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
         if not proj.can_edit_assets:
             raise AppError(ErrorCode.PERMISSION_DENIED, "当前项目角色或归档状态不允许修改数据集策略")
+    definition = dto.DatasetDefinition.model_validate(dataset.definition)
+    if (
+        dataset.project_id is None
+        and definition.kind in {"file", "derived"}
+        and dataset.owner_employee_id != ctx.employee_id
+    ):
+        # BL-056：严禁普通管理码持有人通过改策略为自己授权从而绕过他人私有独立文件集/派生集边界。
+        from app.auth.analysis_access import evaluate_dataset_access
+
+        read_access = await evaluate_dataset_access(
+            db,
+            ctx=ctx,
+            dataset=dataset,
+            target_project_id=None,
+            required_operation="read",
+            all_columns=all_columns_for_definition(definition),
+        )
+        if not read_access.allowed:
+            raise AppError(ErrorCode.NOT_FOUND, "数据集不存在")
+        raise AppError(ErrorCode.PERMISSION_DENIED, "仅所有者可修改私有独立数据集的授权策略")
     if dataset.version != payload.version:
         raise AppError(ErrorCode.OBJECT_VERSION_CONFLICT, "数据集已变更，请刷新后重试")
 
-    definition = dto.DatasetDefinition.model_validate(dataset.definition)
     if (definition.external is not None or dataset.source_id is not None) and not has_permission(
         ctx, DATA_SOURCE_MANAGE
     ):

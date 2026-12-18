@@ -151,7 +151,10 @@ async def evaluate_reports_capabilities_batch(
     db: AsyncSession,
     rows: Sequence[AnalysisReport],
 ) -> dict[UUID, AssetCapabilities]:
-    """批量判定分析报告细粒度访问能力（保留 BL-056 全局管理语义，并合并内部分享能力）。"""
+    """批量判定分析报告细粒度访问能力。
+
+    BL-056 / ADR 0027：独立私有报告仅所有者与显式内部分享可访问，普通全局管理码不得绕过。
+    """
     if not rows:
         return {}
     if ctx.is_support_session:
@@ -193,7 +196,7 @@ async def evaluate_reports_capabilities_batch(
                 base = DENIED_ASSET_CAPABILITIES
         else:
             is_owner = row.owner_employee_id == ctx.employee_id
-            if is_owner or has_manage:
+            if is_owner:
                 base = AssetCapabilities(
                     can_view=True,
                     can_interact=True,
@@ -201,8 +204,8 @@ async def evaluate_reports_capabilities_batch(
                     can_edit=has_manage,
                     can_export=True,
                     can_reshare=has_manage,
-                    is_owner=is_owner,
-                    via_manage_permission=has_manage and not is_owner,
+                    is_owner=True,
+                    via_manage_permission=False,
                     via_project_role=False,
                     via_internal_share=False,
                 )
@@ -1052,7 +1055,8 @@ async def delete_report(
     caps = await evaluate_report_capabilities(ctx, db, row)
     if not caps.can_view:
         raise AppError(ErrorCode.NOT_FOUND, "分析报告不存在")
-    can_delete = caps.is_owner or caps.via_manage_permission or (caps.via_project_role and caps.can_edit)
+    # BL-056：仅所有者或项目编辑者可删除报告；非所有者即便持全局管理码或获授内部分享 edit 亦不可删除原资产
+    can_delete = caps.is_owner or (caps.via_project_role and caps.can_edit)
     if not can_delete:
         raise AppError(
             ErrorCode.PERMISSION_DENIED,

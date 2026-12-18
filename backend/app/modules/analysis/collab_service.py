@@ -1714,20 +1714,22 @@ async def _load_deliverable_target(
         )
 
     if target_kind is AnalysisDeliverableKind.REPORT:
+        from app.modules.analysis import reports_service
+
         report = await db.get(AnalysisReport, target_id)
         if report is None:
             return None
+        caps = await reports_service.evaluate_report_capabilities(ctx, db, report)
         if report.project_id is not None:
             proj = await evaluate_project_access(db, ctx=ctx, project_id=report.project_id)
-            can_read = proj.can_read
-            can_edit = proj.can_edit_assets and has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+            can_read = proj.can_read and caps.can_view
+            can_edit = (not proj.archived) and proj.can_edit_assets and caps.can_edit
             archived = proj.archived
             project_role = proj.role
         else:
-            is_owner = report.owner_employee_id == ctx.employee_id
-            has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-            can_read = is_owner or has_manage
-            can_edit = can_read
+            # BL-056：独立私有报告严格复用报告细粒度能力判定，禁止凭普通全局管理码读或代送审。
+            can_read = caps.can_view
+            can_edit = caps.can_edit
             archived = False
             project_role = None
         return _DeliverableTargetInfo(
@@ -1743,20 +1745,22 @@ async def _load_deliverable_target(
             project_role=project_role,
         )
 
+    from app.modules.analysis import dashboards_service
+
     dashboard = await db.get(AnalysisDashboard, target_id)
     if dashboard is None:
         return None
+    caps = await dashboards_service.evaluate_dashboard_capabilities(ctx, db, dashboard)
     if dashboard.project_id is not None:
         proj = await evaluate_project_access(db, ctx=ctx, project_id=dashboard.project_id)
-        can_read = proj.can_read
-        can_edit = proj.can_edit_assets and has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
+        can_read = proj.can_read and caps.can_view
+        can_edit = (not proj.archived) and proj.can_edit_assets and caps.can_edit
         archived = proj.archived
         project_role = proj.role
     else:
-        is_owner = dashboard.owner_employee_id == ctx.employee_id
-        has_manage = has_permission(ctx, ANALYSIS_CANVAS_MANAGE)
-        can_read = is_owner or has_manage
-        can_edit = can_read
+        # BL-056：独立私有仪表盘严格复用仪表盘细粒度能力判定，禁止凭普通全局管理码读或代送审。
+        can_read = caps.can_view
+        can_edit = caps.can_edit
         archived = False
         project_role = None
     return _DeliverableTargetInfo(

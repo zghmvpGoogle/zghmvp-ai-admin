@@ -62,6 +62,7 @@ function makeSession(overrides?: Partial<CurrentSessionResponse>): CurrentSessio
     session_version: 2,
     password_change_required: false,
     can_enter_platform: true,
+    is_tenant_admin: false,
     account: {
       account_id: '00000000-0000-4000-8000-000000000001',
       username: 'admin',
