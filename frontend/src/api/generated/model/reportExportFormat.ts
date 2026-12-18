@@ -6,7 +6,7 @@
  */
 
 /**
- * 静态分析报告快照导出格式枚举（Q45 / Q48）。
+ * 静态分析报告快照导出格式枚举（Q45 / Q48 / ADR 0025）。
  */
 export type ReportExportFormat = typeof ReportExportFormat[keyof typeof ReportExportFormat];
 
@@ -15,4 +15,7 @@ export const ReportExportFormat = {
   html: 'html',
   md: 'md',
   json: 'json',
+  pdf: 'pdf',
+  docx: 'docx',
+  pptx: 'pptx',
 } as const;

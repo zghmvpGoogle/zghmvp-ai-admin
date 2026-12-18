@@ -785,13 +785,13 @@ export function ResultDock({
               variant="outline"
               className="h-7 gap-1 px-2 text-xs"
               isDisabled={exportDisabled}
-              aria-label={`导出节点「${sourceName}」结果表格`}
+              aria-label={`导出节点「${sourceName}」分析结果`}
               onPress={() => {
                 onExport(source.id, output)
               }}
             >
               <Download size={13} aria-hidden />
-              导出表格
+              导出结果
             </Button>
           )}
           <DockWindowActions />

@@ -71,6 +71,7 @@ from app.engine.analytics.isolated_plan import Progress
 from app.engine.analytics.isolated_plan import run as run_isolated_plan
 from app.engine.analytics.isolation import IsolationError, Job, LimitExceeded, WorkerCrashed
 from app.engine.analytics.nodes import (
+    ChartNode,
     DatasetNode,
     ExcelNode,
     PythonNode,
@@ -85,7 +86,7 @@ from app.modules.analysis import schemas as dto
 from app.modules.analysis.export_formats import (
     file_extension_for_export_format,
     media_type_for_export_format,
-    render_extended_export,
+    render_extended_export_async,
 )
 from app.modules.analysis.org_match_service import (
     capture_org_match_scope,
@@ -1002,7 +1003,10 @@ async def create_analysis_export(
         file_bytes = _render_csv_bytes(frame=visible_frame, suppressed=suppressed)
         mime_type = CSV_MEDIA_TYPE
     else:
-        file_bytes, mime_type = render_extended_export(
+        chart_cfg: dict[str, Any] | None = (
+            target_node.config.model_dump(mode="json") if isinstance(target_node, ChartNode) else None
+        )
+        file_bytes, mime_type = await render_extended_export_async(
             payload.export_format.value,
             frame=visible_frame,
             suppressed=suppressed,
@@ -1010,7 +1014,9 @@ async def create_analysis_export(
             export_id=export_id,
             evidence_payload=evidence_payload,
             exported_at=now,
+            settings=settings,
             plan_snapshot=plan_json_dict,
+            chart_config=chart_cfg,
         )
 
     evidence_payload["file_size_bytes"] = len(file_bytes)

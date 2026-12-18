@@ -2103,7 +2103,7 @@ it('全图华东后按华南预览 B，A 导出与存派生不沿用 B 参数，
     expect(within(dock).getByText('华东')).toBeVisible()
   })
 
-  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」结果表格/ }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」分析结果/ }))
   const exportBtnA = await screen.findByTestId('create-analysis-export-btn')
   await waitFor(() => {
     expect(exportBtnA).toBeEnabled()
@@ -2149,7 +2149,7 @@ it('全图华东后按华南预览 B，A 导出与存派生不沿用 B 参数，
     expect(screen.queryByRole('dialog', { name: '填写运行参数' })).toBeNull()
   })
 
-  await user.click(within(dock).getByRole('button', { name: /导出节点「分支B」结果表格/ }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支B」分析结果/ }))
   expect(await screen.findByTestId('missing-run-params-export-warning')).toBeVisible()
   expect(screen.getByTestId('create-analysis-export-btn')).toBeDisabled()
   await user.click(screen.getByRole('button', { name: '关闭' }))
@@ -2161,7 +2161,7 @@ it('全图华东后按华南预览 B，A 导出与存派生不沿用 B 参数，
 
   // 切回 A：仍保留自己的 华东 快照，不受 B 失败污染
   fireEvent.click(await graph.findByRole('button', { name: '分支A' }))
-  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」结果表格/ }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」分析结果/ }))
   await user.click(await screen.findByTestId('create-analysis-export-btn'))
   await waitFor(() => {
     expect(exportBodies).toHaveLength(2)
@@ -2183,9 +2183,9 @@ it('全图华东后按华南预览 B，A 导出与存派生不沿用 B 参数，
     releaseCancel?.()
   })
   await waitFor(() => {
-    expect(within(dock).getByRole('button', { name: /导出节点「分支B」结果表格/ })).toBeEnabled()
+    expect(within(dock).getByRole('button', { name: /导出节点「分支B」分析结果/ })).toBeEnabled()
   })
-  await user.click(within(dock).getByRole('button', { name: /导出节点「分支B」结果表格/ }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支B」分析结果/ }))
   expect(await screen.findByTestId('missing-run-params-export-warning')).toBeVisible()
   expect(screen.getByTestId('create-analysis-export-btn')).toBeDisabled()
   await user.click(screen.getByRole('button', { name: '关闭' }))
@@ -2195,7 +2195,7 @@ it('全图华东后按华南预览 B，A 导出与存派生不沿用 B 参数，
   expect(await screen.findByRole('heading', { name: canvas2.name })).toBeVisible()
   const graph2 = within(await screen.findByRole('region', { name: '分析计划' }))
   fireEvent.click(await graph2.findByRole('button', { name: '分支A' }))
-  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」结果表格/ }))
+  await user.click(within(dock).getByRole('button', { name: /导出节点「分支A」分析结果/ }))
   expect(await screen.findByTestId('missing-run-params-export-warning')).toBeVisible()
   expect(screen.getByTestId('create-analysis-export-btn')).toBeDisabled()
 })

@@ -23,7 +23,7 @@ export default defineConfig({
       name: 'chromium',
       testIgnore: [
         // 全栈端到端规格（真实后端 + PostgreSQL 18）由下方各业务领域项目独立运行
-        /\/(?:platform-auth|fullstack-harness-resilience|tenant-provisioning|org-auth|settings-profile-dictionaries|sse-tasks-files-audit|notifications-announcements|governance-approvals-support|ai-capabilities|service-accounts|access-reviews-and-multipart|data-sources|analysis-canvas|analysis-policy-and-export|phase2-professional-deliverables|q4-01-three-scenarios)\.spec\.ts$/,
+        /\/(?:platform-auth|fullstack-harness-resilience|tenant-provisioning|org-auth|settings-profile-dictionaries|sse-tasks-files-audit|notifications-announcements|governance-approvals-support|ai-capabilities|service-accounts|access-reviews-and-multipart|data-sources|analysis-canvas|analysis-policy-and-export|phase2-professional-deliverables|q4-01-three-scenarios|bl030-formal-exports)\.spec\.ts$/,
         /\/modal-centering-and-responsive\.spec\.ts$/,
         /\/prod-stack\//,
       ],
@@ -124,7 +124,7 @@ export default defineConfig({
     {
       name: 'analysis-canvas-e2e',
       testMatch:
-        /\/(?:analysis-canvas|analysis-policy-and-export|phase2-professional-deliverables|q4-01-three-scenarios)\.spec\.ts$/,
+        /\/(?:analysis-canvas|analysis-policy-and-export|phase2-professional-deliverables|q4-01-three-scenarios|bl030-formal-exports)\.spec\.ts$/,
       use: {
         ...devices['Desktop Chrome'],
         ...(channel ? { channel } : {}),

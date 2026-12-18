@@ -79,6 +79,9 @@ export const EXPORT_FORMAT_META: ReadonlyArray<{
   label: string
   extension: string
 }> = [
+  { format: ReportExportFormat.pdf, label: '导出 PDF', extension: 'pdf' },
+  { format: ReportExportFormat.docx, label: '导出 Word', extension: 'docx' },
+  { format: ReportExportFormat.pptx, label: '导出 PPT', extension: 'pptx' },
   { format: ReportExportFormat.html, label: '导出 HTML', extension: 'html' },
   { format: ReportExportFormat.md, label: '导出 Markdown', extension: 'md' },
   { format: ReportExportFormat.json, label: '导出 JSON', extension: 'json' },

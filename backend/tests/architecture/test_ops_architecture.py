@@ -141,7 +141,29 @@ def test_compose_production_security_baseline() -> None:
         assert svc["environment"]["BACKUP_ROOT"] == "/var/lib/zghmvp/backups"
         assert "migration_database_url" in svc["secrets"]
 
-    # 4. 全部服务启用 read_only、no-new-privileges、cap_drop: [ALL] 与 mem_limit
+    # 4. 独立只读无外网 renderer Sidecar 与专属内部 render 网络安全隔离守卫（BL-030 / ADR 0025）
+    assert "render" in networks, "deploy/compose.yaml 必须声明专属内部网络 render"
+    assert networks["render"].get("internal") is True, "render 网络必须开启 internal: true"
+    assert "renderer" in services, "deploy/compose.yaml 必须声明独立只读无外网 renderer 服务"
+    renderer = services["renderer"]
+    assert renderer.get("networks") == ["render"], (
+        "renderer 只能加入专属 internal:true 的 render 网络，严禁接入 backend/egress/edge"
+    )
+    assert not renderer.get("secrets"), "renderer 禁止挂载任何业务密钥"
+    assert not renderer.get("volumes"), "renderer 禁止挂载任何持久化数据卷"
+    assert not renderer.get("extra_hosts"), "renderer 禁止配置任何出网代理 hosts"
+    assert not renderer.get("ports"), "renderer 禁止暴露任何宿主机端口"
+    assert web_env.get("RENDERER_SERVICE_URL") == "http://renderer:8090"
+    assert services["worker"]["environment"].get("RENDERER_SERVICE_URL") == "http://renderer:8090"
+    assert "render" in (web.get("networks") or [])
+    assert "render" in (services["worker"].get("networks") or [])
+    for isolated_svc in ("postgres", "egress", "nginx", "glitchtip", "glitchtip-valkey", "ops"):
+        svc_nets = services[isolated_svc].get("networks") or []
+        net_names = list(svc_nets.keys()) if isinstance(svc_nets, dict) else list(svc_nets)
+        assert "render" not in net_names, f"{isolated_svc} 不应加入专属 render 网络"
+        assert "renderer" not in (services[isolated_svc].get("depends_on") or {}), f"{isolated_svc} 不应依赖 renderer"
+
+    # 5. 全部服务启用 read_only、no-new-privileges、cap_drop: [ALL] 与 mem_limit
     for svc_name, svc in services.items():
         assert svc.get("read_only") is True, f"{svc_name} 必须开启 read_only"
         assert "no-new-privileges:true" in (svc.get("security_opt") or []), f"{svc_name} 缺少 no-new-privileges"

@@ -2725,8 +2725,9 @@ async def export_report_snapshot(
     export_format: str | dto.ReportExportFormat,
     clock: UtcClock,
     storage_root: Path | None = None,
+    settings: Settings | None = None,
 ) -> Response:
-    """导出不可变静态报告快照（HTML/Markdown/JSON）：强制核验 run ∩ export + 图片完整性，并必写放行与拒绝审计。"""
+    """导出不可变静态报告快照（HTML/Markdown/JSON/PDF/Word/PPT）：强制核验 run ∩ export + 图片完整性，必写审计。"""
     fmt_str = export_format.value if isinstance(export_format, dto.ReportExportFormat) else str(export_format).lower()
     try:
         resolved_fmt = dto.ReportExportFormat(fmt_str)
@@ -2761,6 +2762,8 @@ async def export_report_snapshot(
     snap_report_id = snapshot.report_id
     snap_version = snapshot.publish_version
     snap_title = snapshot.title
+    snap_publish_note = snapshot.publish_note
+    snap_published_at = snapshot.published_at
     snap_sha = snapshot.snapshot_sha256
     snap_evidence = dict(snapshot.evidence_json or {})
     embedded_images: dict[str, tuple[str, bytes]] = {}
@@ -2815,24 +2818,52 @@ async def export_report_snapshot(
         dto.normalize_rendered_ai_conclusion_for_view(dto.RenderedReportBlock.model_validate(b)).model_dump(mode="json")
         for b in (snapshot.frozen_blocks_json or [])
     ]
-    content_bytes, media_type = export_formats.render_report_snapshot_export(
+    # 渲染 PDF/Word/PPT 可能调用独立渲染服务，先结束只读数据库快照避免长事务占连接
+    await db.rollback()
+
+    content_bytes, media_type = await export_formats.render_report_snapshot_export_async(
         resolved_fmt,
         report_id=snap_report_id,
         title=snap_title,
         publish_version=snap_version,
-        publish_note=snapshot.publish_note,
+        publish_note=snap_publish_note,
         snapshot_sha256=snap_sha,
-        published_at=snapshot.published_at,
+        published_at=snap_published_at,
         watermark_text=watermark_text,
         frozen_blocks=normalized_export_blocks,
         evidence_payload=snap_evidence,
         exported_at=now,
         embedded_images=embedded_images,
+        settings=settings,
     )
 
-    # 先退出只读快照并落库访问审计，审计提交成功后再交付文件字节（遵循 05-权限系统.md 导出必审铁律）
+    # 异步渲染类导出在交付前执行二次实时权限复核，防止渲染期间撤权后交付旧字节
+    if resolved_fmt in {dto.ReportExportFormat.PDF, dto.ReportExportFormat.DOCX, dto.ReportExportFormat.PPTX}:
+        try:
+            fresh_ctx, _ = await _load_and_verify_snapshot_live_access(
+                ctx,
+                db,
+                platform,
+                report_id=report_id,
+                publish_version=publish_version,
+                require_export=True,
+            )
+        except AppError as exc:
+            if exc.code is ErrorCode.PERMISSION_DENIED:
+                await _commit_report_export_denial(
+                    ctx,
+                    db,
+                    report_id=report_id,
+                    publish_version=publish_version,
+                    export_format=resolved_fmt,
+                    reason=str((exc.detail or {}).get("reason") or "permission_denied"),
+                    denied_message=exc.message,
+                )
+            raise
+        await db.rollback()
+
+    # 落库访问审计，审计提交成功后再交付文件字节（遵循 05-权限系统.md 导出必审铁律）
     actor_account_id = fresh_ctx.require_human_account_id("分析报告仅限本租户员工导出")
-    await db.rollback()
     await write_tenant_audit(
         db,
         action=TenantAuditAction.ANALYSIS_REPORT_EXPORT,

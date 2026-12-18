@@ -103,6 +103,7 @@ services:
       - /tmp:size=128m,mode=1777
     environment:
       <<: *backend-common-env
+      RENDERER_SERVICE_URL: http://renderer:8090
     secrets:
       - platform_database_url
       - token_signing_key
@@ -112,8 +113,11 @@ services:
     extra_hosts: *egress-extra-hosts
     networks:
       - backend
+      - render
     depends_on:
       postgres:
+        condition: service_healthy
+      renderer:
         condition: service_healthy
     healthcheck:
       test:
@@ -147,6 +151,7 @@ services:
       <<: *backend-common-env
       MIGRATION_DATABASE_URL_FILE: /run/secrets/migration_database_url
       BACKUP_ROOT: /var/lib/zghmvp/backups
+      RENDERER_SERVICE_URL: http://renderer:8090
     secrets:
       - platform_database_url
       - migration_database_url
@@ -158,8 +163,11 @@ services:
     extra_hosts: *egress-extra-hosts
     networks:
       - backend
+      - render
     depends_on:
       postgres:
+        condition: service_healthy
+      renderer:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "uv", "run", "--offline", "--no-sync", "python", "-m", "app.cli", "ops", "worker-health"]
@@ -328,6 +336,43 @@ services:
       retries: 10
       start_period: 60s
 
+  renderer:
+    image: ${RENDERER_IMAGE:-zghmvp-renderer}:${APP_RELEASE:-v1.0.0}
+    build:
+      context: ./renderer
+      dockerfile: Dockerfile
+      args:
+        APT_MIRROR: ${APT_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/debian}
+        APT_SECURITY_MIRROR: ${APT_SECURITY_MIRROR:-https://mirrors.tuna.tsinghua.edu.cn/debian-security}
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: ${RENDERER_MEM_LIMIT:-1g}
+    shm_size: 256m
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+    environment:
+      RENDERER_HOST: 0.0.0.0
+      RENDERER_PORT: "8090"
+      RENDERER_MAX_CONCURRENCY: "${RENDERER_MAX_CONCURRENCY:-2}"
+    networks:
+      - render
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request, sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=3).status == 200 else 1)",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
   egress:
     image: nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236
     restart: unless-stopped
@@ -394,5 +439,8 @@ networks:
     ipam:
       config:
         - subnet: 172.30.0.0/24
+  render:
+    driver: bridge
+    internal: true
   egress:
     driver: bridge

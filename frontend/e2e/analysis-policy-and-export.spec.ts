@@ -314,8 +314,8 @@ test('五级数据授权策略界面配置 → 受限分析师跨源组合分析
     await expect(resultRegion).not.toContainText('999')
 
     // 8. 触发后端可复核 CSV 导出并执行源数据重算复核
-    await analystPage.getByRole('button', { name: /导出节点.*结果表格/ }).click()
-    await expect(analystDialog).toContainText('可复核表格导出')
+    await analystPage.getByRole('button', { name: /导出节点.*分析结果/ }).click()
+    await expect(analystDialog).toContainText('导出分析结果')
     await selectProOptionByText(analystPage, analystPage.getByTestId('export-format-select'), /CSV 表格/)
     await analystPage.getByTestId('create-analysis-export-btn').click()
 

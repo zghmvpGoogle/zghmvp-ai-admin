@@ -27,10 +27,26 @@ import polars as pl
 from pydantic import JsonValue
 
 from app.core.errors import AppError, ErrorCode
+from app.core.settings import Settings
 from app.db.tenant.analysis import AnalysisExportFormat
 from app.modules.analysis.phase2_deliverables_schemas import (
     ExtendedAnalysisExportFormat,
     ReportExportFormat,
+)
+from app.modules.analysis.visual_office_renderers import (
+    DOCX_MEDIA_TYPE,
+    PDF_MEDIA_TYPE,
+    PNG_MEDIA_TYPE,
+    PPTX_MEDIA_TYPE,
+    SVG_MEDIA_TYPE,
+    render_frame_docx_bytes,
+    render_frame_pdf_bytes,
+    render_frame_png_bytes,
+    render_frame_pptx_bytes,
+    render_frame_svg_bytes,
+    render_report_docx_bytes,
+    render_report_pdf_bytes,
+    render_report_pptx_bytes,
 )
 from app.modules.exports import service as exports_service
 
@@ -49,6 +65,11 @@ _MEDIA_TYPES: Final[Mapping[str, str]] = {
     ExtendedAnalysisExportFormat.CANVAS_JSON.value: JSON_MEDIA_TYPE,
     ExtendedAnalysisExportFormat.HTML.value: HTML_MEDIA_TYPE,
     ExtendedAnalysisExportFormat.MD.value: MARKDOWN_MEDIA_TYPE,
+    ExtendedAnalysisExportFormat.SVG.value: SVG_MEDIA_TYPE,
+    ExtendedAnalysisExportFormat.PNG.value: PNG_MEDIA_TYPE,
+    ExtendedAnalysisExportFormat.PDF.value: PDF_MEDIA_TYPE,
+    ExtendedAnalysisExportFormat.DOCX.value: DOCX_MEDIA_TYPE,
+    ExtendedAnalysisExportFormat.PPTX.value: PPTX_MEDIA_TYPE,
 }
 
 _EXTENDED_FORMATS: Final[frozenset[str]] = frozenset(
@@ -58,6 +79,21 @@ _EXTENDED_FORMATS: Final[frozenset[str]] = frozenset(
         ExtendedAnalysisExportFormat.CANVAS_JSON.value,
         ExtendedAnalysisExportFormat.HTML.value,
         ExtendedAnalysisExportFormat.MD.value,
+        ExtendedAnalysisExportFormat.SVG.value,
+        ExtendedAnalysisExportFormat.PNG.value,
+        ExtendedAnalysisExportFormat.PDF.value,
+        ExtendedAnalysisExportFormat.DOCX.value,
+        ExtendedAnalysisExportFormat.PPTX.value,
+    }
+)
+_SYNC_EXTENDED_FORMATS: Final[frozenset[str]] = frozenset(
+    {
+        ExtendedAnalysisExportFormat.JSON.value,
+        ExtendedAnalysisExportFormat.PARQUET.value,
+        ExtendedAnalysisExportFormat.CANVAS_JSON.value,
+        ExtendedAnalysisExportFormat.HTML.value,
+        ExtendedAnalysisExportFormat.MD.value,
+        ExtendedAnalysisExportFormat.SVG.value,
     }
 )
 
@@ -638,11 +674,12 @@ def render_extended_export(
     evidence_payload: Mapping[str, Any],
     exported_at: datetime,
     plan_snapshot: Mapping[str, Any] | None = None,
+    chart_config: Mapping[str, Any] | None = None,
 ) -> tuple[bytes, str]:
-    """统一分派渲染扩展可复核导出格式（json / parquet / canvas_json / html / md），返回 (字节内容, MIME)。"""
+    """统一分派渲染同步扩展可复核导出格式（json / parquet / canvas_json / html / md / svg），返回 (字节内容, MIME)。"""
     key = _normalize_format_key(fmt)
-    if key not in _EXTENDED_FORMATS:
-        raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的扩展导出格式：{fmt}")
+    if key not in _SYNC_EXTENDED_FORMATS:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持同步渲染的扩展导出格式：{fmt}")
 
     media_type = media_type_for_export_format(key)
     if key == ExtendedAnalysisExportFormat.JSON.value:
@@ -682,6 +719,19 @@ def render_extended_export(
             ),
             media_type,
         )
+    if key == ExtendedAnalysisExportFormat.SVG.value:
+        return (
+            render_frame_svg_bytes(
+                frame=frame,
+                suppressed=suppressed,
+                watermark_text=watermark_text,
+                export_id=export_id,
+                evidence_payload=evidence_payload,
+                exported_at=exported_at,
+                chart_config=chart_config,
+            ),
+            media_type,
+        )
     return (
         render_markdown_export(
             frame=frame,
@@ -693,6 +743,95 @@ def render_extended_export(
         ),
         media_type,
     )
+
+
+async def render_extended_export_async(
+    fmt: str | AnalysisExportFormat | ExtendedAnalysisExportFormat,
+    *,
+    frame: pl.DataFrame,
+    suppressed: bool,
+    watermark_text: str,
+    export_id: UUID,
+    evidence_payload: Mapping[str, Any],
+    exported_at: datetime,
+    settings: Settings | None = None,
+    plan_snapshot: Mapping[str, Any] | None = None,
+    chart_config: Mapping[str, Any] | None = None,
+) -> tuple[bytes, str]:
+    """统一分派渲染全部扩展可复核导出格式（含隔离渲染 PNG/PDF 与可编辑 DOCX/PPTX）。"""
+    key = _normalize_format_key(fmt)
+    if key not in _EXTENDED_FORMATS:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的扩展导出格式：{fmt}")
+    if key in _SYNC_EXTENDED_FORMATS:
+        return render_extended_export(
+            key,
+            frame=frame,
+            suppressed=suppressed,
+            watermark_text=watermark_text,
+            export_id=export_id,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            plan_snapshot=plan_snapshot,
+            chart_config=chart_config,
+        )
+
+    media_type = media_type_for_export_format(key)
+    if key == ExtendedAnalysisExportFormat.PNG.value:
+        raw = await render_frame_png_bytes(
+            frame=frame,
+            suppressed=suppressed,
+            watermark_text=watermark_text,
+            export_id=export_id,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            settings=settings,
+            chart_config=chart_config,
+        )
+        return raw, media_type
+    if key == ExtendedAnalysisExportFormat.PDF.value:
+        html_bytes = render_html_export(
+            frame=frame,
+            suppressed=suppressed,
+            watermark_text=watermark_text,
+            export_id=export_id,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+        )
+        raw = await render_frame_pdf_bytes(
+            html_bytes=html_bytes,
+            frame=frame,
+            suppressed=suppressed,
+            watermark_text=watermark_text,
+            export_id=export_id,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            settings=settings,
+            chart_config=chart_config,
+        )
+        return raw, media_type
+    if key == ExtendedAnalysisExportFormat.DOCX.value:
+        raw = await render_frame_docx_bytes(
+            frame=frame,
+            suppressed=suppressed,
+            watermark_text=watermark_text,
+            export_id=export_id,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            settings=settings,
+            chart_config=chart_config,
+        )
+        return raw, media_type
+    raw = await render_frame_pptx_bytes(
+        frame=frame,
+        suppressed=suppressed,
+        watermark_text=watermark_text,
+        export_id=export_id,
+        evidence_payload=evidence_payload,
+        exported_at=exported_at,
+        settings=settings,
+        chart_config=chart_config,
+    )
+    return raw, media_type
 
 
 _SAFE_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -1182,20 +1321,120 @@ def render_report_snapshot_export(
     return "\n".join(md_lines).encode("utf-8"), media_type
 
 
+async def render_report_snapshot_export_async(
+    fmt: str | ReportExportFormat,
+    *,
+    report_id: UUID,
+    title: str,
+    publish_version: int,
+    publish_note: str | None,
+    snapshot_sha256: str,
+    published_at: datetime,
+    watermark_text: str,
+    frozen_blocks: Sequence[Mapping[str, Any]],
+    evidence_payload: Mapping[str, Any],
+    exported_at: datetime,
+    embedded_images: Mapping[str, tuple[str, bytes]] | None = None,
+    settings: Settings | None = None,
+) -> tuple[bytes, str]:
+    """将不可变静态报告快照渲染为全部 6 种正式导出格式（HTML / Markdown / JSON / PDF / Word / PPT）。"""
+    key = _normalize_format_key(fmt)
+    if key in {ReportExportFormat.HTML.value, ReportExportFormat.MD.value, ReportExportFormat.JSON.value}:
+        return render_report_snapshot_export(
+            key,
+            report_id=report_id,
+            title=title,
+            publish_version=publish_version,
+            publish_note=publish_note,
+            snapshot_sha256=snapshot_sha256,
+            published_at=published_at,
+            watermark_text=watermark_text,
+            frozen_blocks=frozen_blocks,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            embedded_images=embedded_images,
+        )
+    if key not in {ReportExportFormat.PDF.value, ReportExportFormat.DOCX.value, ReportExportFormat.PPTX.value}:
+        raise AppError(ErrorCode.VALIDATION_FAILED, f"不支持的报告快照导出格式：{fmt}")
+
+    media_type = media_type_for_export_format(key)
+    if key == ReportExportFormat.PDF.value:
+        html_bytes, _ = render_report_snapshot_export(
+            ReportExportFormat.HTML,
+            report_id=report_id,
+            title=title,
+            publish_version=publish_version,
+            publish_note=publish_note,
+            snapshot_sha256=snapshot_sha256,
+            published_at=published_at,
+            watermark_text=watermark_text,
+            frozen_blocks=frozen_blocks,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            embedded_images=embedded_images,
+        )
+        raw = await render_report_pdf_bytes(
+            report_html_bytes=html_bytes,
+            frozen_blocks=frozen_blocks,
+            watermark_text=watermark_text,
+            snapshot_sha256=snapshot_sha256,
+            settings=settings,
+        )
+        return raw, media_type
+    if key == ReportExportFormat.DOCX.value:
+        raw = await render_report_docx_bytes(
+            report_id=report_id,
+            title=title,
+            publish_version=publish_version,
+            publish_note=publish_note,
+            snapshot_sha256=snapshot_sha256,
+            published_at=published_at,
+            watermark_text=watermark_text,
+            frozen_blocks=frozen_blocks,
+            evidence_payload=evidence_payload,
+            exported_at=exported_at,
+            embedded_images=embedded_images,
+            settings=settings,
+        )
+        return raw, media_type
+    raw = await render_report_pptx_bytes(
+        report_id=report_id,
+        title=title,
+        publish_version=publish_version,
+        publish_note=publish_note,
+        snapshot_sha256=snapshot_sha256,
+        published_at=published_at,
+        watermark_text=watermark_text,
+        frozen_blocks=frozen_blocks,
+        evidence_payload=evidence_payload,
+        exported_at=exported_at,
+        embedded_images=embedded_images,
+        settings=settings,
+    )
+    return raw, media_type
+
+
 __all__ = [
     "CSV_MEDIA_TYPE",
+    "DOCX_MEDIA_TYPE",
     "HTML_MEDIA_TYPE",
     "JSON_MEDIA_TYPE",
     "MARKDOWN_MEDIA_TYPE",
     "PARQUET_MEDIA_TYPE",
+    "PDF_MEDIA_TYPE",
+    "PNG_MEDIA_TYPE",
+    "PPTX_MEDIA_TYPE",
+    "SVG_MEDIA_TYPE",
     "XLSX_MEDIA_TYPE",
     "file_extension_for_export_format",
     "media_type_for_export_format",
     "render_canvas_json_export",
     "render_extended_export",
+    "render_extended_export_async",
     "render_html_export",
     "render_json_export",
     "render_markdown_export",
     "render_parquet_export",
     "render_report_snapshot_export",
+    "render_report_snapshot_export_async",
 ]

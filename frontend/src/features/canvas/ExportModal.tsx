@@ -85,6 +85,11 @@ export const EXPORT_FORMAT_LABELS: Readonly<Record<AnalysisExportFormat, string>
   html: 'HTML (.html)',
   md: 'Markdown (.md)',
   canvas_json: '画布定义 (.canvas.json)',
+  svg: 'SVG 矢量图 (.svg)',
+  png: 'PNG 高清图 (.png)',
+  pdf: 'PDF 报告 (.pdf)',
+  docx: 'Word 文档 (.docx)',
+  pptx: 'PPT 演示 (.pptx)',
 }
 
 const VALID_EXPORT_FORMATS = new Set<string>(Object.keys(EXPORT_FORMAT_LABELS))
@@ -128,6 +133,31 @@ export const FORMAT_OPTIONS: readonly ProSelectOption[] = [
     value: 'canvas_json',
     label: '画布定义快照（.canvas.json）',
     description: '仅导出规范化画布定义、参数与规则版本元数据，不含业务数据行',
+  },
+  {
+    value: 'svg',
+    label: 'SVG 矢量图（.svg）',
+    description: '无损缩放矢量静态图，含水印、全量占比与结果摘要，适合印刷和二次排版',
+  },
+  {
+    value: 'png',
+    label: 'PNG 高清图（.png）',
+    description: '高清中文静态图片，含水印与结果摘要，可直接插入汇报材料',
+  },
+  {
+    value: 'pdf',
+    label: 'PDF 正式报告（.pdf）',
+    description: '适合归档与打印的 A4 正式报告，含页码、图表、水印与完整复核依据',
+  },
+  {
+    value: 'docx',
+    label: 'Word 可编辑文档（.docx）',
+    description: '可直接编辑的 Word 文档，含页眉水印、页码、内嵌图表、数据摘要与复核依据',
+  },
+  {
+    value: 'pptx',
+    label: 'PPT 演示文稿（.pptx）',
+    description: '16:9 可编辑演示文稿，含封面、每页页码、图表页、摘要表与复核依据页',
   },
 ] as const
 
@@ -510,9 +540,10 @@ function ExportModalContent({
             <div className="flex items-center gap-2.5">
               <FileSpreadsheet className="size-5 shrink-0 text-accent" aria-hidden="true" />
               <div className="min-w-0">
-                <Modal.Heading>可复核表格导出</Modal.Heading>
+                <Modal.Heading>导出分析结果</Modal.Heading>
                 <p className="mt-0.5 text-xs text-muted">
-                  所有文件均由服务端按实时权限生成并计入配额，下载前强制复核权限与来源一致性。
+                  支持数据表格、静态图片（SVG/PNG）、PDF
+                  报告与可编辑文档（Word/PPT），均由服务端按实时权限生成并强制二次复核。
                 </p>
               </div>
             </div>

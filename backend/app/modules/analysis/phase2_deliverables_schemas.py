@@ -24,7 +24,7 @@ PublishNote = Annotated[str, Field(max_length=255)]
 
 
 class ExtendedAnalysisExportFormat(StrEnum):
-    """可复核分析导出全量格式枚举（一期表格格式 + 二期扩展格式，与库表约束一致）。"""
+    """可复核分析导出全量格式枚举（一期表格格式 + 二期扩展格式 + ADR 0025 静态图与办公文档格式）。"""
 
     XLSX = "xlsx"
     CSV = "csv"
@@ -33,14 +33,22 @@ class ExtendedAnalysisExportFormat(StrEnum):
     HTML = "html"
     MD = "md"
     CANVAS_JSON = "canvas_json"
+    SVG = "svg"
+    PNG = "png"
+    PDF = "pdf"
+    DOCX = "docx"
+    PPTX = "pptx"
 
 
 class ReportExportFormat(StrEnum):
-    """静态分析报告快照导出格式枚举（Q45 / Q48）。"""
+    """静态分析报告快照导出格式枚举（Q45 / Q48 / ADR 0025）。"""
 
     HTML = "html"
     MD = "md"
     JSON = "json"
+    PDF = "pdf"
+    DOCX = "docx"
+    PPTX = "pptx"
 
 
 # ---------------------------------------------------------------------------

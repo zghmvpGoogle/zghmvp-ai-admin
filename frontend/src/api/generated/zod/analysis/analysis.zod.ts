@@ -7603,7 +7603,7 @@ export const InspectAnalysisNodeDiffDefaultResponse = zod.object({
 })
 
 /**
- * @summary 在服务端全量计算目标节点并生成多格式可复核导出（xlsx/csv/json/parquet/html/md/canvas_json）
+ * @summary 在服务端全量计算目标节点并生成多格式可复核导出（含表格、静态图与 PDF/Word/PPT）
  */
 export const CreateAnalysisExportParams = zod.object({
   "canvas_id": zod.uuid()
@@ -7620,7 +7620,7 @@ export const CreateAnalysisExportBody = zod.object({
   "version": zod.int().min(createAnalysisExportBodyVersionMin),
   "node_id": zod.string().regex(createAnalysisExportBodyNodeIdRegExp),
   "port": zod.string().regex(createAnalysisExportBodyPortRegExp).default(createAnalysisExportBodyPortDefault),
-  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json']).default(createAnalysisExportBodyExportFormatDefault).describe('分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。'),
+  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json', 'svg', 'png', 'pdf', 'docx', 'pptx']).default(createAnalysisExportBodyExportFormatDefault).describe('分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。'),
   "parameters": zod.looseObject({
 
 }).optional(),
@@ -7664,7 +7664,7 @@ export const CreateAnalysisExport200Response = zod.object({
   "canvas_version": zod.int().min(createAnalysisExport200ResponseCanvasVersionMin),
   "node_id": zod.string(),
   "port": zod.string(),
-  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。'),
+  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json', 'svg', 'png', 'pdf', 'docx', 'pptx']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。'),
   "file_name": zod.string(),
   "file_size_bytes": zod.int().min(createAnalysisExport200ResponseFileSizeBytesMin),
   "owner_account_id": zod.uuid(),
@@ -7682,7 +7682,7 @@ export const CreateAnalysisExport200Response = zod.object({
   "node_type": zod.string(),
   "is_recipe": zod.boolean().default(createAnalysisExport200ResponseEvidenceIsRecipeDefault),
   "run_id": zod.uuid(),
-  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。'),
+  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json', 'svg', 'png', 'pdf', 'docx', 'pptx']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。'),
   "row_count": zod.int().min(createAnalysisExport200ResponseEvidenceRowCountMin),
   "result_sha256": zod.string().regex(createAnalysisExport200ResponseEvidenceResultSha256RegExp),
   "order_sensitive": zod.boolean().default(createAnalysisExport200ResponseEvidenceOrderSensitiveDefault),
@@ -7770,7 +7770,7 @@ export const ListAnalysisExports200Response = zod.object({
   "canvas_version": zod.int().min(listAnalysisExports200ResponseItemsItemCanvasVersionMin),
   "node_id": zod.string(),
   "port": zod.string(),
-  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。'),
+  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json', 'svg', 'png', 'pdf', 'docx', 'pptx']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。'),
   "file_name": zod.string(),
   "file_size_bytes": zod.int().min(listAnalysisExports200ResponseItemsItemFileSizeBytesMin),
   "owner_account_id": zod.uuid(),
@@ -7788,7 +7788,7 @@ export const ListAnalysisExports200Response = zod.object({
   "node_type": zod.string(),
   "is_recipe": zod.boolean().default(listAnalysisExports200ResponseItemsItemEvidenceIsRecipeDefault),
   "run_id": zod.uuid(),
-  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。'),
+  "export_format": zod.enum(['xlsx', 'csv', 'json', 'parquet', 'html', 'md', 'canvas_json', 'svg', 'png', 'pdf', 'docx', 'pptx']).describe('分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。'),
   "row_count": zod.int().min(listAnalysisExports200ResponseItemsItemEvidenceRowCountMin),
   "result_sha256": zod.string().regex(listAnalysisExports200ResponseItemsItemEvidenceResultSha256RegExp),
   "order_sensitive": zod.boolean().default(listAnalysisExports200ResponseItemsItemEvidenceOrderSensitiveDefault),
@@ -11295,7 +11295,7 @@ export const GetAnalysisReportSnapshotDefaultResponse = zod.object({
 })
 
 /**
- * @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON）
+ * @summary 按实时权限复核并导出静态报告快照（HTML / Markdown / JSON / PDF / Word / PPT）
  */
 export const ExportAnalysisReportSnapshotParams = zod.object({
   "report_id": zod.uuid(),
@@ -11303,7 +11303,7 @@ export const ExportAnalysisReportSnapshotParams = zod.object({
 })
 
 export const ExportAnalysisReportSnapshotQueryParams = zod.object({
-  "export_format": zod.enum(['html', 'md', 'json']).optional()
+  "export_format": zod.enum(['html', 'md', 'json', 'pdf', 'docx', 'pptx']).optional()
 })
 
 export const ExportAnalysisReportSnapshot200Response = zod.unknown()

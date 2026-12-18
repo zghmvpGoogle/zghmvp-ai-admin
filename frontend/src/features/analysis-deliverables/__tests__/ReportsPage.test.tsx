@@ -366,18 +366,24 @@ describe('ReportsPage 动态与静态协作分析报告工作室', () => {
     expect(await screen.findByText('初版封版')).toBeInTheDocument()
     expect(screen.getByText('1'.repeat(64))).toBeInTheDocument()
 
-    // 4. 依次触发后端认证流式导出 HTML / Markdown / JSON
+    // 4. 依次触发后端认证流式导出 PDF / Word / PPT / HTML / Markdown / JSON（全部 6 种正式格式）
+    await user.click(screen.getByRole('button', { name: '导出 PDF' }))
+    await user.click(screen.getByRole('button', { name: '导出 Word' }))
+    await user.click(screen.getByRole('button', { name: '导出 PPT' }))
     await user.click(screen.getByRole('button', { name: '导出 HTML' }))
     await user.click(screen.getByRole('button', { name: '导出 Markdown' }))
     await user.click(screen.getByRole('button', { name: '导出 JSON' }))
 
     await waitFor(() => {
-      expect(exportedFormats).toEqual(['1:html', '1:md', '1:json'])
+      expect(exportedFormats).toEqual(['1:pdf', '1:docx', '1:pptx', '1:html', '1:md', '1:json'])
     })
-    expect(downloadSpy).toHaveBeenCalledTimes(3)
-    expect(downloadSpy).toHaveBeenNthCalledWith(1, expect.any(Blob), 'report-v1.html')
-    expect(downloadSpy).toHaveBeenNthCalledWith(2, expect.any(Blob), 'report-v1.md')
-    expect(downloadSpy).toHaveBeenNthCalledWith(3, expect.any(Blob), 'report-v1.json')
+    expect(downloadSpy).toHaveBeenCalledTimes(6)
+    expect(downloadSpy).toHaveBeenNthCalledWith(1, expect.any(Blob), 'report-v1.pdf')
+    expect(downloadSpy).toHaveBeenNthCalledWith(2, expect.any(Blob), 'report-v1.docx')
+    expect(downloadSpy).toHaveBeenNthCalledWith(3, expect.any(Blob), 'report-v1.pptx')
+    expect(downloadSpy).toHaveBeenNthCalledWith(4, expect.any(Blob), 'report-v1.html')
+    expect(downloadSpy).toHaveBeenNthCalledWith(5, expect.any(Blob), 'report-v1.md')
+    expect(downloadSpy).toHaveBeenNthCalledWith(6, expect.any(Blob), 'report-v1.json')
   })
 
   it('静态快照实时权限复核被撤销（403）时展示受限锁态且不展示旧内容', async () => {

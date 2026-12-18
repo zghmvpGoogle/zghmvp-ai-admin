@@ -6,7 +6,7 @@
  */
 
 /**
- * 分析结果可复核导出格式枚举（ADR 0024 第六节与二期扩展格式）。
+ * 分析结果可复核导出格式枚举（ADR 0024 第六节、二期扩展格式与 ADR 0025 静态图/办公文档格式）。
  */
 export type AnalysisExportFormat = typeof AnalysisExportFormat[keyof typeof AnalysisExportFormat];
 
@@ -19,4 +19,9 @@ export const AnalysisExportFormat = {
   html: 'html',
   md: 'md',
   canvas_json: 'canvas_json',
+  svg: 'svg',
+  png: 'png',
+  pdf: 'pdf',
+  docx: 'docx',
+  pptx: 'pptx',
 } as const;

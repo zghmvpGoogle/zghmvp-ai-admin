@@ -5,6 +5,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from pathlib import Path
 from typing import Final
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, SecretStr, ValidationError, field_validator, model_validator
 from sqlalchemy.engine import make_url
@@ -115,6 +116,7 @@ class Settings(BaseModel):
     file_delivery_mode: FileDeliveryMode = FileDeliveryMode.DIRECT
     backup_root: Path | None = None
     app_release: str | None = None
+    renderer_service_url: str | None = None
 
     @field_validator("platform_database_url", mode="after")
     @classmethod
@@ -199,6 +201,26 @@ class Settings(BaseModel):
             raise ValueError("版本标识 APP_RELEASE 必须为字符串")
         cleaned = value.strip()
         return cleaned or None
+
+    @field_validator("renderer_service_url", mode="before")
+    @classmethod
+    def _check_renderer_service_url(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("隔离渲染服务地址 RENDERER_SERVICE_URL 必须为字符串")
+        cleaned = value.strip().rstrip("/")
+        if not cleaned:
+            return None
+        parsed = urlsplit(cleaned)
+        if parsed.scheme != "http" or not parsed.hostname:
+            raise ValueError("隔离渲染服务地址 RENDERER_SERVICE_URL 必须为内部 http://<host>[:port] 地址")
+        if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
+            raise ValueError("隔离渲染服务地址 RENDERER_SERVICE_URL 不得包含凭据、路径或查询参数")
+        host_lower = parsed.hostname.lower()
+        if host_lower not in {"renderer", "127.0.0.1", "localhost"}:
+            raise ValueError("隔离渲染服务地址 RENDERER_SERVICE_URL 仅允许指向内部容器服务 renderer 或本机回环地址")
+        return cleaned
 
     @field_validator("file_delivery_mode", mode="before")
     @classmethod
@@ -363,6 +385,9 @@ def load_settings(
     release_raw = merged.get("APP_RELEASE", "").strip()
     if release_raw:
         payload["app_release"] = release_raw
+    renderer_raw = merged.get("RENDERER_SERVICE_URL", "").strip()
+    if renderer_raw:
+        payload["renderer_service_url"] = renderer_raw
 
     try:
         return Settings.model_validate(payload)
