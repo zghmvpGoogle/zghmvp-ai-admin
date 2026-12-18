@@ -5,7 +5,7 @@ import { useStore } from 'zustand'
 import { responseExamples } from '@/api/generated/msw/handlers'
 import { ListAnalysisNodeTypes200Response } from '@/api/generated/zod/analysis/analysis.zod'
 import { catalogue } from './schema'
-import { createWorkspace, runPorts, type Draft, type PortResult } from './model'
+import { createWorkspace, placeNode, runPorts, validateDraft, type Draft, type PortResult } from './model'
 import { ResultDock, Workbench } from './ResultDock'
 
 const specs = catalogue(ListAnalysisNodeTypes200Response.parse(responseExamples.listAnalysisNodeTypes['200']).items)
@@ -187,15 +187,30 @@ it('输入按实际连线定位上游分流端口，质量只统计样本，日�
   expect(screen.getByText('本节点')).toBeVisible()
 })
 
-it('键盘调整、最大化与还原不卸载画布', async () => {
+it('键盘调整、最大化与还原不卸载画布与右栏，且保持窄屏 DOM 顺序与全工作区最大化语义', async () => {
   const user = userEvent.setup()
   render(
-    <Workbench dock={<p>查看结果</p>}>
+    <Workbench dock={<p>查看结果</p>} side={<aside aria-label="测试右栏">右栏内容</aside>}>
       <div>相机</div>
     </Workbench>,
   )
+  const workbench = screen.getByTestId('canvas-workbench')
+  const stage = screen.getByTestId('canvas-workbench-stage')
+  const sideCol = screen.getByTestId('canvas-workbench-side')
   const camera = screen.getByText('相机')
+  const sideAside = screen.getByLabelText('测试右栏')
+  const resultSection = screen.getByRole('region', { name: '节点结果' })
   const separator = () => screen.getByRole('separator', { name: '调整结果区高度' })
+
+  // 结构与窄屏顺序约束：DOM 保持「画布区 → 右栏 → 节点结果」原堆叠顺序，宽屏通过 2 列 Grid 让右栏跨两行直达底部、结果区仅占第 1 列
+  expect(Array.from(workbench.children)).toEqual([stage, sideCol, resultSection])
+  expect(stage).toContainElement(camera)
+  expect(sideCol).toContainElement(sideAside)
+  expect(resultSection).toContainElement(separator())
+  expect(workbench.className).toContain('@min-[640px]:grid-cols-[minmax(0,1fr)_auto]')
+  expect(sideCol.className).toContain('@min-[640px]:row-span-2')
+  expect(resultSection.className).toContain('@min-[640px]:col-start-1')
+
   for (const [key, value] of [
     ['ArrowUp', '45'],
     ['Home', '25'],
@@ -206,11 +221,18 @@ it('键盘调整、最大化与还原不卸载画布', async () => {
     fireEvent.keyDown(separator(), { key })
     expect(separator()).toHaveAttribute('aria-valuenow', value)
   }
+
+  // 最大化仍覆盖整个工作区：画布与右栏同时 inert，还原后实例均保持挂载且高度不变
   await user.click(screen.getByRole('button', { name: '最大化结果区' }))
   expect(camera.parentElement).toHaveAttribute('inert')
+  expect(sideCol).toHaveAttribute('inert')
+  expect(resultSection.className).toContain('inset-0')
   await user.click(screen.getByRole('button', { name: '还原结果区' }))
   expect(screen.getByText('相机')).toBe(camera)
+  expect(screen.getByLabelText('测试右栏')).toBe(sideAside)
+  expect(sideCol).not.toHaveAttribute('inert')
   expect(separator()).toHaveAttribute('aria-valuenow', '40')
+
   await user.click(screen.getByRole('button', { name: '折叠结果区' }))
   expect(screen.getByText('节点结果（已折叠）')).toBeVisible()
   await user.click(screen.getByRole('button', { name: '展开结果区' }))
@@ -313,4 +335,102 @@ it('选中节点并传入 onExport 时展示「导出结果」按钮并透传当
   const exportBtn = screen.getByRole('button', { name: /导出节点「输出 1」分析结果/ })
   await user.click(exportBtn)
   expect(onExport).toHaveBeenCalledWith('out', 'output')
+
+  // ADR 0023：保持唯一 38px 单行头，左侧横滚轨道承载按钮、最右固定窗口控制区
+  const toolbar = screen.getByTestId('result-dock-toolbar')
+  const scrollTrack = screen.getByTestId('result-dock-toolbar-scroll')
+  const windowActions = screen.getByTestId('result-dock-window-actions')
+  expect(toolbar.className).toContain('h-[38px]')
+  expect(toolbar.className).not.toContain('flex-wrap')
+  expect(scrollTrack.className).toContain('overflow-x-auto')
+  expect(scrollTrack).toContainElement(exportBtn)
+  expect(scrollTrack).not.toContainElement(windowActions)
+})
+
+it('新建未配置完的分组汇总节点及其下游图表在结果区安全渲染，不崩溃、不启用可加指标、不放宽正式校验', () => {
+  const aggregateSpec = specs.aggregate
+  const chartSpec = specs.chart
+  if (!aggregateSpec || !chartSpec) throw new Error('缺少 aggregate 或 chart 节点规格')
+
+  // 通过真实 placeNode 创建未配置的分组汇总节点（config 为 {}）
+  const withUnconfiguredAgg = placeNode({ ...draft, selected: 'root', port: 'output' }, aggregateSpec)
+  const aggId = withUnconfiguredAgg.selected
+  expect(validateDraft(withUnconfiguredAgg, specs)).toBeTruthy()
+
+  const { rerender } = render(
+    <ResultDock
+      {...context}
+      draft={withUnconfiguredAgg}
+      results={{}}
+      inspectInput={vi.fn()}
+      select={vi.fn()}
+      preview={vi.fn()}
+      progress={[]}
+      stale={new Set()}
+      running={false}
+      disabled
+    />,
+  )
+  expect(screen.getByText('结构待确定，请检查节点配置和上游连线。')).toBeVisible()
+  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+
+  // 下游图表直接连到未配置的分组汇总节点时（无论图表本身是否已填配置）均不得崩溃或启用可加指标
+  const withChartAfterUnconfiguredAgg = placeNode(
+    { ...withUnconfiguredAgg, selected: aggId, port: 'output' },
+    chartSpec,
+  )
+  const chartId = withChartAfterUnconfiguredAgg.selected
+  rerender(
+    <ResultDock
+      {...context}
+      draft={withChartAfterUnconfiguredAgg}
+      results={{}}
+      inspectInput={vi.fn()}
+      select={vi.fn()}
+      preview={vi.fn()}
+      progress={[]}
+      stale={new Set()}
+      running={false}
+      disabled
+    />,
+  )
+  expect(screen.getByText('结构待确定，请检查节点配置和上游连线。')).toBeVisible()
+  expect(validateDraft(withChartAfterUnconfiguredAgg, specs)).toBeTruthy()
+
+  const configuredChartAfterUnconfiguredAgg: Draft = {
+    ...withChartAfterUnconfiguredAgg,
+    plan: {
+      ...withChartAfterUnconfiguredAgg.plan,
+      nodes: withChartAfterUnconfiguredAgg.plan.nodes.map((node) =>
+        node.id === chartId
+          ? {
+              ...node,
+              type: 'chart' as const,
+              config: {
+                chart_type: 'bar' as const,
+                axis: 'region',
+                measures: ['sales_sum'],
+                drill_hierarchy: ['region', 'store'],
+              },
+            }
+          : node,
+      ),
+    },
+  }
+  rerender(
+    <ResultDock
+      {...context}
+      draft={configuredChartAfterUnconfiguredAgg}
+      results={{}}
+      inspectInput={vi.fn()}
+      select={vi.fn()}
+      preview={vi.fn()}
+      progress={[]}
+      stale={new Set()}
+      running={false}
+      disabled
+    />,
+  )
+  expect(screen.getByText('结构待确定，请检查节点配置和上游连线。')).toBeVisible()
+  expect(validateDraft(configuredChartAfterUnconfiguredAgg, specs)).toBeTruthy()
 })
