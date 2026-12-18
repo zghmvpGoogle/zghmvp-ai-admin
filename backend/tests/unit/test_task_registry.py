@@ -352,3 +352,72 @@ def test_task_contract_registration_and_tenant_provision_contract_validation() -
             retry_policy=NO_RETRY,
             handler=_handler,
         )
+
+
+def test_all_registered_periodic_tasks_accept_procrastinate_timestamp_and_dispatch_payload_stays_strict() -> None:
+    import procrastinate
+
+    from app.modules.analysis.phase3_schedules_schemas import (
+        PeriodicAnalysisScheduleDispatchPayload as ModulePeriodicDispatchPayload,
+    )
+    from app.tasks.analysis_schedules import (
+        ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME,
+    )
+    from app.tasks.analysis_schedules import (
+        PeriodicAnalysisScheduleDispatchPayload as TaskPeriodicDispatchPayload,
+    )
+    from app.tasks.app import TASK_MODULE_PATHS, bind_tasks_to_app, import_task_modules
+
+    import_task_modules(TASK_MODULE_PATHS)
+    proc_app = procrastinate.App(connector=procrastinate.PsycopgConnector())
+    bind_tasks_to_app(proc_app, DEFAULT_TASK_REGISTRY)
+
+    periodic_entries = sorted(proc_app.periodic_registry.periodic_tasks.items())
+    periodic_names = {task_name for (task_name, _periodic_id), _pt in periodic_entries}
+    assert ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME in periodic_names
+
+    # 全部已注册周期任务均能解析 Procrastinate periodic 注入的整型 timestamp 及手工省略形态，且拒绝未声明额外字段
+    for (task_name, _periodic_id), periodic_task in periodic_entries:
+        registered = DEFAULT_TASK_REGISTRY.get(task_name)
+        base_kwargs = dict(periodic_task.configure_kwargs.get("task_kwargs") or {})
+        assert base_kwargs == {"payload_version": 1}, f"{task_name} periodic task_kwargs 异常：{base_kwargs!r}"
+
+        parsed_ts = registered.parse_payload({**base_kwargs, "timestamp": 1797578280})
+        assert parsed_ts.model_dump()["timestamp"] == 1797578280
+
+        parsed_omitted = registered.parse_payload(base_kwargs)
+        assert parsed_omitted.model_dump()["timestamp"] is None
+
+        parsed_none = registered.parse_payload({**base_kwargs, "timestamp": None})
+        assert parsed_none.model_dump()["timestamp"] is None
+
+        with pytest.raises(InvalidTaskPayloadError, match="未声明") as exc_extra:
+            registered.parse_payload({**base_kwargs, "timestamp": 1797578280, "unexpected_secret": "SECRET_MARKER"})
+        assert "SECRET_MARKER" not in str(exc_extra.value)
+
+    # analysis.dispatch_due_schedules 自身（任务注册处与模块 schema 两处定义）严格校验不放宽
+    dispatch_task = DEFAULT_TASK_REGISTRY.get(ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME)
+    parsed_zero = dispatch_task.parse_payload({"payload_version": 1, "timestamp": 0})
+    assert isinstance(parsed_zero, TaskPeriodicDispatchPayload)
+    assert parsed_zero.timestamp == 0
+    assert ModulePeriodicDispatchPayload.model_validate({"payload_version": 1, "timestamp": 1797578280}).timestamp == (
+        1797578280
+    )
+    assert ModulePeriodicDispatchPayload.model_validate({"payload_version": 1}).timestamp is None
+    assert TaskPeriodicDispatchPayload.model_validate({"payload_version": 1, "timestamp": 1797578280}).timestamp == (
+        1797578280
+    )
+
+    for bad_ts in (True, False, "1797578280", 1797578280.5, -1):
+        with pytest.raises(InvalidTaskPayloadError, match="timestamp") as exc_bad_ts:
+            dispatch_task.parse_payload({"payload_version": 1, "timestamp": bad_ts})
+        assert "1797578280" not in str(exc_bad_ts.value)
+        with pytest.raises(ValidationError):
+            ModulePeriodicDispatchPayload.model_validate({"payload_version": 1, "timestamp": bad_ts})
+
+    with pytest.raises(UnregisteredPayloadVersionError, match="缺少参数结构版本号"):
+        dispatch_task.parse_payload({"timestamp": 1797578280})
+    with pytest.raises(UnregisteredPayloadVersionError, match="未登记的参数结构版本"):
+        dispatch_task.parse_payload({"payload_version": 2, "timestamp": 1797578280})
+    with pytest.raises(UnregisteredPayloadVersionError, match="必须为正整数"):
+        dispatch_task.parse_payload({"payload_version": True, "timestamp": 1797578280})

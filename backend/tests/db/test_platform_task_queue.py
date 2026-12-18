@@ -989,3 +989,92 @@ def test_healthcheck_reports_missing_schema_missing_functions_and_unreachable_db
     assert unreachable.ok is False
     assert "无法连接" in unreachable.message
     assert secret_pw not in unreachable.message
+
+
+def test_periodic_analysis_schedule_dispatch_executes_via_procrastinate_deferrer_and_rejects_extra_fields(
+    platform_admin_url: str,
+) -> None:
+    """真实 Procrastinate PeriodicDeferrer 注入 timestamp 后由 worker 消费成功，同时对额外字段保持严格拒绝。"""
+    from procrastinate.periodic import PeriodicDeferrer
+
+    from app.tasks.analysis_schedules import ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME
+    from app.tasks.app import TASK_MODULE_PATHS, import_task_modules
+    from app.tasks.worker import drain_queued_tasks_once
+
+    import_task_modules(TASK_MODULE_PATHS)
+
+    with temporary_platform_database(platform_admin_url) as (_db_name, db_url):
+
+        async def _exercise() -> tuple[dict[str, object], tuple[str, int], tuple[str, int]]:
+            proc_app = create_procrastinate_app(db_url)
+            periodic_task = proc_app.periodic_registry.periodic_tasks[(ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME, "")]
+            deferrer = PeriodicDeferrer(proc_app.periodic_registry)
+            scheduled_ts = 1797578280
+            async with proc_app.open_async():
+                await deferrer.defer_jobs([(periodic_task, scheduled_ts)])
+
+            engine = create_platform_engine(db_url)
+            try:
+                async with engine.begin() as conn:
+                    periodic_row = (
+                        (
+                            await conn.execute(
+                                text(
+                                    "SELECT id, args FROM procrastinate_jobs "
+                                    "WHERE task_name = :task_name ORDER BY id DESC LIMIT 1"
+                                ),
+                                {"task_name": ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME},
+                            )
+                        )
+                        .mappings()
+                        .one()
+                    )
+                    periodic_job_id = int(periodic_row["id"])
+                    periodic_args = dict(periodic_row["args"])
+
+                    # 再插入一条携带未声明额外字段的恶意载荷作业，确认不放宽校验
+                    bad_job_id = int(
+                        (
+                            await conn.execute(
+                                text(
+                                    "INSERT INTO procrastinate_jobs (queue_name, task_name, args) "
+                                    "VALUES ('default', :task_name, CAST(:args AS jsonb)) RETURNING id"
+                                ),
+                                {
+                                    "task_name": ANALYSIS_SCHEDULE_DISPATCH_TASK_NAME,
+                                    "args": json.dumps(
+                                        {
+                                            "payload_version": 1,
+                                            "timestamp": scheduled_ts,
+                                            "undeclared_extra": "must_reject",
+                                        }
+                                    ),
+                                },
+                            )
+                        ).scalar_one()
+                    )
+            finally:
+                await engine.dispose()
+
+            await drain_queued_tasks_once(db_url, concurrency=1)
+
+            verify_engine = create_platform_engine(db_url)
+            try:
+                async with verify_engine.connect() as conn:
+                    rows = {
+                        int(row["id"]): (str(row["status"]), int(row["attempts"]))
+                        for row in (
+                            await conn.execute(
+                                text("SELECT id, status::text AS status, attempts FROM procrastinate_jobs")
+                            )
+                        ).mappings()
+                    }
+            finally:
+                await verify_engine.dispose()
+
+            return periodic_args, rows[periodic_job_id], rows[bad_job_id]
+
+        periodic_args, periodic_outcome, bad_outcome = _run_async(_exercise())
+        assert periodic_args == {"payload_version": 1, "timestamp": 1797578280}
+        assert periodic_outcome == ("succeeded", 1)
+        assert bad_outcome == ("failed", 1)

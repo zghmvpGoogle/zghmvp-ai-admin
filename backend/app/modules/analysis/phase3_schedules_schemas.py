@@ -15,7 +15,7 @@ from typing import Annotated, Any, Literal, Self
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field, JsonValue, field_validator, model_validator
+from pydantic import Field, JsonValue, StrictInt, field_validator, model_validator
 
 from app.db.tenant.analysis import (
     AnalysisScheduleRunStatus,
@@ -339,9 +339,13 @@ class AnalysisScheduleTaskPayload(TenantTaskPayload):
 
 
 class PeriodicAnalysisScheduleDispatchPayload(TaskPayload):
-    """平台周期扫描并按租户投递到期分析 Cron 调度的任务载荷（v1）。"""
+    """平台周期扫描并按租户投递到期分析 Cron 调度的任务载荷（v1，兼容 Procrastinate 周期 timestamp）。"""
 
     payload_version: Literal[1] = Field(default=1, description="任务载荷版本号")
+    timestamp: Annotated[StrictInt, Field(ge=0)] | None = Field(
+        default=None,
+        description="Procrastinate 周期调度注入的非负整数 Unix 秒时间戳",
+    )
 
 
 # ---------------------------------------------------------------------------
