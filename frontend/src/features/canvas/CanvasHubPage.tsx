@@ -523,7 +523,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                     <Button
                       size="sm"
                       variant={!selectedProjectId ? 'secondary' : 'ghost'}
-                      className="h-7 px-2.5 text-xs"
+                      className="px-2.5 text-xs"
                       aria-pressed={!selectedProjectId}
                       onPress={() => {
                         setSelectedProjectId('')
@@ -564,7 +564,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                           size="sm"
                           variant="ghost"
                           isIconOnly
-                          className="size-5 min-w-5"
+
                           aria-label={`项目成员与共享：${project.name}`}
                           onPress={() => {
                             setModal({ type: 'project_sharing', project })
@@ -688,7 +688,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
             size="sm"
             variant="ghost"
             isIconOnly
-            className="size-6 min-w-6"
+
             aria-label="关闭提示"
             onPress={() => {
               setFeedback('')
@@ -738,7 +738,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
               </Tabs.ListContainer>
             </Tabs>
 
-            <InputGroup className="h-8 w-full min-w-[200px] sm:w-64">
+            <InputGroup className="w-full min-w-[200px] sm:w-64">
               <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
                 <Search size={14} aria-hidden />
               </InputGroup.Prefix>
@@ -764,7 +764,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="清空搜索"
                     onPress={() => {
                       setQuery('')
@@ -798,7 +798,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                 size="sm"
                 variant={viewMode === 'grid' ? 'secondary' : 'ghost'}
                 isIconOnly
-                className="size-7 min-w-7"
+
                 aria-label="卡片视图"
                 aria-pressed={viewMode === 'grid'}
                 onPress={() => {
@@ -811,7 +811,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                 size="sm"
                 variant={viewMode === 'table' ? 'secondary' : 'ghost'}
                 isIconOnly
-                className="size-7 min-w-7"
+
                 aria-label="列表视图"
                 aria-pressed={viewMode === 'table'}
                 onPress={() => {
@@ -981,7 +981,7 @@ export function CanvasHubPage({ onOpenCanvas, onNewCanvas, onGoToDatasets, onGoT
                           size="sm"
                           variant="ghost"
                           isIconOnly
-                          className="size-7 min-w-7 shrink-0"
+                          className="shrink-0"
                           aria-label={`更多操作：${item.name}`}
                         >
                           <Ellipsis size={15} aria-hidden />

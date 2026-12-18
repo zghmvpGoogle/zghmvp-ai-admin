@@ -239,7 +239,7 @@ export function NodeCommentsPanel({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-6 px-2 text-xs"
+                className="px-2 text-xs"
                 isDisabled={mutating}
                 onPress={() => {
                   resolveMutation.mutate({ commentId: item.id, resolved: !item.resolved })
@@ -264,7 +264,7 @@ export function NodeCommentsPanel({
                   <Button
                     size="sm"
                     variant="danger"
-                    className="h-6 px-2 text-xs"
+                    className="px-2 text-xs"
                     isDisabled={mutating}
                     onPress={() => {
                       deleteMutation.mutate(item.id)
@@ -275,7 +275,7 @@ export function NodeCommentsPanel({
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 px-2 text-xs"
+                    className="px-2 text-xs"
                     isDisabled={mutating}
                     onPress={() => {
                       setConfirmDeleteId(null)
@@ -288,7 +288,7 @@ export function NodeCommentsPanel({
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 px-2 text-xs text-danger"
+                  className="px-2 text-xs text-danger"
                   isDisabled={mutating}
                   onPress={() => {
                     setConfirmDeleteId(item.id)
@@ -313,7 +313,7 @@ export function NodeCommentsPanel({
             <Button
               size="sm"
               variant={effectiveScope === 'node' ? 'secondary' : 'ghost'}
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               isDisabled={!selectedNodeId}
               aria-pressed={effectiveScope === 'node'}
               onPress={() => {
@@ -326,7 +326,7 @@ export function NodeCommentsPanel({
             <Button
               size="sm"
               variant={effectiveScope === 'all' ? 'secondary' : 'ghost'}
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               aria-pressed={effectiveScope === 'all'}
               onPress={() => {
                 setViewScope('all')
@@ -339,7 +339,7 @@ export function NodeCommentsPanel({
             size="sm"
             variant="ghost"
             isIconOnly
-            className="size-6 min-w-6"
+
             aria-label="刷新节点评论"
             isDisabled={commentsQuery.isFetching}
             onPress={() => {

@@ -621,7 +621,7 @@ export function StandardizeNodeEditor({
                           <Button
                             size="sm"
                             variant="outline"
-                            className="h-6 px-2 text-[11px]"
+                            className="px-2 text-[11px]"
                             onPress={() => {
                               onChange({
                                 ...config,
@@ -636,7 +636,7 @@ export function StandardizeNodeEditor({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-2 text-[11px]"
+                      className="px-2 text-[11px]"
                       onPress={() => {
                         onChange({
                           ...config,
@@ -688,7 +688,7 @@ export function StandardizeNodeEditor({
             <Button
               size="sm"
               variant="outline"
-              className="h-6 gap-1 px-2 text-xs"
+              className="gap-1 px-2 text-xs"
               onPress={() => {
                 updateInlineRules([...rules, { kind: 'normalize', operations: ['strip'] }])
               }}
@@ -710,7 +710,7 @@ export function StandardizeNodeEditor({
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6 text-danger"
+                    className="text-danger"
                     aria-label={`移除第 ${formatNumber(idx + 1)} 条规则`}
                     onPress={() => {
                       updateInlineRules(rules.filter((_, i) => i !== idx))
@@ -994,7 +994,7 @@ export function SubflowNodeInspectorEditor({
             </Chip>
           </div>
           {onOpenSubflowPicker && !readOnly && (
-            <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onOpenSubflowPicker}>
+            <Button size="sm" variant="outline" className="px-2 text-xs" onPress={onOpenSubflowPicker}>
               更换子流程
             </Button>
           )}
@@ -1009,7 +1009,7 @@ export function SubflowNodeInspectorEditor({
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 w-full justify-start gap-1 px-1 text-xs font-medium text-foreground"
+          className="w-full justify-start gap-1 px-1 text-xs font-medium text-foreground"
           aria-expanded={expanded}
           data-testid="toggle-subflow-steps-btn"
           onPress={() => {
@@ -1200,7 +1200,7 @@ export function SubflowNodeInspectorEditor({
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-5 min-w-5 text-danger"
+                    className="text-danger"
                     aria-label={`移除列映射 ${src}`}
                     onPress={() => {
                       const nextMap = Object.fromEntries(Object.entries(inputMap).filter(([k]) => k !== src))

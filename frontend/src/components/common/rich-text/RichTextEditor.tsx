@@ -91,8 +91,8 @@ function ToolbarActionButton({
   children,
 }: ToolbarActionButtonProps) {
   const className = isActive
-    ? 'h-7 min-w-7 rounded-sm bg-accent-soft px-1.5 text-xs font-medium text-accent-soft-foreground'
-    : 'h-7 min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary'
+    ? 'min-w-(--ui-small) rounded-sm bg-accent-soft px-1.5 text-xs font-medium text-accent-soft-foreground'
+    : 'min-w-(--ui-small) rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary'
 
   return (
     <Tooltip delay={250}>
@@ -599,7 +599,7 @@ export function RichTextEditor({
                   variant="ghost"
                   aria-label="插入图片"
                   isDisabled={isDisabled || isUploading}
-                  className="h-7 min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary"
+                  className="min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary"
                 >
                   <ImagePlus className="size-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">图片</span>
@@ -621,7 +621,7 @@ export function RichTextEditor({
                   variant="ghost"
                   aria-label="插入附件"
                   isDisabled={isDisabled || isUploading}
-                  className="h-7 min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary"
+                  className="min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary"
                 >
                   <Paperclip className="size-3.5" aria-hidden="true" />
                   <span className="hidden sm:inline">附件</span>

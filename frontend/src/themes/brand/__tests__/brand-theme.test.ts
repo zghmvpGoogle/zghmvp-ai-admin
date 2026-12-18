@@ -262,7 +262,7 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
   it('ButtonGroup / ToggleButtonGroup 覆写外侧微圆角（默认/lg 6px、sm 4px）且表格 hover 不覆盖 selected / drop-target', () => {
     expect(buttonCss).toContain('.button-group .button,')
     expect(buttonCss).toContain('.toggle-button-group .toggle-button {')
-    expect(buttonCss).toContain('--button-group-radius: var(--field-radius);')
+    expect(buttonCss).toContain('--button-group-radius: var(--ui-radius);')
     expect(buttonCss).toContain('.button-group .button--sm,')
     expect(buttonCss).toContain('.toggle-button-group .toggle-button--sm {')
     expect(buttonCss).toContain('--button-group-radius: var(--radius-sm);')
@@ -277,7 +277,7 @@ describe('极客蓝混合品牌主题（brand-light / brand-dark）', () => {
     expect(navigationCss).toContain("&[data-selected='true'] .table__cell")
     expect(navigationCss).toContain("&[data-drop-target='true'] .table__cell")
     expect(navigationCss).toContain('.pagination__link {')
-    expect(navigationCss).toContain('height: 2rem;')
+    expect(navigationCss).toContain('height: var(--ui-control);')
     expect(navigationCss).toContain('border: 1px solid var(--border);')
     expect(navigationCss).toContain('border-color: var(--separator);')
     expect(navigationCss).toContain('font-variant-numeric: tabular-nums;')

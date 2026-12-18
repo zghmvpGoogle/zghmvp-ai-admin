@@ -113,14 +113,14 @@ export function CanvasBanners({
             <Button
               size="sm"
               variant="outline"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               isDisabled={busy}
               onPress={entryNotice.onAction}
             >
               {entryNotice.actionLabel}
             </Button>
           )}
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onPress={entryNotice.onDismiss}>
+          <Button size="sm" variant="ghost" className="px-2 text-xs" onPress={entryNotice.onDismiss}>
             知道了
           </Button>
         </div>
@@ -134,18 +134,18 @@ export function CanvasBanners({
             {conflict ? '正式画布或数据集已更新。已保留原草稿，不能覆盖新版本。' : draftError || validationError}
           </span>
           {draftError && !draftConflictError && (
-            <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onRetrySync}>
+            <Button size="sm" variant="outline" className="px-2 text-xs" onPress={onRetrySync}>
               重试同步
             </Button>
           )}
-          <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onReopen}>
+          <Button size="sm" variant="outline" className="px-2 text-xs" onPress={onReopen}>
             重新打开
           </Button>
           {draftError && !draftReady && onBackToHub && (
             <Button
               size="sm"
               variant="secondary"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               data-testid="stale-canvas-back-to-hub-btn"
               onPress={onBackToHub}
             >
@@ -153,12 +153,12 @@ export function CanvasBanners({
             </Button>
           )}
           {(conflict || draftConflictError) && onSaveAsNew && (
-            <Button size="sm" variant="secondary" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onSaveAsNew}>
+            <Button size="sm" variant="secondary" className="px-2 text-xs" isDisabled={busy} onPress={onSaveAsNew}>
               另存为新画布
             </Button>
           )}
           {draftConflictError && draftReady && (
-            <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onPress={onDiscard}>
+            <Button size="sm" variant="outline" className="px-2 text-xs" onPress={onDiscard}>
               丢弃个人草稿
             </Button>
           )}
@@ -178,14 +178,14 @@ export function CanvasBanners({
             <Button
               size="sm"
               variant="outline"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               isDisabled={busy}
               onPress={onRestorePendingDraft}
             >
               恢复个人草稿
             </Button>
           )}
-          <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" isDisabled={busy} onPress={onDiscard}>
+          <Button size="sm" variant="ghost" className="px-2 text-xs" isDisabled={busy} onPress={onDiscard}>
             丢弃个人草稿
           </Button>
         </div>
@@ -203,7 +203,7 @@ export function CanvasBanners({
           <Button
             size="sm"
             variant="outline"
-            className="h-6 px-2 text-xs"
+            className="px-2 text-xs"
             data-testid="discard-residual-draft-btn"
             isDisabled={busy}
             onPress={onDiscard}
@@ -222,7 +222,7 @@ export function CanvasBanners({
             <Button
               size="sm"
               variant="outline"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               isDisabled={busy}
               onPress={errorAction.onAction}
             >
@@ -233,7 +233,7 @@ export function CanvasBanners({
             <Button
               size="sm"
               variant="ghost"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               onPress={() => {
                 onLocateNode(failed.node_id)
               }}
@@ -251,7 +251,7 @@ export function CanvasBanners({
               key={n.id}
               size="sm"
               variant="outline"
-              className="h-6 px-2 text-xs"
+              className="px-2 text-xs"
               onPress={() => {
                 onInspectPendingPython(n)
               }}
@@ -280,7 +280,7 @@ export function CanvasBanners({
                 key={item.id}
                 size="sm"
                 variant="outline"
-                className="h-6 px-2 text-xs text-foreground"
+                className="px-2 text-xs text-foreground"
                 aria-label={`定位仅内存执行节点：${display}`}
                 onPress={() => {
                   onLocateNode(item.id)

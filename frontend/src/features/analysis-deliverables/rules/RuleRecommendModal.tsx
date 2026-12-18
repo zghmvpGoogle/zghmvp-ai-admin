@@ -393,7 +393,7 @@ function RuleRecommendModalContent({
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-6 gap-1 px-2 text-xs"
+                            className="gap-1 px-2 text-xs"
                             data-testid="rule-recommend-select-all-btn"
                             onPress={() => {
                               setCheckedIds(allCandidates.map((c) => c.candidate_id))
@@ -405,7 +405,7 @@ function RuleRecommendModalContent({
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-6 gap-1 px-2 text-xs"
+                            className="gap-1 px-2 text-xs"
                             data-testid="rule-recommend-clear-all-btn"
                             onPress={() => {
                               setCheckedIds([])

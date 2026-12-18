@@ -1146,7 +1146,7 @@ function WorkbookDialog({
                         value={col.name}
                         disabled={busy || !col.included}
                         maxLength={63}
-                        className="h-7 text-xs"
+                        className="text-xs"
                         onChange={(e) => {
                           const nextName = e.target.value
                           fail('')

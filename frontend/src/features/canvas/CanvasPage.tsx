@@ -2239,7 +2239,7 @@ export function CanvasPage({
         <Button
           size="sm"
           variant="outline"
-          className="h-7 w-full justify-start gap-1.5 px-2 text-xs"
+          className="w-full justify-start gap-1.5 px-2 text-xs"
           isDisabled={busy || plan.nodes.length >= 64}
           onPress={() => {
             show({ type: 'manual_table' })
@@ -2274,7 +2274,7 @@ export function CanvasPage({
                 size="sm"
                 variant={entry.id === selected ? 'secondary' : 'ghost'}
                 aria-pressed={entry.id === selected}
-                className="grid h-7 w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_0.875rem] items-center gap-1.5 px-1.5 text-start"
+                className="grid w-full min-w-0 grid-cols-[1rem_minmax(0,1fr)_0.875rem] items-center gap-1.5 px-1.5 text-start"
                 onPress={() => {
                   locateNode(entry.id)
                 }}
@@ -2447,6 +2447,7 @@ export function CanvasPage({
   return (
     <div
       ref={observeWidth}
+      data-ui-workbench=""
       data-testid="canvas-page-root"
       data-canvas-fullscreen={canvasFullscreen ? 'true' : 'false'}
       className={
@@ -3425,7 +3426,7 @@ export function CanvasPage({
                                 size="sm"
                                 variant="ghost"
                                 isIconOnly
-                                className="size-5 min-w-5"
+
                                 aria-label="关闭提示"
                                 onPress={() => {
                                   setToastMessage('')

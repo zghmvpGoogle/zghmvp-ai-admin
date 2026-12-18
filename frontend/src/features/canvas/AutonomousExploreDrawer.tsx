@@ -502,7 +502,7 @@ export function EpistemicFindingCard({
               variant="outline"
               isDisabled={!canContinueBranch}
               data-testid={`${actionPrefix}-continue-branch-${String(index)}`}
-              className="h-7 px-2 text-[11px]"
+              className="px-2 text-[11px]"
               onPress={() => {
                 onContinueBranch(finding, index, anchorNodeId, anchorPort)
               }}
@@ -518,7 +518,7 @@ export function EpistemicFindingCard({
               variant="outline"
               isDisabled={!canAppendToReport}
               data-testid={`${actionPrefix}-append-report-${String(index)}`}
-              className="h-7 px-2 text-[11px]"
+              className="px-2 text-[11px]"
               onPress={() => {
                 onAppendToReport(finding, index, isWorkingCopyOnly)
               }}
@@ -2214,7 +2214,7 @@ function AutonomousExploreContent({
                   data-testid="autonomous-switch-manual-btn"
                   aria-pressed={false}
                   isDisabled={mutating || isStreaming}
-                  className="h-6 min-w-0 px-2 text-xs"
+                  className="min-w-0 px-2 text-xs"
                   onPress={() => {
                     onSwitchToChatMode('manual')
                   }}
@@ -2227,7 +2227,7 @@ function AutonomousExploreContent({
                   data-testid="autonomous-switch-collaborative-btn"
                   aria-pressed={false}
                   isDisabled={mutating || isStreaming}
-                  className="h-6 min-w-0 px-2 text-xs"
+                  className="min-w-0 px-2 text-xs"
                   onPress={() => {
                     onSwitchToChatMode('collaborative')
                   }}
@@ -2239,7 +2239,7 @@ function AutonomousExploreContent({
                   variant="secondary"
                   data-testid="autonomous-mode-active-btn"
                   aria-pressed
-                  className="h-6 min-w-0 px-2 text-xs"
+                  className="min-w-0 px-2 text-xs"
                 >
                   自主
                 </Button>

@@ -1,5 +1,7 @@
 import { Button, Dropdown, Label } from '@heroui/react'
-import { ChevronDown, LogOut, Share2, User } from 'lucide-react'
+import { ChevronDown, Rows3, LogOut, Share2, User } from 'lucide-react'
+
+import { densityLabels, isUiDensity, useUiDensity } from '@/components/common/UiDensity'
 
 export interface HeaderAccountMenuProps {
   displayName: string
@@ -22,6 +24,7 @@ export function HeaderAccountMenu({
   onNavigateDelegations,
   onLogout,
 }: HeaderAccountMenuProps) {
+  const ui = useUiDensity()
   return (
     <Dropdown>
       <Button
@@ -29,7 +32,7 @@ export function HeaderAccountMenu({
         variant="ghost"
         aria-label={`账号菜单：${displayName}`}
         data-testid={testId}
-        className="h-auto min-h-8 gap-1.5 rounded-md border border-separator bg-surface-secondary px-1.5 py-1 text-left sm:gap-2 sm:px-2.5"
+        className="h-auto gap-1.5 rounded-md border border-separator bg-surface-secondary px-1.5 py-1 text-left sm:gap-2 sm:px-2.5"
       >
         <span
           aria-hidden="true"
@@ -70,6 +73,34 @@ export function HeaderAccountMenu({
               <Label>我的委托</Label>
             </Dropdown.Item>
           ) : null}
+          {ui && (
+            <Dropdown.SubmenuTrigger>
+              <Dropdown.Item id="density" textValue="界面密度">
+                <Rows3 className="size-4 shrink-0 text-muted" aria-hidden="true" />
+                <Label>界面密度</Label>
+                <span className="ms-auto text-xs text-muted">{densityLabels[ui.density]}</span>
+                <Dropdown.SubmenuIndicator />
+              </Dropdown.Item>
+              <Dropdown.Popover>
+                <Dropdown.Menu
+                  aria-label="界面密度"
+                  selectionMode="single"
+                  disallowEmptySelection
+                  selectedKeys={new Set([ui.density])}
+                  onAction={(key) => {
+                    if (isUiDensity(key)) ui.choose(key)
+                  }}
+                >
+                  {Object.entries(densityLabels).map(([id, label]) => (
+                    <Dropdown.Item key={id} id={id} textValue={label}>
+                      <Dropdown.ItemIndicator />
+                      <Label>{label}</Label>
+                    </Dropdown.Item>
+                  ))}
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown.SubmenuTrigger>
+          )}
           <Dropdown.Item id="logout" textValue="退出登录" variant="danger" isDisabled={isLoggingOut}>
             <LogOut className="size-4 shrink-0" aria-hidden="true" />
             <Label>{isLoggingOut ? '正在退出…' : '退出登录'}</Label>

@@ -95,7 +95,7 @@ export function DeliverableDataTable({
                   variant={isSelected ? 'secondary' : 'ghost'}
                   aria-pressed={isSelected}
                   aria-label={`按 ${colName} 为 ${formatted} 联动筛选`}
-                  className={`h-6 min-w-0 rounded-sm px-1.5 text-xs ${
+                  className={`min-w-0 rounded-sm px-1.5 text-xs ${
                     isSelected ? 'bg-accent-soft text-accent-soft-foreground' : 'text-link'
                   }`}
                   onPress={() => {

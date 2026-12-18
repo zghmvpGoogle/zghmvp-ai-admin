@@ -331,7 +331,7 @@ export function DeliverableChart({
                   size="sm"
                   variant={isCurrent ? 'secondary' : 'ghost'}
                   isDisabled={isCurrent}
-                  className="h-5 min-w-0 px-1.5 text-[11px]"
+                  className="min-w-0 px-1.5 text-[11px]"
                   onPress={() => {
                     const nextPath = drillPath.slice(0, crumb.depth)
                     setDrillPath(nextPath)
@@ -392,7 +392,7 @@ export function DeliverableChart({
                 size="sm"
                 variant="primary"
                 data-testid="chart-brush-create-branch-btn"
-                className="h-6 px-2 text-[11px]"
+                className="px-2 text-[11px]"
                 onPress={() => {
                   onCreateBranchFromSelection(effectiveSelection)
                 }}
@@ -405,7 +405,7 @@ export function DeliverableChart({
               type="button"
               size="sm"
               variant="outline"
-              className="h-6 px-1.5 text-[11px]"
+              className="px-1.5 text-[11px]"
               onPress={() => {
                 setBrushSelection(null)
                 if (!brushSelection) {

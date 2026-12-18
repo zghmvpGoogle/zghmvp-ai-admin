@@ -157,7 +157,7 @@ export function NodeEvidencePanel({ evidence, displayedRows, compact = false }: 
           <Button
             size="sm"
             variant="ghost"
-            className="ms-auto h-6 px-2 text-xs"
+            className="ms-auto px-2 text-xs"
             aria-expanded={false}
             onPress={() => {
               setExpanded(true)
@@ -202,7 +202,7 @@ export function NodeEvidencePanel({ evidence, displayedRows, compact = false }: 
             <Button
               size="sm"
               variant="ghost"
-              className="ms-auto h-6 px-2 text-xs"
+              className="ms-auto px-2 text-xs"
               aria-expanded={true}
               onPress={() => {
                 setExpanded(false)

@@ -6,6 +6,7 @@ import { useStore } from 'zustand'
 
 import type { SessionMenuItem } from '@/api/generated/model'
 import { ProChip } from '@/components/common/ProChip'
+import { UiDensityProvider } from '@/components/common/UiDensity'
 import { useWorkspaceNavigation } from '@/components/common/useWorkspaceNavigation'
 import { NotificationBell } from '@/features/notifications/components/NotificationBell'
 import { ReminderHost } from '@/features/notifications/components/ReminderHost'
@@ -143,7 +144,7 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
+    <UiDensityProvider accountId={session?.account.account_id}>
       <a
         href="#main-content"
         onClick={(event) => {
@@ -296,6 +297,6 @@ export function PlatformLayout({ sessionManager, children }: PlatformLayoutProps
           )}
         </main>
       </div>
-    </div>
+    </UiDensityProvider>
   )
 }

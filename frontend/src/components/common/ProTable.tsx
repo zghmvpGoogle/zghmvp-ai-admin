@@ -13,8 +13,10 @@ import {
 } from '@tanstack/react-table'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, RefreshCw, Rows3 } from 'lucide-react'
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 
+import { useUiDensity } from '@/components/common/UiDensity'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { ProSelect } from '@/components/common/ProSelect'
 import { useTableScrollPing } from '@/components/common/useTableScrollPing'
 import { formatNumber } from '@/lib/format'
@@ -105,13 +107,13 @@ const DEFAULT_PAGE_SIZE_OPTIONS = [10, 20, 50, 100] as const
 const DENSITY_ROW_HEIGHT: Readonly<Record<ProTableDensity, number>> = {
   comfortable: 52,
   default: 44,
-  compact: 36,
+  compact: 34,
 }
 
 const DENSITY_CELL_PADDING: Readonly<Record<ProTableDensity, string>> = {
   comfortable: 'py-3.5',
   default: 'py-2.5',
-  compact: 'py-1.5',
+  compact: 'py-1',
 }
 
 const DENSITY_OPTIONS: ReadonlyArray<{ key: ProTableDensity; label: string }> = [
@@ -199,7 +201,18 @@ export function ProTable<TRow extends RowData>({
   const tableInstanceId = useId()
   const scrollContainerRef = useRef<HTMLDivElement>(null)
 
-  const [density, setDensity] = useState<ProTableDensity>(defaultDensity)
+  const ui = useUiDensity()
+  const touchLayout = useMediaQuery('(width < 640px), (pointer: coarse)')
+  const [manualDensity, setDensity] = useState<ProTableDensity>()
+  const density =
+    manualDensity ??
+    (touchLayout
+      ? 'default'
+      : ui?.density === 'compact'
+        ? 'compact'
+        : ui?.density === 'standard'
+          ? 'default'
+          : defaultDensity)
   const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>({})
   const [internalRowSelection, setInternalRowSelection] = useState<RowSelectionState>({})
 
@@ -270,6 +283,10 @@ export function ProTable<TRow extends RowData>({
     overscan: 12,
   })
 
+  // 切换密度后重算未挂载的行，已挂载行按换行内容的实际高度测量。
+  useLayoutEffect(() => {
+    rowVirtualizer.measure()
+  }, [rowVirtualizer, rowHeight])
   const virtualItems = rowVirtualizer.getVirtualItems()
   const useVirtualSlices =
     Boolean(maxBodyHeightClassName) && rows.length > 0 && virtualItems.length > 0 && virtualItems.length < rows.length
@@ -639,7 +656,7 @@ export function ProTable<TRow extends RowData>({
                       </tr>
                     ) : null}
 
-                    {renderedRows.map((row) => {
+                    {renderedRows.map((row, index) => {
                       const visibleCells = row.getVisibleCells()
                       const firstFixedRightIndex = visibleCells.findIndex((c) => {
                         const meta = c.column.columnDef.meta as ProTableCellMeta<TRow> | undefined
@@ -679,6 +696,8 @@ export function ProTable<TRow extends RowData>({
                       return (
                         <tr
                           key={row.id}
+                          data-index={useVirtualSlices ? virtualItems[index]?.index : index}
+                          ref={maxBodyHeightClassName ? rowVirtualizer.measureElement : undefined}
                           role="row"
                           aria-labelledby={rowHeaderDomId}
                           aria-selected={isSelected || isActive ? true : undefined}
@@ -691,7 +710,7 @@ export function ProTable<TRow extends RowData>({
                                 }
                               : undefined
                           }
-                          style={{ minHeight: `${String(rowHeight)}px` }}
+                          style={{ height: `${String(rowHeight)}px` }}
                           className={`group/tr transition-colors motion-reduce:transition-none ${
                             onRowClick ? 'cursor-pointer' : ''
                           } ${rowBgClass}`}

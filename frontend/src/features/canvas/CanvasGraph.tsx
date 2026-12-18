@@ -654,7 +654,7 @@ const Flow = lazy(async () => {
               onPress={() => {
                 data.select()
               }}
-              className="h-6 min-w-0 flex-1 justify-start gap-1 px-0 font-semibold"
+              className="min-w-0 flex-1 justify-start gap-1 px-0 font-semibold"
             >
               <NodeTypeIcon icon={data.spec.icon} type={data.node.type} />
               <span className="min-w-0 truncate text-xs" title={data.displayName}>
@@ -836,7 +836,6 @@ const Flow = lazy(async () => {
                     <div className="flex shrink-0 items-center gap-0.5">
                       {!data.readOnly && data.onQuickAddFromPort && (
                         <Button
-                          className="size-6 min-w-6"
                           data-quick-add
                           onPointerDown={(event) => {
                             event.stopPropagation()
@@ -856,7 +855,6 @@ const Flow = lazy(async () => {
                         </Button>
                       )}
                       <Button
-                        className="size-6 min-w-6"
                         data-preview
                         onPointerDown={(event) => {
                           event.stopPropagation()
@@ -960,7 +958,7 @@ const Flow = lazy(async () => {
                   aria-label="分组名称"
                   maxLength={40}
                   value={draftLabel}
-                  className="h-6 text-xs"
+                  className="text-xs"
                   onChange={(e) => {
                     setDraftLabel(e.target.value)
                   }}
@@ -985,7 +983,7 @@ const Flow = lazy(async () => {
                   size="sm"
                   variant="ghost"
                   isIconOnly
-                  className="size-6 min-w-6"
+
                   aria-label={`展开分组 ${data.group.label}`}
                   onPress={data.onToggleCollapse}
                 >
@@ -995,7 +993,7 @@ const Flow = lazy(async () => {
                   size="sm"
                   variant="ghost"
                   isIconOnly
-                  className="size-6 min-w-6"
+
                   aria-label={`重命名分组 ${data.group.label}`}
                   onPress={() => {
                     setDraftLabel(data.group.label)
@@ -1008,7 +1006,7 @@ const Flow = lazy(async () => {
                   size="sm"
                   variant="ghost"
                   isIconOnly
-                  className="size-6 min-w-6 text-danger"
+                  className="text-danger"
                   aria-label={`解散分组 ${data.group.label}`}
                   onPress={data.onUngroup}
                 >
@@ -1044,7 +1042,7 @@ const Flow = lazy(async () => {
                 aria-label="分组名称"
                 maxLength={40}
                 value={draftLabel}
-                className="h-6 text-xs"
+                className="text-xs"
                 onChange={(e) => {
                   setDraftLabel(e.target.value)
                 }}
@@ -1069,7 +1067,7 @@ const Flow = lazy(async () => {
                 size="sm"
                 variant="ghost"
                 isIconOnly
-                className="size-6 min-w-6"
+
                 aria-label={`折叠分组 ${data.group.label}`}
                 onPress={data.onToggleCollapse}
               >
@@ -1079,7 +1077,7 @@ const Flow = lazy(async () => {
                 size="sm"
                 variant="ghost"
                 isIconOnly
-                className="size-6 min-w-6"
+
                 aria-label={`重命名分组 ${data.group.label}`}
                 onPress={() => {
                   setDraftLabel(data.group.label)
@@ -1092,7 +1090,7 @@ const Flow = lazy(async () => {
                 size="sm"
                 variant="ghost"
                 isIconOnly
-                className="size-6 min-w-6 text-danger"
+                className="text-danger"
                 aria-label={`解散分组 ${data.group.label}`}
                 onPress={data.onUngroup}
               >
@@ -1192,7 +1190,7 @@ const Flow = lazy(async () => {
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 min-w-11 px-1 text-xs text-muted tabular-nums"
+          className="min-w-11 px-1 text-xs text-muted tabular-nums"
           aria-label="重置缩放为 100%"
           onPress={() => {
             if (typeof zoomTo === 'function') void zoomTo(1)
@@ -2270,7 +2268,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="左对齐"
                     onPress={() => {
                       runAlign('left')
@@ -2282,7 +2280,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="水平居中对齐"
                     onPress={() => {
                       runAlign('center')
@@ -2294,7 +2292,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="右对齐"
                     onPress={() => {
                       runAlign('right')
@@ -2306,7 +2304,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="顶对齐"
                     onPress={() => {
                       runAlign('top')
@@ -2318,7 +2316,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="垂直居中对齐"
                     onPress={() => {
                       runAlign('middle')
@@ -2330,7 +2328,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6"
+
                     aria-label="底对齐"
                     onPress={() => {
                       runAlign('bottom')
@@ -2345,7 +2343,7 @@ const Flow = lazy(async () => {
                         size="sm"
                         variant="ghost"
                         isIconOnly
-                        className="size-6 min-w-6"
+
                         aria-label="水平等距分布"
                         onPress={() => {
                           runDistribute('horizontal')
@@ -2357,7 +2355,7 @@ const Flow = lazy(async () => {
                         size="sm"
                         variant="ghost"
                         isIconOnly
-                        className="size-6 min-w-6"
+
                         aria-label="垂直等距分布"
                         onPress={() => {
                           runDistribute('vertical')
@@ -2371,7 +2369,7 @@ const Flow = lazy(async () => {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 gap-1 px-1.5 text-xs"
+                    className="gap-1 px-1.5 text-xs"
                     aria-label="编组选中节点"
                     onPress={() => {
                       runGroupNodes(activeMultiIds)
@@ -2383,7 +2381,7 @@ const Flow = lazy(async () => {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 gap-1 px-1.5 text-xs"
+                    className="gap-1 px-1.5 text-xs"
                     aria-label="复制选中节点"
                     onPress={() => {
                       runPaste(activeMultiIds)
@@ -2395,7 +2393,7 @@ const Flow = lazy(async () => {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 gap-1 px-1.5 text-xs text-danger"
+                    className="gap-1 px-1.5 text-xs text-danger"
                     aria-label="批量删除节点"
                     onPress={runBatchDelete}
                   >
@@ -2435,7 +2433,7 @@ const Flow = lazy(async () => {
                           key={p.name}
                           size="sm"
                           variant={isCurrent ? 'secondary' : 'ghost'}
-                          className="h-6 shrink-0 px-1.5 text-xs"
+                          className="shrink-0 px-1.5 text-xs"
                           aria-pressed={isCurrent}
                           onPress={() => {
                             select(activeNode.id, p.name)
@@ -2452,7 +2450,7 @@ const Flow = lazy(async () => {
                   size="sm"
                   variant="ghost"
                   isIconOnly
-                  className="size-6 min-w-6 shrink-0"
+                  className="shrink-0"
                   aria-label={`预览${activeNodeName}`}
                   isDisabled={!preview}
                   onPress={() => {
@@ -2464,7 +2462,7 @@ const Flow = lazy(async () => {
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                  className="shrink-0 gap-1 px-1.5 text-xs"
                   aria-label={disabled ? '查看节点' : '配置节点'}
                   onPress={() => {
                     configure(activeNode)
@@ -2477,7 +2475,7 @@ const Flow = lazy(async () => {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                    className="shrink-0 gap-1 px-1.5 text-xs"
                     data-testid="node-toolbar-clone-comparison-branch"
                     aria-label={`将「${activeNodeName}」复制为对比分支`}
                     onPress={() => {
@@ -2492,7 +2490,7 @@ const Flow = lazy(async () => {
                   <Button
                     size="sm"
                     variant="ghost"
-                    className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                    className="shrink-0 gap-1 px-1.5 text-xs"
                     aria-label={`将「${activeNodeName}」编组`}
                     onPress={() => {
                       runGroupNodes([activeNode.id])
@@ -2507,7 +2505,7 @@ const Flow = lazy(async () => {
                     size="sm"
                     variant="ghost"
                     isIconOnly
-                    className="size-6 min-w-6 shrink-0 text-danger"
+                    className="shrink-0 text-danger"
                     aria-label="删除节点"
                     onPress={() => {
                       onDeleteNode(activeNode.id)
@@ -2544,7 +2542,7 @@ const Flow = lazy(async () => {
                     aria-label="重命名节点组"
                     maxLength={40}
                     value={renamingBarValue}
-                    className="h-6 min-w-0 flex-1 text-xs"
+                    className="min-w-0 flex-1 text-xs"
                     onChange={(e) => {
                       setRenamingBarValue(e.target.value)
                     }}
@@ -2861,7 +2859,7 @@ const Flow = lazy(async () => {
             className="absolute z-30 flex max-h-72 w-60 flex-col overflow-hidden rounded-lg border border-separator bg-overlay shadow-overlay"
           >
             <div className="border-b border-separator p-1.5">
-              <InputGroup className="h-7">
+              <InputGroup>
                 <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
                   <Search size={13} aria-hidden />
                 </InputGroup.Prefix>

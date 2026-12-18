@@ -282,7 +282,7 @@ function DockWindowActions() {
         size="sm"
         variant="ghost"
         isIconOnly
-        className="size-7 min-w-7"
+
         aria-label={controls.collapsed ? '展开结果区' : '折叠结果区'}
         onPress={controls.toggleCollapsed}
       >
@@ -292,7 +292,7 @@ function DockWindowActions() {
         size="sm"
         variant="ghost"
         isIconOnly
-        className="size-7 min-w-7"
+
         aria-label={controls.maximized ? '还原结果区' : '最大化结果区'}
         onPress={controls.toggleMaximized}
       >
@@ -479,7 +479,7 @@ export function ResultDock({
                         <Button
                           size="sm"
                           variant="outline"
-                          className="h-6 shrink-0 gap-1 px-2 text-xs"
+                          className="shrink-0 gap-1 px-2 text-xs"
                           aria-label={`回到计算步骤 · 定位${entry.label}`}
                           onPress={() => {
                             select(entry.nodeId, entry.port)
@@ -605,6 +605,7 @@ export function ResultDock({
       {/* 唯一单行 Header（38px，ADR 0023）：左侧端口/视图/摘要/操作窄宽横向滚动可达，最右固定折叠与最大化入口 */}
       <div
         data-testid="result-dock-toolbar"
+        data-ui-toolbar-tabs=""
         className="flex h-[38px] shrink-0 items-center border-b border-separator bg-surface"
       >
         <h2 className="sr-only">
@@ -627,9 +628,9 @@ export function ResultDock({
             }}
           >
             <Tabs.ListContainer>
-              <Tabs.List aria-label="选择输入或输出端口" className="h-7 p-0.5">
+              <Tabs.List aria-label="选择输入或输出端口" className="p-0.5">
                 {ports.map((p) => (
-                  <Tabs.Tab key={p.id} id={p.id} className="h-6 px-2 text-xs whitespace-nowrap">
+                  <Tabs.Tab key={p.id} id={p.id} className="px-2 text-xs whitespace-nowrap">
                     {p.label}
                     <Tabs.Indicator />
                   </Tabs.Tab>
@@ -649,9 +650,9 @@ export function ResultDock({
             }}
           >
             <Tabs.ListContainer>
-              <Tabs.List aria-label="结果视图" className="h-7 p-0.5">
+              <Tabs.List aria-label="结果视图" className="p-0.5">
                 {visibleTabs.map((tab) => (
-                  <Tabs.Tab key={tab} id={tab} className="h-6 px-2 text-xs whitespace-nowrap">
+                  <Tabs.Tab key={tab} id={tab} className="px-2 text-xs whitespace-nowrap">
                     {tab}
                     <Tabs.Indicator />
                   </Tabs.Tab>
@@ -730,7 +731,7 @@ export function ResultDock({
                           key={item.id}
                           size="sm"
                           variant={activeChartType ? 'secondary' : 'ghost'}
-                          className="h-5 px-1.5 text-xs"
+                          className="px-1.5 text-xs"
                           aria-pressed={activeChartType}
                           data-testid={`quick-chart-type-${item.id}`}
                           onPress={() => {
@@ -749,7 +750,7 @@ export function ResultDock({
               <Button
                 size="sm"
                 variant="secondary"
-                className="h-6 px-2 text-xs"
+                className="px-2 text-xs"
                 onPress={() => {
                   setDisplay(display === 'chart' ? 'table' : 'chart')
                 }}
@@ -764,7 +765,7 @@ export function ResultDock({
                     key={mode}
                     size="sm"
                     variant={display === mode ? 'secondary' : 'ghost'}
-                    className="h-5 px-1.5 text-xs"
+                    className="px-1.5 text-xs"
                     aria-pressed={display === mode}
                     isDisabled={mode === 'pivot' && (!activeResult || !!issue)}
                     onPress={() => {
@@ -780,7 +781,7 @@ export function ResultDock({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                className="shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
                 aria-label={`回到计算步骤 · 定位${sourceName}`}
                 onPress={() => {
                   locateNode(source.id)
@@ -793,7 +794,7 @@ export function ResultDock({
             <Button
               size="sm"
               variant="outline"
-              className="h-7 shrink-0 px-2 text-xs whitespace-nowrap"
+              className="shrink-0 px-2 text-xs whitespace-nowrap"
               isDisabled={disabled}
               onPress={() => {
                 preview(source.id, output)
@@ -806,7 +807,7 @@ export function ResultDock({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                className="shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
                 aria-label="并排对比分支结果"
                 onPress={() => {
                   onOpenBranchCompare(key)
@@ -820,7 +821,7 @@ export function ResultDock({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                className="shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
                 isDisabled={saveDerivedDisabled}
                 aria-label={`将节点「${sourceName}」结果保存为派生数据集`}
                 onPress={() => {
@@ -835,7 +836,7 @@ export function ResultDock({
               <Button
                 size="sm"
                 variant="outline"
-                className="h-7 shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
+                className="shrink-0 gap-1 px-2 text-xs whitespace-nowrap"
                 isDisabled={exportDisabled}
                 aria-label={`导出节点「${sourceName}」分析结果`}
                 onPress={() => {

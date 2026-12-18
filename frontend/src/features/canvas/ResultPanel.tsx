@@ -788,7 +788,7 @@ function Preview({
                   size="sm"
                   variant={isCurrent ? 'secondary' : 'ghost'}
                   isDisabled={isCurrent}
-                  className="h-5 min-w-0 px-1.5 text-[11px]"
+                  className="min-w-0 px-1.5 text-[11px]"
                   onPress={() => {
                     setDrillPath((prev) => prev.slice(0, crumb.depth))
                     setBrushSelection(null)
@@ -843,7 +843,7 @@ function Preview({
                 size="sm"
                 variant="primary"
                 data-testid="canvas-chart-create-branch-btn"
-                className="h-6 px-2 text-[11px]"
+                className="px-2 text-[11px]"
                 onPress={() => {
                   onCreateBranchFromSelection(effectiveSelection)
                   setBrushSelection(null)
@@ -857,7 +857,7 @@ function Preview({
               type="button"
               size="sm"
               variant="outline"
-              className="h-6 px-1.5 text-[11px]"
+              className="px-1.5 text-[11px]"
               onPress={() => {
                 if (brushSelection) {
                   setBrushSelection(null)
@@ -994,7 +994,7 @@ export function RunProgressList({
               <Button
                 size="sm"
                 variant="ghost"
-                className="h-6 gap-1 px-1.5 text-xs"
+                className="gap-1 px-1.5 text-xs"
                 aria-label={`回到计算步骤 · 定位${name}`}
                 onPress={() => {
                   locateNode(item.node_id)
@@ -1207,7 +1207,7 @@ export function NodeEvaluationCard({
         <Button
           size="sm"
           variant="ghost"
-          className="h-6 gap-1 px-1.5 text-xs"
+          className="gap-1 px-1.5 text-xs"
           aria-expanded={expanded}
           onPress={() => {
             setExpanded((prev) => !prev)

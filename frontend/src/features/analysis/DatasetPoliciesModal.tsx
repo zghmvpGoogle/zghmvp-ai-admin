@@ -857,7 +857,7 @@ export function DatasetPoliciesModal({ tenant, dataset, projects, close, onSaved
                                 isIconOnly
                                 size="sm"
                                 variant="ghost"
-                                className="ms-1 size-4 min-w-4 p-0 text-xs"
+                                className="ms-1 p-0 text-xs"
                                 aria-label={`移除限定部门 ${deptLabelMap.get(id) ?? id}`}
                                 onPress={() => {
                                   setDeptScopeIds((prev) => prev.filter((x) => x !== id))

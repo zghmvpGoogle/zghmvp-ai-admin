@@ -1,0 +1,49 @@
+/* 紧凑与标准均复用主题的对比色、焦点轮廓与禁用态。 */
+:is(.button, .toggle-button):not(.button--icon-only, .toggle-button--icon-only) {
+  gap: var(--ui-gap);
+}
+:is(.button, .toggle-button, .tabs__tab, .input-group__prefix) > svg.lucide {
+  width: var(--ui-icon);
+  height: var(--ui-icon);
+  flex-shrink: 0;
+}
+:is(.button--sm, .toggle-button--sm) > svg.lucide {
+  width: min(var(--ui-icon), 0.875rem);
+  height: min(var(--ui-icon), 0.875rem);
+}
+:is(
+  .input,
+  .input-group,
+  .number-field__group,
+  .date-input-group,
+  .search-field__group,
+  .select__trigger,
+  .autocomplete__trigger,
+  .ui-field
+) {
+  border-radius: var(--ui-radius);
+}
+:is(.ui-field, .ui-field--small) :is(.number-field__input, .date-input-group__input) {
+  font-size: inherit;
+  padding-block: 0;
+}
+.tabs__list {
+  padding: var(--ui-tab-pad);
+}
+.tabs__tab {
+  height: var(--ui-tab);
+  padding-inline: var(--ui-inset);
+  font-size: var(--ui-font);
+}
+.tabs__tab,
+.tabs__indicator {
+  border-radius: var(--ui-radius);
+}
+[data-ui-toolbar-tabs] .tabs__tab {
+  height: min(1.75rem, var(--ui-small));
+  padding-inline: var(--ui-gap);
+  font-size: 0.75rem;
+}
+[data-ui-toolbar-tabs] .tabs__list {
+  padding: 0.125rem;
+}

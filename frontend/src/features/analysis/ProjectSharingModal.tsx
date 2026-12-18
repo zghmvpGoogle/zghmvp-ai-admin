@@ -629,7 +629,7 @@ export function ProjectSharingModal({
                                 size="sm"
                                 variant="ghost"
                                 isIconOnly
-                                className="size-7 min-w-7 text-danger"
+                                className="text-danger"
                                 aria-label={`移除成员：${label}`}
                                 isDisabled={busy || isSoleOwner}
                                 onPress={() => {

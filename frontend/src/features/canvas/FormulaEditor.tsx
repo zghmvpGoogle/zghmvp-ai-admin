@@ -357,7 +357,7 @@ export function FormulaEditor({
           <Button
             size="sm"
             variant={helpOpen ? 'secondary' : 'ghost'}
-            className="h-6 gap-1 px-1.5 text-xs"
+            className="gap-1 px-1.5 text-xs"
             aria-expanded={helpOpen}
             onPress={() => {
               setHelpOpen((prev) => !prev)
@@ -368,7 +368,7 @@ export function FormulaEditor({
             {helpOpen ? <ChevronUp size={12} aria-hidden /> : <ChevronDown size={12} aria-hidden />}
           </Button>
           {onExpandCode && (
-            <Button size="sm" variant="ghost" className="h-6 gap-1 px-1.5 text-xs" onPress={onExpandCode}>
+            <Button size="sm" variant="ghost" className="gap-1 px-1.5 text-xs" onPress={onExpandCode}>
               <Maximize2 size={12} aria-hidden />
               展开代码工作室
             </Button>
@@ -562,7 +562,7 @@ export function FormulaEditor({
                   key={cat}
                   size="sm"
                   variant={category === cat ? 'primary' : 'ghost'}
-                  className="h-6 px-2 text-[11px]"
+                  className="px-2 text-[11px]"
                   onPress={() => {
                     setCategory(cat)
                   }}
@@ -571,7 +571,7 @@ export function FormulaEditor({
                 </Button>
               ))}
             </div>
-            <InputGroup className="h-7 min-w-[140px] flex-1 sm:max-w-[200px]">
+            <InputGroup className="min-w-[140px] flex-1 sm:max-w-[200px]">
               <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
                 <Search size={12} aria-hidden />
               </InputGroup.Prefix>
@@ -603,7 +603,7 @@ export function FormulaEditor({
                       <Button
                         size="sm"
                         variant="outline"
-                        className="h-6 px-2 text-[11px]"
+                        className="px-2 text-[11px]"
                         onPress={() => {
                           insertAtCursor(`${fn.name}()`, 1)
                         }}
@@ -613,7 +613,7 @@ export function FormulaEditor({
                       <Button
                         size="sm"
                         variant="ghost"
-                        className="h-6 gap-1 px-2 text-[11px]"
+                        className="gap-1 px-2 text-[11px]"
                         onPress={() => {
                           if (!value.trim()) {
                             insertRange(0, value.length, fn.example, 0)
@@ -643,7 +643,7 @@ export function FormulaEditor({
       {!readOnly && columns.length > 0 && (
         <div className="grid gap-1.5">
           {columns.length >= 6 && (
-            <InputGroup className="h-7">
+            <InputGroup>
               <InputGroup.Prefix className="border-e-0 pe-1 text-muted">
                 <Search size={13} aria-hidden />
               </InputGroup.Prefix>
@@ -664,7 +664,7 @@ export function FormulaEditor({
                 key={col}
                 size="sm"
                 variant="outline"
-                className="h-6 px-2 font-mono text-xs"
+                className="px-2 font-mono text-xs"
                 onPress={() => {
                   insertAtCursor(col, 0)
                 }}

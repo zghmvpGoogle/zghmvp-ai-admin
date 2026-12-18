@@ -110,8 +110,8 @@ function EditorToolbarButton({
         isDisabled={isDisabled}
         className={
           isActive
-            ? 'h-7 min-w-7 rounded-sm bg-accent-soft px-1.5 text-xs text-accent-soft-foreground'
-            : 'h-7 min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary'
+            ? 'min-w-(--ui-small) rounded-sm bg-accent-soft px-1.5 text-xs text-accent-soft-foreground'
+            : 'min-w-(--ui-small) rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary'
         }
         onPress={onPress}
       >
@@ -358,7 +358,7 @@ export function ReportRichTextEditor({
                   variant="ghost"
                   aria-label={uploadingImage ? '正在上传图片…' : '插入受控图片'}
                   isDisabled={isDisabled || uploadingImage}
-                  className="h-7 min-w-7 rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary"
+                  className="rounded-sm px-1.5 text-xs text-foreground hover:bg-surface-secondary"
                 >
                   <ImagePlus className="size-3.5" aria-hidden="true" />
                 </Button>

@@ -514,7 +514,7 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
     expect(pageErrors).toEqual([])
   })
 
-  test('ProSelect 防重叠、QueryFilter/分页器 32px 统一高度与 InputGroup 内嵌单位在宽窄视口与亮暗模式下几何无重叠', async ({
+  test('ProSelect 防重叠、QueryFilter/分页器随密度统一高度与 InputGroup 内嵌单位在宽窄视口与亮暗模式下几何无重叠', async ({
     page,
   }) => {
     const consoleErrors: string[] = []
@@ -534,13 +534,17 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
     await expect(page.getByTestId('brand-controls-audit-card')).toBeVisible()
 
     const viewports = [
-      { name: 'desktop', width: 1280, height: 900 },
-      { name: 'narrow', width: 420, height: 900 },
+      { name: '标准', width: 1280, height: 900, mode: 'standard', control: 32, small: 28 },
+      { name: '紧凑', width: 1280, height: 900, mode: 'compact', control: 26, small: 24 },
+      { name: '窄屏', width: 420, height: 900, mode: 'compact', control: 36, small: 32 },
     ] as const
     const themes = ['brand-light', 'brand-dark'] as const
 
     for (const vp of viewports) {
       await page.setViewportSize({ width: vp.width, height: vp.height })
+      await page.evaluate((mode) => {
+        document.documentElement.dataset.uiDensity = mode
+      }, vp.mode)
       for (const theme of themes) {
         await page.evaluate((nextTheme) => {
           document.documentElement.setAttribute('data-theme', nextTheme)
@@ -651,7 +655,7 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
         expect(metrics.hasHorizontalOverflow, `${ctx} 不得出现页面横向溢出`).toBe(false)
 
         // 1. ProSelect md & sm：文字、清除按钮、右侧箭头严格不重叠且单行截断
-        expect(Math.round(metrics.selectMd.trigger.height), `${ctx} md select 高度`).toBe(32)
+        expect(Math.round(metrics.selectMd.trigger.height), `${ctx} md select 高度`).toBe(vp.control)
         expect(metrics.selectMd.isTruncated, `${ctx} md select 应单行截断`).toBe(true)
         expect(metrics.selectMd.text, `${ctx} md select 不得泄漏 meta`).not.toContain('tenant:audit:read')
         expect(metrics.selectMd.value.right, `${ctx} md value 不得重叠 clear`).toBeLessThanOrEqual(
@@ -664,7 +668,7 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
           metrics.selectMd.trigger.right + 0.5,
         )
 
-        expect(Math.round(metrics.selectSm.trigger.height), `${ctx} sm select 高度`).toBe(28)
+        expect(Math.round(metrics.selectSm.trigger.height), `${ctx} sm select 高度`).toBe(vp.small)
         expect(metrics.selectSm.isTruncated, `${ctx} sm select 应单行截断`).toBe(true)
         expect(metrics.selectSm.text, `${ctx} sm select 不得泄漏 description`).not.toContain('附加描述')
         expect(metrics.selectSm.value.right, `${ctx} sm value 不得重叠 clear`).toBeLessThanOrEqual(
@@ -675,30 +679,30 @@ test.describe('极客蓝混合品牌主题运行时计算样式与交互回归',
         )
 
         // 2. InputGroup 内嵌单位后缀与前置图标：输入区自动收缩，绝不与单位/图标重叠
-        expect(Math.round(metrics.unit.group.height), `${ctx} unit InputGroup 高度`).toBe(32)
+        expect(Math.round(metrics.unit.group.height), `${ctx} unit InputGroup 高度`).toBe(vp.control)
         expect(metrics.unit.input.right, `${ctx} unit input 不得重叠 suffix`).toBeLessThanOrEqual(
           metrics.unit.suffix.left + 0.5,
         )
         expect(metrics.unit.suffix.right, `${ctx} unit suffix 不得溢出容器`).toBeLessThanOrEqual(
           metrics.unit.group.right + 0.5,
         )
-        expect(Math.round(metrics.search.group.height), `${ctx} search InputGroup 高度`).toBe(32)
+        expect(Math.round(metrics.search.group.height), `${ctx} search InputGroup 高度`).toBe(vp.control)
         expect(metrics.search.prefix.right, `${ctx} search prefix 不得重叠 input`).toBeLessThanOrEqual(
           metrics.search.input.left + 0.5,
         )
 
-        // 3. QueryFilter 与分页器控件统一 32px
-        expect(Math.round(metrics.heights.filterInput), `${ctx} filter input`).toBe(32)
-        expect(Math.round(metrics.heights.filterSelect), `${ctx} filter select`).toBe(32)
+        // 3. QueryFilter 与分页器控件随界面密度统一
+        expect(Math.round(metrics.heights.filterInput), `${ctx} filter input`).toBe(vp.control)
+        expect(Math.round(metrics.heights.filterSelect), `${ctx} filter select`).toBe(vp.control)
         expect(metrics.heights.filterButtons.length).toBeGreaterThanOrEqual(2)
         for (const h of metrics.heights.filterButtons) {
-          expect(Math.round(h), `${ctx} filter button`).toBe(32)
+          expect(Math.round(h), `${ctx} filter button`).toBe(vp.control)
         }
-        expect(Math.round(metrics.heights.pageSizeSelect), `${ctx} page-size select`).toBe(32)
-        expect(Math.round(metrics.heights.pagePrev), `${ctx} pagination prev`).toBe(32)
-        expect(Math.round(metrics.heights.page1), `${ctx} pagination link 1`).toBe(32)
-        expect(Math.round(metrics.heights.page2), `${ctx} pagination link 2`).toBe(32)
-        expect(Math.round(metrics.heights.pageNext), `${ctx} pagination next`).toBe(32)
+        expect(Math.round(metrics.heights.pageSizeSelect), `${ctx} page-size select`).toBe(vp.control)
+        expect(Math.round(metrics.heights.pagePrev), `${ctx} pagination prev`).toBe(vp.control)
+        expect(Math.round(metrics.heights.page1), `${ctx} pagination link 1`).toBe(vp.control)
+        expect(Math.round(metrics.heights.page2), `${ctx} pagination link 2`).toBe(vp.control)
+        expect(Math.round(metrics.heights.pageNext), `${ctx} pagination next`).toBe(vp.control)
 
         // 3b. 分页器非激活页码边框与左侧每页条数选择框同为 --border，当前激活页为 --accent
         const expectedBorder = await resolveComputedColor(page, 'var(--border)')

@@ -344,7 +344,7 @@ function NodeDiffPanelInner({ context, inspectApi = DEFAULT_INSPECT_API }: NodeD
         <Button
           size="sm"
           variant="outline"
-          className="h-6 gap-1 px-2 text-xs"
+          className="gap-1 px-2 text-xs"
           data-testid="node-diff-refresh-btn"
           onPress={() => {
             void runInspect({ targetPage: 1, targetCategory: 'auto', expectedToken: null })
@@ -367,7 +367,7 @@ function NodeDiffPanelInner({ context, inspectApi = DEFAULT_INSPECT_API }: NodeD
                 <Button
                   size="sm"
                   variant="primary"
-                  className="h-6 px-2.5 text-xs"
+                  className="px-2.5 text-xs"
                   data-testid="node-diff-conflict-reload-btn"
                   onPress={() => {
                     void runInspect({ targetPage: 1, targetCategory: 'auto', expectedToken: null })
@@ -423,7 +423,7 @@ function NodeDiffPanelInner({ context, inspectApi = DEFAULT_INSPECT_API }: NodeD
                     key={cat}
                     size="sm"
                     variant={isActive ? 'secondary' : 'ghost'}
-                    className="h-6 gap-1 px-2 text-xs tabular-nums"
+                    className="gap-1 px-2 text-xs tabular-nums"
                     data-testid={`node-diff-cat-${cat}`}
                     onPress={() => {
                       setCategory(cat)
@@ -535,7 +535,7 @@ function NodeDiffPanelInner({ context, inspectApi = DEFAULT_INSPECT_API }: NodeD
               <Button
                 size="sm"
                 variant="outline"
-                className="h-6 px-2 text-xs"
+                className="px-2 text-xs"
                 isDisabled={loading || page <= 1}
                 data-testid="node-diff-prev-page"
                 onPress={() => {
@@ -552,7 +552,7 @@ function NodeDiffPanelInner({ context, inspectApi = DEFAULT_INSPECT_API }: NodeD
               <Button
                 size="sm"
                 variant="outline"
-                className="h-6 px-2 text-xs"
+                className="px-2 text-xs"
                 isDisabled={loading || page >= totalPages}
                 data-testid="node-diff-next-page"
                 onPress={() => {

@@ -10,3 +10,4 @@
 
 /* HeroUI 组件 BEM 微圆角与密度覆写（进入 components 层，保持低于 utilities 层） */
 @import './components/index.css' layer(components);
+@import './density.css' layer(theme);

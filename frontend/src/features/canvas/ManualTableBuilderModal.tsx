@@ -712,7 +712,7 @@ export function ManualTableBuilderModal({
                               aria-label={`第 ${String(cIdx + 1)} 列列名`}
                               value={colName}
                               maxLength={63}
-                              className="h-7 min-w-0 flex-1 text-xs font-medium"
+                              className="min-w-0 flex-1 text-xs font-medium"
                               onChange={(e) => {
                                 invalidateInspection()
                                 const nextVal = e.target.value
@@ -724,7 +724,7 @@ export function ManualTableBuilderModal({
                                 size="sm"
                                 variant="ghost"
                                 isIconOnly
-                                className="size-6 min-w-6 text-muted hover:text-danger"
+                                className="text-muted hover:text-danger"
                                 aria-label={`删除列 ${colName || String(cIdx + 1)}`}
                                 onPress={() => {
                                   invalidateInspection()
@@ -756,7 +756,7 @@ export function ManualTableBuilderModal({
                               <Input
                                 aria-label={`第 ${String(rIdx + 1)} 行 ${colName || `第 ${String(cIdx + 1)} 列`}`}
                                 value={row[cIdx] ?? ''}
-                                className="h-7 w-full text-xs"
+                                className="w-full text-xs"
                                 onChange={(e) => {
                                   invalidateInspection()
                                   const nextVal = e.target.value
@@ -795,7 +795,7 @@ export function ManualTableBuilderModal({
                                 size="sm"
                                 variant="ghost"
                                 isIconOnly
-                                className="size-6 min-w-6 text-muted hover:text-danger"
+                                className="text-muted hover:text-danger"
                                 aria-label={`删除第 ${String(rIdx + 1)} 行`}
                                 onPress={() => {
                                   invalidateInspection()
@@ -824,7 +824,7 @@ export function ManualTableBuilderModal({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-2 text-xs"
+                      className="px-2 text-xs"
                       isDisabled={safePage <= 1}
                       onPress={() => {
                         setPage((p) => Math.max(1, p - 1))
@@ -839,7 +839,7 @@ export function ManualTableBuilderModal({
                     <Button
                       size="sm"
                       variant="ghost"
-                      className="h-6 px-2 text-xs"
+                      className="px-2 text-xs"
                       isDisabled={safePage >= totalPages}
                       onPress={() => {
                         setPage((p) => Math.min(totalPages, p + 1))
@@ -907,7 +907,7 @@ export function ManualTableBuilderModal({
                         aria-label={`字段名 ${col.header}`}
                         value={col.name}
                         maxLength={63}
-                        className="h-7 text-xs"
+                        className="text-xs"
                         onChange={(e) => {
                           const nextName = e.target.value
                           setInspected((prev) =>

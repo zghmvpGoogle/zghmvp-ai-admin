@@ -18,7 +18,7 @@ export function InsightButton({
       variant="ghost"
       size="sm"
       data-insight
-      className={`h-9 w-full justify-start gap-1 px-1 text-start text-xs whitespace-normal tabular-nums ${warning ? 'bg-warning-soft text-warning-soft-foreground' : 'bg-accent-soft text-link'}`}
+      className={`h-auto min-h-(--ui-control) w-full justify-start gap-1 px-1 py-1 text-start text-xs whitespace-normal tabular-nums ${warning ? 'bg-warning-soft text-warning-soft-foreground' : 'bg-accent-soft text-link'}`}
       aria-label={`定位来源节点，${insight.text}`}
       onPress={() => {
         jump(id)
